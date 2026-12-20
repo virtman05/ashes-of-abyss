@@ -177,7 +177,7 @@
         const start = document.getElementById("start");
         const status = document.getElementById("status");
         const menu = document.getElementById("menu");
-        const canvas = document.getElementById("glcanvas");
+        const gameCanvas = document.getElementById("glcanvas");
 
         start.addEventListener("click", async () => {
             start.disabled = true;
@@ -217,7 +217,7 @@
                 load("ashes_of_the_abyss.wasm");
 
                 menu.style.display = "none";
-                canvas.focus();
+                gameCanvas.focus();
 
             } catch (error) {
                 status.textContent =

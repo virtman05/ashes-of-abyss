@@ -1,0 +1,98 @@
+name: Build and Deploy Ashes of the Abyss
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Rust Game
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download project
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check Rust code
+        run: cargo check --target wasm32-unknown-unknown
+
+      - name: Compile game
+        run: |
+          cargo build --release --target wasm32-unknown-unknown
+
+      - name: Prepare website
+        run: |
+          mkdir -p dist
+          cp web/index.html dist/index.html
+          cp target/wasm32-unknown-unknown/release/ashes_of_the_abyss.wasm dist/ashes_of_the_abyss.wasm
+          touch dist/.nojekyll
+
+      - name: Install Russian font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-dejavu-core
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf dist/font.ttf
+          cp /usr/share/doc/fonts-dejavu-core/copyright dist/font-license.txt
+
+      - name: Install Macroquad browser loader
+        run: |
+          MQ_DIR=$(find "$HOME/.cargo/registry/src" -type d -name "macroquad-0.4.14" -print -quit)
+          test -n "$MQ_DIR"
+
+          if [ -f "$MQ_DIR/js/mq_js_bundle.js" ]; then
+            cp "$MQ_DIR/js/mq_js_bundle.js" dist/mq_js_bundle.js
+          else
+            REV=$(python3 -c "import json; print(json.load(open('$MQ_DIR/.cargo_vcs_info.json'))['git']['sha1'])")
+            curl -fL --retry 3 \
+              "https://raw.githubusercontent.com/not-fl3/macroquad/$REV/js/mq_js_bundle.js" \
+              -o dist/mq_js_bundle.js
+          fi
+
+      - name: Verify game files
+        run: |
+          test -s dist/index.html
+          test -s dist/font.ttf
+          test -s dist/mq_js_bundle.js
+          test -s dist/ashes_of_the_abyss.wasm
+          ls -lh dist/
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload game
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Publish Game
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -2,7 +2,10 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 
 use super::{
-    duel::{Cue, Move, DODGE_COST, MAX_PLAYER_HP, MAX_TARGET_HP},
+    duel::{
+        Cue, Move, DODGE_COST, ENEMY_AREA_CONTACT, ENEMY_AREA_RADIUS, HEAVY_CONTACT, HEAVY_RADIUS,
+        MAX_PLAYER_HP, MAX_TARGET_HP,
+    },
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
 };
@@ -11,6 +14,12 @@ use super::{
 pub(super) struct RoomCamera;
 #[derive(Component)]
 pub(super) struct Feedback;
+
+#[derive(Component)]
+pub(super) struct AreaRing {
+    enemy: bool,
+    wave: bool,
+}
 #[derive(Component)]
 pub(super) enum Readout {
     Player,
@@ -258,6 +267,24 @@ pub(super) fn setup(
         Transform::default(),
         Visibility::Hidden,
     ));
+    let area_mesh = meshes.add(Torus::new(0.962, 1.0));
+    for enemy in [false, true] {
+        let color = if enemy {
+            Color::srgb(1.0, 0.21, 0.14)
+        } else {
+            Color::srgb(1.0, 0.76, 0.25)
+        };
+        let material = materials.add(ring_mat(color));
+        for wave in [false, true] {
+            commands.spawn((
+                AreaRing { enemy, wave },
+                Mesh3d(area_mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::default(),
+                Visibility::Hidden,
+            ));
+        }
+    }
     add_ui(
         &mut commands,
         arena.mobile,
@@ -336,16 +363,11 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                 });
             }
         });
-    let y = if cfg!(target_arch = "wasm32") {
-        133.
-    } else {
-        14.
-    };
     commands
         .spawn((
             Node {
                 width: Val::Percent(100.),
-                bottom: Val::Px(y),
+                top: Val::Px(if mobile { 47. } else { 58. }),
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -388,6 +410,11 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Замах! Парируй у вспышки".to_owned(),
             Color::srgb(1.0, 0.72, 0.32),
         ),
+        Cue::AreaWindup => (
+            "Зона удара стража · выйди или кувырок".to_owned(),
+            Color::srgb(1.0, 0.43, 0.28),
+        ),
+        Cue::AreaBlast => ("Удар стража прошёл мимо".to_owned(), GOLD),
         Cue::Miss => ("Мимо".to_owned(), GOLD),
         Cue::Light(n, hit) => (
             format!("Связка {n}/3 · −{hit}"),
@@ -432,15 +459,22 @@ fn cue_text(cue: Cue) -> (String, Color) {
 pub(super) fn update_view(
     time: Res<Time>,
     arena: Res<Arena>,
-    actors: Query<(&Actor, &Transform), (Without<RoomCamera>, Without<Feedback>)>,
-    mut camera: Query<&mut Transform, (With<RoomCamera>, Without<Feedback>)>,
+    actors: Query<
+        (&Actor, &Transform),
+        (Without<RoomCamera>, Without<Feedback>, Without<AreaRing>),
+    >,
+    mut camera: Query<&mut Transform, (With<RoomCamera>, Without<Feedback>, Without<AreaRing>)>,
     mut feedback: Query<
         (
             &mut Transform,
             &mut Visibility,
             &MeshMaterial3d<StandardMaterial>,
         ),
-        (With<Feedback>, Without<RoomCamera>),
+        (With<Feedback>, Without<RoomCamera>, Without<AreaRing>),
+    >,
+    mut area_rings: Query<
+        (&AreaRing, &mut Transform, &mut Visibility),
+        (Without<Actor>, Without<Feedback>, Without<RoomCamera>),
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor)>,
@@ -458,7 +492,11 @@ pub(super) fn update_view(
         .map(|(_, t)| t.translation)
         .unwrap_or(TARGET_START);
     if let Ok(mut cam) = camera.get_single_mut() {
-        let position = Vec3::new(player.x * 0.68 + 1.30, 4.20, player.z * 0.65 + 6.70);
+        let position = Vec3::new(
+            (player.x * 0.68 + 3.05).clamp(-5.65, 5.65),
+            3.98,
+            player.z * 0.65 + 6.10,
+        );
         cam.translation = cam
             .translation
             .lerp(position, 1.0 - (-time.delta_secs() * 6.0).exp());
@@ -498,10 +536,48 @@ pub(super) fn update_view(
         }
     }
 
+    // Visible exact collision radii, with separate expanding pulse for each area skill.
+    for (ring, mut tr, mut visible) in &mut area_rings {
+        let (action, active, pos, radius, contact) = if ring.enemy {
+            (
+                duel.target,
+                Move::AreaWindup,
+                enemy,
+                ENEMY_AREA_RADIUS,
+                ENEMY_AREA_CONTACT,
+            )
+        } else {
+            (
+                duel.player,
+                Move::Heavy,
+                player,
+                HEAVY_RADIUS,
+                HEAVY_CONTACT,
+            )
+        };
+        let t = action.elapsed;
+        if action.pose != active || duel.won || duel.lost || (!ring.wave && t > contact + 0.10) {
+            *visible = Visibility::Hidden;
+            continue;
+        }
+        let fraction = if !ring.wave {
+            1.0
+        } else if t < contact {
+            (t / contact).clamp(0.04, 0.98)
+        } else {
+            0.16 + 0.84 * ((t - contact) / (action.duration() - contact)).clamp(0.0, 1.0)
+        };
+        *visible = Visibility::Inherited;
+        tr.translation = pos + Vec3::Y * if ring.wave { 0.067 } else { 0.041 };
+        tr.scale = Vec3::new(radius * fraction, 0.70, radius * fraction);
+    }
+
     let ongoing = if duel.won {
         Cue::Win
     } else if duel.lost {
         Cue::Loss
+    } else if duel.target.pose == Move::AreaWindup && duel.target.elapsed < ENEMY_AREA_CONTACT {
+        Cue::AreaWindup
     } else if duel.target.pose == Move::Windup {
         Cue::Windup
     } else if duel.cue_left > 0.0 {
@@ -514,7 +590,10 @@ pub(super) fn update_view(
         text = "Парируй сейчас".to_owned();
         color = Color::srgb(1.0, 0.53, 0.40);
     }
-    if !duel.won && !duel.lost && !matches!(ongoing, Cue::Parry | Cue::DodgeAvoided | Cue::Hurt(_))
+    if !duel.won
+        && !duel.lost
+        && ongoing != Cue::AreaWindup
+        && !matches!(ongoing, Cue::Parry | Cue::DodgeAvoided | Cue::Hurt(_))
     {
         match duel.player.pose {
             Move::Light(n)
@@ -525,7 +604,7 @@ pub(super) fn update_view(
                 color = GOLD;
             }
             Move::Heavy if duel.player.elapsed < super::duel::HEAVY_CONTACT => {
-                text = "Круговой взмах · взмах".to_owned();
+                text = "Круговой взмах · зона 3,2 м".to_owned();
                 color = GOLD;
             }
             Move::Dodge => {

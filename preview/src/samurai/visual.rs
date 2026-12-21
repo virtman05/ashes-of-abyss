@@ -9,8 +9,8 @@ use bevy::{
 };
 
 use super::{
-    duel::{Move, HEAVY_CONTACT, LIGHT_CONTACT},
-    Actor, Arena,
+    duel::{Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT},
+    Actor, Arena, FLINCH_DURATION,
 };
 
 const MODEL: &str = "models/characters/samurai/samurai.glb";
@@ -52,7 +52,7 @@ impl Clips {
             Move::Walk => "Walk",
             Move::Run => "Run",
             Move::Dodge => "Dodge",
-            Move::Heavy => "HeavyCombo",
+            Move::Heavy | Move::AreaWindup => "HeavyCombo",
             Move::Light(1) | Move::Windup => "Light1",
             Move::Light(2) => "Light2",
             Move::Light(_) => "Light3",
@@ -81,7 +81,7 @@ impl Clips {
 }
 
 #[derive(Component)]
-struct PendingScene {
+pub(super) struct PendingScene {
     actor: Actor,
     root: Entity,
     clips: Clips,
@@ -249,54 +249,202 @@ pub(super) fn animate(
         } else {
             arena.duel.target
         };
-        let (name, node, asset) = actor.clips.choose(action.pose);
+        let guard_contact = match action.pose {
+            Move::Windup => Some(0.57),
+            Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
+            _ => None,
+        };
+        // Preserve the actual strike pose when contact is imminent; whole-body
+        // skin displacement still shows any received hit (emphasize_pose).
+        let knife_contact =
+            guard_contact.is_some_and(|t| ((t - 0.19)..=(t + 0.09)).contains(&action.elapsed));
+        let flinch = arena.flinches[actor.actor.index()].filter(|_| !knife_contact);
+        let pose = if flinch.is_some() {
+            Move::Hit
+        } else {
+            action.pose
+        };
+        let (name, node, asset) = actor.clips.choose(pose);
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
-        let looping = action.free() || name == "Idle";
-        if actor.current != action.pose {
-            // Actions exclusively own the real rig: no idle or outgoing clip
-            // remains active to dilute a strike. Speed zero lets the game clock
-            // sample poses without Bevy advancing a paused/recovered clip.
+        let looping = matches!(pose, Move::Idle | Move::Walk | Move::Run) || name == "Idle";
+        if actor.current != pose {
+            // Strike and hit clips are the sole drivers of the real skeleton.
             let next = animation.stop_all().start(node).set_weight(1.0);
             if looping {
-                next.repeat();
-                if action.pose == Move::Run {
-                    next.set_speed(1.15);
-                }
+                next.repeat()
+                    .set_speed(if pose == Move::Run { 1.15 } else { 1.0 });
             } else {
                 next.set_speed(0.0);
             }
-            actor.current = action.pose;
+            actor.current = pose;
         }
         if !looping {
-            let phase_at = |impact: f32, authored: f32| {
-                if action.elapsed <= impact {
-                    action.elapsed / impact * authored
-                } else {
-                    authored
-                        + (action.elapsed - impact) / (action.duration() - impact)
-                            * (1.0 - authored)
-                }
+            let t = action.elapsed;
+            // Keep the loaded pose, the blade's contact pose and the visible
+            // follow-through on screen longer without changing attack timing.
+            let strike_phase = |contact, windup, impact| {
+                sample(
+                    t,
+                    &[
+                        (0.0, 0.0),
+                        (contact * 0.46, windup),
+                        (contact * 0.70, windup + 0.035),
+                        (contact, impact),
+                        (
+                            (contact + 0.10).min(action.duration() - 0.025),
+                            impact + 0.085,
+                        ),
+                        (action.duration(), 0.999),
+                    ],
+                )
             };
-            // Align the contact event with measured blade phase in the real clip,
-            // not with arbitrary percentages of its longer authored recovery.
-            let phase = match action.pose {
-                Move::Down => 1.0,
-                Move::Light(1) => phase_at(LIGHT_CONTACT, 0.57),
-                Move::Light(2) => phase_at(LIGHT_CONTACT, 0.63),
-                Move::Light(_) => phase_at(LIGHT_CONTACT, 0.34),
-                Move::Heavy => phase_at(HEAVY_CONTACT, 0.54),
-                Move::Dodge => phase_at(0.25, 0.62),
-                Move::Windup => phase_at(0.57, 0.57),
-                Move::Dash => phase_at(0.235, 0.53),
-                Move::Parry if action.elapsed <= 0.05 => action.elapsed / 0.05 * 0.22,
-                Move::Parry if action.elapsed <= 0.25 => 0.22 + (action.elapsed - 0.05) * 0.6,
-                Move::Parry => 0.34 + (action.elapsed - 0.25) / 0.24 * 0.66,
-                _ => action.elapsed / action.duration(),
+            let phase = if let Some(hit) = flinch {
+                sample(
+                    hit.elapsed,
+                    &[
+                        (0.0, 0.12),
+                        (0.095, 0.37),
+                        (0.24, 0.51),
+                        (FLINCH_DURATION, 0.92),
+                    ],
+                )
+            } else {
+                match pose {
+                    Move::Down => 0.88,
+                    Move::Light(1) => strike_phase(LIGHT_CONTACT, 0.28, 0.57),
+                    Move::Light(2) => strike_phase(LIGHT_CONTACT, 0.31, 0.63),
+                    Move::Light(_) => strike_phase(LIGHT_CONTACT, 0.18, 0.34),
+                    Move::Heavy => strike_phase(HEAVY_CONTACT, 0.24, 0.54),
+                    Move::AreaWindup => strike_phase(ENEMY_AREA_CONTACT, 0.24, 0.54),
+                    Move::Dodge => sample(
+                        t,
+                        &[
+                            (0., 0.),
+                            (0.15, 0.19),
+                            (0.43, 0.72),
+                            (action.duration(), 0.999),
+                        ],
+                    ),
+                    Move::Windup => strike_phase(0.57, 0.28, 0.57),
+                    Move::Dash => strike_phase(0.235, 0.18, 0.53),
+                    Move::Parry => sample(
+                        t,
+                        &[
+                            (0., 0.),
+                            (0.05, 0.22),
+                            (0.25, 0.34),
+                            (action.duration(), 0.999),
+                        ],
+                    ),
+                    _ => t / action.duration(),
+                }
             };
             if let Some(active) = animation.animation_mut(node) {
                 active.set_seek_time(phase.clamp(0.0, 0.999) * duration);
             }
         }
+    }
+}
+
+fn sample(time: f32, points: &[(f32, f32)]) -> f32 {
+    for pair in points.windows(2) {
+        let ((begin, value), (end, next)) = (pair[0], pair[1]);
+        if time <= end {
+            let t = ((time - begin) / (end - begin)).clamp(0.0, 1.0);
+            return value + (next - value) * t * t * (3.0 - 2.0 * t);
+        }
+    }
+    points.last().map_or(0.0, |p| p.1)
+}
+
+// This affects the scene holding the actual skin and arms, not game collision.
+// The animated skeleton still supplies foot, torso and blade movement.
+pub(super) fn emphasize_pose(
+    arena: Res<Arena>,
+    roots: Query<&Transform, (With<Actor>, Without<PendingScene>)>,
+    mut visual: Query<(&PendingScene, &mut Transform), Without<Actor>>,
+) {
+    for (scene, mut tr) in &mut visual {
+        let action = if scene.actor == Actor::Player {
+            arena.duel.player
+        } else {
+            arena.duel.target
+        };
+        let t = action.elapsed;
+        let mut pose = Transform::IDENTITY;
+        if let Some(flinch) = arena.flinches[scene.actor.index()] {
+            let recoil = sample(
+                flinch.elapsed,
+                &[
+                    (0.0, 0.20),
+                    (0.10, 1.0),
+                    (0.24, 0.66),
+                    (FLINCH_DURATION, 0.0),
+                ],
+            );
+            let local = roots
+                .get(scene.root)
+                .map_or(Vec3::NEG_Z, |owner| owner.rotation.inverse() * flinch.away);
+            let away = if local.length_squared() < 0.1 {
+                Vec3::NEG_Z
+            } else {
+                local
+            };
+            pose.translation = away * (0.62 * recoil) + Vec3::NEG_Y * (0.17 * recoil);
+            pose.rotation = Quat::from_euler(
+                EulerRot::YXZ,
+                0.15 * recoil,
+                away.z * 0.48 * recoil,
+                -away.x * 0.52 * recoil,
+            );
+        } else if matches!(
+            action.pose,
+            Move::Light(_) | Move::Heavy | Move::AreaWindup | Move::Windup | Move::Dash
+        ) {
+            let contact = match action.pose {
+                Move::Heavy => HEAVY_CONTACT,
+                Move::AreaWindup => ENEMY_AREA_CONTACT,
+                Move::Windup => 0.57,
+                Move::Dash => 0.235,
+                _ => LIGHT_CONTACT,
+            };
+            let sign = if matches!(action.pose, Move::Light(2)) {
+                -1.0
+            } else {
+                1.0
+            };
+            let reach = sample(
+                t,
+                &[
+                    (0., 0.),
+                    (contact * 0.58, -0.16),
+                    (contact, 0.39),
+                    (contact + 0.07, 0.45),
+                    (action.duration(), 0.),
+                ],
+            );
+            let twist = sample(
+                t,
+                &[
+                    (0., 0.),
+                    (contact * 0.55, 0.52),
+                    (contact, -0.58),
+                    (contact + 0.075, -0.64),
+                    (action.duration(), 0.),
+                ],
+            );
+            pose.translation = Vec3::new(twist * -0.15 * sign, -reach.max(0.0) * 0.23, reach);
+            pose.rotation = Quat::from_euler(
+                EulerRot::YXZ,
+                twist * sign,
+                reach * 0.50,
+                -twist * sign * 0.22,
+            );
+        } else if action.pose == Move::Down {
+            pose.translation.y = -0.12;
+            pose.rotation = Quat::from_rotation_z(0.75);
+        }
+        *tr = pose;
     }
 }
 

@@ -21,6 +21,7 @@ impl Plugin for SamuraiPlugin {
                     update_duel,
                     visual::resolve_model,
                     visual::animate,
+                    visual::emphasize_pose,
                     stage::update_view,
                 )
                     .chain(),
@@ -37,12 +38,27 @@ enum Actor {
     Target,
 }
 
+impl Actor {
+    fn index(self) -> usize {
+        usize::from(self == Self::Target)
+    }
+}
+
+const FLINCH_DURATION: f32 = 0.49;
+
+#[derive(Clone, Copy)]
+struct Flinch {
+    elapsed: f32,
+    away: Vec3,
+}
+
 #[derive(Resource)]
 struct Arena {
     duel: Duel,
     facing: Vec3,
     direction: Vec3,
     flash: Option<(Cue, Vec3, f32)>,
+    flinches: [Option<Flinch>; 2],
     reward_posted: bool,
     started: bool,
     mobile: bool,
@@ -57,6 +73,7 @@ impl Default for Arena {
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,
+            flinches: [None; 2],
             reward_posted: false,
             started: false,
             mobile: false,
@@ -68,6 +85,10 @@ impl Default for Arena {
 
 fn inside(pos: Vec3) -> Vec3 {
     Vec3::new(pos.x.clamp(-5.65, 5.65), 0.0, pos.z.clamp(-6.3, 5.55))
+}
+fn roll_distance(seconds: f32) -> f32 {
+    let t = (seconds / DODGE_MOVEMENT).clamp(0.0, 1.0);
+    2.42 * t * t * (3.0 - 2.0 * t)
 }
 fn rotate(tr: &mut Transform, facing: Vec3) {
     tr.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));
@@ -114,6 +135,7 @@ fn update_duel(
     if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
         arena.duel = Duel::default();
         arena.flash = None;
+        arena.flinches = [None; 2];
         arena.started = false;
         arena.facing = Vec3::NEG_Z;
         arena.direction = Vec3::NEG_Z;
@@ -134,6 +156,14 @@ fn update_duel(
     let dt = time.delta_secs().min(0.05);
     if let Some((_, _, ref mut remaining)) = arena.flash {
         *remaining -= dt;
+    }
+    for flinch in &mut arena.flinches {
+        if let Some(active) = flinch {
+            active.elapsed += dt;
+            if active.elapsed >= FLINCH_DURATION {
+                *flinch = None;
+            }
+        }
     }
     if arena.duel.won || arena.duel.lost {
         return;
@@ -186,7 +216,7 @@ fn update_duel(
     let step = match action.pose {
         Move::Idle | Move::Walk | Move::Run => walk * (4.65 * dt),
         Move::Dodge if action.elapsed < DODGE_MOVEMENT => {
-            arena.direction * 7.8 * dt.min(DODGE_MOVEMENT - action.elapsed)
+            arena.direction * (roll_distance(action.elapsed + dt) - roll_distance(action.elapsed))
         }
         Move::Dash if action.elapsed < 0.24 => arena.direction * (10.4 * dt),
         Move::Light(_) if action.elapsed < 0.12 => arena.direction * (1.35 * dt),
@@ -214,7 +244,23 @@ fn update_duel(
     }
     let final_delta = target.translation - player.translation;
     let facing = arena.facing.dot(final_delta.normalize_or_zero());
-    if let Some(cue) = arena.duel.tick(dt, final_delta.length(), facing) {
+    let hp = [arena.duel.player_hp, arena.duel.target_hp];
+    let cue = arena.duel.tick(dt, final_delta.length(), facing);
+    let hp_after = [arena.duel.player_hp, arena.duel.target_hp];
+    let away_from_player = final_delta.normalize_or_zero();
+    for index in 0..hp.len() {
+        if hp_after[index] < hp[index] {
+            arena.flinches[index] = Some(Flinch {
+                elapsed: 0.0,
+                away: if index == 0 {
+                    -away_from_player
+                } else {
+                    away_from_player
+                },
+            });
+        }
+    }
+    if let Some(cue) = cue {
         let center = match cue {
             Cue::Hurt(_) | Cue::Loss | Cue::Miss | Cue::Dodge | Cue::DodgeAvoided => {
                 player.translation

@@ -11,6 +11,7 @@ pub enum Move {
     Dash,
     Hit,
     Windup,
+    AreaWindup,
     Countered,
     Down,
 }
@@ -20,12 +21,14 @@ pub enum Cue {
     #[default]
     Ready,
     Windup,
+    AreaWindup,
     Miss,
     Light(u8, u8),
     Dash(u8),
     Heavy(u8),
     Dodge,
     DodgeAvoided,
+    AreaBlast,
     NoStamina,
     Parry,
     Hurt(u8),
@@ -65,10 +68,11 @@ impl Action {
             Move::Light(_) => 0.72,
             Move::Parry => 0.49,
             Move::Dash => 0.42,
-            Move::Dodge => 0.46,
-            Move::Heavy => 0.86,
+            Move::Dodge => 0.72,
+            Move::Heavy => 0.99,
             Move::Hit => 0.31,
             Move::Windup => 0.67,
+            Move::AreaWindup => 1.23,
             Move::Countered => 0.84,
             _ => 1.0,
         }
@@ -93,11 +97,17 @@ impl Action {
 pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
 pub const DASH_RECHARGE: f32 = 1.35;
-pub const HEAVY_RECHARGE: f32 = 2.4;
+pub const HEAVY_RECHARGE: f32 = 3.2;
 pub const DODGE_COST: f32 = 26.0;
 pub const LIGHT_CONTACT: f32 = 0.25;
-pub const HEAVY_CONTACT: f32 = 0.45;
-pub const DODGE_MOVEMENT: f32 = 0.34;
+pub const HEAVY_CONTACT: f32 = 0.59;
+pub const HEAVY_RADIUS: f32 = 3.20;
+pub const HEAVY_DAMAGE: u8 = 15;
+pub const ENEMY_AREA_CONTACT: f32 = 0.93;
+pub const ENEMY_AREA_RADIUS: f32 = 2.65;
+pub const DODGE_IFRAME_START: f32 = 0.15;
+pub const DODGE_IFRAME_END: f32 = 0.43;
+pub const DODGE_MOVEMENT: f32 = 0.62;
 const PARRY_RECHARGE: f32 = 0.66;
 const PARRY_BEGIN: f32 = 0.05;
 const PARRY_END: f32 = 0.25;
@@ -118,6 +128,7 @@ pub struct Duel {
     pub won: bool,
     pub lost: bool,
     buffered: bool,
+    next_area: bool,
 }
 
 impl Default for Duel {
@@ -138,6 +149,7 @@ impl Default for Duel {
             won: false,
             lost: false,
             buffered: false,
+            next_area: false,
         }
     }
 }
@@ -209,11 +221,12 @@ impl Duel {
                 .player
                 .contact_at(0.235)
                 .then_some((1.95, 0.12, 31, Cue::Dash(31))),
-            Move::Heavy => {
-                self.player
-                    .contact_at(HEAVY_CONTACT)
-                    .then_some((2.72, -1.01, 38, Cue::Heavy(38)))
-            }
+            Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then_some((
+                HEAVY_RADIUS,
+                -1.01,
+                HEAVY_DAMAGE,
+                Cue::Heavy(HEAVY_DAMAGE),
+            )),
             _ => None,
         };
         let mut outcome = None;
@@ -225,7 +238,9 @@ impl Duel {
                     self.target = Action::new(Move::Down);
                     outcome = Some(Cue::Win);
                 } else {
-                    if self.target.pose != Move::Windup || matches!(cue, Cue::Heavy(_)) {
+                    if !matches!(self.target.pose, Move::Windup | Move::AreaWindup)
+                        || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
+                    {
                         self.target = Action::new(Move::Hit);
                         self.target_wait = if matches!(cue, Cue::Light(1 | 2, _)) {
                             0.74
@@ -239,11 +254,20 @@ impl Duel {
                 outcome = Some(Cue::Miss);
             }
         }
-        if !self.won && self.target.pose == Move::Windup && self.target.contact_at(0.57) {
-            if distance <= 2.04 {
-                if self.player.pose == Move::Dodge && self.player.elapsed <= DODGE_MOVEMENT {
+        let area = self.target.pose == Move::AreaWindup;
+        let attack_contact = if area { ENEMY_AREA_CONTACT } else { 0.57 };
+        if !self.won
+            && matches!(self.target.pose, Move::Windup | Move::AreaWindup)
+            && self.target.contact_at(attack_contact)
+        {
+            let reach = if area { ENEMY_AREA_RADIUS } else { 2.04 };
+            if distance <= reach {
+                if self.player.pose == Move::Dodge
+                    && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
+                {
                     outcome = Some(Cue::DodgeAvoided);
-                } else if self.player.pose == Move::Parry
+                } else if !area
+                    && self.player.pose == Move::Parry
                     && (PARRY_BEGIN..=PARRY_END).contains(&self.player.elapsed)
                     && facing > 0.05
                 {
@@ -251,7 +275,8 @@ impl Duel {
                     self.target_wait = 0.30;
                     outcome = Some(Cue::Parry);
                 } else {
-                    self.player_hp = self.player_hp.saturating_sub(24);
+                    let damage = if area { 19 } else { 24 };
+                    self.player_hp = self.player_hp.saturating_sub(damage);
                     self.player = Action::new(if self.player_hp == 0 {
                         Move::Down
                     } else {
@@ -259,8 +284,14 @@ impl Duel {
                     });
                     self.buffered = false;
                     self.lost = self.player_hp == 0;
-                    outcome = Some(if self.lost { Cue::Loss } else { Cue::Hurt(24) });
+                    outcome = Some(if self.lost {
+                        Cue::Loss
+                    } else {
+                        Cue::Hurt(damage)
+                    });
                 }
+            } else if area {
+                outcome = Some(Cue::AreaBlast);
             }
         }
         if !self.won && !self.lost {
@@ -273,15 +304,25 @@ impl Duel {
                 self.player = Action::new(next);
             }
             if !self.target.free() && self.target.elapsed >= self.target.duration() {
-                if self.target.pose == Move::Windup {
+                if matches!(self.target.pose, Move::Windup | Move::AreaWindup) {
                     self.target_wait = 0.88;
                 }
                 self.target = Action::default();
             }
             if self.target.free() && distance <= 1.9 && self.target_wait <= 0.0 {
-                self.target = Action::new(Move::Windup);
+                let pose = if self.next_area {
+                    Move::AreaWindup
+                } else {
+                    Move::Windup
+                };
+                self.next_area = !self.next_area;
+                self.target = Action::new(pose);
                 if outcome.is_none() {
-                    outcome = Some(Cue::Windup);
+                    outcome = Some(if pose == Move::AreaWindup {
+                        Cue::AreaWindup
+                    } else {
+                        Cue::Windup
+                    });
                 }
             }
         }
@@ -392,10 +433,10 @@ mod tests {
             target: Action::new(Move::Windup),
             ..Default::default()
         };
-        run(&mut d, 42, 1.4, 1.0);
+        run(&mut d, 34, 1.4, 1.0);
         d.input(dodge);
         assert_eq!(d.stamina, 74.0);
-        run(&mut d, 21, 1.4, 1.0);
+        run(&mut d, 27, 1.4, 1.0);
         assert_eq!(d.cue, Cue::DodgeAvoided);
         assert_eq!(d.player_hp, 100);
         run(&mut d, 57, 3.0, 1.0);
@@ -408,9 +449,9 @@ mod tests {
             target: Action::new(Move::Windup),
             ..Default::default()
         };
-        run(&mut late, 13, 1.4, 1.0);
+        run(&mut late, 9, 1.4, 1.0);
         late.input(dodge);
-        run(&mut late, 47, 1.4, 1.0);
+        run(&mut late, 55, 1.4, 1.0);
         assert_eq!(late.player_hp, 76);
     }
 
@@ -435,7 +476,7 @@ mod tests {
         d.input(dodge);
         assert_eq!(d.player.pose, Move::Dodge);
         assert_eq!(d.stamina, 74.0);
-        run(&mut d, 53, 1.4, 1.0);
+        run(&mut d, 75, 1.4, 1.0);
         assert!(d.player.free());
         assert_eq!(d.target_hp, 80);
         d.input(DASH);
@@ -456,15 +497,44 @@ mod tests {
         };
         d.input(heavy);
         assert_eq!(d.stamina, 100.0);
-        run(&mut d, 34, 2.05, -1.0);
+        run(&mut d, 53, 3.10, -1.0);
         assert_eq!(d.target_hp, 96);
-        run(&mut d, 13, 2.05, -1.0);
-        assert_eq!(d.target_hp, 58);
+        run(&mut d, 10, 3.10, -1.0);
+        assert_eq!(d.target_hp, 81);
         assert_eq!(d.target.pose, Move::Hit);
-        assert_eq!(d.cue, Cue::Heavy(38));
+        assert_eq!(d.cue, Cue::Heavy(HEAVY_DAMAGE));
         run(&mut d, 43, 3.0, -1.0);
         d.input(heavy);
         assert_ne!(d.player.pose, Move::Heavy);
+    }
+
+    #[test]
+    fn ground_skill_allows_both_timed_and_geometric_dodges_but_not_parry() {
+        let area = || Duel {
+            target: Action::new(Move::AreaWindup),
+            ..Default::default()
+        };
+        let mut timed = area();
+        run(&mut timed, 70, 2.3, 1.0);
+        timed.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        run(&mut timed, 27, 2.3, 1.0);
+        assert_eq!(timed.cue, Cue::DodgeAvoided);
+        assert_eq!(timed.player_hp, 100);
+
+        let mut outside = area();
+        run(&mut outside, 96, ENEMY_AREA_RADIUS + 0.1, 1.0);
+        assert_eq!(outside.cue, Cue::AreaBlast);
+        assert_eq!(outside.player_hp, 100);
+
+        let mut guarding = area();
+        run(&mut guarding, 77, 2.3, 1.0);
+        guarding.input(PARRY);
+        run(&mut guarding, 20, 2.3, 1.0);
+        assert_eq!(guarding.cue, Cue::Hurt(19));
+        assert_eq!(guarding.player_hp, 81);
     }
 
     #[test]

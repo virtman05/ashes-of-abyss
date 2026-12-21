@@ -8,7 +8,7 @@ const TOUCH_DIRS = [['↑','Вперёд',1,'1 / 2'],['↓','Назад',2,'2 / 
 const ACTIONS = [
     ['Удар','Удар',16,'ЛКМ / X'],
     ['Парир.','Парировать',32,'ПКМ / C'],
-    ['Уворот','Уворот',256,'Пробел'],
+    ['Кувырок','Уворот',256,'Пробел'],
     ['Рывок','Рывок с ударом',64,'Q'],
     ['Взмах','Круговой взмах',512,'E'],
     ['Заново','Начать заново',128,'R'],
@@ -31,7 +31,7 @@ export function duel_controls() {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.32.1</span>
+      <span class="duel-version">ALPHA 0.32.2</span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
         <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter></div>`;
     document.body.append(panel);

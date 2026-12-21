@@ -14,7 +14,7 @@ use super::{
 };
 
 const MODEL: &str = "models/characters/samurai/samurai.glb";
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 14] = [
     "Idle",
     "Walk",
     "Run",
@@ -26,6 +26,7 @@ const NAMES: [&str; 13] = [
     "Dash",
     "HeavyCombo",
     "Hit",
+    "HitReaction",
     "Death",
     "LightCombo",
 ];
@@ -58,7 +59,7 @@ impl Clips {
             Move::Light(_) => "Light3",
             Move::Parry => "Parry",
             Move::Dash => "Dash",
-            Move::Hit | Move::Countered => "Hit",
+            Move::Hit | Move::Countered => "HitReaction",
             Move::Down => "Death",
         };
         let name = if self.indices.contains_key(preferred) {
@@ -68,6 +69,7 @@ impl Clips {
                 "Run" if self.indices.contains_key("Walk") => "Walk",
                 "HeavyCombo" if self.indices.contains_key("Light3") => "Light3",
                 "Light2" | "Light3" | "Dash" if self.indices.contains_key("Light1") => "Light1",
+                "HitReaction" if self.indices.contains_key("Hit") => "Hit",
                 "Death" if self.indices.contains_key("Hit") => "Hit",
                 _ => "Idle",
             }
@@ -390,12 +392,12 @@ pub(super) fn emphasize_pose(
             } else {
                 local
             };
-            pose.translation = away * (0.62 * recoil) + Vec3::NEG_Y * (0.17 * recoil);
+            pose.translation = away * (0.37 * recoil) + Vec3::NEG_Y * (0.07 * recoil);
             pose.rotation = Quat::from_euler(
                 EulerRot::YXZ,
                 0.15 * recoil,
-                away.z * 0.48 * recoil,
-                -away.x * 0.52 * recoil,
+                away.z * 0.23 * recoil,
+                -away.x * 0.24 * recoil,
             );
         } else if matches!(
             action.pose,

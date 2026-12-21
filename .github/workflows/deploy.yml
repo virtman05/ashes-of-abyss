@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           # Update this pin only to promote a tested preview commit.
-          ref: 46dafb6404363763bace5c37487a7d997cb7cbf5
+          ref: 698c62eee9fd60b63f51661ca705c323f4461954
           path: approved-alpha
           persist-credentials: false
 

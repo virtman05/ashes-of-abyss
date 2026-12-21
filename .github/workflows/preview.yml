@@ -1,0 +1,314 @@
+name: Ashes of the Abyss - Alpha 0.30 Preview
+
+on:
+  push:
+    branches:
+      - alpha-0.30
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ashes-alpha-preview
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+  RUSTFLAGS: ""
+  CARGO_PROFILE_WASM_RELEASE_STRIP: "false"
+
+jobs:
+  build:
+    name: Build Bevy 3D Game
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 60
+
+    steps:
+      - name: Download project
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            preview -> target
+
+      - name: Check project files
+        run: |
+          test -s preview/Cargo.toml
+          test -s preview/src/main.rs
+
+          echo "Project structure:"
+          ls -la preview/
+          ls -la preview/src/
+
+      - name: Check Bevy Rust code
+        working-directory: preview
+        run: |
+          cargo check --target wasm32-unknown-unknown
+
+      - name: Compile Alpha 0.30
+        working-directory: preview
+        run: |
+          cargo build \
+            --profile wasm-release \
+            --target wasm32-unknown-unknown
+
+      - name: Install matching WASM Bindgen
+        working-directory: preview
+        run: |
+          VERSION=$(python3 - <<'PY'
+          import tomllib
+          with open("Cargo.lock", "rb") as f:
+              lock = tomllib.load(f)
+          print(next(
+              p["version"]
+              for p in lock["package"]
+              if p["name"] == "wasm-bindgen"
+          ))
+          PY
+          )
+
+          echo "WASM Bindgen version: $VERSION"
+
+          cargo install wasm-bindgen-cli \
+            --version "$VERSION" \
+            --locked
+
+      - name: Prepare browser version
+        run: |
+          mkdir -p dist
+
+          wasm-bindgen \
+            --target web \
+            --out-dir dist \
+            --out-name ashes_rebirth \
+            preview/target/wasm32-unknown-unknown/wasm-release/ashes_rebirth.wasm
+
+          if [ -d preview/assets ]; then
+            cp -r preview/assets dist/assets
+          fi
+
+          touch dist/.nojekyll
+
+      - name: Create game webpage
+        run: |
+          cat > dist/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="ru">
+
+          <head>
+            <meta charset="UTF-8">
+
+            <meta
+              name="viewport"
+              content="width=device-width, initial-scale=1.0, user-scalable=no"
+            >
+
+            <title>
+              Пепел Бездны — Перерождение
+            </title>
+
+            <style>
+              * {
+                box-sizing: border-box;
+              }
+
+              html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+                overflow: hidden;
+                background: #080912;
+                color: #e3c48d;
+                font-family: Georgia, serif;
+                touch-action: none;
+              }
+
+              canvas {
+                display: block;
+                width: 100%;
+                height: 100%;
+                outline: none;
+              }
+
+              #loading {
+                position: fixed;
+                inset: 0;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                z-index: 10;
+                background:
+                  radial-gradient(
+                    ellipse at center,
+                    #221534,
+                    #080912 75%
+                  );
+                text-align: center;
+                padding: 20px;
+              }
+
+              h1 {
+                font-size: clamp(28px, 6vw, 68px);
+                letter-spacing: 6px;
+                color: #e9c680;
+                text-shadow: 0 0 25px #9a6036;
+                margin: 15px;
+              }
+
+              .subtitle {
+                font-size: 19px;
+                letter-spacing: 5px;
+                color: #b08cdd;
+              }
+
+              .loader {
+                margin: 35px;
+                width: 65px;
+                height: 65px;
+                border: 2px solid #36234d;
+                border-top: 2px solid #e7bd73;
+                border-radius: 50%;
+                animation: spin 1.3s linear infinite;
+              }
+
+              @keyframes spin {
+                to {
+                  transform: rotate(360deg);
+                }
+              }
+
+              #message {
+                color: #d5c9e8;
+                font-size: 17px;
+                max-width: 90%;
+                overflow-wrap: anywhere;
+              }
+
+              .version {
+                position: absolute;
+                bottom: 25px;
+                color: #81728e;
+                font-size: 13px;
+                letter-spacing: 3px;
+              }
+            </style>
+          </head>
+
+          <body>
+
+            <div id="loading">
+
+              <h1>ПЕПЕЛ БЕЗДНЫ</h1>
+
+              <div class="subtitle">
+                ПЕРЕРОЖДЕНИЕ
+              </div>
+
+              <div class="loader"></div>
+
+              <div id="message">
+                Загрузка трёхмерного мира...
+              </div>
+
+              <div class="version">
+                RUST • BEVY • ALPHA 0.30
+              </div>
+
+            </div>
+
+            <script type="module">
+              const loading =
+                document.getElementById("loading");
+
+              const message =
+                document.getElementById("message");
+
+              function showError(error) {
+                console.error(error);
+
+                loading.style.display = "flex";
+
+                message.style.color = "#ff8181";
+
+                message.textContent =
+                  "Ошибка запуска: " +
+                  (error?.message || String(error));
+              }
+
+              window.addEventListener("error", event => {
+                showError(event.error || event.message);
+              });
+
+              window.addEventListener(
+                "unhandledrejection",
+                event => showError(event.reason)
+              );
+
+              window.addEventListener(
+                "contextmenu",
+                event => event.preventDefault()
+              );
+
+              async function launch() {
+                try {
+                  const testCanvas =
+                    document.createElement("canvas");
+
+                  if (!testCanvas.getContext("webgl2")) {
+                    throw new Error(
+                      "Браузер не поддерживает WebGL 2"
+                    );
+                  }
+
+                  message.textContent =
+                    "Загрузка движка Bevy...";
+
+                  const module =
+                    await import("./ashes_rebirth.js");
+
+                  await module.default();
+
+                  loading.style.display = "none";
+
+                } catch (error) {
+                  showError(error);
+                }
+              }
+
+              launch();
+            </script>
+
+          </body>
+          </html>
+          HTML
+
+      - name: Verify game files
+        run: |
+          test -s dist/index.html
+          test -s dist/ashes_rebirth.js
+          test -s dist/ashes_rebirth_bg.wasm
+
+          echo "Alpha 0.30 browser build:"
+          ls -lh dist/
+
+      - name: Upload Alpha 0.30
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ashes-of-the-Abyss-Alpha-0.30
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error

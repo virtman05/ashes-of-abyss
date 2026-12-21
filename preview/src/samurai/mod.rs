@@ -3,8 +3,8 @@ mod stage;
 mod visual;
 mod web;
 
-use bevy::prelude::*;
-use duel::{Cue, Duel, Keys, Move};
+use bevy::{app::Animation, prelude::*};
+use duel::{Cue, Duel, Keys, Move, DODGE_MOVEMENT};
 
 pub use web::is_samurai;
 
@@ -14,6 +14,7 @@ impl Plugin for SamuraiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Arena>()
             .add_systems(Startup, (stage::setup, visual::load_model))
+            .add_systems(PostUpdate, visual::observe_swing.after(Animation))
             .add_systems(
                 Update,
                 (
@@ -98,6 +99,8 @@ fn update_duel(
             || keyboard.just_pressed(KeyCode::KeyC)
             || has(32),
         dash: keyboard.just_pressed(KeyCode::KeyQ) || has(64),
+        dodge: keyboard.just_pressed(KeyCode::Space) || has(256),
+        heavy: keyboard.just_pressed(KeyCode::KeyE) || has(512),
     };
     let mut list = actors.iter_mut();
     let (Some((first, a)), Some((_, b))) = (list.next(), list.next()) else {
@@ -123,7 +126,8 @@ fn update_duel(
     if !arena.model_ready.iter().all(|&ready| ready) && !arena.model_problem {
         return;
     }
-    arena.started |= walk != Vec3::ZERO || keys.light || keys.parry || keys.dash;
+    arena.started |=
+        walk != Vec3::ZERO || keys.light || keys.parry || keys.dash || keys.dodge || keys.heavy;
     if !arena.started {
         return;
     }
@@ -138,7 +142,13 @@ fn update_duel(
     let delta = target.translation - player.translation;
     let enemy_dir = delta.normalize_or_zero();
     if arena.duel.player.free() {
-        let d = if keys.light || keys.parry || keys.dash {
+        let d = if keys.dodge {
+            if walk == Vec3::ZERO {
+                arena.facing
+            } else {
+                walk
+            }
+        } else if keys.light || keys.parry || keys.dash {
             if walk != Vec3::ZERO {
                 walk
             } else if delta.length() < 4.65 && enemy_dir != Vec3::ZERO {
@@ -155,16 +165,29 @@ fn update_duel(
         arena.direction = d;
         rotate(&mut player, d);
         arena.duel.player.pose = if walk != Vec3::ZERO {
-            Move::Walk
+            Move::Run
         } else {
             Move::Idle
         };
+    }
+    if !arena.duel.player.free()
+        && keys.dodge
+        && arena.duel.player.can_dodge()
+        && arena.duel.stamina >= duel::DODGE_COST
+        && walk != Vec3::ZERO
+    {
+        arena.facing = walk;
+        arena.direction = walk;
+        rotate(&mut player, walk);
     }
     arena.duel.input(keys);
 
     let action = arena.duel.player;
     let step = match action.pose {
-        Move::Idle | Move::Walk => walk * (3.15 * dt),
+        Move::Idle | Move::Walk | Move::Run => walk * (4.65 * dt),
+        Move::Dodge if action.elapsed < DODGE_MOVEMENT => {
+            arena.direction * 7.8 * dt.min(DODGE_MOVEMENT - action.elapsed)
+        }
         Move::Dash if action.elapsed < 0.24 => arena.direction * (10.4 * dt),
         Move::Light(_) if action.elapsed < 0.12 => arena.direction * (1.35 * dt),
         _ => Vec3::ZERO,
@@ -193,7 +216,9 @@ fn update_duel(
     let facing = arena.facing.dot(final_delta.normalize_or_zero());
     if let Some(cue) = arena.duel.tick(dt, final_delta.length(), facing) {
         let center = match cue {
-            Cue::Hurt(_) | Cue::Loss | Cue::Miss => player.translation,
+            Cue::Hurt(_) | Cue::Loss | Cue::Miss | Cue::Dodge | Cue::DodgeAvoided => {
+                player.translation
+            }
             _ => target.translation,
         };
         arena.flash = Some((cue, center, 0.48));

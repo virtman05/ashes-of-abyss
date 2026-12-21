@@ -3,6 +3,9 @@ pub enum Move {
     #[default]
     Idle,
     Walk,
+    Run,
+    Dodge,
+    Heavy,
     Light(u8),
     Parry,
     Dash,
@@ -20,6 +23,10 @@ pub enum Cue {
     Miss,
     Light(u8, u8),
     Dash(u8),
+    Heavy(u8),
+    Dodge,
+    DodgeAvoided,
+    NoStamina,
     Parry,
     Hurt(u8),
     Win,
@@ -31,6 +38,8 @@ pub struct Keys {
     pub light: bool,
     pub parry: bool,
     pub dash: bool,
+    pub dodge: bool,
+    pub heavy: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -51,11 +60,13 @@ impl Action {
 
     pub const fn duration(self) -> f32 {
         match self.pose {
-            Move::Light(1) => 0.42,
-            Move::Light(2) => 0.45,
-            Move::Light(_) => 0.56,
+            Move::Light(1) => 0.61,
+            Move::Light(2) => 0.64,
+            Move::Light(_) => 0.72,
             Move::Parry => 0.49,
             Move::Dash => 0.42,
+            Move::Dodge => 0.46,
+            Move::Heavy => 0.86,
             Move::Hit => 0.31,
             Move::Windup => 0.67,
             Move::Countered => 0.84,
@@ -72,13 +83,21 @@ impl Action {
     }
 
     pub fn free(self) -> bool {
-        matches!(self.pose, Move::Idle | Move::Walk)
+        matches!(self.pose, Move::Idle | Move::Walk | Move::Run)
+    }
+    pub fn can_dodge(self) -> bool {
+        self.free() || matches!(self.pose, Move::Light(_)) && self.elapsed >= LIGHT_CONTACT + 0.06
     }
 }
 
 pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
 pub const DASH_RECHARGE: f32 = 1.35;
+pub const HEAVY_RECHARGE: f32 = 2.4;
+pub const DODGE_COST: f32 = 26.0;
+pub const LIGHT_CONTACT: f32 = 0.25;
+pub const HEAVY_CONTACT: f32 = 0.45;
+pub const DODGE_MOVEMENT: f32 = 0.34;
 const PARRY_RECHARGE: f32 = 0.66;
 const PARRY_BEGIN: f32 = 0.05;
 const PARRY_END: f32 = 0.25;
@@ -91,6 +110,9 @@ pub struct Duel {
     pub cue: Cue,
     pub cue_left: f32,
     pub dash_left: f32,
+    pub heavy_left: f32,
+    pub stamina: f32,
+    stamina_delay: f32,
     pub parry_left: f32,
     pub target_wait: f32,
     pub won: bool,
@@ -108,6 +130,9 @@ impl Default for Duel {
             cue: Cue::Ready,
             cue_left: 0.0,
             dash_left: 0.0,
+            heavy_left: 0.0,
+            stamina: 100.0,
+            stamina_delay: 0.0,
             parry_left: 0.0,
             target_wait: 0.7,
             won: false,
@@ -122,13 +147,28 @@ impl Duel {
         if self.won || self.lost {
             return;
         }
+        if keys.dodge && self.player.can_dodge() {
+            if self.stamina < DODGE_COST {
+                self.signal(Cue::NoStamina);
+                return;
+            }
+            self.stamina -= DODGE_COST;
+            self.stamina_delay = 0.72;
+            self.player = Action::new(Move::Dodge);
+            self.buffered = false;
+            self.signal(Cue::Dodge);
+            return;
+        }
         if keys.light && matches!(self.player.pose, Move::Light(1 | 2)) {
             self.buffered = true;
         }
         if !self.player.free() {
             return;
         }
-        if keys.parry && self.parry_left <= 0.0 {
+        if keys.heavy && self.heavy_left <= 0.0 {
+            self.player = Action::new(Move::Heavy);
+            self.heavy_left = HEAVY_RECHARGE;
+        } else if keys.parry && self.parry_left <= 0.0 {
             self.player = Action::new(Move::Parry);
             self.parry_left = PARRY_RECHARGE;
         } else if keys.dash && self.dash_left <= 0.0 {
@@ -151,12 +191,17 @@ impl Duel {
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
         self.dash_left = (self.dash_left - dt).max(0.0);
+        self.heavy_left = (self.heavy_left - dt).max(0.0);
+        self.stamina_delay = (self.stamina_delay - dt).max(0.0);
+        if self.stamina_delay == 0.0 {
+            self.stamina = (self.stamina + 29.0 * dt).min(100.0);
+        }
         self.parry_left = (self.parry_left - dt).max(0.0);
         self.target_wait = (self.target_wait - dt).max(0.0);
         self.player.elapsed += dt;
         self.target.elapsed += dt;
         let attack = match self.player.pose {
-            Move::Light(i) => self.player.contact_at(0.16).then(|| {
+            Move::Light(i) => self.player.contact_at(LIGHT_CONTACT).then(|| {
                 let damage = [16, 20, 32][i.saturating_sub(1).min(2) as usize];
                 (1.72, 0.37, damage, Cue::Light(i, damage))
             }),
@@ -164,6 +209,11 @@ impl Duel {
                 .player
                 .contact_at(0.235)
                 .then_some((1.95, 0.12, 31, Cue::Dash(31))),
+            Move::Heavy => {
+                self.player
+                    .contact_at(HEAVY_CONTACT)
+                    .then_some((2.72, -1.01, 38, Cue::Heavy(38)))
+            }
             _ => None,
         };
         let mut outcome = None;
@@ -175,9 +225,13 @@ impl Duel {
                     self.target = Action::new(Move::Down);
                     outcome = Some(Cue::Win);
                 } else {
-                    if self.target.pose != Move::Windup {
+                    if self.target.pose != Move::Windup || matches!(cue, Cue::Heavy(_)) {
                         self.target = Action::new(Move::Hit);
-                        self.target_wait = 0.45;
+                        self.target_wait = if matches!(cue, Cue::Light(1 | 2, _)) {
+                            0.74
+                        } else {
+                            0.45
+                        };
                     }
                     outcome = Some(cue);
                 }
@@ -187,7 +241,9 @@ impl Duel {
         }
         if !self.won && self.target.pose == Move::Windup && self.target.contact_at(0.57) {
             if distance <= 2.04 {
-                if self.player.pose == Move::Parry
+                if self.player.pose == Move::Dodge && self.player.elapsed <= DODGE_MOVEMENT {
+                    outcome = Some(Cue::DodgeAvoided);
+                } else if self.player.pose == Move::Parry
                     && (PARRY_BEGIN..=PARRY_END).contains(&self.player.elapsed)
                     && facing > 0.05
                 {
@@ -248,16 +304,22 @@ mod tests {
         light: true,
         parry: false,
         dash: false,
+        dodge: false,
+        heavy: false,
     };
     const PARRY: Keys = Keys {
         light: false,
         parry: true,
         dash: false,
+        dodge: false,
+        heavy: false,
     };
     const DASH: Keys = Keys {
         light: false,
         parry: false,
         dash: true,
+        dodge: false,
+        heavy: false,
     };
 
     #[test]
@@ -267,26 +329,29 @@ mod tests {
             ..Default::default()
         };
         d.input(LIGHT);
-        run(&mut d, 25, 1.2, 1.0);
+        run(&mut d, 29, 1.2, 1.0);
         assert_eq!(d.target_hp, 80);
         d.input(LIGHT);
-        run(&mut d, 41, 1.2, 1.0);
+        run(&mut d, 61, 1.2, 1.0);
         assert_eq!(d.target_hp, 60);
         d.input(LIGHT);
-        run(&mut d, 60, 1.2, 1.0);
+        run(&mut d, 67, 1.2, 1.0);
         assert_eq!(d.target_hp, 28);
-        run(&mut d, 60, 1.2, 1.0);
+        run(&mut d, 67, 1.2, 1.0);
         assert_eq!(d.target_hp, 28);
     }
 
     #[test]
     fn out_of_range_or_turned_away_misses_and_dash_has_cooldown() {
-        let mut d = Duel::default();
+        let mut d = Duel {
+            target_wait: 5.0,
+            ..Default::default()
+        };
         d.input(LIGHT);
-        run(&mut d, 45, 2.7, 1.0);
+        run(&mut d, 65, 2.7, 1.0);
         assert_eq!(d.cue, Cue::Miss);
         d.input(LIGHT);
-        run(&mut d, 45, 1.4, -1.0);
+        run(&mut d, 65, 1.4, -1.0);
         assert_eq!(d.target_hp, 96);
         d.input(DASH);
         run(&mut d, 43, 1.85, 1.0);
@@ -318,13 +383,98 @@ mod tests {
     }
 
     #[test]
+    fn dodge_has_timed_immunity_and_real_stamina_cost() {
+        let dodge = Keys {
+            dodge: true,
+            ..Default::default()
+        };
+        let mut d = Duel {
+            target: Action::new(Move::Windup),
+            ..Default::default()
+        };
+        run(&mut d, 42, 1.4, 1.0);
+        d.input(dodge);
+        assert_eq!(d.stamina, 74.0);
+        run(&mut d, 21, 1.4, 1.0);
+        assert_eq!(d.cue, Cue::DodgeAvoided);
+        assert_eq!(d.player_hp, 100);
+        run(&mut d, 57, 3.0, 1.0);
+        assert!(d.stamina > 74.0);
+        d.stamina = 10.0;
+        d.input(dodge);
+        assert_eq!(d.cue, Cue::NoStamina);
+        assert!(d.player.free());
+        let mut late = Duel {
+            target: Action::new(Move::Windup),
+            ..Default::default()
+        };
+        run(&mut late, 13, 1.4, 1.0);
+        late.input(dodge);
+        run(&mut late, 47, 1.4, 1.0);
+        assert_eq!(late.player_hp, 76);
+    }
+
+    #[test]
+    fn dodge_cancels_only_light_recovery_and_discards_buffered_combo() {
+        let dodge = Keys {
+            dodge: true,
+            ..Default::default()
+        };
+        let mut d = Duel {
+            target_wait: 5.0,
+            ..Default::default()
+        };
+        d.input(LIGHT);
+        run(&mut d, 8, 1.4, 1.0);
+        d.input(dodge);
+        assert_eq!(d.player.pose, Move::Light(1));
+        assert_eq!(d.stamina, 100.0);
+        d.input(LIGHT);
+        run(&mut d, 26, 1.4, 1.0);
+        assert_eq!(d.target_hp, 80);
+        d.input(dodge);
+        assert_eq!(d.player.pose, Move::Dodge);
+        assert_eq!(d.stamina, 74.0);
+        run(&mut d, 53, 1.4, 1.0);
+        assert!(d.player.free());
+        assert_eq!(d.target_hp, 80);
+        d.input(DASH);
+        run(&mut d, 33, 3.0, 1.0);
+        d.input(dodge);
+        assert_eq!(d.player.pose, Move::Dash);
+    }
+
+    #[test]
+    fn heavy_sweep_is_radial_slower_and_breaks_windup() {
+        let heavy = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        let mut d = Duel {
+            target: Action::new(Move::Windup),
+            ..Default::default()
+        };
+        d.input(heavy);
+        assert_eq!(d.stamina, 100.0);
+        run(&mut d, 34, 2.05, -1.0);
+        assert_eq!(d.target_hp, 96);
+        run(&mut d, 13, 2.05, -1.0);
+        assert_eq!(d.target_hp, 58);
+        assert_eq!(d.target.pose, Move::Hit);
+        assert_eq!(d.cue, Cue::Heavy(38));
+        run(&mut d, 43, 3.0, -1.0);
+        d.input(heavy);
+        assert_ne!(d.player.pose, Move::Heavy);
+    }
+
+    #[test]
     fn win_and_loss_are_terminal_until_reset() {
         let mut win = Duel {
             target_hp: 10,
             ..Default::default()
         };
         win.input(LIGHT);
-        run(&mut win, 20, 1.2, 1.0);
+        run(&mut win, 30, 1.2, 1.0);
         assert!(win.won);
         assert_eq!(win.cue, Cue::Win);
         assert_eq!(win.tick(0.2, 1.0, 1.0), None);

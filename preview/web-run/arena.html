@@ -142,6 +142,11 @@ if (window.parent !== window && location.protocol !== "file:") {
     const loading =
       document.getElementById("loading");
 
+    if (new URLSearchParams(location.search).has("samurai")) {
+      loading.querySelector(".subtitle").textContent = "ЗАЛ КЛИНКОВ";
+      loading.querySelector(".version").textContent = "RUST • BEVY • ALPHA 0.32.1";
+    }
+
     const message =
       document.getElementById("message");
 

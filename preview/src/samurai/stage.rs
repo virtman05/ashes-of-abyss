@@ -2,7 +2,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 
 use super::{
-    duel::{Cue, Move, DASH_RECHARGE, MAX_PLAYER_HP, MAX_TARGET_HP},
+    duel::{Cue, Move, DODGE_COST, MAX_PLAYER_HP, MAX_TARGET_HP},
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
 };
@@ -16,6 +16,7 @@ pub(super) enum Readout {
     Player,
     Target,
     Cue,
+    #[cfg(not(target_arch = "wasm32"))]
     Skill,
 }
 #[derive(Component)]
@@ -335,7 +336,11 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                 });
             }
         });
-    let y = if mobile { 106. } else { 14. };
+    let y = if cfg!(target_arch = "wasm32") {
+        133.
+    } else {
+        14.
+    };
     commands
         .spawn((
             Node {
@@ -361,6 +366,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                     ..default()
                 },
             ));
+            #[cfg(not(target_arch = "wasm32"))]
             column.spawn((
                 Readout::Skill,
                 Text::new(""),
@@ -390,6 +396,19 @@ fn cue_text(cue: Cue) -> (String, Color) {
         Cue::Dash(hit) => (
             format!("Рывок с ударом · −{hit}"),
             Color::srgb(0.54, 0.86, 1.),
+        ),
+        Cue::Heavy(hit) => (
+            format!("Круговой взмах · −{hit}"),
+            Color::srgb(0.99, 0.79, 0.32),
+        ),
+        Cue::Dodge => ("Уворот".to_owned(), Color::srgb(0.46, 0.95, 0.8)),
+        Cue::DodgeAvoided => (
+            "Уворот! Удар не достиг цели".to_owned(),
+            Color::srgb(0.46, 0.95, 0.8),
+        ),
+        Cue::NoStamina => (
+            "Не хватает выносливости".to_owned(),
+            Color::srgb(1.0, 0.49, 0.42),
         ),
         Cue::Parry => (
             "Парирование! Страж открыт".to_owned(),
@@ -439,7 +458,7 @@ pub(super) fn update_view(
         .map(|(_, t)| t.translation)
         .unwrap_or(TARGET_START);
     if let Ok(mut cam) = camera.get_single_mut() {
-        let position = Vec3::new(player.x * 0.55, 5.25, player.z * 0.50 + 8.2);
+        let position = Vec3::new(player.x * 0.68 + 1.30, 4.20, player.z * 0.65 + 6.70);
         cam.translation = cam
             .translation
             .lerp(position, 1.0 - (-time.delta_secs() * 6.0).exp());
@@ -495,6 +514,27 @@ pub(super) fn update_view(
         text = "Парируй сейчас".to_owned();
         color = Color::srgb(1.0, 0.53, 0.40);
     }
+    if !duel.won && !duel.lost && !matches!(ongoing, Cue::Parry | Cue::DodgeAvoided | Cue::Hurt(_))
+    {
+        match duel.player.pose {
+            Move::Light(n)
+                if duel.player.elapsed < super::duel::LIGHT_CONTACT + 0.075
+                    && !matches!(duel.cue, Cue::Light(hit, _) if hit == n) =>
+            {
+                text = format!("Удар {n}/3 · взмах");
+                color = GOLD;
+            }
+            Move::Heavy if duel.player.elapsed < super::duel::HEAVY_CONTACT => {
+                text = "Круговой взмах · взмах".to_owned();
+                color = GOLD;
+            }
+            Move::Dodge => {
+                text = "Уворот".to_owned();
+                color = Color::srgb(0.46, 0.95, 0.8);
+            }
+            _ => {}
+        }
+    }
     if !arena.model_ready.iter().all(|&ready| ready) {
         if !arena.model_problem {
             text = "Загрузка модели бойца…".to_owned();
@@ -510,29 +550,12 @@ pub(super) fn update_view(
                 tint.0 = color;
                 text.clone()
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Readout::Skill => {
                 if duel.won || duel.lost {
-                    if arena.mobile {
-                        "Заново".to_owned()
-                    } else {
-                        "R — начать заново".to_owned()
-                    }
-                } else if arena.mobile {
-                    if duel.dash_left > 0.0 {
-                        format!("Рывок: {:.1} с", duel.dash_left)
-                    } else {
-                        "Рывок готов".into()
-                    }
+                    "R — начать заново".to_owned()
                 } else {
-                    let dash = if duel.dash_left > 0.0 {
-                        format!(
-                            "Q Рывок {:.0}%",
-                            (1.0 - duel.dash_left / DASH_RECHARGE) * 100.0
-                        )
-                    } else {
-                        "Q Рывок".into()
-                    };
-                    format!("WASD Движение  ·  ЛКМ/X Удар  ·  ПКМ/C Парирование  ·  {dash}  ·  R Заново")
+                    format!("WASD Бег • X Удар • C Парирование • Space Уворот • Q Рывок • E Взмах • {:.0}/100 ВЫН", duel.stamina)
                 }
             }
         };
@@ -540,6 +563,27 @@ pub(super) fn update_view(
             label.0 = value;
         }
     }
+    let available = |cooldown: f32, cost: f32| {
+        if duel.won || duel.lost || duel.stamina < cost {
+            -1.0
+        } else if cooldown > 0.0 {
+            cooldown
+        } else if !duel.player.free() {
+            -2.0
+        } else {
+            0.0
+        }
+    };
+    web::duel_hud(
+        duel.stamina / 100.0,
+        if !duel.won && !duel.lost && duel.player.can_dodge() && duel.stamina >= DODGE_COST {
+            0.0
+        } else {
+            -1.0
+        },
+        available(duel.dash_left, 0.0),
+        available(duel.heavy_left, 0.0),
+    );
     web::duel_status(&format!(
         "{text} · Самурай {} · Страж {}",
         duel.player_hp, duel.target_hp

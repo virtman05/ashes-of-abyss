@@ -4,7 +4,7 @@
 :root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}.error{color:#ffc1aa}[hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.32 · тест забега</div>
+<div class="chapter">Пепел Бездны · Alpha 0.32.1 · тест забега</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <section id="view" class="panel" aria-labelledby="screenTitle"></section>
@@ -35,7 +35,7 @@ function map(){
  node=null;
  page("map","Карта забега",'<div class="chapter">Глава 01 · Проклятый лес</div><h2>Развилка у старого тракта</h2>'+trail+(path?'<p>Узел пройден. Можно завершить маршрут.</p>':'<p>Выбери один узел. Остальные останутся непосещёнными в этом забеге.</p>'),
  path?[action("К выходу из леса",finish,{primary:true}),action("Новый забег",reset)]:
- [action("Бой",fight,{detail:"Эйрин · тренировочная мишень"}),action("Дуэль",samurai,{detail:"Самурай · комбо, парирование и рывок"}),action("Сундук",chest,{detail:"Без боя · один артефакт"})]);
+ [action("Бой",fight,{detail:"Эйрин · тренировочная мишень"}),action("Дуэль",samurai,{detail:"Самурай · комбо, уворот и два навыка"}),action("Сундук",chest,{detail:"Без боя · один артефакт"})]);
 }
 function finish(){if(!path)return;page("finish","Маршрут пройден","<h2>Выход из леса</h2><p>Артефакт сохранён в этом браузере. Это короткий тестовый забег.</p>",[action("На карту",map),action("Новый забег",reset,{primary:true})]);}
 function reset(){path=null;try{localStorage.removeItem(storageKey);}catch{}map();focus();}
@@ -50,7 +50,7 @@ function fight(){
 }
 function samurai(){
  if(path)return;node="samurai";
- page("samurai","Дуэль у каменных ворот",'<p>Один противник. Дождись его замаха, попробуй парировать и ответь комбо или рывком. ПК: WASD или стрелки, ЛКМ/X — удар, ПКМ/C — парирование, Q — рывок, R — заново. На телефоне кнопки появятся на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
+ page("samurai","Дуэль у каменных ворот",'<p>Один противник. Дождись его замаха, попробуй парировать или увернуться, затем ответь комбо или навыком. <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел — уворот, Q — рывок с ударом, E — круговой взмах, R — заново. <strong>Телефон:</strong> движение слева, приёмы справа. Выносливость и готовность приёмов видны на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер.");return;}
  frame=document.createElement("iframe");frame.title="3D-арена самурая";frame.allow="fullscreen";frame.src="arena/index.html?quality=low&samurai";view.append(frame);

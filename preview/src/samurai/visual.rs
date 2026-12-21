@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
 use bevy::{
     animation::graph::AnimationNodeIndex,
@@ -8,11 +8,26 @@ use bevy::{
     scene::SceneInstanceReady,
 };
 
-use super::{duel::Move, Actor, Arena};
+use super::{
+    duel::{Move, HEAVY_CONTACT, LIGHT_CONTACT},
+    Actor, Arena,
+};
 
 const MODEL: &str = "models/characters/samurai/samurai.glb";
-const NAMES: [&str; 9] = [
-    "Idle", "Walk", "Light1", "Light2", "Light3", "Parry", "Dash", "Hit", "Death",
+const NAMES: [&str; 13] = [
+    "Idle",
+    "Walk",
+    "Run",
+    "Dodge",
+    "Light1",
+    "Light2",
+    "Light3",
+    "Parry",
+    "Dash",
+    "HeavyCombo",
+    "Hit",
+    "Death",
+    "LightCombo",
 ];
 
 #[derive(Resource)]
@@ -20,6 +35,9 @@ pub(super) struct SamuraiModel(Handle<Gltf>);
 
 #[derive(Component)]
 pub(super) struct Fallback;
+
+#[derive(Component)]
+pub(super) struct PlayerSwordJoint;
 
 #[derive(Clone)]
 struct Clips {
@@ -32,6 +50,9 @@ impl Clips {
         let preferred = match pose {
             Move::Idle => "Idle",
             Move::Walk => "Walk",
+            Move::Run => "Run",
+            Move::Dodge => "Dodge",
+            Move::Heavy => "HeavyCombo",
             Move::Light(1) | Move::Windup => "Light1",
             Move::Light(2) => "Light2",
             Move::Light(_) => "Light3",
@@ -44,6 +65,8 @@ impl Clips {
             preferred
         } else {
             match preferred {
+                "Run" if self.indices.contains_key("Walk") => "Walk",
+                "HeavyCombo" if self.indices.contains_key("Light3") => "Light3",
                 "Light2" | "Light3" | "Dash" if self.indices.contains_key("Light1") => "Light1",
                 "Death" if self.indices.contains_key("Hit") => "Hit",
                 _ => "Idle",
@@ -157,6 +180,7 @@ fn scene_ready(
     silhouettes: Query<(), With<Fallback>>,
     scene_spawner: Res<SceneSpawner>,
     mut players: Query<&mut AnimationPlayer>,
+    names: Query<&Name>,
     mut arena: ResMut<Arena>,
 ) {
     let scene = trigger.entity();
@@ -165,16 +189,23 @@ fn scene_ready(
     };
     let mut count = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
+        if data.actor == Actor::Player
+            && names
+                .get(entity)
+                .is_ok_and(|name| name.as_str() == "hand_r")
+        {
+            commands.entity(entity).insert(PlayerSwordJoint);
+        }
+
         let Ok(mut player) = players.get_mut(entity) else {
             continue;
         };
-        let mut transitions = AnimationTransitions::new();
-        transitions
-            .play(&mut player, data.clips.choose(Move::Idle).1, Duration::ZERO)
+        player
+            .stop_all()
+            .start(data.clips.choose(Move::Idle).1)
             .repeat();
         commands.entity(entity).insert((
             AnimationGraphHandle(data.clips.graph.clone()),
-            transitions,
             FighterAnimation {
                 actor: data.actor,
                 clips: data.clips.clone(),
@@ -210,13 +241,9 @@ fn scene_ready(
 pub(super) fn animate(
     arena: Res<Arena>,
     clips: Res<Assets<AnimationClip>>,
-    mut animated: Query<(
-        &mut FighterAnimation,
-        &mut AnimationTransitions,
-        &mut AnimationPlayer,
-    )>,
+    mut animated: Query<(&mut FighterAnimation, &mut AnimationPlayer)>,
 ) {
-    for (mut actor, mut fades, mut animation) in &mut animated {
+    for (mut actor, mut animation) in &mut animated {
         let action = if actor.actor == Actor::Player {
             arena.duel.player
         } else {
@@ -226,21 +253,17 @@ pub(super) fn animate(
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
         let looping = action.free() || name == "Idle";
         if actor.current != action.pose {
-            let blend = if action.free() { 95 } else { 42 };
-            // The previous action was seek-controlled and therefore paused.
-            // Resume it for Bevy's fade-out; transitions skip paused old nodes.
-            if let Some(old) = fades
-                .get_main_animation()
-                .and_then(|n| animation.animation_mut(n))
-            {
-                old.resume();
-            }
-            let next = fades.play(&mut animation, node, Duration::from_millis(blend));
-            next.replay();
+            // Actions exclusively own the real rig: no idle or outgoing clip
+            // remains active to dilute a strike. Speed zero lets the game clock
+            // sample poses without Bevy advancing a paused/recovered clip.
+            let next = animation.stop_all().start(node).set_weight(1.0);
             if looping {
-                next.repeat().resume();
+                next.repeat();
+                if action.pose == Move::Run {
+                    next.set_speed(1.15);
+                }
             } else {
-                next.pause();
+                next.set_speed(0.0);
             }
             actor.current = action.pose;
         }
@@ -258,9 +281,11 @@ pub(super) fn animate(
             // not with arbitrary percentages of its longer authored recovery.
             let phase = match action.pose {
                 Move::Down => 1.0,
-                Move::Light(1) => phase_at(0.16, 0.57),
-                Move::Light(2) => phase_at(0.16, 0.63),
-                Move::Light(_) => phase_at(0.16, 0.34),
+                Move::Light(1) => phase_at(LIGHT_CONTACT, 0.57),
+                Move::Light(2) => phase_at(LIGHT_CONTACT, 0.63),
+                Move::Light(_) => phase_at(LIGHT_CONTACT, 0.34),
+                Move::Heavy => phase_at(HEAVY_CONTACT, 0.54),
+                Move::Dodge => phase_at(0.25, 0.62),
                 Move::Windup => phase_at(0.57, 0.57),
                 Move::Dash => phase_at(0.235, 0.53),
                 Move::Parry if action.elapsed <= 0.05 => action.elapsed / 0.05 * 0.22,
@@ -270,6 +295,33 @@ pub(super) fn animate(
             };
             if let Some(active) = animation.animation_mut(node) {
                 active.set_seek_time(phase.clamp(0.0, 0.999) * duration);
+            }
+        }
+    }
+}
+
+/// Read the mesh's sword-hand joint only after Bevy evaluates its skin pose.
+/// A one-time browser diagnostic proves the strike isn't merely a UI event.
+pub(super) fn observe_swing(
+    arena: Res<Arena>,
+    joint: Query<&Transform, With<PlayerSwordJoint>>,
+    mut idle_rotation: Local<Option<Quat>>,
+    mut reported: Local<bool>,
+) {
+    if *reported {
+        return;
+    }
+    let Ok(hand) = joint.get_single() else {
+        return;
+    };
+    if arena.duel.player.pose == Move::Idle {
+        *idle_rotation = Some(hand.rotation);
+    } else if matches!(arena.duel.player.pose, Move::Light(_)) {
+        if let Some(idle) = *idle_rotation {
+            let degrees = idle.angle_between(hand.rotation).to_degrees();
+            if degrees > 15.0 {
+                info!("Samurai sword-hand actual pose: {degrees:.1}° from idle");
+                *reported = true;
             }
         }
     }

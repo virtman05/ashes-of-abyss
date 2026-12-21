@@ -280,7 +280,18 @@ jobs:
                   const module =
                     await import("./ashes_rebirth.js");
 
-                  await module.default();
+                  try {
+                    await module.default();
+                  } catch (error) {
+                    // winit throws after installing its WASM event loop.
+                    // Keep real initialization failures visible.
+                    if (
+                      error?.message !==
+                      "Using exceptions for control flow, don't mind me. This isn't actually an error!"
+                    ) {
+                      throw error;
+                    }
+                  }
 
                   loading.style.display = "none";
 

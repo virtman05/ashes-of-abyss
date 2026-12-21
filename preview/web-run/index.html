@@ -53,7 +53,11 @@ function samurai(){
  page("samurai","Дуэль у каменных ворот",'<p>Один противник. Дождись его замаха, попробуй парировать или увернуться, затем ответь комбо или навыком. <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел — уворот, Q — рывок с ударом, E — круговой взмах, R — заново. <strong>Телефон:</strong> движение слева, приёмы справа. Выносливость и готовность приёмов видны на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер.");return;}
- frame=document.createElement("iframe");frame.title="3D-арена самурая";frame.allow="fullscreen";frame.src="arena/index.html?quality=low&samurai";view.append(frame);
+ const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена самурая";duelFrame.allow="fullscreen";
+ duelFrame.addEventListener("load",()=>{
+   if(frame===duelFrame && screen==="samurai" && document.activeElement===title)duelFrame.contentWindow?.focus();
+ });
+ duelFrame.src="arena/index.html?quality=low&samurai";view.append(duelFrame);
 }
 function award(kind){
  if(path||node!==kind||screen!==kind)return;

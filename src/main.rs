@@ -1,4 +1,7 @@
+mod controls;
+
 use macroquad::prelude::*;
+use controls::Controls;
 
 const CLASSES: [&str; 5] = [
     "Самурай",
@@ -155,6 +158,7 @@ struct Game {
     cleared: [bool; 3],
     location: usize,
     yaw: f32,
+    controls: Controls,
 }
 
 impl Game {
@@ -168,6 +172,7 @@ impl Game {
             cleared: [false; 3],
             location: 0,
             yaw: 0.,
+            controls: Controls::new(),
         }
     }
 
@@ -177,6 +182,7 @@ impl Game {
         self.enemies.clear();
         self.effects.clear();
         self.yaw = 0.;
+        self.controls.reset();
 
         let count: usize = [3, 5, 1][location];
 
@@ -872,25 +878,27 @@ fn draw_fighter(
     }
 }
 
-fn render_world(game: &Game) {
-    let forward = vec3(
-        game.yaw.sin(),
-        0.,
-        -game.yaw.cos(),
+fn render_world(game: &mut Game, dt: f32) {
+    game.controls.update(dt);
+
+    if game.controls.lock_target {
+        if let Some(target) = game.nearest() {
+            game.controls.face_target(
+                game.hero.pos,
+                target,
+                dt,
+            );
+        }
+    }
+
+    game.yaw = game.controls.yaw;
+
+    let camera = game.controls.camera(
+        game.hero.pos,
+        dt,
     );
 
-    set_camera(&Camera3D {
-        position: game.hero.pos
-            - forward * 7.
-            + Vec3::Y * 4.5,
-
-        target: game.hero.pos
-            + forward * 2.
-            + Vec3::Y,
-
-        up: Vec3::Y,
-        ..Default::default()
-    });
+    set_camera(&camera);
 
     draw_cube(
         vec3(0., -0.2, 0.),
@@ -1115,7 +1123,164 @@ fn battle_ui(
         game.screen = Screen::Pause;
         return;
     }
+    // Управление на компьютере
+    if !game.controls.mobile {
+        let dir = game.controls.movement;
 
+        // Атака левой кнопкой мыши
+        if game.controls.attack
+            && !game.controls.block
+        {
+            game.attack();
+        }
+
+        // Уклонение
+        if game.controls.dodge
+            && game.hero.stamina >= 25.
+            && game.hero.dodge_time <= 0.
+        {
+            game.hero.stamina -= 25.;
+            game.hero.dodge_time = 0.4;
+            game.hero.immunity = 0.38;
+
+            game.hero.dodge_dir =
+                if dir.length() > 0.1 {
+                    dir.normalize()
+                } else {
+                    -game.controls.forward()
+                };
+        }
+
+        // Лечение
+        if game.controls.heal
+            && game.hero.potions > 0
+            && game.hero.hp < game.hero.max_hp
+        {
+            game.hero.potions -= 1;
+
+            game.hero.hp = (
+                game.hero.hp
+                    + game.hero.max_hp * 0.45
+            ).min(game.hero.max_hp);
+        }
+
+        // Способность класса
+        if game.controls.skills[0]
+            && !game.controls.block
+        {
+            game.ability();
+        }
+
+        // Бег и замедление при блокировании
+        let original_speed = game.hero.speed;
+
+        game.hero.speed =
+            game.controls.movement_speed(
+                original_speed,
+                game.hero.stamina,
+            );
+
+        if game.controls.sprint
+            && !game.controls.block
+            && dir.length() > 0.1
+            && game.hero.stamina > 5.
+        {
+            game.hero.stamina =
+                (game.hero.stamina - dt * 38.)
+                    .max(0.);
+        }
+
+        // Блокирование правой кнопкой мыши
+        let original_armor = game.hero.armor;
+
+        if game.controls.block
+            && game.hero.stamina > 5.
+            && game.hero.dodge_time <= 0.
+        {
+            game.hero.armor =
+                (original_armor + 0.55).min(0.90);
+
+            game.hero.stamina =
+                (game.hero.stamina - dt * 30.)
+                    .max(0.);
+
+            center(
+                font,
+                "БЛОК",
+                530.,
+                25.,
+                SKYBLUE,
+            );
+        }
+
+        // Прицел
+        game.controls.draw_crosshair();
+
+        // Компактная панель управления
+        let panel = rect(
+            270., 620., 740., 80.,
+        );
+
+        draw_rectangle(
+            panel.x,
+            panel.y,
+            panel.w,
+            panel.h,
+            Color::from_rgba(10, 12, 18, 205),
+        );
+
+        draw_rectangle_lines(
+            panel.x,
+            panel.y,
+            panel.w,
+            panel.h,
+            2.,
+            Color::from_rgba(172, 136, 71, 230),
+        );
+
+        let ability_text =
+            if game.hero.ability_cd > 0. {
+                format!(
+                    "[1] {} — {:.1} сек.",
+                    ABILITIES[game.hero.class],
+                    game.hero.ability_cd,
+                )
+            } else {
+                format!(
+                    "[1] {}",
+                    ABILITIES[game.hero.class],
+                )
+            };
+
+        center(
+            font,
+            &ability_text,
+            650.,
+            23.,
+            GOLD,
+        );
+
+        center(
+            font,
+            &format!(
+                "ЛКМ — Удар   ПКМ — Блок   Space — Перекат   H — Зелье ({})",
+                game.hero.potions,
+            ),
+            682.,
+            18.,
+            WHITE,
+        );
+
+        // Обновление боя
+        game.update(dt, dir);
+
+        // Возвращаем базовые характеристики
+        game.hero.speed = original_speed;
+        game.hero.armor = original_armor;
+
+        // Не отображаем мобильные кнопки на ПК
+        return;
+    }
     let left = rect(30., 300., 85., 60.);
     let right = rect(130., 300., 85., 60.);
 
@@ -1476,7 +1641,7 @@ async fn main() {
             }
 
             Screen::Battle => {
-                render_world(&game);
+                render_world(&mut game, dt);
                 battle_ui(&mut game, &font, dt);
             }
 

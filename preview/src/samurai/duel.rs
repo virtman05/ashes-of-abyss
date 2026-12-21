@@ -13,6 +13,8 @@ pub enum Move {
     Windup,
     AreaWindup,
     Lunge,
+    CloseSlash(u8),
+    Open,
     Retreat,
     Countered,
     Down,
@@ -26,6 +28,8 @@ pub enum Cue {
     AreaWindup,
     LungeWarning,
     LungeMiss,
+    CloseWarning(u8),
+    StalkerOpen,
     Miss,
     Light(u8, u8),
     Dash(u8),
@@ -78,6 +82,9 @@ impl Action {
             Move::Windup => 0.67,
             Move::AreaWindup => 1.23,
             Move::Lunge => 0.81,
+            Move::CloseSlash(1) => 0.56,
+            Move::CloseSlash(_) => 0.61,
+            Move::Open => 0.93,
             Move::Retreat => 0.57,
             Move::Countered => 0.84,
             _ => 1.0,
@@ -105,8 +112,11 @@ pub const MAX_TARGET_HP: u8 = 96;
 pub const STALKER_HP: u8 = 78;
 pub const LUNGE_BEGIN: f32 = 0.40;
 pub const LUNGE_CONTACT: f32 = 0.68;
-pub const DASH_RECHARGE: f32 = 1.35;
-pub const HEAVY_RECHARGE: f32 = 3.2;
+pub const CLOSE_CONTACT_1: f32 = 0.31;
+pub const CLOSE_CONTACT_2: f32 = 0.39;
+const CLOSE_DISTANCE: f32 = 1.63;
+pub const DASH_RECHARGE: f32 = 5.0;
+pub const HEAVY_RECHARGE: f32 = 8.0;
 pub const DODGE_COST: f32 = 26.0;
 pub const LIGHT_CONTACT: f32 = 0.25;
 pub const HEAVY_CONTACT: f32 = 0.59;
@@ -140,6 +150,7 @@ pub struct Duel {
     pub lost: bool,
     buffered: bool,
     next_area: bool,
+    target_missed: bool,
 }
 
 impl Default for Duel {
@@ -163,6 +174,7 @@ impl Default for Duel {
             lost: false,
             buffered: false,
             next_area: false,
+            target_missed: false,
         }
     }
 }
@@ -261,7 +273,7 @@ impl Duel {
                 } else {
                     if !matches!(
                         self.target.pose,
-                        Move::Windup | Move::AreaWindup | Move::Lunge
+                        Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
                     ) || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
                     {
                         self.target = Action::new(Move::Hit);
@@ -279,17 +291,26 @@ impl Duel {
         }
         let area = self.target.pose == Move::AreaWindup;
         let lunge = self.target.pose == Move::Lunge;
+        let close = if let Move::CloseSlash(n) = self.target.pose {
+            n
+        } else {
+            0
+        };
         let attack_contact = if area {
             ENEMY_AREA_CONTACT
         } else if lunge {
             LUNGE_CONTACT
+        } else if close == 1 {
+            CLOSE_CONTACT_1
+        } else if close == 2 {
+            CLOSE_CONTACT_2
         } else {
             0.57
         };
         if !self.won
             && matches!(
                 self.target.pose,
-                Move::Windup | Move::AreaWindup | Move::Lunge
+                Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
             )
             && self.target.contact_at(attack_contact)
         {
@@ -297,15 +318,21 @@ impl Duel {
                 ENEMY_AREA_RADIUS
             } else if lunge {
                 1.72
+            } else if close != 0 {
+                1.79
             } else {
                 2.04
             };
             let bearing = self.target_bearing.clamp(-1.0, 1.0);
             let across = distance * (1.0 - bearing * bearing).sqrt();
-            if distance <= reach && (!lunge || bearing > 0.0 && across <= 0.56) {
+            if distance <= reach
+                && (!lunge || bearing > 0.0 && across <= 0.56)
+                && (close == 0 || bearing >= 0.35)
+            {
                 if self.player.pose == Move::Dodge
                     && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
                 {
+                    self.target_missed = self.stalker;
                     outcome = Some(Cue::DodgeAvoided);
                 } else if !area
                     && self.player.pose == Move::Parry
@@ -320,6 +347,10 @@ impl Duel {
                         19
                     } else if lunge {
                         21
+                    } else if close == 1 {
+                        10
+                    } else if close == 2 {
+                        13
                     } else {
                         24
                     };
@@ -337,7 +368,8 @@ impl Duel {
                         Cue::Hurt(damage)
                     });
                 }
-            } else if lunge {
+            } else if lunge || close != 0 {
+                self.target_missed = true;
                 outcome = Some(Cue::LungeMiss);
             } else if area {
                 outcome = Some(Cue::AreaBlast);
@@ -356,22 +388,40 @@ impl Duel {
                 if matches!(self.target.pose, Move::Windup | Move::AreaWindup) {
                     self.target_wait = 0.88;
                 }
-                let retreat =
-                    self.stalker && matches!(self.target.pose, Move::Lunge | Move::Countered);
-                if self.target.pose == Move::Retreat {
+                let state = self.target.pose;
+                if state == Move::Retreat || state == Move::Open {
                     self.target_wait = 0.40;
                 }
-                self.target = if retreat {
-                    Action::new(Move::Retreat)
+                let next = if self.stalker && matches!(state, Move::Lunge | Move::CloseSlash(_)) {
+                    if self.target_missed
+                        || state == Move::CloseSlash(1)
+                            && (distance > 1.90 || self.target_bearing < 0.2)
+                    {
+                        outcome.get_or_insert(Cue::StalkerOpen);
+                        Move::Open
+                    } else if state == Move::CloseSlash(1) {
+                        outcome.get_or_insert(Cue::CloseWarning(2));
+                        Move::CloseSlash(2)
+                    } else {
+                        Move::Retreat
+                    }
+                } else if self.stalker && state == Move::Countered {
+                    Move::Retreat
                 } else {
-                    Action::default()
+                    Move::Idle
                 };
+                self.target_missed = false;
+                self.target = Action::new(next);
             }
             if self.target.free() && self.stalker && distance <= 2.85 && self.target_wait <= 0.0 {
-                self.target = Action::new(Move::Lunge);
-                if outcome.is_none() {
-                    outcome = Some(Cue::LungeWarning);
-                }
+                self.target_missed = false;
+                let (pose, cue) = if distance <= CLOSE_DISTANCE {
+                    (Move::CloseSlash(1), Cue::CloseWarning(1))
+                } else {
+                    (Move::Lunge, Cue::LungeWarning)
+                };
+                self.target = Action::new(pose);
+                outcome.get_or_insert(cue);
             } else if self.target.free()
                 && !self.stalker
                 && distance <= 1.9
@@ -628,11 +678,90 @@ mod tests {
         assert_eq!(sidestep.cue, Cue::LungeMiss);
         assert_eq!(sidestep.player_hp, 100);
         run(&mut sidestep, 16, 1.3, 1.0);
-        assert_eq!(sidestep.target.pose, Move::Retreat);
+        assert_eq!(sidestep.target.pose, Move::Open);
         sidestep.target_hp = 14;
         sidestep.input(DASH);
         run(&mut sidestep, 28, 1.3, 1.0);
         assert!(sidestep.won);
+    }
+
+    #[test]
+    fn both_cooldowns_start_on_use_and_cannot_be_spammed_even_after_a_miss() {
+        let heavy = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        let dodge = Keys {
+            dodge: true,
+            ..Default::default()
+        };
+        for (keys, skill, seconds) in [(DASH, Move::Dash, 5), (heavy, Move::Heavy, 8)] {
+            let mut duel = Duel {
+                target_wait: 99.0,
+                ..Default::default()
+            };
+            duel.input(keys);
+            assert_eq!(duel.player.pose, skill);
+            let remaining = |d: &Duel| {
+                if skill == Move::Dash {
+                    d.dash_left
+                } else {
+                    d.heavy_left
+                }
+            };
+            assert_eq!(remaining(&duel), seconds as f32);
+            for frame in 1..=seconds * 8 {
+                duel.tick(0.125, 10.0, 1.0);
+                if frame == 8 {
+                    assert_eq!(duel.cue, Cue::Miss);
+                    duel.input(LIGHT);
+                    assert_eq!(duel.player.pose, Move::Light(1));
+                } else if frame == 14 {
+                    duel.input(dodge);
+                    assert_eq!(duel.player.pose, Move::Dodge);
+                } else if frame >= 16 && frame < seconds * 8 {
+                    let before = duel.player.pose;
+                    duel.input(keys);
+                    assert_eq!(duel.player.pose, before);
+                }
+                assert_eq!(remaining(&duel), seconds as f32 - frame as f32 * 0.125);
+                assert_eq!(duel.target_hp, MAX_TARGET_HP);
+            }
+            assert!(
+                duel.player.free(),
+                "rejected presses must not queue a following skill"
+            );
+            duel.input(keys);
+            assert_eq!(duel.player.pose, skill);
+            assert_eq!(remaining(&duel), seconds as f32);
+        }
+    }
+
+    #[test]
+    fn stalker_range_selects_two_light_hits_or_a_vulnerable_whiff() {
+        let start = || Duel {
+            target_wait: 0.0,
+            ..Duel::new(true)
+        };
+        let mut close = start();
+        run(&mut close, 1, 1.4, 1.0);
+        assert_eq!(close.cue, Cue::CloseWarning(1));
+        run(&mut close, 58, 1.4, 1.0);
+        assert_eq!(close.player_hp, 90);
+        assert_eq!(close.target.pose, Move::CloseSlash(2));
+        assert_eq!(close.cue, Cue::CloseWarning(2));
+        run(&mut close, 40, 1.4, 1.0);
+        assert_eq!(close.player_hp, 77);
+        let mut missed = start();
+        run(&mut missed, 1, 1.4, 1.0);
+        run(&mut missed, 59, 2.4, 1.0);
+        assert_eq!(missed.target.pose, Move::Open);
+        assert_eq!(missed.cue, Cue::StalkerOpen);
+        assert_eq!(missed.player_hp, 100);
+        missed.input(LIGHT);
+        run(&mut missed, 28, 1.4, 1.0);
+        assert_eq!(missed.target_hp, STALKER_HP - 16);
+        assert_eq!(missed.target.pose, Move::Hit);
     }
 
     #[test]

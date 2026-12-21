@@ -9,7 +9,10 @@ use bevy::{
 };
 
 use super::{
-    duel::{Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT},
+    duel::{
+        Move, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT,
+        LUNGE_CONTACT,
+    },
     Actor, Arena, FLINCH_DURATION,
 };
 
@@ -60,6 +63,9 @@ impl Clips {
             Move::Parry => "Parry",
             Move::Dash | Move::Lunge => "Dash",
             Move::Retreat => "Walk",
+            Move::CloseSlash(1) => "Light1",
+            Move::CloseSlash(_) => "Light2",
+            Move::Open => "HitReaction",
             Move::Hit | Move::Countered => "HitReaction",
             Move::Down => "Death",
         };
@@ -288,6 +294,8 @@ pub(super) fn animate(
         };
         let guard_contact = match action.pose {
             Move::Lunge => Some(LUNGE_CONTACT),
+            Move::CloseSlash(1) => Some(CLOSE_CONTACT_1),
+            Move::CloseSlash(_) => Some(CLOSE_CONTACT_2),
             Move::Windup => Some(0.57),
             Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
             _ => None,
@@ -367,6 +375,11 @@ pub(super) fn animate(
                     Move::Windup => strike_phase(0.57, 0.28, 0.57),
                     Move::Dash => strike_phase(0.235, 0.18, 0.53),
                     Move::Lunge => strike_phase(LUNGE_CONTACT, 0.20, 0.53),
+                    Move::CloseSlash(1) => strike_phase(CLOSE_CONTACT_1, 0.28, 0.57),
+                    Move::CloseSlash(_) => strike_phase(CLOSE_CONTACT_2, 0.31, 0.63),
+                    Move::Open => {
+                        sample(t, &[(0., 0.07), (0.18, 0.42), (0.60, 0.48), (0.93, 0.91)])
+                    }
                     Move::Parry => sample(
                         t,
                         &[
@@ -445,6 +458,7 @@ pub(super) fn emphasize_pose(
                 | Move::Windup
                 | Move::Dash
                 | Move::Lunge
+                | Move::CloseSlash(_)
         ) {
             let contact = match action.pose {
                 Move::Heavy => HEAVY_CONTACT,
@@ -452,9 +466,11 @@ pub(super) fn emphasize_pose(
                 Move::Windup => 0.57,
                 Move::Dash => 0.235,
                 Move::Lunge => LUNGE_CONTACT,
+                Move::CloseSlash(1) => CLOSE_CONTACT_1,
+                Move::CloseSlash(_) => CLOSE_CONTACT_2,
                 _ => LIGHT_CONTACT,
             };
-            let sign = if matches!(action.pose, Move::Light(2)) {
+            let sign = if matches!(action.pose, Move::Light(2) | Move::CloseSlash(2)) {
                 -1.0
             } else {
                 1.0

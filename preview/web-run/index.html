@@ -4,12 +4,12 @@
 :root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.cards:has(>.route){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:420px){.cards:has(>.route){grid-template-columns:1fr}}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}.error{color:#ffc1aa}[hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.33 · тест забега</div>
+<div class="chapter">Пепел Бездны · Alpha 0.33.1 · тест забега</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <section id="view" class="panel" aria-labelledby="screenTitle"></section>
 <p id="notices" class="dim" role="status" aria-live="polite"></p>
-<p class="dim foot">В Alpha 0.33 добавлены лесная засада и звуки боя самурая. На телефоне поверните экран горизонтально. Эхо рейтинга после прохождения NG+3, магазины и эффекты артефактов в этой сборке не включены.</p>
+<p class="dim foot">В Alpha 0.33.1 у навыков дольше откат, а лесной преследователь меняет атаки в зависимости от дистанции. На телефоне поверните экран горизонтально. Эхо рейтинга после прохождения NG+3, магазины и эффекты артефактов в этой сборке не включены.</p>
 </main>
 <script>
 "use strict";
@@ -52,9 +52,9 @@ function samurai(kind="samurai"){
  if(path)return;
  const forest=kind==="stalker";node=kind;
  const tips=forest
-   ?"Враг отходит после атаки, а затем резко сокращает дистанцию. Следи за предупреждением, уходи с линии выпада и отвечай после промаха."
+   ?"Вблизи преследователь может ударить дважды, издали — броситься вперёд. Не спеши отвечать между ударами. После промаха он открывается."
    :"Обычный замах можно парировать. Когда под стражем появляется красный круг, выйди за него или увернись в момент удара.";
- page(kind,forest?"Лесная засада":"Дуэль у каменных ворот",'<p>'+tips+' <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с ударом, E — круговой взмах, R — заново. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Настройка звука находится на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
+ page(kind,forest?"Лесная засада":"Дуэль у каменных ворот",'<p>'+tips+' <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с откатом 5 с, E — круговой взмах с откатом 8 с, R — заново. Промах тоже запускает откат. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Настройка звука находится на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер.");return;}
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title=forest?"3D-арена лесной засады":"3D-арена самурая";duelFrame.allow="fullscreen; autoplay";

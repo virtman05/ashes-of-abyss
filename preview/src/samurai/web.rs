@@ -167,7 +167,7 @@ export function duel_controls() {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.33</span>
+      <span class="duel-version">ALPHA 0.33.1</span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
         <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter></div>`;
     document.body.append(panel);
@@ -198,6 +198,8 @@ export function duel_controls() {
       .ashes-duel-pad button small {font:600 10px/1.1 system-ui;color:#f2cfa6;padding-top:3px}
       .ashes-duel-pad button[data-ready="false"] {background:#221c22;border-color:#967a6c}
       .ashes-duel-pad button[data-ready="false"] small {color:#ebc0a3}
+      .ashes-duel-pad button[data-cooldown] {border-color:#b76843}
+      .ashes-duel-pad button[data-cooldown] small {color:#ffd39e;font-variant-numeric:tabular-nums}
       .ashes-duel-pad button:active {background:#795745}
       .ashes-duel-pad button:focus-visible {outline:2px solid #f4cb92;outline-offset:1px}
       #ashes-duel-move {left:max(5px,env(safe-area-inset-left));grid-template-columns:repeat(3,44px)}
@@ -262,12 +264,16 @@ export function duel_hud(stamina, dodge, skill1, skill2) {
     if (ui.meter.value !== pct) ui.meter.value = pct;
     for (const [bit, seconds] of [[256,dodge],[64,skill1],[512,skill2]]) {
         const {b,hint,key,name} = ui.statuses.get(bit);
-        const status = seconds < 0 ? 'Не готов' : seconds > 0 ? Math.ceil(seconds * 10) / 10 + ' с' : 'Готов';
+        const remaining = seconds > 0 ? (Math.ceil(seconds * 10) / 10).toFixed(1) : '';
+        const status = seconds < 0 ? 'Не готов' : remaining ? remaining.replace('.', ',') + ' с' : 'Готов';
         const label = key ? key + ' · ' + status : status;
         if (hint.textContent !== label) {
             hint.textContent = label;
             b.dataset.ready = String(seconds === 0);
+            if (remaining) b.dataset.cooldown = remaining;
+            else delete b.dataset.cooldown;
             b.title = name + ': ' + (seconds < 0 ? 'Недоступно' : status);
+            b.setAttribute('aria-description', seconds > 0 ? 'Откат навыка: ' + status : status);
         }
     }
 }

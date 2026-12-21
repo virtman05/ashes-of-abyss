@@ -481,7 +481,19 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Преследователь готовит выпад".to_owned(),
             Color::srgb(1.0, 0.68, 0.36),
         ),
-        Cue::LungeMiss => ("Выпад прошёл мимо".to_owned(), GOLD),
+        Cue::LungeMiss => ("Преследователь промахнулся".to_owned(), GOLD),
+        Cue::CloseWarning(1) => (
+            "Ближняя связка · первый удар".to_owned(),
+            Color::srgb(1.0, 0.60, 0.28),
+        ),
+        Cue::CloseWarning(_) => (
+            "Ближняя связка · второй удар".to_owned(),
+            Color::srgb(1.0, 0.48, 0.29),
+        ),
+        Cue::StalkerOpen => (
+            "Преследователь открыт после промаха".to_owned(),
+            Color::srgb(0.65, 0.94, 1.0),
+        ),
         Cue::AreaBlast => ("Удар стража прошёл мимо".to_owned(), GOLD),
         Cue::Miss => ("Мимо".to_owned(), GOLD),
         Cue::Light(n, hit) => (
@@ -600,8 +612,14 @@ pub(super) fn update_view(
     }
     if let Ok((mut tr, mut visible, material)) = feedback.get_single_mut() {
         let flash = arena.flash.filter(|(_, _, timer)| *timer > 0.0);
-        let tint = if duel.target.pose == Move::Windup && !duel.lost {
-            let near = duel.target.elapsed > 0.39;
+        let danger = match duel.target.pose {
+            Move::Windup => Some(0.57),
+            Move::CloseSlash(1) => Some(super::duel::CLOSE_CONTACT_1),
+            Move::CloseSlash(_) => Some(super::duel::CLOSE_CONTACT_2),
+            _ => None,
+        };
+        let tint = if let Some(contact) = danger.filter(|_| !duel.lost) {
+            let near = duel.target.elapsed > contact - 0.18;
             Some((
                 enemy,
                 if near {
@@ -688,6 +706,16 @@ pub(super) fn update_view(
         Cue::Win
     } else if duel.lost {
         Cue::Loss
+    } else if duel.target.pose == Move::Open {
+        Cue::StalkerOpen
+    } else if matches!(duel.target.pose, Move::CloseSlash(1))
+        && duel.target.elapsed < super::duel::CLOSE_CONTACT_1
+    {
+        Cue::CloseWarning(1)
+    } else if matches!(duel.target.pose, Move::CloseSlash(2))
+        && duel.target.elapsed < super::duel::CLOSE_CONTACT_2
+    {
+        Cue::CloseWarning(2)
     } else if duel.target.pose == Move::Lunge && duel.target.elapsed < super::duel::LUNGE_CONTACT {
         Cue::LungeWarning
     } else if duel.target.pose == Move::AreaWindup && duel.target.elapsed < ENEMY_AREA_CONTACT {
@@ -707,12 +735,18 @@ pub(super) fn update_view(
     if duel.stalker && ongoing == Cue::Ready {
         text = "Сумрачная поляна".to_owned();
     }
+    if duel.stalker && ongoing == Cue::Parry {
+        text = "Парирование! Преследователь открыт".to_owned();
+    }
     if duel.stalker && ongoing == Cue::Win {
         text = "Победа · Преследователь повержен".to_owned();
     }
     if !duel.won
         && !duel.lost
-        && !matches!(ongoing, Cue::AreaWindup | Cue::LungeWarning)
+        && !matches!(
+            ongoing,
+            Cue::AreaWindup | Cue::LungeWarning | Cue::CloseWarning(_) | Cue::StalkerOpen
+        )
         && !matches!(ongoing, Cue::Parry | Cue::DodgeAvoided | Cue::Hurt(_))
     {
         match duel.player.pose {

@@ -246,7 +246,11 @@ fn update_duel(
     if arena.duel.stalker {
         let enemy = arena.duel.target;
         let forward = target.rotation * Vec3::Z;
-        if enemy.pose == Move::Lunge && enemy.elapsed < duel::LUNGE_BEGIN {
+        if matches!(enemy.pose, Move::CloseSlash(_)) && enemy.elapsed < 0.15 {
+            if pursuit != Vec3::ZERO {
+                rotate(&mut target, pursuit);
+            }
+        } else if enemy.pose == Move::Lunge && enemy.elapsed < duel::LUNGE_BEGIN {
             if pursuit != Vec3::ZERO {
                 rotate(&mut target, pursuit);
             }
@@ -301,7 +305,7 @@ fn update_duel(
     if let Some(cue) = cue {
         match cue {
             Cue::Parry => web::duel_sound("parry"),
-            Cue::Windup | Cue::AreaWindup => web::duel_sound("warning"),
+            Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
             Cue::LungeWarning => web::duel_sound("lunge-warning"),
             Cue::Win => web::duel_sound("victory"),
             Cue::Loss => web::duel_sound("defeat"),

@@ -259,7 +259,15 @@ fn read_input(
     mut input: ResMut<Controls>,
     mut orbit: ResMut<Orbit>,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
     let mouse_delta: Vec2 = motion.read().map(|event| event.delta).sum();
+    #[cfg(target_arch = "wasm32")]
+    let mouse_delta = {
+        motion.clear();
+        // Accumulate only motion that occurred after lock (or during fallback
+        // drag), not the mouse travel used to reach/click the canvas.
+        Vec2::new(web::take_mouse_x(), web::take_mouse_y())
+    };
     let scroll: f32 = wheel
         .read()
         .map(|event| {
@@ -491,6 +499,13 @@ let drag = false;
 let fallback = false;
 let pending = false;
 let canvas = null;
+let mouseX = 0;
+let mouseY = 0;
+
+function reset_motion() {
+    mouseX = 0;
+    mouseY = 0;
+}
 
 function label() {
     if (!hint) return;
@@ -547,7 +562,15 @@ export function install_controls() {
             if (result && typeof result.catch === 'function') result.catch(denied);
         } catch { denied(); }
     }, true);
+    document.addEventListener('pointermove', event => {
+        if (event.pointerType !== 'mouse' || !canvas) return;
+        if (document.pointerLockElement === canvas || (fallback && drag)) {
+            mouseX += event.movementX;
+            mouseY += event.movementY;
+        }
+    }, true);
     document.addEventListener('pointerlockchange', () => {
+        reset_motion();
         pending = false;
         fallback = false;
         drag = false;
@@ -561,6 +584,7 @@ export function install_controls() {
         if (event.pointerType === 'mouse') drag = false;
     }, true);
     const pause = () => {
+        reset_motion();
         pending = false;
         fallback = false;
         drag = false;
@@ -585,6 +609,8 @@ export function input_mode() {
 }
 
 export function dragging() { return drag; }
+export function take_mouse_x() { const n = mouseX; mouseX = 0; return n; }
+export function take_mouse_y() { const n = mouseY; mouseY = 0; return n; }
 
 export function show_stick(show, x, y, dx, dy) {
     if (!stick || !canvas) return;
@@ -600,6 +626,8 @@ export function show_stick(show, x, y, dx, dy) {
         pub fn install_controls();
         pub fn input_mode() -> u32;
         pub fn dragging() -> bool;
+        pub fn take_mouse_x() -> f32;
+        pub fn take_mouse_y() -> f32;
         pub fn show_stick(show: bool, x: f32, y: f32, dx: f32, dy: f32);
     }
 }

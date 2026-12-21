@@ -243,7 +243,8 @@ fn setup_world(
     let crystal_mesh = meshes.add(Sphere::new(0.22).mesh().ico(1).unwrap());
 
     for i in 0..12 {
-        let angle = i as f32 * TAU / 12.0;
+        // Offset the crystal ring so the spawn camera has an unobstructed view.
+        let angle = (i as f32 + 0.5) * TAU / 12.0;
 
         let radius = 5.8;
 

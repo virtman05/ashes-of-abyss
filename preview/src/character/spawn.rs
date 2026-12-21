@@ -44,14 +44,24 @@ struct RevealAfterPose {
     skip_first: bool,
 }
 
-fn spawn_character(mut commands: Commands, assets: Res<AssetServer>) {
+fn spawn_character(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    level: Res<crate::level::LevelGeometry>,
+) {
+    let spawn = if level.portal {
+        Vec3::new(0.0, 0.25, 4.2)
+    } else {
+        let p = crate::ruins::SPAWN_XZ;
+        Vec3::new(p.x, level.ground(p), p.y)
+    };
     let appearance = &EIRIN;
     commands.spawn((
         Name::new(appearance.display_name),
         PlayerCharacter,
         ARCHER,
         Locomotion::Idle,
-        Transform::from_xyz(0.0, 0.25, 4.2).with_rotation(Quat::from_rotation_y(PI)),
+        Transform::from_translation(spawn).with_rotation(Quat::from_rotation_y(PI)),
         Visibility::Inherited,
         PendingCharacter {
             model: assets.load(appearance.asset),

@@ -9,7 +9,11 @@ use bevy::{
 };
 use std::f32::consts::{PI, TAU};
 
-use crate::character::{CharacterClass, Locomotion, PlayerCharacter};
+use crate::{
+    archery::Stamina,
+    character::{CharacterClass, Locomotion, PlayerCharacter},
+    level::LevelGeometry,
+};
 
 const PLAYER_RADIUS: f32 = 0.30;
 const CAMERA_RADIUS: f32 = 0.18;
@@ -18,21 +22,53 @@ pub struct PlayerControlPlugin;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub enum PlayerControlSet {
+    Input,
     Movement,
+    Camera,
+}
+
+/// Per-frame intent; an interruption always takes precedence over release.
+#[derive(Resource, Debug, Default)]
+pub struct ArcheryInput {
+    pub active: bool,
+    pub aiming: bool,
+    pub draw_held: bool,
+    pub draw_pressed: bool,
+    pub draw_released: bool,
+    pub cancel: bool,
+}
+
+#[derive(Resource)]
+pub struct CameraTuning {
+    pub mouse_radians_per_px: f32,
+    pub touch_radians_per_px: f32,
+    pub aim_sensitivity_factor: f32,
+}
+
+impl Default for CameraTuning {
+    fn default() -> Self {
+        Self {
+            mouse_radians_per_px: 0.003,
+            touch_radians_per_px: 0.005,
+            aim_sensitivity_factor: 0.73,
+        }
+    }
 }
 
 impl Plugin for PlayerControlPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PortalBounds>()
             .init_resource::<Controls>()
+            .init_resource::<ArcheryInput>()
+            .init_resource::<CameraTuning>()
             .init_resource::<Orbit>()
             .add_systems(Startup, spawn_camera)
             .add_systems(
                 Update,
                 (
-                    read_input,
+                    read_input.in_set(PlayerControlSet::Input),
                     move_player.in_set(PlayerControlSet::Movement),
-                    follow_camera,
+                    follow_camera.in_set(PlayerControlSet::Camera),
                 )
                     .chain(),
             );
@@ -40,12 +76,13 @@ impl Plugin for PlayerControlPlugin {
 }
 
 #[derive(Component)]
-struct FollowCamera;
+pub struct FollowCamera;
 
 #[derive(Resource)]
 struct Controls {
     movement: Vec2,
     running: bool,
+    desktop_drawing: bool,
     move_finger: Option<(u64, Vec2, Vec2)>,
     look_finger: Option<(u64, Vec2)>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -57,6 +94,7 @@ impl Default for Controls {
         Self {
             movement: Vec2::ZERO,
             running: false,
+            desktop_drawing: false,
             move_finger: None,
             look_finger: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -70,6 +108,11 @@ struct Orbit {
     yaw: f32,
     pitch: f32,
     zoom: f32,
+    target_yaw: f32,
+    target_pitch: f32,
+    shoulder: f32,
+    shoulder_target: f32,
+    aim_blend: f32,
     focus: Option<Vec3>,
     distance: f32,
 }
@@ -79,7 +122,12 @@ impl Default for Orbit {
         Self {
             yaw: PI,
             pitch: 0.23,
-            zoom: 4.5,
+            zoom: 4.25,
+            target_yaw: PI,
+            target_pitch: 0.23,
+            shoulder: 1.0,
+            shoulder_target: 1.0,
+            aim_blend: 0.0,
             focus: None,
             distance: 4.5,
         }
@@ -248,6 +296,7 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 fn read_input(
+    time: Res<Time>,
     mut window: Query<&mut Window, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -255,15 +304,15 @@ fn read_input(
     mut wheel: EventReader<MouseWheel>,
     mut touch: EventReader<TouchInput>,
     mut input: ResMut<Controls>,
+    mut archery: ResMut<ArcheryInput>,
     mut orbit: ResMut<Orbit>,
+    tuning: Res<CameraTuning>,
 ) {
     #[cfg(not(target_arch = "wasm32"))]
     let mouse_delta: Vec2 = motion.read().map(|event| event.delta).sum();
     #[cfg(target_arch = "wasm32")]
     let mouse_delta = {
         motion.clear();
-        // Accumulate only motion that occurred after lock (or during fallback
-        // drag), not the mouse travel used to reach/click the canvas.
         Vec2::new(web::take_mouse_x(), web::take_mouse_y())
     };
     let scroll: f32 = wheel
@@ -277,14 +326,14 @@ fn read_input(
             event.y * scale
         })
         .sum();
-    #[allow(unused_mut)] // Native capture updates cursor options; the web bridge owns them in WASM.
+    #[allow(unused_mut)] // Native capture writes cursor options; browser bridge owns WASM capture.
     let Ok(mut window) = window.get_single_mut() else {
         return;
     };
+    let old_active = archery.active;
     let (active, touch_mode, look_enabled) = {
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = &buttons;
             match web::input_mode() {
                 1 => (true, false, true),
                 2 => (true, false, web::dragging()),
@@ -351,6 +400,54 @@ fn read_input(
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let (bow, bow_look) = (0, Vec2::ZERO);
+    #[cfg(target_arch = "wasm32")]
+    let (bow, bow_look) = (
+        web::take_bow_state(),
+        Vec2::new(web::take_bow_x(), web::take_bow_y()),
+    );
+    let was_desktop_drawing = input.desktop_drawing;
+    *archery = ArcheryInput {
+        active,
+        ..default()
+    };
+    if active && touch_mode {
+        archery.draw_held = bow & 1 != 0;
+        archery.draw_pressed = bow & 2 != 0;
+        archery.draw_released = bow & 4 != 0;
+        archery.cancel = bow & 8 != 0;
+        archery.aiming = archery.draw_held || archery.draw_pressed || archery.draw_released;
+        if archery.aiming || archery.cancel {
+            look = bow_look;
+        }
+        input.desktop_drawing = false;
+    } else {
+        archery.aiming = active && buttons.pressed(MouseButton::Right);
+        archery.cancel = (old_active && !active)
+            || (was_desktop_drawing && !archery.aiming)
+            || keys.just_pressed(KeyCode::KeyR)
+            || keys.just_pressed(KeyCode::Escape);
+        // The acquiring click is never an attack, even if RMB was already held.
+        archery.draw_pressed = old_active
+            && archery.aiming
+            && buttons.just_pressed(MouseButton::Left)
+            && !archery.cancel;
+        archery.draw_released = was_desktop_drawing
+            && archery.aiming
+            && buttons.just_released(MouseButton::Left)
+            && !archery.cancel;
+        input.desktop_drawing = archery.aiming
+            && !archery.cancel
+            && (was_desktop_drawing || archery.draw_pressed)
+            && buttons.pressed(MouseButton::Left);
+        archery.draw_held = input.desktop_drawing;
+    }
+    if archery.cancel {
+        archery.draw_pressed = false;
+        archery.draw_released = false;
+        archery.draw_held = false;
+    }
     let keyboard = Vec2::new(
         (keys.pressed(KeyCode::KeyD) as i32 - keys.pressed(KeyCode::KeyA) as i32) as f32,
         (keys.pressed(KeyCode::KeyW) as i32 - keys.pressed(KeyCode::KeyS) as i32) as f32,
@@ -371,6 +468,7 @@ fn read_input(
         keyboard.clamp_length_max(1.0)
     };
     input.running = active
+        && !archery.aiming
         && if touch_mode {
             joystick.length_squared() >= 0.94
         } else {
@@ -380,13 +478,32 @@ fn read_input(
         if !touch_mode {
             look = mouse_delta;
         }
-        let sensitivity = if touch_mode { 0.005 } else { 0.003 };
-        orbit.yaw = (orbit.yaw - look.x * sensitivity).rem_euclid(TAU);
-        orbit.pitch = (orbit.pitch + look.y * sensitivity).clamp(-0.15, 1.04);
-        if !touch_mode {
-            orbit.zoom = (orbit.zoom - scroll).clamp(2.4, 6.4);
+        let base = if touch_mode {
+            tuning.touch_radians_per_px
+        } else {
+            tuning.mouse_radians_per_px
+        };
+        let sensitivity = base
+            * if archery.aiming {
+                tuning.aim_sensitivity_factor
+            } else {
+                1.0
+            };
+        orbit.target_yaw = (orbit.target_yaw - look.x * sensitivity).rem_euclid(TAU);
+        orbit.target_pitch = (orbit.target_pitch + look.y * sensitivity).clamp(-0.41, 1.02);
+        if !touch_mode && !archery.aiming {
+            orbit.zoom = (orbit.zoom - scroll).clamp(3.55, 4.55);
         }
     }
+    if active && keys.just_pressed(KeyCode::KeyV) {
+        orbit.shoulder_target = -orbit.shoulder_target;
+    }
+    let easing = smooth(
+        if archery.aiming { 34.0 } else { 26.0 },
+        time.delta_secs().min(0.05),
+    );
+    orbit.yaw = (orbit.yaw + angle_delta(orbit.yaw, orbit.target_yaw) * easing).rem_euclid(TAU);
+    orbit.pitch += (orbit.target_pitch - orbit.pitch) * easing;
 
     #[cfg(target_arch = "wasm32")]
     if let Some((_, origin, current)) = input.move_finger {
@@ -399,9 +516,12 @@ fn read_input(
 
 fn move_player(
     time: Res<Time>,
-    bounds: Res<PortalBounds>,
+    portal: Res<PortalBounds>,
+    level: Res<LevelGeometry>,
     input: Res<Controls>,
+    archery: Res<ArcheryInput>,
     orbit: Res<Orbit>,
+    mut stamina: ResMut<Stamina>,
     mut player: Query<(&mut Transform, &mut Locomotion, &CharacterClass), With<PlayerCharacter>>,
 ) {
     let Ok((mut transform, mut animation, class)) = player.get_single_mut() else {
@@ -409,26 +529,49 @@ fn move_player(
     };
     let dt = time.delta_secs().min(0.05);
     let intent = orbit.forward() * input.movement.y + orbit.right() * input.movement.x;
-    let speed = if input.running {
-        class.run_speed
-    } else {
-        class.walk_speed
-    };
     let start = Vec2::new(transform.translation.x, transform.translation.z);
-    let end = bounds.slide(start, Vec2::new(intent.x, intent.z) * speed * dt);
-    transform.translation = Vec3::new(end.x, PortalBounds::floor(end), end.y);
+    let slide = |speed| {
+        let delta = Vec2::new(intent.x, intent.z) * speed * dt;
+        if level.portal {
+            portal.slide(start, delta)
+        } else {
+            level.slide(start, delta, PLAYER_RADIUS)
+        }
+    };
+    let mut ran = false;
+    let mut end = start;
+    if input.running && dt > 1e-6 && intent.length_squared() > 0.005 {
+        let candidate = slide(class.run_speed);
+        if start.distance_squared(candidate) > (0.12 * dt).powi(2) && stamina.spend_running(dt) {
+            ran = true;
+            end = candidate;
+        }
+    }
+    if !ran {
+        end = slide(class.walk_speed * if archery.aiming { 0.74 } else { 1.0 });
+    }
+    let y = if level.portal {
+        PortalBounds::floor(end)
+    } else {
+        level.ground(end)
+    };
+    transform.translation = Vec3::new(end.x, y, end.y);
     let distance = start.distance(end);
-    let next = if dt <= 1e-6 || distance / dt < 0.12 {
+    *animation = if dt <= 1e-6 || distance / dt < 0.12 {
         Locomotion::Idle
-    } else if input.running {
+    } else if ran {
         Locomotion::Run
     } else {
         Locomotion::Walk
     };
-    *animation = next;
-    if intent.length_squared() > 0.005 {
-        // Combat stance can supply an aim heading instead of movement here.
-        let facing = Quat::from_rotation_y(intent.x.atan2(intent.z));
+
+    if archery.aiming || intent.length_squared() > 0.005 {
+        let direction = if archery.aiming {
+            orbit.forward()
+        } else {
+            intent
+        };
+        let facing = Quat::from_rotation_y(direction.x.atan2(direction.z));
         transform.rotation = transform.rotation.slerp(facing, smooth(18.0, dt));
     }
 }
@@ -437,32 +580,69 @@ fn smooth(rate: f32, delta: f32) -> f32 {
     1.0 - (-rate * delta).exp()
 }
 
+fn angle_delta(from: f32, to: f32) -> f32 {
+    (to - from + PI).rem_euclid(TAU) - PI
+}
+
 fn follow_camera(
     time: Res<Time>,
-    bounds: Res<PortalBounds>,
+    portal: Res<PortalBounds>,
+    level: Res<LevelGeometry>,
+    archery: Res<ArcheryInput>,
     mut orbit: ResMut<Orbit>,
     player: Query<&Transform, (With<PlayerCharacter>, Without<FollowCamera>)>,
-    mut camera: Query<&mut Transform, (With<FollowCamera>, Without<PlayerCharacter>)>,
+    mut camera: Query<
+        (&mut Transform, &mut Projection),
+        (With<FollowCamera>, Without<PlayerCharacter>),
+    >,
 ) {
-    let (Ok(player), Ok(mut camera)) = (player.get_single(), camera.get_single_mut()) else {
+    let (Ok(player), Ok((mut camera, mut projection))) =
+        (player.get_single(), camera.get_single_mut())
+    else {
         return;
     };
     let dt = time.delta_secs().min(0.05);
-    let target = player.translation + Vec3::Y * 1.55;
-    let focus = orbit
+    let blend = smooth(12.0, dt);
+    let aim = if archery.aiming { 1.0 } else { 0.0 };
+    orbit.aim_blend += (aim - orbit.aim_blend) * blend;
+    orbit.shoulder += (orbit.shoulder_target - orbit.shoulder) * blend;
+    let b = orbit.aim_blend;
+    let target = player.translation + Vec3::Y * (1.51 + 0.10 * b);
+    let desired_focus = orbit
         .focus
-        .map(|f| f.lerp(target, smooth(14.0, dt)))
+        .map(|f| f.lerp(target, smooth(15.0, dt)))
         .unwrap_or(target);
+    let visible_distance = |point, ray, distance| {
+        if level.portal {
+            portal.visible_distance(point, ray, distance)
+        } else {
+            level.visible_distance(point, ray, distance, CAMERA_RADIUS)
+        }
+    };
+    let lag = desired_focus - target;
+    let focus = if lag.length_squared() > 0.0001 {
+        let ray = lag.normalize();
+        target + ray * visible_distance(target, ray, lag.length())
+    } else {
+        target
+    };
     orbit.focus = Some(focus);
-    let direction = -orbit.forward() * orbit.pitch.cos() + Vec3::Y * orbit.pitch.sin();
-    let offset = direction * orbit.zoom + orbit.right() * 0.5;
+    let backward = -orbit.forward() * orbit.pitch.cos() + Vec3::Y * orbit.pitch.sin();
+    let side = orbit.right() * orbit.shoulder;
+    let offset = backward * (orbit.zoom + (2.03 - orbit.zoom) * b) + side * (0.54 + 0.14 * b);
     let wanted = offset.length();
     let ray = offset / wanted;
-    let unobstructed = bounds.visible_distance(focus, ray, wanted);
-    let recovery = orbit.distance + (wanted - orbit.distance) * smooth(10.0, dt);
-    orbit.distance = unobstructed.min(recovery);
-    camera.translation = focus + ray * orbit.distance.max(0.065);
-    camera.look_at(focus, Vec3::Y);
+    // Snap inward to keep walls out of the line of sight; only ease outward.
+    orbit.distance = visible_distance(focus, ray, wanted)
+        .min(orbit.distance + (wanted - orbit.distance) * smooth(10.0, dt));
+    camera.translation = focus + ray * orbit.distance.max(0.045);
+    // Raise the lateral sight line in aim mode rather than staring at the
+    // heroine. The projectile system uses the resulting center camera ray.
+    let look_at = focus + side * (0.22 + 0.49 * b) + Vec3::Y * (0.03 + 0.03 * b);
+    camera.look_at(look_at, Vec3::Y);
+    if let Projection::Perspective(lens) = &mut *projection {
+        lens.fov = (60.0_f32 - 12.0 * b).to_radians();
+    }
 }
 
 #[cfg(test)]
@@ -480,6 +660,7 @@ mod tests {
     }
     #[test]
     fn diagonal_and_terrain_are_bounded() {
+        assert!((angle_delta(TAU - 0.02, 0.02) - 0.04).abs() < 0.001);
         let orbit = Orbit::default();
         let axes = Vec2::ONE.clamp_length_max(1.0);
         assert!(((orbit.forward() * axes.y + orbit.right() * axes.x).length() - 1.0).abs() < 0.001);
@@ -504,6 +685,111 @@ let canvas = null;
 let mouseX = 0;
 let mouseY = 0;
 
+let bowButton, cancelButton;
+let bowFinger = null;
+let bowEdge = 0;
+let bowX = 0;
+let bowY = 0;
+let bowLastX = 0;
+let bowLastY = 0;
+let bowOutside = false;
+let mobilePreferred = false;
+
+function cancel_bow() {
+    if (bowFinger !== null || (bowEdge & 6)) bowEdge = 8;
+    bowFinger = null;
+    bowX = bowY = 0;
+    bowOutside = false;
+    paint_bow();
+}
+
+function paint_bow() {
+    if (!bowButton) return;
+    const mobile = touched || (mobilePreferred && !fallback && !document.pointerLockElement);
+    const landscape = window.innerWidth >= window.innerHeight;
+    bowButton.hidden = !mobile || !landscape;
+    cancelButton.hidden = bowButton.hidden || bowFinger === null;
+    bowButton.setAttribute('aria-pressed', bowFinger !== null ? 'true' : 'false');
+    bowButton.style.background = bowFinger === null ? '#1b202bd6' : '#574532e8';
+    cancelButton.style.background = bowOutside ? '#7a312be8' : '#211c24d9';
+}
+
+function create_bow() {
+    bowButton = document.createElement('button');
+    bowButton.type = 'button';
+    bowButton.tabIndex = -1;
+    bowButton.setAttribute('aria-label', 'Удерживайте для натяжения лука');
+    bowButton.textContent = 'Лук';
+    bowButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 20px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 23px);width:64px;height:64px;border:1px solid #e6cca088;border-radius:50%;color:#fff7e2;font:600 14px system-ui;padding:0;box-shadow:0 3px 12px #0008';
+    cancelButton = document.createElement('button');
+    cancelButton.type = 'button';
+    cancelButton.tabIndex = -1;
+    cancelButton.setAttribute('aria-label', 'Отменить натяжение лука');
+    cancelButton.textContent = '×';
+    cancelButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 98px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 32px);width:46px;height:46px;border:1px solid #e0b4a1a0;border-radius:50%;color:#ffe8dd;font:24px system-ui;padding:0';
+    document.body.append(bowButton, cancelButton);
+    bowButton.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch' || bowFinger !== null || document.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        // On the first touch the button may be pressed before the canvas.
+        canvas ||= document.querySelector('canvas');
+        if (!canvas) return;
+        touched = true;
+        bowFinger = event.pointerId;
+        bowLastX = event.clientX;
+        bowLastY = event.clientY;
+        bowEdge = 2;
+        bowOutside = false;
+        try { bowButton.setPointerCapture(event.pointerId); } catch {}
+        label();
+    });
+    cancelButton.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch') return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel_bow();
+    });
+    document.addEventListener('pointermove', event => {
+        if (event.pointerId !== bowFinger) return;
+        bowX += event.clientX - bowLastX;
+        bowY += event.clientY - bowLastY;
+        bowLastX = event.clientX;
+        bowLastY = event.clientY;
+        bowOutside = contains(cancelButton.getBoundingClientRect(), event);
+        paint_bow();
+    }, true);
+    document.addEventListener('pointerup', event => {
+        if (event.pointerId !== bowFinger) return;
+        const canceled = contains(cancelButton.getBoundingClientRect(), event) ||
+            !contains(canvas.getBoundingClientRect(), event);
+        if (canceled) { cancel_bow(); return; }
+        bowFinger = null;
+        bowEdge |= 4;
+        bowOutside = false;
+        paint_bow();
+    }, true);
+    document.addEventListener('pointercancel', event => {
+        if (event.pointerId === bowFinger) cancel_bow();
+    }, true);
+    bowButton.addEventListener('lostpointercapture', event => {
+        if (event.pointerId === bowFinger) cancel_bow();
+    });
+}
+
+function contains(rect, event) {
+    return event.clientX >= rect.left && event.clientX <= rect.right &&
+        event.clientY >= rect.top && event.clientY <= rect.bottom;
+}
+
+export function take_bow_state() {
+    const n = (bowFinger !== null ? 1 : 0) | bowEdge;
+    bowEdge = 0;
+    return n;
+}
+export function take_bow_x() { const n = bowX; bowX = 0; return n; }
+export function take_bow_y() { const n = bowY; bowY = 0; return n; }
+
 function reset_motion() {
     mouseX = 0;
     mouseY = 0;
@@ -511,7 +797,8 @@ function reset_motion() {
 
 function label() {
     if (!hint) return;
-    if (touched) {
+    paint_bow();
+    if (touched || (mobilePreferred && !fallback && !document.pointerLockElement)) {
         const portrait = window.innerHeight > window.innerWidth;
         hint.hidden = !portrait;
         hint.textContent = portrait ? 'Поверните экран горизонтально' : '';
@@ -535,6 +822,8 @@ export function install_controls() {
     dot.style.cssText = 'position:absolute;left:50%;top:50%;width:32px;height:32px;border-radius:50%;background:#dfc899bc;transform:translate(-50%,-50%)';
     stick.append(dot);
     document.body.append(hint, stick);
+    mobilePreferred = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+    create_bow();
     label();
     const denied = () => {
         if (!pending) return;
@@ -553,8 +842,11 @@ export function install_controls() {
             label();
             return;
         }
-        if (event.button !== 0 || event.pointerType !== 'mouse') return;
+        if (event.pointerType !== 'mouse') return;
+        if (event.button === 2 && fallback) { drag = true; return; }
+        if (event.button !== 0) return;
         touched = false;
+        mobilePreferred = false;
         drag = true;
         if (document.pointerLockElement || pending) { label(); return; }
         pending = true;
@@ -580,13 +872,14 @@ export function install_controls() {
     });
     document.addEventListener('pointerlockerror', denied);
     document.addEventListener('pointerup', event => {
-        if (event.pointerType === 'mouse') drag = false;
+        if (event.pointerType === 'mouse' && !(event.buttons & 3)) drag = false;
     }, true);
     document.addEventListener('pointercancel', event => {
         if (event.pointerType === 'mouse') drag = false;
     }, true);
     const pause = () => {
         reset_motion();
+        cancel_bow();
         pending = false;
         fallback = false;
         drag = false;
@@ -600,7 +893,13 @@ export function install_controls() {
     });
     document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
     window.addEventListener('blur', pause);
-    window.addEventListener('resize', label);
+    document.addEventListener('contextmenu', event => {
+        if (event.target === canvas || event.target === bowButton || event.target === cancelButton) event.preventDefault();
+    });
+    window.addEventListener('resize', () => {
+        if (window.innerHeight > window.innerWidth) cancel_bow();
+        label();
+    });
 }
 
 export function input_mode() {
@@ -628,6 +927,9 @@ export function show_stick(show, x, y, dx, dy) {
         pub fn install_controls();
         pub fn input_mode() -> u32;
         pub fn dragging() -> bool;
+        pub fn take_bow_state() -> u32;
+        pub fn take_bow_x() -> f32;
+        pub fn take_bow_y() -> f32;
         pub fn take_mouse_x() -> f32;
         pub fn take_mouse_y() -> f32;
         pub fn show_stick(show: bool, x: f32, y: f32, dx: f32, dy: f32);

@@ -1,4 +1,4 @@
-name: Ashes of the Abyss - Alpha 0.30 Preview
+name: Ashes of the Abyss - Alpha 0.31 Preview
 
 on:
   push:
@@ -55,12 +55,13 @@ jobs:
       - name: Check Bevy Rust code
         working-directory: preview
         run: |
-          cargo check --target wasm32-unknown-unknown
+          cargo fmt --all -- --check
+          cargo check --locked --tests --target wasm32-unknown-unknown
 
-      - name: Compile Alpha 0.30
+      - name: Compile Alpha 0.31
         working-directory: preview
         run: |
-          cargo build \
+          cargo build --locked \
             --profile wasm-release \
             --target wasm32-unknown-unknown
 
@@ -215,7 +216,7 @@ jobs:
               <h1>ПЕПЕЛ БЕЗДНЫ</h1>
 
               <div class="subtitle">
-                ПЕРЕРОЖДЕНИЕ
+                ЗАБЫТЫЕ РУИНЫ
               </div>
 
               <div class="loader"></div>
@@ -225,7 +226,7 @@ jobs:
               </div>
 
               <div class="version">
-                RUST • BEVY • ALPHA 0.30
+                RUST • BEVY • ALPHA 0.31
               </div>
 
             </div>
@@ -314,15 +315,20 @@ jobs:
           test -s dist/ashes_rebirth_bg.wasm
           test -s dist/assets/models/characters/archer/eirin.glb
           test -s dist/assets/ASSET_LICENSES.md
+          test -s dist/assets/fonts/Carlito-Regular.ttf
+          test -s dist/assets/models/environment/forest-ground.jpg
+          for name in arch barrel bridge cart crate dead fence fern fire oak pillar pine rock wall; do
+            test -s "dist/assets/models/environment/$name.glb"
+          done
 
-          echo "Alpha 0.30 browser build:"
+          echo "Alpha 0.31 browser build:"
           ls -lh dist/
           du -ah dist/assets/ | sort -h
 
-      - name: Upload Alpha 0.30
+      - name: Upload Alpha 0.31
         uses: actions/upload-artifact@v4
         with:
-          name: Ashes-of-the-Abyss-Alpha-0.30
+          name: Ashes-of-the-Abyss-Alpha-0.31
           path: dist/
           retention-days: 14
           if-no-files-found: error

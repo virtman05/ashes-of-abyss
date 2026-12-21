@@ -112,7 +112,7 @@ jobs:
 
             <meta
               name="viewport"
-              content="width=device-width, initial-scale=1.0, user-scalable=no"
+              content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no"
             >
 
             <title>
@@ -312,9 +312,12 @@ jobs:
           test -s dist/index.html
           test -s dist/ashes_rebirth.js
           test -s dist/ashes_rebirth_bg.wasm
+          test -s dist/assets/models/characters/archer/eirin.glb
+          test -s dist/assets/ASSET_LICENSES.md
 
           echo "Alpha 0.30 browser build:"
           ls -lh dist/
+          du -ah dist/assets/ | sort -h
 
       - name: Upload Alpha 0.30
         uses: actions/upload-artifact@v4

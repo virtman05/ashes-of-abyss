@@ -9,7 +9,7 @@ use bevy::{
 };
 
 use super::{
-    duel::{Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT},
+    duel::{Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT},
     Actor, Arena, FLINCH_DURATION,
 };
 
@@ -58,7 +58,8 @@ impl Clips {
             Move::Light(2) => "Light2",
             Move::Light(_) => "Light3",
             Move::Parry => "Parry",
-            Move::Dash => "Dash",
+            Move::Dash | Move::Lunge => "Dash",
+            Move::Retreat => "Walk",
             Move::Hit | Move::Countered => "HitReaction",
             Move::Down => "Death",
         };
@@ -183,6 +184,8 @@ fn scene_ready(
     scene_spawner: Res<SceneSpawner>,
     mut players: Query<&mut AnimationPlayer>,
     names: Query<&Name>,
+    materials_on_mesh: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut arena: ResMut<Arena>,
 ) {
     let scene = trigger.entity();
@@ -190,7 +193,39 @@ fn scene_ready(
         return;
     };
     let mut count = 0;
+    let mut stalker_materials = HashMap::new();
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
+        if arena.duel.stalker && data.actor == Actor::Target {
+            // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
+            // Leave charcoal mask, black linen and plate on the same animated rig.
+            if names.get(entity).is_ok_and(|name| {
+                matches!(
+                    name.as_str(),
+                    "SamuraiArmor_Head.0" | "SamuraiArmor_Head.1" | "SamuraiArmor_Head.2"
+                )
+            }) {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+
+            if let Ok(mesh) = materials_on_mesh.get(entity) {
+                if let Some(mut tint) = materials.get(&mesh.0).cloned() {
+                    let replacement = stalker_materials.entry(mesh.0.id()).or_insert_with(|| {
+                        let color = tint.base_color.to_linear();
+                        tint.base_color = Color::linear_rgba(
+                            color.red * 0.38,
+                            color.green * 0.76,
+                            color.blue * 0.94,
+                            color.alpha,
+                        );
+                        materials.add(tint)
+                    });
+                    commands
+                        .entity(entity)
+                        .insert(MeshMaterial3d(replacement.clone()));
+                }
+            }
+        }
+
         if data.actor == Actor::Player
             && names
                 .get(entity)
@@ -252,6 +287,7 @@ pub(super) fn animate(
             arena.duel.target
         };
         let guard_contact = match action.pose {
+            Move::Lunge => Some(LUNGE_CONTACT),
             Move::Windup => Some(0.57),
             Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
             _ => None,
@@ -268,7 +304,8 @@ pub(super) fn animate(
         };
         let (name, node, asset) = actor.clips.choose(pose);
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
-        let looping = matches!(pose, Move::Idle | Move::Walk | Move::Run) || name == "Idle";
+        let looping =
+            matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat) || name == "Idle";
         if actor.current != pose {
             // Strike and hit clips are the sole drivers of the real skeleton.
             let next = animation.stop_all().start(node).set_weight(1.0);
@@ -329,6 +366,7 @@ pub(super) fn animate(
                     ),
                     Move::Windup => strike_phase(0.57, 0.28, 0.57),
                     Move::Dash => strike_phase(0.235, 0.18, 0.53),
+                    Move::Lunge => strike_phase(LUNGE_CONTACT, 0.20, 0.53),
                     Move::Parry => sample(
                         t,
                         &[
@@ -401,13 +439,19 @@ pub(super) fn emphasize_pose(
             );
         } else if matches!(
             action.pose,
-            Move::Light(_) | Move::Heavy | Move::AreaWindup | Move::Windup | Move::Dash
+            Move::Light(_)
+                | Move::Heavy
+                | Move::AreaWindup
+                | Move::Windup
+                | Move::Dash
+                | Move::Lunge
         ) {
             let contact = match action.pose {
                 Move::Heavy => HEAVY_CONTACT,
                 Move::AreaWindup => ENEMY_AREA_CONTACT,
                 Move::Windup => 0.57,
                 Move::Dash => 0.235,
+                Move::Lunge => LUNGE_CONTACT,
                 _ => LIGHT_CONTACT,
             };
             let sign = if matches!(action.pose, Move::Light(2)) {

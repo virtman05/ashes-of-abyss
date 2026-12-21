@@ -69,7 +69,7 @@ struct Arena {
 impl Default for Arena {
     fn default() -> Self {
         Self {
-            duel: Duel::default(),
+            duel: Duel::new(web::is_stalker()),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,
@@ -133,7 +133,7 @@ fn update_duel(
         (b, a)
     };
     if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
-        arena.duel = Duel::default();
+        arena.duel = Duel::new(arena.duel.stalker);
         arena.flash = None;
         arena.flinches = [None; 2];
         arena.started = false;
@@ -210,6 +210,7 @@ fn update_duel(
         arena.direction = walk;
         rotate(&mut player, walk);
     }
+    let before_action = arena.duel.player.pose;
     arena.duel.input(keys);
 
     let action = arena.duel.player;
@@ -242,10 +243,47 @@ fn update_duel(
             arena.duel.target.pose = Move::Idle;
         }
     }
+    if arena.duel.stalker {
+        let enemy = arena.duel.target;
+        let forward = target.rotation * Vec3::Z;
+        if enemy.pose == Move::Lunge && enemy.elapsed < duel::LUNGE_BEGIN {
+            if pursuit != Vec3::ZERO {
+                rotate(&mut target, pursuit);
+            }
+        } else if enemy.pose == Move::Lunge && enemy.elapsed < duel::LUNGE_CONTACT {
+            let advance = 5.65 * dt.min(duel::LUNGE_CONTACT - enemy.elapsed);
+            let next = inside(target.translation + forward * advance);
+            if next.distance(player.translation) >= 0.88 {
+                target.translation = next;
+            }
+        } else if enemy.pose == Move::Retreat && pursuit != Vec3::ZERO {
+            let flank = Vec3::new(pursuit.z, 0.0, -pursuit.x);
+            target.translation = inside(
+                target.translation + (-pursuit + flank * 0.62).normalize_or_zero() * 3.25 * dt,
+            );
+            rotate(&mut target, pursuit);
+        }
+    }
     let final_delta = target.translation - player.translation;
     let facing = arena.facing.dot(final_delta.normalize_or_zero());
     let hp = [arena.duel.player_hp, arena.duel.target_hp];
+    arena.duel.target_bearing = (target.rotation * Vec3::Z).dot(-final_delta.normalize_or_zero());
     let cue = arena.duel.tick(dt, final_delta.length(), facing);
+    if arena.duel.player.pose != before_action {
+        match arena.duel.player.pose {
+            Move::Light(_) => web::duel_sound("slash"),
+            Move::Dodge => web::duel_sound("dodge"),
+            Move::Dash => web::duel_sound("dash"),
+            Move::Heavy => web::duel_sound("sweep"),
+            _ => {}
+        }
+    }
+    if hp[0] > arena.duel.player_hp {
+        web::duel_sound("hit-player");
+    }
+    if hp[1] > arena.duel.target_hp {
+        web::duel_sound("hit-target");
+    }
     let hp_after = [arena.duel.player_hp, arena.duel.target_hp];
     let away_from_player = final_delta.normalize_or_zero();
     for index in 0..hp.len() {
@@ -261,6 +299,14 @@ fn update_duel(
         }
     }
     if let Some(cue) = cue {
+        match cue {
+            Cue::Parry => web::duel_sound("parry"),
+            Cue::Windup | Cue::AreaWindup => web::duel_sound("warning"),
+            Cue::LungeWarning => web::duel_sound("lunge-warning"),
+            Cue::Win => web::duel_sound("victory"),
+            Cue::Loss => web::duel_sound("defeat"),
+            _ => {}
+        }
         let center = match cue {
             Cue::Hurt(_) | Cue::Loss | Cue::Miss | Cue::Dodge | Cue::DodgeAvoided => {
                 player.translation

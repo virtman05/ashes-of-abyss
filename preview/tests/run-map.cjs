@@ -12,7 +12,7 @@ function setup(initial) {
 }
 const K='ashes-harness-run-v1';
 const a=setup();
-assert.equal(a.el['#view'].children[0].children.length,3);
+assert.equal(a.el['#view'].children[0].children.length,4);
 a.value('samurai()');let frame=a.value('frame');
 assert.equal(frame.src,'arena/index.html?quality=low&samurai');
 a.publish({origin:'https://other.invalid',source:frame.contentWindow,data:{type:'ashes-samurai-win'}});
@@ -31,4 +31,15 @@ b.publish({origin,source:frame.contentWindow,data:{type:'ashes-harness-hit',poin
 b.complete();assert.equal(b.store.get(K),'fight');
 b.value('reset(); chest(); award("chest")');assert.equal(b.store.get(K),'chest');
 const c=setup();c.value('samurai()');frame=c.value('frame');c.publish({origin,source:frame.contentWindow,data:{type:'ashes-samurai-win'}});c.value('map()');assert.equal(c.count(),0);assert.equal(c.store.size,0);
-console.log('PASS: 3 routes, correct iframe URLs, filtered events, duel win and one reward, persistence/reset, Eirin + chest regression, return without reward');
+const d=setup();
+d.value('samurai("stalker")');frame=d.value('frame');
+assert.equal(frame.src,'arena/index.html?quality=low&samurai&stalker');
+d.publish({origin,source:frame.contentWindow,data:{type:'ashes-harness-hit',points:100}});
+d.publish({origin,source:frame.contentWindow,data:{type:'ashes-samurai-win',stalker:false}});
+assert.equal(d.count(),0);
+d.publish({origin,source:frame.contentWindow,data:{type:'ashes-samurai-win',stalker:true}});
+d.publish({origin,source:frame.contentWindow,data:{type:'ashes-samurai-win',stalker:true}});
+assert.equal(d.count(),1);
+d.complete();assert.equal(d.store.get(K),'stalker');assert.equal(d.loot.textContent,'Клык следопыта');
+assert.equal(setup(d.store).value('path'),'stalker');
+console.log('PASS: 4 routes, correct arena URLs, guarded duel and stalker rewards, persistence/reset, Eirin + chest regression, return without reward');

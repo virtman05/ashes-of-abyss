@@ -1,20 +1,20 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Пепел Бездны · Карта забега</title>
 <style>
-:root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}.error{color:#ffc1aa}[hidden]{display:none!important}
+:root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.cards:has(>.route){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:420px){.cards:has(>.route){grid-template-columns:1fr}}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}.error{color:#ffc1aa}[hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.32.2 · тест забега</div>
+<div class="chapter">Пепел Бездны · Alpha 0.33 · тест забега</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <section id="view" class="panel" aria-labelledby="screenTitle"></section>
 <p id="notices" class="dim" role="status" aria-live="polite"></p>
-<p class="dim foot">Тест «Дуэль самурая». Эйрин по-прежнему доступна на учебной поляне. На телефоне поверните экран горизонтально. Эхо рейтинга после прохождения NG+3, магазины и эффекты артефактов в этой сборке не включены.</p>
+<p class="dim foot">В Alpha 0.33 добавлены лесная засада и звуки боя самурая. На телефоне поверните экран горизонтально. Эхо рейтинга после прохождения NG+3, магазины и эффекты артефактов в этой сборке не включены.</p>
 </main>
 <script>
 "use strict";
 const view=document.querySelector("#view"), summary=document.querySelector("#summary"), title=document.querySelector("#screenTitle"), app=document.querySelector("#app"), notices=document.querySelector("#notices");
-const storageKey="ashes-harness-run-v1", loot={fight:"Знак следопыта",samurai:"Печать дуэлянта",chest:"Осколок янтаря"};
+const storageKey="ashes-harness-run-v1", loot={fight:"Знак следопыта",samurai:"Печать дуэлянта",stalker:"Клык следопыта",chest:"Осколок янтаря"};
 let node=null, path=null, screen="map", frame=null, pending=null;
 try{const saved=localStorage.getItem(storageKey);if(Object.hasOwn(loot,saved))path=saved;}catch{}
 function notice(s){notices.textContent=s}
@@ -27,15 +27,15 @@ function action(text,fn,{primary=false,detail="",disabled=false}={}){
 function status(){summary.replaceChildren();if(path){const s=document.createElement("strong");s.textContent="Артефакт: "+loot[path];summary.append(s);}else{summary.textContent="Маршрут не выбран · Артефактов: 0";}}
 function page(next,label,html,cardActions=[]){
  if(frame){frame.remove();frame=null;}if(pending){clearTimeout(pending);pending=null;}
- screen=next;title.textContent=label;app.classList.toggle("arena",next==="fight"||next==="samurai");view.innerHTML=html;notice("");status();
+ screen=next;title.textContent=label;app.classList.toggle("arena",["fight","samurai","stalker"].includes(next));view.innerHTML=html;notice("");status();
  if(cardActions.length){const row=document.createElement("div");row.className="cards";row.append(...cardActions);view.append(row);}
 }
-const trail='<svg viewBox="0 0 420 150" role="img" aria-label="Старт, развилка на стрельбу, дуэль или сундук, затем выход"><path d="M92 75 L210 27 L328 75 M92 75 H328 M92 75 L210 123 L328 75" fill="none" stroke="#847557" stroke-width="2" stroke-dasharray="6 6"/><g stroke="#dbb679" fill="#292e27" stroke-width="2"><circle cx="92" cy="75" r="13"/><circle cx="210" cy="27" r="17"/><circle cx="210" cy="75" r="17"/><circle cx="210" cy="123" r="17"/><circle cx="328" cy="75" r="13"/></g><g fill="#f3e5c7" text-anchor="middle" font-family="system-ui"><text x="92" y="79" font-size="12">●</text><text x="210" y="32" font-size="13">Б</text><text x="210" y="80" font-size="13">Д</text><text x="210" y="128" font-size="13">С</text><text x="328" y="79" font-size="12">✓</text></g></svg>';
+const trail='<svg viewBox="0 0 420 166" role="img" aria-label="Старт, выбор между поляной, дуэлью, засадой или сундуком, затем выход"><path d="M92 83 L210 24 L328 83 M92 83 L210 63 L328 83 M92 83 L210 102 L328 83 M92 83 L210 141 L328 83" fill="none" stroke="#847557" stroke-width="2" stroke-dasharray="6 6"/><g stroke="#dbb679" fill="#292e27" stroke-width="2"><circle cx="92" cy="83" r="13"/><circle cx="210" cy="24" r="15"/><circle cx="210" cy="63" r="15"/><circle cx="210" cy="102" r="15"/><circle cx="210" cy="141" r="15"/><circle cx="328" cy="83" r="13"/></g><g fill="#f3e5c7" text-anchor="middle" font-family="system-ui"><text x="92" y="87" font-size="12">●</text><text x="210" y="29" font-size="13">Б</text><text x="210" y="68" font-size="13">Д</text><text x="210" y="107" font-size="13">З</text><text x="210" y="146" font-size="13">С</text><text x="328" y="88" font-size="12">✓</text></g></svg>';
 function map(){
  node=null;
  page("map","Карта забега",'<div class="chapter">Глава 01 · Проклятый лес</div><h2>Развилка у старого тракта</h2>'+trail+(path?'<p>Узел пройден. Можно завершить маршрут.</p>':'<p>Выбери один узел. Остальные останутся непосещёнными в этом забеге.</p>'),
  path?[action("К выходу из леса",finish,{primary:true}),action("Новый забег",reset)]:
- [action("Бой",fight,{detail:"Эйрин · тренировочная мишень"}),action("Дуэль",samurai,{detail:"Самурай · комбо, уворот и два навыка"}),action("Сундук",chest,{detail:"Без боя · один артефакт"})]);
+ [action("Бой",fight,{detail:"Эйрин · тренировочная мишень"}),action("Дуэль",()=>samurai(),{detail:"Самурай · страж каменных ворот"}),action("Лесная засада",()=>samurai("stalker"),{detail:"Новый бой · стремительный противник"}),action("Сундук",chest,{detail:"Без боя · один артефакт"})]);
 }
 function finish(){if(!path)return;page("finish","Маршрут пройден","<h2>Выход из леса</h2><p>Артефакт сохранён в этом браузере. Это короткий тестовый забег.</p>",[action("На карту",map),action("Новый забег",reset,{primary:true})]);}
 function reset(){path=null;try{localStorage.removeItem(storageKey);}catch{}map();focus();}
@@ -48,16 +48,20 @@ function fight(){
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер. Сундук работает прямо из файла.");return;}
  frame=document.createElement("iframe");frame.title="3D-арена с Эйрин";frame.allow="fullscreen";frame.src="arena/index.html?quality=low";view.append(frame);
 }
-function samurai(){
- if(path)return;node="samurai";
- page("samurai","Дуэль у каменных ворот",'<p>Один противник. Обычный замах можно парировать. Когда под стражем появляется красный круг, выйди за него или увернись в момент удара. <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с ударом, E — широкий круговой взмах с небольшим уроном, R — заново. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Выносливость и готовность приёмов видны на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
+function samurai(kind="samurai"){
+ if(path)return;
+ const forest=kind==="stalker";node=kind;
+ const tips=forest
+   ?"Враг отходит после атаки, а затем резко сокращает дистанцию. Следи за предупреждением, уходи с линии выпада и отвечай после промаха."
+   :"Обычный замах можно парировать. Когда под стражем появляется красный круг, выйди за него или увернись в момент удара.";
+ page(kind,forest?"Лесная засада":"Дуэль у каменных ворот",'<p>'+tips+' <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с ударом, E — круговой взмах, R — заново. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Настройка звука находится на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер.");return;}
- const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена самурая";duelFrame.allow="fullscreen";
+ const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title=forest?"3D-арена лесной засады":"3D-арена самурая";duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{
-   if(frame===duelFrame && screen==="samurai" && document.activeElement===title)duelFrame.contentWindow?.focus();
+   if(frame===duelFrame && screen===kind && document.activeElement===title)duelFrame.contentWindow?.focus();
  });
- duelFrame.src="arena/index.html?quality=low&samurai";view.append(duelFrame);
+ duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"");view.append(duelFrame);
 }
 function award(kind){
  if(path||node!==kind||screen!==kind)return;
@@ -67,8 +71,9 @@ function award(kind){
 }
 window.addEventListener("message",e=>{
  if(e.origin!==location.origin||!frame||e.source!==frame.contentWindow||screen!==node||path||pending!==null)return;
- if(screen==="samurai"&&e.data?.type==="ashes-samurai-win"){
-  notice("Дуэль выиграна");pending=setTimeout(()=>award("samurai"),850);return;
+ if(["samurai","stalker"].includes(screen)&&e.data?.type==="ashes-samurai-win"&&Boolean(e.data.stalker)===(screen==="stalker")){
+  const won=screen;
+  notice(won==="stalker"?"Засада отбита":"Дуэль выиграна");pending=setTimeout(()=>award(won),850);return;
  }
  if(screen!=="fight")return;
  if(e.data?.type==="ashes-harness-hit"&&[20,50,100].includes(e.data.points)){

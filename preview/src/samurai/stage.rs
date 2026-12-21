@@ -1,4 +1,5 @@
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 use super::{
@@ -34,6 +35,11 @@ pub(super) enum HealthBar {
     Target,
 }
 
+#[derive(Component)]
+pub(super) struct LungeMark;
+
+pub(super) const STALKER_NAME: &str = "Лесной преследователь";
+
 const GOLD: Color = Color::srgb(0.94, 0.77, 0.57);
 
 pub(super) fn setup(
@@ -44,7 +50,11 @@ pub(super) fn setup(
     assets: Res<AssetServer>,
 ) {
     arena.mobile = web::duel_controls();
-    commands.insert_resource(ClearColor(Color::srgb(0.095, 0.10, 0.125)));
+    commands.insert_resource(ClearColor(if arena.duel.stalker {
+        Color::srgb(0.086, 0.145, 0.156)
+    } else {
+        Color::srgb(0.095, 0.10, 0.125)
+    }));
     commands.insert_resource(AmbientLight {
         color: Color::srgb(0.79, 0.83, 1.0),
         brightness: 230.0,
@@ -58,7 +68,7 @@ pub(super) fn setup(
         },
         Transform::from_xyz(-4., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    for x in [-4.6, 4.6] {
+    for x in [-4.6, 4.6].into_iter().filter(|_| !arena.duel.stalker) {
         commands.spawn((
             PointLight {
                 intensity: 620_000.0,
@@ -99,93 +109,142 @@ pub(super) fn setup(
             Transform::from_translation(position).with_scale(size),
         ));
     };
-    block(
-        &dark,
-        Vec3::new(0., -0.22, -0.65),
-        Vec3::new(13.2, 0.40, 13.2),
-    );
-    for x in -4i32..=4 {
-        for z in -4i32..=4 {
+    if arena.duel.stalker {
+        let turf = materials.add(Color::srgb(0.25, 0.285, 0.215));
+        block(
+            &turf,
+            Vec3::new(0.0, -0.22, -0.65),
+            Vec3::new(26.0, 0.44, 27.0),
+        );
+        drop(block);
+        for (i, (file, x, z, scale)) in [
+            ("oak_broad.glb", -6.9, -6.5, 6.7),
+            ("pine_wild.glb", 6.7, -7.4, 6.4),
+            ("spruce.glb", 1.1, -8.1, 7.5),
+            ("snag.glb", -3.2, -8.0, 5.2),
+            ("pine_swept.glb", 7.0, -2.0, 6.1),
+            ("spruce.glb", -7.0, -2.4, 5.5),
+            ("shrub.glb", -6.5, -4.1, 1.9),
+            ("fern.glb", -6.5, 2.2, 1.2),
+            ("log.glb", 7.3, 2.6, 2.2),
+            ("fern.glb", 6.6, -4.9, 1.8),
+            ("stump.glb", 2.6, -7.3, 1.4),
+            ("shrub.glb", -0.1, -7.8, 2.4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            commands.spawn((
+                SceneRoot(
+                    assets
+                        .load(GltfAssetLabel::Scene(0).from_asset(format!("models/forest/{file}"))),
+                ),
+                Transform::from_xyz(x, 0.0, z)
+                    .with_scale(Vec3::splat(scale))
+                    .with_rotation(Quat::from_rotation_y(i as f32 * 0.81)),
+            ));
+        }
+        let line = materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.31, 0.12, 0.44),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        commands.spawn((
+            LungeMark,
+            Mesh3d(cube.clone()),
+            MeshMaterial3d(line),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    } else {
+        block(
+            &dark,
+            Vec3::new(0., -0.22, -0.65),
+            Vec3::new(13.2, 0.40, 13.2),
+        );
+        for x in -4i32..=4 {
+            for z in -4i32..=4 {
+                block(
+                    if (x * 7 + z * 3).rem_euclid(5) < 2 {
+                        &pale
+                    } else {
+                        &stone
+                    },
+                    Vec3::new(x as f32 * 1.44, -0.055, z as f32 * 1.44 - 0.62),
+                    Vec3::new(1.405, 0.11, 1.405),
+                );
+            }
+        }
+        for x in [-6.25, 6.25] {
+            block(&dark, Vec3::new(x, 0.54, -0.7), Vec3::new(0.46, 1.1, 13.2));
             block(
-                if (x * 7 + z * 3).rem_euclid(5) < 2 {
-                    &pale
-                } else {
-                    &stone
-                },
-                Vec3::new(x as f32 * 1.44, -0.055, z as f32 * 1.44 - 0.62),
-                Vec3::new(1.405, 0.11, 1.405),
+                &pillar,
+                Vec3::new(x, 1.12, -0.7),
+                Vec3::new(0.56, 0.13, 13.2),
+            );
+            for z in [-6.65, -3.4, 0., 3.75] {
+                block(&pillar, Vec3::new(x, 1.24, z), Vec3::new(0.76, 2.55, 0.76));
+                block(&wood, Vec3::new(x, 2.53, z), Vec3::new(0.94, 0.20, 0.94));
+            }
+            let lamp_x = x.signum() * 4.6;
+            block(
+                &wood,
+                Vec3::new(lamp_x, 0.64, -4.1),
+                Vec3::new(0.34, 1.28, 0.34),
+            );
+            block(
+                &brass,
+                Vec3::new(lamp_x, 1.37, -4.1),
+                Vec3::new(0.72, 0.18, 0.72),
+            );
+            block(
+                &glow,
+                Vec3::new(lamp_x, 1.66, -4.1),
+                Vec3::new(0.49, 0.54, 0.49),
+            );
+            block(
+                &wood,
+                Vec3::new(lamp_x, 2.0, -4.1),
+                Vec3::new(0.69, 0.17, 0.69),
             );
         }
-    }
-    for x in [-6.25, 6.25] {
-        block(&dark, Vec3::new(x, 0.54, -0.7), Vec3::new(0.46, 1.1, 13.2));
         block(
-            &pillar,
-            Vec3::new(x, 1.12, -0.7),
-            Vec3::new(0.56, 0.13, 13.2),
+            &dark,
+            Vec3::new(0., 1.54, -7.05),
+            Vec3::new(12.8, 3.24, 0.48),
         );
-        for z in [-6.65, -3.4, 0., 3.75] {
-            block(&pillar, Vec3::new(x, 1.24, z), Vec3::new(0.76, 2.55, 0.76));
-            block(&wood, Vec3::new(x, 2.53, z), Vec3::new(0.94, 0.20, 0.94));
+        block(
+            &wood,
+            Vec3::new(0., 2.99, -6.68),
+            Vec3::new(12.7, 0.22, 0.79),
+        );
+        for x in [-4.03, -1.65, 1.65, 4.03] {
+            block(
+                &red,
+                Vec3::new(x, 2.08, -6.71),
+                Vec3::new(1.36, 1.91, 0.035),
+            );
+            block(
+                &brass,
+                Vec3::new(x, 2.99, -6.63),
+                Vec3::new(1.52, 0.052, 0.09),
+            );
         }
-        let lamp_x = x.signum() * 4.6;
-        block(
-            &wood,
-            Vec3::new(lamp_x, 0.64, -4.1),
-            Vec3::new(0.34, 1.28, 0.34),
-        );
         block(
             &brass,
-            Vec3::new(lamp_x, 1.37, -4.1),
-            Vec3::new(0.72, 0.18, 0.72),
+            Vec3::new(0., 2.43, -6.64),
+            Vec3::new(0.87, 0.87, 0.125),
         );
         block(
-            &glow,
-            Vec3::new(lamp_x, 1.66, -4.1),
-            Vec3::new(0.49, 0.54, 0.49),
+            &dark,
+            Vec3::new(0., 2.43, -6.55),
+            Vec3::new(0.69, 0.69, 0.082),
         );
-        block(
-            &wood,
-            Vec3::new(lamp_x, 2.0, -4.1),
-            Vec3::new(0.69, 0.17, 0.69),
-        );
+        for x in [-5.0, 5.0] {
+            block(&wood, Vec3::new(x, 0.23, -5.7), Vec3::new(1.0, 0.46, 0.67));
+        }
     }
-    block(
-        &dark,
-        Vec3::new(0., 1.54, -7.05),
-        Vec3::new(12.8, 3.24, 0.48),
-    );
-    block(
-        &wood,
-        Vec3::new(0., 2.99, -6.68),
-        Vec3::new(12.7, 0.22, 0.79),
-    );
-    for x in [-4.03, -1.65, 1.65, 4.03] {
-        block(
-            &red,
-            Vec3::new(x, 2.08, -6.71),
-            Vec3::new(1.36, 1.91, 0.035),
-        );
-        block(
-            &brass,
-            Vec3::new(x, 2.99, -6.63),
-            Vec3::new(1.52, 0.052, 0.09),
-        );
-    }
-    block(
-        &brass,
-        Vec3::new(0., 2.43, -6.64),
-        Vec3::new(0.87, 0.87, 0.125),
-    );
-    block(
-        &dark,
-        Vec3::new(0., 2.43, -6.55),
-        Vec3::new(0.69, 0.69, 0.082),
-    );
-    for x in [-5.0, 5.0] {
-        block(&wood, Vec3::new(x, 0.23, -5.7), Vec3::new(1.0, 0.46, 0.67));
-    }
-
     let ring = meshes.add(Torus::new(0.39, 0.47));
     let ring_mat = |c| StandardMaterial {
         base_color: c,
@@ -193,7 +252,11 @@ pub(super) fn setup(
         ..default()
     };
     let p_ring = materials.add(ring_mat(Color::srgb(0.40, 0.84, 0.74)));
-    let t_ring = materials.add(ring_mat(Color::srgb(0.84, 0.23, 0.23)));
+    let t_ring = materials.add(ring_mat(if arena.duel.stalker {
+        Color::srgb(0.66, 0.48, 0.97)
+    } else {
+        Color::srgb(0.84, 0.23, 0.23)
+    }));
     for (actor, pos, color, marker) in [
         (
             Actor::Player,
@@ -414,6 +477,11 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Зона удара стража · выйди или кувырок".to_owned(),
             Color::srgb(1.0, 0.43, 0.28),
         ),
+        Cue::LungeWarning => (
+            "Преследователь готовит выпад".to_owned(),
+            Color::srgb(1.0, 0.68, 0.36),
+        ),
+        Cue::LungeMiss => ("Выпад прошёл мимо".to_owned(), GOLD),
         Cue::AreaBlast => ("Удар стража прошёл мимо".to_owned(), GOLD),
         Cue::Miss => ("Мимо".to_owned(), GOLD),
         Cue::Light(n, hit) => (
@@ -461,7 +529,12 @@ pub(super) fn update_view(
     arena: Res<Arena>,
     actors: Query<
         (&Actor, &Transform),
-        (Without<RoomCamera>, Without<Feedback>, Without<AreaRing>),
+        (
+            Without<RoomCamera>,
+            Without<Feedback>,
+            Without<AreaRing>,
+            Without<LungeMark>,
+        ),
     >,
     mut camera: Query<&mut Transform, (With<RoomCamera>, Without<Feedback>, Without<AreaRing>)>,
     mut feedback: Query<
@@ -470,11 +543,31 @@ pub(super) fn update_view(
             &mut Visibility,
             &MeshMaterial3d<StandardMaterial>,
         ),
-        (With<Feedback>, Without<RoomCamera>, Without<AreaRing>),
+        (
+            With<Feedback>,
+            Without<RoomCamera>,
+            Without<AreaRing>,
+            Without<LungeMark>,
+        ),
     >,
     mut area_rings: Query<
         (&AreaRing, &mut Transform, &mut Visibility),
-        (Without<Actor>, Without<Feedback>, Without<RoomCamera>),
+        (
+            Without<Actor>,
+            Without<Feedback>,
+            Without<RoomCamera>,
+            Without<LungeMark>,
+        ),
+    >,
+    mut lunge_mark: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<LungeMark>,
+            Without<Actor>,
+            Without<Feedback>,
+            Without<RoomCamera>,
+            Without<AreaRing>,
+        ),
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor)>,
@@ -572,10 +665,31 @@ pub(super) fn update_view(
         tr.scale = Vec3::new(radius * fraction, 0.70, radius * fraction);
     }
 
+    if let Ok((mut mark, mut visibility)) = lunge_mark.get_single_mut() {
+        let showing = duel.target.pose == Move::Lunge
+            && duel.target.elapsed < super::duel::LUNGE_CONTACT
+            && !duel.won
+            && !duel.lost;
+        *visibility = if showing {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if showing {
+            if let Some((_, actor)) = actors.iter().find(|(&a, _)| a == Actor::Target) {
+                mark.rotation = actor.rotation;
+                mark.translation = enemy + actor.rotation * Vec3::Z * 1.32 + Vec3::Y * 0.021;
+                mark.scale = Vec3::new(1.08, 0.027, 2.72);
+            }
+        }
+    }
+
     let ongoing = if duel.won {
         Cue::Win
     } else if duel.lost {
         Cue::Loss
+    } else if duel.target.pose == Move::Lunge && duel.target.elapsed < super::duel::LUNGE_CONTACT {
+        Cue::LungeWarning
     } else if duel.target.pose == Move::AreaWindup && duel.target.elapsed < ENEMY_AREA_CONTACT {
         Cue::AreaWindup
     } else if duel.target.pose == Move::Windup {
@@ -590,9 +704,15 @@ pub(super) fn update_view(
         text = "Парируй сейчас".to_owned();
         color = Color::srgb(1.0, 0.53, 0.40);
     }
+    if duel.stalker && ongoing == Cue::Ready {
+        text = "Сумрачная поляна".to_owned();
+    }
+    if duel.stalker && ongoing == Cue::Win {
+        text = "Победа · Преследователь повержен".to_owned();
+    }
     if !duel.won
         && !duel.lost
-        && ongoing != Cue::AreaWindup
+        && !matches!(ongoing, Cue::AreaWindup | Cue::LungeWarning)
         && !matches!(ongoing, Cue::Parry | Cue::DodgeAvoided | Cue::Hurt(_))
     {
         match duel.player.pose {
@@ -621,10 +741,15 @@ pub(super) fn update_view(
             text = "Учебный силуэт · модель недоступна".to_owned();
         }
     }
+    let (enemy_name, enemy_hp_max) = if duel.stalker {
+        (STALKER_NAME, super::duel::STALKER_HP)
+    } else {
+        ("Страж", MAX_TARGET_HP)
+    };
     for (kind, mut label, mut tint) in &mut readouts {
         let value = match kind {
             Readout::Player => format!("Самурай  {}/{}", duel.player_hp, MAX_PLAYER_HP),
-            Readout::Target => format!("Страж  {}/{}", duel.target_hp, MAX_TARGET_HP),
+            Readout::Target => format!("{enemy_name}  {}/{}", duel.target_hp, enemy_hp_max),
             Readout::Cue => {
                 tint.0 = color;
                 text.clone()
@@ -664,13 +789,13 @@ pub(super) fn update_view(
         available(duel.heavy_left, 0.0),
     );
     web::duel_status(&format!(
-        "{text} · Самурай {} · Страж {}",
+        "{text} · Самурай {} · {enemy_name} {}",
         duel.player_hp, duel.target_hp
     ));
     for (kind, mut node) in &mut bars {
         let (hp, max) = match kind {
             HealthBar::Player => (duel.player_hp, MAX_PLAYER_HP),
-            HealthBar::Target => (duel.target_hp, MAX_TARGET_HP),
+            HealthBar::Target => (duel.target_hp, enemy_hp_max),
         };
         let width = Val::Percent(f32::from(hp) * 100. / f32::from(max));
         if node.width != width {

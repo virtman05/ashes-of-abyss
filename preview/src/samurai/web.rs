@@ -14,9 +14,145 @@ const ACTIONS = [
     ['Заново','Начать заново',128,'R'],
 ];
 export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
+export function is_stalker() { return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
 export function samurai_win() {
     if (parent !== window && location.origin !== 'null') {
-        parent.postMessage({type:'ashes-samurai-win'}, location.origin);
+        parent.postMessage({type:'ashes-samurai-win', stalker:is_stalker()}, location.origin);
+    }
+}
+const AUDIO_PREF = 'ashes-duel-audio';
+const AudioType = window.AudioContext || window.webkitAudioContext;
+let soundOn = true, audio, bus, noise, soundToggle, resume, pending;
+try { soundOn = localStorage.getItem(AUDIO_PREF) !== 'off'; } catch {}
+const lastSound = new Map();
+
+function updateSoundToggle() {
+    if (!soundToggle) return;
+    soundToggle.textContent = !AudioType ? 'Без звука' : soundOn ? 'Звук вкл.' : 'Звук выкл.';
+    soundToggle.setAttribute('aria-pressed',String(!!AudioType && soundOn));
+    soundToggle.title = AudioType ? 'Звук дуэли' : 'Звук недоступен в этом браузере';
+}
+function openAudio() {
+    if (!soundOn || !AudioType || resume || audio?.state === 'running') return;
+    try {
+        if (!audio || audio.state === 'closed') {
+            audio = new AudioType();
+            bus = audio.createGain();
+            bus.gain.value = 0.53;
+            const limiter = audio.createDynamicsCompressor();
+            limiter.threshold.value = -17; limiter.knee.value = 10;
+            limiter.ratio.value = 5; limiter.attack.value = 0.003; limiter.release.value = 0.10;
+            bus.connect(limiter); limiter.connect(audio.destination);
+            noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+            const samples = noise.getChannelData(0);
+            let seed = 0x7be21f91;
+            for (let i=0; i<samples.length; ++i) {
+                seed = (Math.imul(seed,1664525) + 1013904223)|0;
+                samples[i] = seed / 2147483648;
+            }
+        }
+        // Call synchronously within the trusted event; autoplay may reject the promise.
+        resume = Promise.resolve(audio.resume()).then(() => {
+            if (audio.state === 'running' && soundOn && pending && performance.now()-pending.at < 190)
+                duel_sound(pending.event);
+            pending = undefined;
+        }).catch(() => {}).finally(() => { resume = undefined; });
+    } catch { resume = undefined; }
+}
+function installAudio(panel) {
+    soundToggle = document.createElement('button');
+    soundToggle.type = 'button'; soundToggle.id = 'ashes-duel-sound';
+    soundToggle.setAttribute('aria-label','Звук дуэли');
+    soundToggle.disabled = !AudioType;
+    updateSoundToggle();
+    soundToggle.addEventListener('pointerdown', e => e.stopPropagation());
+    soundToggle.addEventListener('click', e => {
+        if (!e.isTrusted) return;
+        soundOn = !soundOn;
+        try { localStorage.setItem(AUDIO_PREF,soundOn ? 'on' : 'off'); } catch {}
+        if (bus) {
+            bus.gain.cancelScheduledValues(audio.currentTime);
+            bus.gain.setTargetAtTime(soundOn ? 0.53 : 0, audio.currentTime, 0.013);
+        }
+        pending = undefined;
+        updateSoundToggle();
+        if (soundOn) openAudio();
+    });
+    panel.append(soundToggle);
+    const gesture = e => {
+        if (e.isTrusted && !e.repeat && e.target !== soundToggle) openAudio();
+    };
+    const types = ['pointerdown','pointerup','click','keydown','touchend'];
+    const targets = [window];
+    try { if (parent !== window && parent.location.origin === location.origin) targets.push(parent); } catch {}
+    for (const target of targets) for (const type of types) target.addEventListener(type,gesture,true);
+    window.addEventListener('pagehide',e=>{
+        if (e.persisted) return;
+        for (const target of targets) for (const type of types) target.removeEventListener(type,gesture,true);
+        if (audio && audio.state !== 'closed') audio.close().catch(()=>{});
+    });
+    if (navigator.userActivation?.isActive) openAudio();
+}
+function env(t, duration, level, attack, source) {
+    const gain = audio.createGain(), a = Math.min(attack,duration*0.4);
+    gain.gain.setValueAtTime(0.0001,t);
+    gain.gain.exponentialRampToValueAtTime(level,t+a);
+    gain.gain.exponentialRampToValueAtTime(0.0001,t+duration);
+    source.connect(gain); gain.connect(bus);
+}
+function grit(t, length, volume, f0, f1, q=0.9, attack=0.012, highpass=85) {
+    const src = audio.createBufferSource(), tone = audio.createBiquadFilter(), hp = audio.createBiquadFilter();
+    src.buffer = noise; src.connect(hp); hp.connect(tone);
+    hp.type = 'highpass'; hp.frequency.value = highpass;
+    tone.type = 'bandpass'; tone.Q.value = q;
+    tone.frequency.setValueAtTime(f0,t); tone.frequency.exponentialRampToValueAtTime(f1,t+length);
+    env(t,length,volume,attack,tone);
+    src.start(t, Math.random()*0.22, length);
+}
+function tone(t, length, volume, f0, f1=f0, wave='sine', attack=0.005) {
+    const osc = audio.createOscillator(); osc.type=wave;
+    osc.frequency.setValueAtTime(f0,t); osc.frequency.exponentialRampToValueAtTime(f1,t+length);
+    env(t,length,volume,attack,osc); osc.start(t); osc.stop(t+length+0.006);
+}
+function metal(t, strong) {
+    grit(t,0.12,strong?0.34:0.22,3400,1500,1.05,0.005,460);
+    for (const [hz,duration,amp] of [[831,0.24,0.096],[1439,0.20,0.064],[2331,0.16,0.041],[3307,0.12,0.026]]) {
+        tone(t,duration,amp*(strong?1:0.5),hz,hz*0.99);
+    }
+}
+export function duel_sound(event) {
+    if (!soundOn || !AudioType || !audio) return;
+    if (audio.state !== 'running') { if (resume) pending = {event,at:performance.now()}; return; }
+    const now = audio.currentTime;
+    if (now - (lastSound.get(event) ?? -1) < (event === 'step' ? 0.23 : 0.055)) return;
+    lastSound.set(event,now);
+    const t = now + 0.009;
+    switch (event) {
+        case 'slash':
+            grit(t,0.235,0.34,2050,390,1.25,0.032,110); grit(t+0.043,0.11,0.12,3650,1210,0.85,0.016,660); break;
+        case 'dash':
+            grit(t,0.31,0.37,960,270,0.90,0.025); grit(t+0.075,0.15,0.16,3000,890,1.2,0.022,560); break;
+        case 'sweep':
+            grit(t,0.41,0.44,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
+        case 'hit-target': metal(t,false); tone(t,0.13,0.21,132,59,'triangle'); break;
+        case 'hit-player': grit(t,0.18,0.32,720,240,1.2,0.012); tone(t,0.16,0.26,108,49,'triangle'); break;
+        case 'parry': metal(t,true); metal(t+0.032,false); break;
+        case 'dodge':
+            grit(t,0.27,0.25,920,175,0.95,0.033); grit(t+0.115,0.15,0.18,410,155,1.1); break;
+        case 'warning':
+            grit(t,0.27,0.16,530,1210,1.6,0.043); tone(t,0.28,0.11,101,154,'triangle',0.066); break;
+        case 'lunge-warning':
+            grit(t,0.32,0.21,430,1800,1.4,0.065); tone(t,0.22,0.12,83,142,'triangle',0.056);
+            tone(t+0.13,0.24,0.09,143,194,'sine',0.059); break;
+        case 'step':
+            grit(t,0.10,0.11,645,190,1.2,0.009); tone(t,0.066,0.067,78,50,'triangle'); break;
+        case 'victory':
+            for (const [offset,hz] of [[0,195.998],[0.12,293.665],[0.26,391.995]]) {
+                tone(t+offset,0.36,0.083,hz,hz,'triangle',0.014); tone(t+offset,0.22,0.036,hz*2.013);
+            } break;
+        case 'defeat':
+            tone(t,0.37,0.14,146.83,134,'triangle',0.033);
+            tone(t+0.14,0.42,0.11,97.999,69.296,'sine',0.036);
     }
 }
 export function duel_status(text) {
@@ -31,10 +167,11 @@ export function duel_controls() {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.32.2</span>
+      <span class="duel-version">ALPHA 0.33</span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
         <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter></div>`;
     document.body.append(panel);
+    installAudio(panel);
     document.addEventListener('contextmenu', event => { if (event.target instanceof HTMLCanvasElement || panel.contains(event.target)) event.preventDefault(); });
     const style = document.createElement('style');
     style.textContent = `
@@ -43,6 +180,12 @@ export function duel_controls() {
       .duel-version,.duel-vigor {position:absolute;left:50%;transform:translateX(-50%);width:max-content;
         max-width:90vw;background:#13111be8;border:1px solid #756254;border-radius:20px;padding:3px 9px}
       .duel-version {top:max(5px,env(safe-area-inset-top));color:#f4cc9d;letter-spacing:.07em;font-size:10px}
+      #ashes-duel-sound {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 76px);left:max(12px,env(safe-area-inset-left));
+        pointer-events:auto;min-width:82px;min-height:44px;padding:2px 6px;
+        border:1px solid #9a7e61;border-radius:20px;background:#13111be8;color:#ffe8ce;font:650 11px system-ui;
+        cursor:pointer;touch-action:manipulation}
+      #ashes-duel-sound[aria-pressed="false"] {color:#b6aaa0;border-color:#665d56}
+      #ashes-duel-sound:focus-visible {outline:2px solid #f4cb92;outline-offset:1px}
       .duel-vigor {bottom:calc(max(10px,env(safe-area-inset-bottom)) + 53px);display:flex;align-items:center;gap:7px}
       .is-touch .duel-vigor {bottom:calc(max(10px,env(safe-area-inset-bottom)) + 101px)}
       .duel-vigor meter {width:clamp(72px,18vw,138px);height:11px;accent-color:#e4b46c}
@@ -62,6 +205,10 @@ export function duel_controls() {
       .is-touch #ashes-duel-actions {right:max(5px,env(safe-area-inset-right));grid-template-columns:repeat(3,minmax(46px,1fr))}
       .is-touch #ashes-duel-actions button {padding:2px 3px;font-size:11px}
       .is-desktop #ashes-duel-actions {left:50%;transform:translateX(-50%);grid-template-columns:repeat(6,minmax(63px,1fr))}
+      @media(max-width:350px) {
+        .is-touch #ashes-duel-actions {grid-template-columns:repeat(3,49px)}
+        .is-touch #ashes-duel-actions button {padding:2px 1px;font-size:10px}
+      }
       @media(max-width:425px) {
         .is-desktop #ashes-duel-actions {grid-template-columns:repeat(3,minmax(80px,1fr))}
         .is-desktop .duel-vigor {bottom:calc(max(10px,env(safe-area-inset-bottom)) + 101px)}
@@ -128,6 +275,8 @@ export function duel_read_controls() { const bits = down | presses; presses = 0;
 "#)]
 extern "C" {
     pub fn is_samurai() -> bool;
+    pub fn is_stalker() -> bool;
+    pub fn duel_sound(event: &str);
     pub fn samurai_win();
     pub fn duel_status(text: &str);
     pub fn duel_controls() -> bool;
@@ -139,6 +288,12 @@ extern "C" {
 pub fn is_samurai() -> bool {
     std::env::args().any(|arg| arg == "--samurai")
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_stalker() -> bool {
+    is_samurai() && std::env::args().any(|arg| arg == "--stalker")
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_sound(_: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn samurai_win() {}
 #[cfg(not(target_arch = "wasm32"))]

@@ -12,6 +12,8 @@ pub enum Move {
     Hit,
     Windup,
     AreaWindup,
+    Lunge,
+    Retreat,
     Countered,
     Down,
 }
@@ -22,6 +24,8 @@ pub enum Cue {
     Ready,
     Windup,
     AreaWindup,
+    LungeWarning,
+    LungeMiss,
     Miss,
     Light(u8, u8),
     Dash(u8),
@@ -73,6 +77,8 @@ impl Action {
             Move::Hit => 0.31,
             Move::Windup => 0.67,
             Move::AreaWindup => 1.23,
+            Move::Lunge => 0.81,
+            Move::Retreat => 0.57,
             Move::Countered => 0.84,
             _ => 1.0,
         }
@@ -96,6 +102,9 @@ impl Action {
 
 pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
+pub const STALKER_HP: u8 = 78;
+pub const LUNGE_BEGIN: f32 = 0.40;
+pub const LUNGE_CONTACT: f32 = 0.68;
 pub const DASH_RECHARGE: f32 = 1.35;
 pub const HEAVY_RECHARGE: f32 = 3.2;
 pub const DODGE_COST: f32 = 26.0;
@@ -115,6 +124,8 @@ const PARRY_END: f32 = 0.25;
 pub struct Duel {
     pub player_hp: u8,
     pub target_hp: u8,
+    pub stalker: bool,
+    pub target_bearing: f32,
     pub player: Action,
     pub target: Action,
     pub cue: Cue,
@@ -136,6 +147,8 @@ impl Default for Duel {
         Self {
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
+            stalker: false,
+            target_bearing: 1.0,
             player: Action::default(),
             target: Action::default(),
             cue: Cue::Ready,
@@ -155,6 +168,14 @@ impl Default for Duel {
 }
 
 impl Duel {
+    pub fn new(stalker: bool) -> Self {
+        Self {
+            stalker,
+            target_hp: if stalker { STALKER_HP } else { MAX_TARGET_HP },
+            ..Self::default()
+        }
+    }
+
     pub fn input(&mut self, keys: Keys) {
         if self.won || self.lost {
             return;
@@ -238,8 +259,10 @@ impl Duel {
                     self.target = Action::new(Move::Down);
                     outcome = Some(Cue::Win);
                 } else {
-                    if !matches!(self.target.pose, Move::Windup | Move::AreaWindup)
-                        || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
+                    if !matches!(
+                        self.target.pose,
+                        Move::Windup | Move::AreaWindup | Move::Lunge
+                    ) || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
                     {
                         self.target = Action::new(Move::Hit);
                         self.target_wait = if matches!(cue, Cue::Light(1 | 2, _)) {
@@ -255,13 +278,31 @@ impl Duel {
             }
         }
         let area = self.target.pose == Move::AreaWindup;
-        let attack_contact = if area { ENEMY_AREA_CONTACT } else { 0.57 };
+        let lunge = self.target.pose == Move::Lunge;
+        let attack_contact = if area {
+            ENEMY_AREA_CONTACT
+        } else if lunge {
+            LUNGE_CONTACT
+        } else {
+            0.57
+        };
         if !self.won
-            && matches!(self.target.pose, Move::Windup | Move::AreaWindup)
+            && matches!(
+                self.target.pose,
+                Move::Windup | Move::AreaWindup | Move::Lunge
+            )
             && self.target.contact_at(attack_contact)
         {
-            let reach = if area { ENEMY_AREA_RADIUS } else { 2.04 };
-            if distance <= reach {
+            let reach = if area {
+                ENEMY_AREA_RADIUS
+            } else if lunge {
+                1.72
+            } else {
+                2.04
+            };
+            let bearing = self.target_bearing.clamp(-1.0, 1.0);
+            let across = distance * (1.0 - bearing * bearing).sqrt();
+            if distance <= reach && (!lunge || bearing > 0.0 && across <= 0.56) {
                 if self.player.pose == Move::Dodge
                     && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
                 {
@@ -275,7 +316,13 @@ impl Duel {
                     self.target_wait = 0.30;
                     outcome = Some(Cue::Parry);
                 } else {
-                    let damage = if area { 19 } else { 24 };
+                    let damage = if area {
+                        19
+                    } else if lunge {
+                        21
+                    } else {
+                        24
+                    };
                     self.player_hp = self.player_hp.saturating_sub(damage);
                     self.player = Action::new(if self.player_hp == 0 {
                         Move::Down
@@ -290,6 +337,8 @@ impl Duel {
                         Cue::Hurt(damage)
                     });
                 }
+            } else if lunge {
+                outcome = Some(Cue::LungeMiss);
             } else if area {
                 outcome = Some(Cue::AreaBlast);
             }
@@ -307,9 +356,27 @@ impl Duel {
                 if matches!(self.target.pose, Move::Windup | Move::AreaWindup) {
                     self.target_wait = 0.88;
                 }
-                self.target = Action::default();
+                let retreat =
+                    self.stalker && matches!(self.target.pose, Move::Lunge | Move::Countered);
+                if self.target.pose == Move::Retreat {
+                    self.target_wait = 0.40;
+                }
+                self.target = if retreat {
+                    Action::new(Move::Retreat)
+                } else {
+                    Action::default()
+                };
             }
-            if self.target.free() && distance <= 1.9 && self.target_wait <= 0.0 {
+            if self.target.free() && self.stalker && distance <= 2.85 && self.target_wait <= 0.0 {
+                self.target = Action::new(Move::Lunge);
+                if outcome.is_none() {
+                    outcome = Some(Cue::LungeWarning);
+                }
+            } else if self.target.free()
+                && !self.stalker
+                && distance <= 1.9
+                && self.target_wait <= 0.0
+            {
                 let pose = if self.next_area {
                     Move::AreaWindup
                 } else {
@@ -535,6 +602,37 @@ mod tests {
         run(&mut guarding, 20, 2.3, 1.0);
         assert_eq!(guarding.cue, Cue::Hurt(19));
         assert_eq!(guarding.player_hp, 81);
+    }
+
+    #[test]
+    fn stalker_has_its_own_lunge_parry_sidestepping_and_retreat() {
+        let start = || Duel {
+            target_wait: 0.0,
+            ..Duel::new(true)
+        };
+        let mut d = start();
+        assert_eq!(d.target_hp, STALKER_HP);
+        run(&mut d, 1, 2.5, 1.0);
+        assert_eq!(d.cue, Cue::LungeWarning);
+        run(&mut d, 51, 1.3, 1.0);
+        d.input(PARRY);
+        run(&mut d, 20, 1.3, 1.0);
+        assert_eq!(d.cue, Cue::Parry);
+        run(&mut d, 88, 2.2, 1.0);
+        assert_eq!(d.target.pose, Move::Retreat);
+
+        let mut sidestep = start();
+        run(&mut sidestep, 1, 2.5, 1.0);
+        sidestep.target_bearing = 0.65;
+        run(&mut sidestep, 70, 1.3, 1.0);
+        assert_eq!(sidestep.cue, Cue::LungeMiss);
+        assert_eq!(sidestep.player_hp, 100);
+        run(&mut sidestep, 16, 1.3, 1.0);
+        assert_eq!(sidestep.target.pose, Move::Retreat);
+        sidestep.target_hp = 14;
+        sidestep.input(DASH);
+        run(&mut sidestep, 28, 1.3, 1.0);
+        assert!(sidestep.won);
     }
 
     #[test]

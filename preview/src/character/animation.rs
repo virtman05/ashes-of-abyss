@@ -109,7 +109,11 @@ pub(super) fn update_locomotion(
         animator.previous_position = root_transform.translation;
         let node = animator.clips.node(state);
         if state != animator.current {
-            let blend = if state == Locomotion::Dodge { 35 } else { 110 };
+            let blend = match state {
+                Locomotion::Dodge => 35,
+                Locomotion::Run => 65,
+                _ => 110,
+            };
             let clip = transitions.play(&mut player, node, Duration::from_millis(blend));
             if state == Locomotion::Dodge {
                 clip.pause();

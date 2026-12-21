@@ -29,7 +29,7 @@ pub(super) struct Appearance {
 }
 
 pub(super) const ARCHER: CharacterClass = CharacterClass {
-    run_speed: 5.80,
+    run_speed: 6.60,
     aim_speed: 1.07,
 };
 

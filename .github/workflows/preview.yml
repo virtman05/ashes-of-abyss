@@ -1,4 +1,4 @@
-name: Ashes of the Abyss - Alpha 0.31 Preview
+name: Ashes of the Abyss - Alpha 0.31.1 Preview
 
 on:
   push:
@@ -58,7 +58,7 @@ jobs:
           cargo fmt --all -- --check
           cargo check --locked --tests --target wasm32-unknown-unknown
 
-      - name: Compile Alpha 0.31
+      - name: Compile Alpha 0.31.1
         working-directory: preview
         run: |
           cargo build --locked \
@@ -216,7 +216,7 @@ jobs:
               <h1>ПЕПЕЛ БЕЗДНЫ</h1>
 
               <div class="subtitle">
-                ЗАБЫТЫЕ РУИНЫ
+                ДЫХАНИЕ ЛЕСА
               </div>
 
               <div class="loader"></div>
@@ -226,7 +226,7 @@ jobs:
               </div>
 
               <div class="version">
-                RUST • BEVY • ALPHA 0.31
+                RUST • BEVY • ALPHA 0.31.1
               </div>
 
             </div>
@@ -316,19 +316,24 @@ jobs:
           test -s dist/assets/models/characters/archer/eirin.glb
           test -s dist/assets/ASSET_LICENSES.md
           test -s dist/assets/fonts/Carlito-Regular.ttf
-          test -s dist/assets/models/environment/forest-ground.jpg
+          test -s dist/assets/textures/forest031/camp-flame.png
+          test -s dist/assets/models/environment/lean_to.glb
+          test -s dist/assets/models/forest/spruce.glb
+          for x in 0 1 2 3; do
+            for z in 0 1 2 3; do test -s "dist/assets/textures/terrain031/ground-$x-$z.jpg"; done
+          done
           for name in arch barrel bridge cart crate dead fence fern fire oak pillar pine rock wall; do
             test -s "dist/assets/models/environment/$name.glb"
           done
 
-          echo "Alpha 0.31 browser build:"
+          echo "Alpha 0.31.1 browser build:"
           ls -lh dist/
           du -ah dist/assets/ | sort -h
 
-      - name: Upload Alpha 0.31
+      - name: Upload Alpha 0.31.1
         uses: actions/upload-artifact@v4
         with:
-          name: Ashes-of-the-Abyss-Alpha-0.31
+          name: Ashes-of-the-Abyss-Alpha-0.31.1
           path: dist/
           retention-days: 14
           if-no-files-found: error

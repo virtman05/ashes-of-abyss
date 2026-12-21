@@ -39,3 +39,48 @@
 | `bridge.glb` | [Dock](https://poly.pizza/m/XViKoBh2UN) | 388 | Нормализованы оси, масштаб и опорная точка; сохранены UV и материалы; переэкспортировано в единый GLB. Исходный причал использован как деревянная переправа. |
 
 `models/environment/forest-ground.jpg`, сетка рельефа, раскладка окружения, освещение и искры созданы для игры без сторонних текстур. Авторство исходных моделей не означает одобрения проекта их автором.
+
+## Стартовый лагерь «Дыхание леса» (Alpha 0.31.1)
+
+| Файл в `models/environment/` | Источник | Лицензия | Изменения |
+|---|---|---|---|
+| `lean_to.glb` | [Tent — Quaternius](https://poly.pizza/m/5Q7qIrfDxA) | CC0 1.0 | Нормализованы опора, пропорции при размещении и приглушена палитра материалов. |
+| `pack.glb` | [Bags — Quaternius](https://poly.pizza/m/gzvyAQ797z) | CC0 1.0 | Нормализованы опора, габариты, шероховатость и палитра. |
+| `chest.glb` | [Wood Chest — Quaternius](https://poly.pizza/m/YyAS0OHd4i) | CC0 1.0 | Нормализованы опора и габариты, атлас сохранён. |
+| `camp-logs.glb` | [Bonfire — Quaternius](https://poly.pizza/m/Azj9hJwwwG) | CC0 1.0 | Тёмные камни и обугленное дерево, убраны светящиеся грани исходной модели. |
+
+`textures/forest031/camp-flame.png`, `camp-smoke.png` и `spark.png` — оригинальные процедурные карты проекта, без сторонних изображений; градиент неба рассчитан в движке.
+## Рельеф «Дыхание леса» (Alpha 0.31.1)
+
+В `textures/terrain031/ground-0-0.jpg` … `ground-3-3.jpg` запечено непрерывное смешение шести карт Base Color из каталога Poly Haven, [CC0 1.0](https://polyhaven.com/license). Текст CC0: `licenses/CC0-1.0.txt`.
+
+| Карта-источник | Авторы по каталогу |
+|---|---|
+| [Brown Mud Rocks 01](https://polyhaven.com/a/brown_mud_rocks_01) | Rob Tuytel |
+| [Forest Ground 05](https://polyhaven.com/a/forest_ground_05) | Charlotte Baglioni |
+| [Forest Leaves 02](https://polyhaven.com/a/forest_leaves_02) | Rob Tuytel |
+| [Forest Ground 01](https://polyhaven.com/a/forrest_ground_01) | Rob Tuytel |
+| [Mossy Cobblestone](https://polyhaven.com/a/mossy_cobblestone) | Sơn Nguyễn |
+| [Mud Forest](https://polyhaven.com/a/mud_forest) | eye-candy.xyz |
+
+Исходные 1024 px JPEG проверены по контрольным суммам Poly Haven; они не добавлены в репозиторий. Применены предварительная фильтрация, вариативный масштаб и ориентация, разметка природных зон и старой дороги, мягкие цветовые и ландшафтные маски. Сшитые фрагменты 768×768 px включают 8 px перекрытия; фильтрация и гамма-корректные mip-уровни строятся в игре. Меш рельефа и маршрутные маски созданы для проекта. 
+## Растительность «Дыхание леса» (Alpha 0.31.1)
+
+Модели **Quaternius**, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (текст в `licenses/CC0-1.0.txt`). Основные источники: [Stylized Nature MegaKit](https://quaternius.com/packs/stylizednaturemegakit.html) и [публикация автора на Poly Pizza](https://poly.pizza/bundle/Stylized-Nature-MegaKit-T34GZFA0fm); исключения — пень и бревно, для которых приведены отдельные CC0-карточки. Все GLB нормализованы по высоте с сохранением пропорций и оригинальных UV, для деревьев опорная точка уточнена по нижней части ствола; PBR-слои уменьшены до 128–512 px, цвета приглушены и материалы сделаны матовыми, полупрозрачная листва переведена на alpha mask.
+
+| Файл в `models/forest/` | Оригинал Quaternius | Треугольники | Изменения сверх общей подготовки |
+|---|---|---:|---|
+| `spruce.glb` | [Pine](https://poly.pizza/m/igSu0cPoBz) | 1646 | Геометрия сохранена. |
+| `pine_wild.glb` | [Pine](https://poly.pizza/m/Zt62gceKXZ) | 2662 | Снижена детализация сетки с сохранением характерного силуэта. |
+| `pine_swept.glb` | [Pine](https://poly.pizza/m/699sFuLCN2) | 2978 | Снижена детализация сетки с сохранением характерного силуэта. |
+| `twisted.glb` | [Twisted Tree](https://poly.pizza/m/edSPJNECM7) | 5254 | Снижена детализация сетки с сохранением характерного силуэта. Приглушённый медный цвет кроны. |
+| `snag.glb` | [Dead Tree](https://poly.pizza/m/oM95bD8buf) | 3539 | Снижена детализация сетки с сохранением характерного силуэта. |
+| `shrub.glb` | [Bush](https://poly.pizza/m/EoTERLq3z2) | 900 | Геометрия сохранена. |
+| `sedge.glb` | [Grass Wispy](https://poly.pizza/m/6EzB7VA6vb) | 622 | Геометрия сохранена. |
+| `thatch.glb` | [Grass](https://poly.pizza/m/vUJjrRsFp4) | 155 | Геометрия сохранена. |
+| `mushroom.glb` | [Mushroom](https://poly.pizza/m/aOW08oSrd4) | 880 | Геометрия сохранена. |
+| `stump.glb` | [Tree Stump with Moss](https://poly.pizza/m/nFvEbUX6LE) | 232 | Геометрия сохранена. |
+| `log.glb` | [Wood Log with Moss](https://poly.pizza/m/nwsYvcI0bC) | 614 | Геометрия сохранена. Длинная ось выровнена по X. |
+| `pebble.glb` | [Pebble Round](https://poly.pizza/m/kAMfq1uJUY) | 126 | Геометрия сохранена. |
+| `fern.glb` | [Fern](https://poly.pizza/m/jqcanvH7D6) | 288 | Геометрия сохранена. |
+| `oak_broad.glb` | [Tree](https://poly.pizza/m/t9KbsfYdXz) | 2703 | Снижена детализация сетки с сохранением характерного силуэта. |

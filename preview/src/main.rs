@@ -1,10 +1,13 @@
 mod archery;
+mod atmosphere031;
 mod bow_visual;
 mod character;
+mod forest031;
 mod hud;
 mod level;
 mod player_control;
 mod ruins;
+mod terrain031;
 mod training;
 mod world;
 
@@ -52,8 +55,11 @@ fn main() {
         })
         .add_plugins(world::WorldPlugin);
     } else {
-        app.insert_resource(ruins::build_geometry())
-            .add_plugins(ruins::RuinsPlugin);
+        app.insert_resource(ruins::build_geometry()).add_plugins((
+            ruins::RuinsPlugin,
+            atmosphere031::ForestAtmosphere,
+            terrain031::TerrainPlugin,
+        ));
     }
     app.add_plugins((
         character::CharacterPlugin,

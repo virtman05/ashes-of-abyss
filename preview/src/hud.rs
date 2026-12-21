@@ -10,7 +10,7 @@ use crate::{
 
 const GOLD: Color = Color::srgb(0.90, 0.74, 0.49);
 const MUTED: Color = Color::srgb(0.79, 0.80, 0.72);
-const INK: Color = Color::srgba(0.035, 0.050, 0.049, 0.76);
+const INK: Color = Color::srgba(0.024, 0.036, 0.047, 0.79);
 
 #[derive(Component)]
 struct StaminaBar;
@@ -28,6 +28,10 @@ struct Pause;
 struct Hint;
 #[derive(Component)]
 struct Landmark;
+#[derive(Component)]
+struct RegionEyebrow;
+#[derive(Component)]
+struct RegionBack;
 
 pub struct GameHudPlugin;
 impl Plugin for GameHudPlugin {
@@ -59,6 +63,7 @@ fn panel(left: Option<f32>, right: Option<f32>, top: Option<f32>, bottom: Option
         top: v(top),
         bottom: v(bottom),
         padding: UiRect::axes(Val::Px(12.), Val::Px(8.)),
+        border: UiRect::top(Val::Px(1.)),
         row_gap: Val::Px(3.),
         flex_direction: FlexDirection::Column,
         ..default()
@@ -85,10 +90,11 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, geom: Res<LevelGeomet
         .spawn((
             panel(Some(12.), None, Some(12.), None),
             BackgroundColor(INK),
-            BorderRadius::all(Val::Px(5.)),
+            BorderColor(Color::srgba(0.73, 0.55, 0.29, 0.68)),
+            BorderRadius::all(Val::Px(3.)),
         ))
         .with_children(|p| {
-            p.spawn(label("·  Эйрин", &title, 24., GOLD));
+            p.spawn(label("Эйрин", &title, 24., GOLD));
             p.spawn((
                 Node {
                     width: Val::Px(122.),
@@ -114,18 +120,23 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, geom: Res<LevelGeomet
     commands
         .spawn((
             landmark,
-            BackgroundColor(INK),
-            BorderRadius::all(Val::Px(5.)),
+            BackgroundColor(Color::NONE),
+            BorderRadius::all(Val::Px(3.)),
+            RegionBack,
         ))
         .with_children(|p| {
-            p.spawn((label("Забытые руины", &title, 22., GOLD), Landmark));
-            p.spawn(label("ПРОКЛЯТЫЙ ЛЕС", &body, 10., MUTED));
+            p.spawn((
+                label("П Р О К Л Я Т Ы Й   Л Е С", &body, 11., MUTED),
+                RegionEyebrow,
+            ));
+            p.spawn((label("Угасший костёр", &title, 26., GOLD), Landmark));
         });
     commands
         .spawn((
             trial_panel(),
             BackgroundColor(INK),
-            BorderRadius::all(Val::Px(5.)),
+            BorderColor(Color::srgba(0.73, 0.55, 0.29, 0.68)),
+            BorderRadius::all(Val::Px(3.)),
         ))
         .with_children(|p| {
             p.spawn((label(" Свободная стрельба", &body, 14., GOLD), TrialStatus));
@@ -249,6 +260,12 @@ fn update(
         Query<&mut Text, With<Hint>>,
         Query<&mut Text, With<Landmark>>,
     )>,
+    mut region_tint: Query<
+        (&mut TextColor, Has<Landmark>),
+        Or<(With<Landmark>, With<RegionEyebrow>)>,
+    >,
+    mut region_back: Query<&mut BackgroundColor, With<RegionBack>>,
+    mut region_clock: Local<(Option<&'static str>, f32)>,
 ) {
     if geom.portal {
         return;
@@ -334,19 +351,32 @@ fn update(
             t.0 = msg.into();
         }
     }
-    if let Ok(mut t) = labels.p3().get_single_mut() {
-        let landmark = if position.y > 25. {
-            "Угасший костёр"
-        } else if near {
-            "Учебная поляна"
-        } else if position.y < -24. {
-            "Забытые руины"
-        } else {
-            "Проклятый лес"
-        };
-        if t.0 != landmark {
-            t.0 = landmark.into();
+    let area = if position.y > 25. {
+        "Угасший костёр"
+    } else if near {
+        "Учебная поляна"
+    } else if position.y < -24. {
+        "Забытые руины"
+    } else {
+        "Лесная дорога"
+    };
+    if region_clock.0 != Some(area) && input.active {
+        *region_clock = (Some(area), time.elapsed_secs());
+        if let Ok(mut t) = labels.p3().get_single_mut() {
+            t.0 = area.into();
         }
+    }
+    let age = time.elapsed_secs() - region_clock.1;
+    let blend = if region_clock.0.is_some() && age < 4.5 {
+        (age / 0.35).clamp(0., 1.) * ((4.5 - age) / 1.25).clamp(0., 1.)
+    } else {
+        0.
+    };
+    for (mut color, title) in &mut region_tint {
+        color.0 = (if title { GOLD } else { MUTED }).with_alpha(blend);
+    }
+    if let Ok(mut bg) = region_back.get_single_mut() {
+        bg.0 = INK.with_alpha(blend * 0.69);
     }
     #[cfg(target_arch = "wasm32")]
     web::show_trial(near && input.active, trial.active);

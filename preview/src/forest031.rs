@@ -5,7 +5,6 @@ use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::{
     mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology,
-    view::VisibilityRange,
 };
 use bevy::scene::SceneInstanceReady;
 
@@ -592,11 +591,47 @@ pub fn forest_obstacles(plan: &[Placement]) -> Vec<Obstacle> {
 
 #[derive(Component)]
 struct CoverRendering {
-    range: Option<VisibilityRange>,
     casts_shadow: bool,
 }
 
-fn cover_range(p: Placement, quality: u8) -> Option<VisibilityRange> {
+// Keep range selection on the CPU; the deferred/dither buffer binding
+// produced by VisibilityRange is not supported on our WebGL2 pipeline.
+#[derive(Component)]
+pub(crate) struct CoverRadius {
+    far: f32,
+    center: Vec2,
+}
+
+pub(crate) fn cull_cover(
+    players: Query<
+        &Transform,
+        (
+            With<crate::character::PlayerCharacter>,
+            Without<CoverRadius>,
+        ),
+    >,
+    mut cover: Query<(&CoverRadius, &mut Visibility)>,
+) {
+    let Ok(player) = players.get_single() else {
+        return;
+    };
+    let point = player.translation.xz();
+    for (radius, mut visibility) in &mut cover {
+        let hidden = *visibility == Visibility::Hidden;
+        // A two-meter hysteresis avoids frequent popping while circling the cutoff.
+        let cutoff = if hidden { radius.far - 2.0 } else { radius.far };
+        let hide = point.distance_squared(radius.center) > cutoff * cutoff;
+        if hide != hidden {
+            *visibility = if hide {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
+        }
+    }
+}
+
+fn cover_range(p: Placement, quality: u8) -> Option<CoverRadius> {
     let stop = match p.kind {
         Flora::Grass | Flora::Pebble | Flora::Mushrooms | Flora::Twig => 16.0,
         Flora::Root | Flora::Sedge => 21.0,
@@ -616,12 +651,9 @@ fn cover_range(p: Placement, quality: u8) -> Option<VisibilityRange> {
         Flora::Log | Flora::Stump => 36.0,
         _ => 78.0,
     };
-    // Small fixed set of ranges: avoids filling Bevy WebGL2 visibility uniform slots.
-    let end = stop + f32::from(quality) * 4.0;
-    Some(VisibilityRange {
-        start_margin: 0.0..0.0,
-        end_margin: end..end + 3.0,
-        use_aabb: false,
+    Some(CoverRadius {
+        far: stop + f32::from(quality) * 4.0,
+        center: p.location,
     })
 }
 
@@ -635,19 +667,20 @@ pub fn spawn_forest(
         let rotation = Quat::from_rotation_y(placed.yaw)
             * Quat::from_rotation_x(placed.lean.x)
             * Quat::from_rotation_z(placed.lean.y);
-        commands
-            .spawn((
-                Name::new(format!("Forest — {:?}", placed.kind)),
-                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(placed.kind.asset()))),
-                Transform::from_translation(placed.position())
-                    .with_rotation(rotation)
-                    .with_scale(placed.scale),
-                CoverRendering {
-                    range: cover_range(placed, quality),
-                    casts_shadow: placed.replaces_shadow(quality),
-                },
-            ))
-            .observe(configure_cover_meshes);
+        let mut entity = commands.spawn((
+            Name::new(format!("Forest — {:?}", placed.kind)),
+            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(placed.kind.asset()))),
+            Transform::from_translation(placed.position())
+                .with_rotation(rotation)
+                .with_scale(placed.scale),
+            CoverRendering {
+                casts_shadow: placed.replaces_shadow(quality),
+            },
+        ));
+        entity.observe(configure_cover_meshes);
+        if let Some(radius) = cover_range(placed, quality) {
+            entity.insert(radius);
+        }
     }
     spawn_litter(commands, plan, quality);
 }
@@ -663,14 +696,8 @@ fn configure_cover_meshes(
         return;
     };
     for entity in spawner.iter_instance_entities(trigger.event().instance_id) {
-        if mesh.contains(entity) {
-            let mut item = commands.entity(entity);
-            if let Some(range) = &config.range {
-                item.insert(range.clone());
-            }
-            if !config.casts_shadow {
-                item.insert(NotShadowCaster);
-            }
+        if !config.casts_shadow && mesh.contains(entity) {
+            commands.entity(entity).insert(NotShadowCaster);
         }
     }
 }
@@ -772,10 +799,9 @@ fn spawn_litter(commands: &mut Commands, plan: &[Placement], quality: u8) {
                 MeshMaterial3d(material.clone()),
                 Transform::from_xyz(x as f32 * 10.0, 0.0, z as f32 * 10.0),
                 NotShadowCaster,
-                VisibilityRange {
-                    start_margin: 0.0..0.0,
-                    end_margin: 20.0..25.0,
-                    use_aabb: true,
+                CoverRadius {
+                    far: 26.0,
+                    center: Vec2::new(x as f32 * 10.0 + 5.0, z as f32 * 10.0 + 5.0),
                 },
             ));
         }

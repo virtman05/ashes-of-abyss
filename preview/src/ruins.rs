@@ -7,7 +7,7 @@ use bevy::render::{
 
 use crate::{
     atmosphere031::Quality,
-    forest031::{forest_obstacles, forest_plan, spawn_forest},
+    forest031::{cull_cover, forest_obstacles, forest_plan, spawn_forest},
     level::{LevelGeometry, Obstacle, Surface},
     terrain031::{spawn_terrain, terrain_height},
 };
@@ -22,7 +22,8 @@ const HOLD: Vec2 = Vec2::new(13.2, -26.0);
 pub struct RuinsPlugin;
 impl Plugin for RuinsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_ruins.run_if(in_ruins));
+        app.add_systems(Startup, setup_ruins.run_if(in_ruins))
+            .add_systems(Update, cull_cover.run_if(in_ruins));
     }
 }
 

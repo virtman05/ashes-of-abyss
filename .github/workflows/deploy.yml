@@ -8,8 +8,7 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
 
 concurrency:
   group: github-pages
@@ -17,12 +16,16 @@ concurrency:
 
 jobs:
   build:
-    name: Build Rust Game
+    name: Build stable and preview games
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 60
     runs-on: ubuntu-latest
 
     steps:
       - name: Download project
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -75,6 +78,70 @@ jobs:
           test -s dist/ashes_of_the_abyss.wasm
           ls -lh dist/
 
+      - name: Check out approved Bevy preview
+        uses: actions/checkout@v4
+        with:
+          # Update this pin to promote a tested alpha-0.30 commit.
+          ref: 983f6ed3de641e24b095f3925c92a8492d0f8128
+          path: approved-alpha
+          persist-credentials: false
+
+      - name: Cache preview dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            approved-alpha/preview -> target
+          key: bevy-pages
+
+      - name: Compile Bevy preview
+        working-directory: approved-alpha/preview
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_PROFILE_WASM_RELEASE_STRIP: "false"
+        run: cargo build --locked --profile wasm-release --target wasm32-unknown-unknown
+
+      - name: Install matching wasm-bindgen
+        working-directory: approved-alpha/preview
+        shell: bash
+        run: |
+          VERSION=$(python3 - <<'PY'
+          import tomllib
+          with open("Cargo.lock", "rb") as f:
+              lock = tomllib.load(f)
+          print(next(p["version"] for p in lock["package"] if p["name"] == "wasm-bindgen"))
+          PY
+          )
+          cargo install wasm-bindgen-cli --version "$VERSION" --locked
+
+      - name: Package preview beside the unchanged stable game
+        shell: bash
+        run: |
+          APP=approved-alpha/preview
+          OUT=dist/preview/arena
+          mkdir -p "$OUT"
+          wasm-bindgen --target web --out-dir "$OUT" --out-name ashes_rebirth \
+            "$APP/target/wasm32-unknown-unknown/wasm-release/ashes_rebirth.wasm"
+          gzip -n -6 -c "$OUT/ashes_rebirth_bg.wasm" > "$OUT/engine-gzip.bin"
+          gzip -t "$OUT/engine-gzip.bin"
+          rm "$OUT/ashes_rebirth_bg.wasm"
+          cp -r "$APP/assets" "$OUT/assets"
+          cp "$APP/web-run/arena.html" "$OUT/index.html"
+          cp "$APP/web-run/index.html" dist/preview/index.html
+
+      - name: Verify both games before uploading
+        shell: bash
+        run: |
+          for f in index.html ashes_of_the_abyss.wasm font.ttf font-license.txt mq_js_bundle.js \
+            preview/index.html preview/arena/index.html preview/arena/ashes_rebirth.js \
+            preview/arena/engine-gzip.bin preview/arena/assets/ASSET_LICENSES.md \
+            preview/arena/assets/models/characters/archer/eirin.glb; do
+            test -s "dist/$f"
+          done
+          test -f dist/.nojekyll
+          grep -F 'arena/index.html?quality=low' dist/preview/index.html
+          grep -F './engine-gzip.bin' dist/preview/arena/index.html
+          ! find dist -type l | grep -q .
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -84,7 +151,10 @@ jobs:
           path: dist
 
   deploy:
-    name: Publish Game
+    name: Publish both games
+    permissions:
+      pages: write
+      id-token: write
     needs: build
     runs-on: ubuntu-latest
 

@@ -9,10 +9,8 @@ use bevy::{
 };
 use std::f32::consts::{PI, TAU};
 
-use crate::character::{Locomotion, PlayerCharacter};
+use crate::character::{CharacterClass, Locomotion, PlayerCharacter};
 
-pub const WALK_SPEED: f32 = 1.45;
-pub const RUN_SPEED: f32 = 4.65;
 const PLAYER_RADIUS: f32 = 0.30;
 const CAMERA_RADIUS: f32 = 0.18;
 
@@ -404,14 +402,18 @@ fn move_player(
     bounds: Res<PortalBounds>,
     input: Res<Controls>,
     orbit: Res<Orbit>,
-    mut player: Query<(&mut Transform, &mut Locomotion), With<PlayerCharacter>>,
+    mut player: Query<(&mut Transform, &mut Locomotion, &CharacterClass), With<PlayerCharacter>>,
 ) {
-    let Ok((mut transform, mut animation)) = player.get_single_mut() else {
+    let Ok((mut transform, mut animation, class)) = player.get_single_mut() else {
         return;
     };
     let dt = time.delta_secs().min(0.05);
     let intent = orbit.forward() * input.movement.y + orbit.right() * input.movement.x;
-    let speed = if input.running { RUN_SPEED } else { WALK_SPEED };
+    let speed = if input.running {
+        class.run_speed
+    } else {
+        class.walk_speed
+    };
     let start = Vec2::new(transform.translation.x, transform.translation.z);
     let end = bounds.slide(start, Vec2::new(intent.x, intent.z) * speed * dt);
     transform.translation = Vec3::new(end.x, PortalBounds::floor(end), end.y);

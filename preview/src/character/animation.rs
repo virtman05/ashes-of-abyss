@@ -4,7 +4,7 @@ use bevy::animation::{graph::AnimationNodeIndex, AnimationPlayer};
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
 
-use super::Locomotion;
+use super::{profile::MotionProfile, Locomotion};
 
 #[derive(Clone, Debug)]
 pub(super) struct CharacterClips {
@@ -12,23 +12,33 @@ pub(super) struct CharacterClips {
     idle: AnimationNodeIndex,
     walk: AnimationNodeIndex,
     run: AnimationNodeIndex,
+    motion: MotionProfile,
 }
 
 impl CharacterClips {
-    pub(super) fn load(gltf: &Gltf, graphs: &mut Assets<AnimationGraph>) -> Result<Self, String> {
+    pub(super) fn load(
+        gltf: &Gltf,
+        motion: MotionProfile,
+        graphs: &mut Assets<AnimationGraph>,
+    ) -> Result<Self, String> {
         let extract = |name| {
             gltf.named_animations
                 .get(name)
                 .cloned()
                 .ok_or_else(|| format!("в модели не найдена анимация {name}"))
         };
-        let clips = [extract("Idle")?, extract("Walk")?, extract("Run")?];
+        let clips = [
+            extract(motion.idle)?,
+            extract(motion.walk)?,
+            extract(motion.run)?,
+        ];
         let (graph, nodes) = AnimationGraph::from_clips(clips);
         Ok(Self {
             graph: graphs.add(graph),
             idle: nodes[0],
             walk: nodes[1],
             run: nodes[2],
+            motion,
         })
     }
 
@@ -97,15 +107,13 @@ pub(super) fn update_locomotion(
                 .play(&mut player, node, Duration::from_millis(170))
                 .repeat();
             animator.current = state;
-            info!("Eirin locomotion: {state:?}");
+            info!("Player locomotion: {state:?}");
         }
-        // In-place clips: at 1x, the planted toe moves backward by about
-        // 0.99 m/s (Walk) or 5.92 m/s (Run) in the source rig at gameplay scale.
-        // Match accepted world displacement, including partially blocked motion.
+        // Match the authored in-place gait to actual accepted world movement.
         let reference_speed = match state {
             Locomotion::Idle => continue,
-            Locomotion::Walk => 0.99,
-            Locomotion::Run => 5.92,
+            Locomotion::Walk => animator.clips.motion.walk_reference_mps,
+            Locomotion::Run => animator.clips.motion.run_reference_mps,
         };
         let dt = time.delta_secs();
         if dt > 0.0 {

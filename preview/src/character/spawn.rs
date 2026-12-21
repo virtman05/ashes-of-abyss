@@ -10,7 +10,10 @@ use bevy::scene::SceneInstanceReady;
 
 use super::animation::CharacterClips;
 use super::equipment::prepare_sockets;
-use super::{Locomotion, PlayerCharacter};
+use super::{
+    profile::{Appearance, ARCHER, EIRIN},
+    Locomotion, PlayerCharacter,
+};
 
 pub(super) fn configure(app: &mut App) {
     app.add_systems(Startup, spawn_character)
@@ -23,15 +26,17 @@ pub(super) fn configure(app: &mut App) {
         );
 }
 
-const CHARACTER_ASSET: &str = "models/characters/archer/eirin.glb";
-
 #[derive(Component)]
-struct PendingCharacter(Handle<Gltf>);
+struct PendingCharacter {
+    model: Handle<Gltf>,
+    appearance: &'static Appearance,
+}
 
 #[derive(Component)]
 struct CharacterVisual {
     root: Entity,
     clips: CharacterClips,
+    appearance: &'static Appearance,
 }
 
 #[derive(Component)]
@@ -40,13 +45,18 @@ struct RevealAfterPose {
 }
 
 fn spawn_character(mut commands: Commands, assets: Res<AssetServer>) {
+    let appearance = &EIRIN;
     commands.spawn((
-        Name::new("Эйрин Вейл"),
+        Name::new(appearance.display_name),
         PlayerCharacter,
+        ARCHER,
         Locomotion::Idle,
         Transform::from_xyz(0.0, 0.25, 4.2).with_rotation(Quat::from_rotation_y(PI)),
         Visibility::Inherited,
-        PendingCharacter(assets.load(CHARACTER_ASSET)),
+        PendingCharacter {
+            model: assets.load(appearance.asset),
+            appearance,
+        },
     ));
 }
 
@@ -58,35 +68,44 @@ fn load_visual(
     mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
     for (root, pending) in &waiting {
-        match assets.get_load_states(pending.0.id()) {
+        match assets.get_load_states(pending.model.id()) {
             Some((LoadState::Failed(problem), _, _))
             | Some((_, _, RecursiveDependencyLoadState::Failed(problem))) => {
                 commands.entity(root).remove::<PendingCharacter>();
-                load_error(&mut commands, root, &problem.to_string());
+                load_error(
+                    &mut commands,
+                    root,
+                    pending.appearance,
+                    &problem.to_string(),
+                );
                 continue;
             }
-            _ if !assets.is_loaded_with_dependencies(pending.0.id()) => continue,
+            _ if !assets.is_loaded_with_dependencies(pending.model.id()) => continue,
             _ => {}
         }
-        let Some(gltf) = gltfs.get(&pending.0) else {
+        let Some(gltf) = gltfs.get(&pending.model) else {
             continue;
         };
         commands.entity(root).remove::<PendingCharacter>();
         let Some(scene) = gltf.default_scene.as_ref().or_else(|| gltf.scenes.first()) else {
-            load_error(&mut commands, root, "в файле нет сцены");
+            load_error(&mut commands, root, pending.appearance, "в файле нет сцены");
             continue;
         };
-        let clips = match CharacterClips::load(gltf, &mut graphs) {
+        let clips = match CharacterClips::load(gltf, pending.appearance.motion, &mut graphs) {
             Ok(clips) => clips,
             Err(problem) => {
-                load_error(&mut commands, root, &problem);
+                load_error(&mut commands, root, pending.appearance, &problem);
                 continue;
             }
         };
         let visual = commands
             .spawn((
-                Name::new("Eirin rigged visual"),
-                CharacterVisual { root, clips },
+                Name::new(pending.appearance.display_name),
+                CharacterVisual {
+                    root,
+                    clips,
+                    appearance: pending.appearance,
+                },
                 SceneRoot(scene.clone()),
                 Visibility::Hidden,
             ))
@@ -132,14 +151,30 @@ fn bind_scene(
         }
     }
     if bound == 0 {
-        load_error(&mut commands, visual.root, "у сцены нет AnimationPlayer");
+        load_error(
+            &mut commands,
+            visual.root,
+            visual.appearance,
+            "у сцены нет AnimationPlayer",
+        );
         return;
     }
-    let sockets = prepare_sockets(&mut commands, &entities, &names, &skins, &parents);
+    let sockets = prepare_sockets(
+        &mut commands,
+        &entities,
+        &names,
+        &skins,
+        &parents,
+        visual.appearance,
+    );
     commands
         .entity(scene)
         .insert(RevealAfterPose { skip_first: true });
-    info!("Eirin rig ready: Idle, Walk, Run; {bound} player(s), {sockets}/5 equipment sockets");
+    info!(
+        "Character rig ready: {}; {bound} player(s), {sockets}/{} equipment sockets",
+        visual.appearance.display_name,
+        visual.appearance.sockets.len()
+    );
 }
 
 fn reveal_visual(
@@ -160,11 +195,14 @@ fn reveal_visual(
     }
 }
 
-fn load_error(commands: &mut Commands, root: Entity, details: &str) {
-    error!("Eirin asset failed ({CHARACTER_ASSET}): {details}");
+fn load_error(commands: &mut Commands, root: Entity, appearance: &Appearance, details: &str) {
+    error!("Character asset failed ({}): {details}", appearance.asset);
     commands.entity(root).remove::<PendingCharacter>();
     commands.spawn((
-        Text::new("Не удалось загрузить модель Эйрин."),
+        Text::new(format!(
+            "Не удалось загрузить модель: {}",
+            appearance.display_name
+        )),
         TextFont {
             font_size: 20.0,
             ..default()

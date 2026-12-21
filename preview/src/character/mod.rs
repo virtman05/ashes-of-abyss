@@ -1,6 +1,9 @@
 mod animation;
 pub mod equipment;
+mod profile;
 mod spawn;
+
+pub use profile::CharacterClass;
 
 use bevy::app::Animation;
 use bevy::prelude::*;

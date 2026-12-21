@@ -1,22 +1,56 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Пепел Бездны · Карта забега</title>
 <style>
-:root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.cards:has(>.route){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:420px){.cards:has(>.route){grid-template-columns:1fr}}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}.error{color:#ffc1aa}[hidden]{display:none!important}
+:root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.cards:has(>.route){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:420px){.cards:has(>.route){grid-template-columns:1fr}}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}.gear-list{display:grid;gap:.55rem;margin:.75rem 0 1rem}.gear-item{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.6rem;padding:.7rem;border:1px solid var(--line);border-radius:.7rem}.gear-item p{margin:0;color:var(--dim);font-size:.88rem}.gear-item button{padding:.4rem .7rem}.equipped{color:var(--leaf);font-size:.84rem}[hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.33.1 · тест забега</div>
+<div class="chapter">Пепел Бездны · Alpha 0.34 · тест забега</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <section id="view" class="panel" aria-labelledby="screenTitle"></section>
 <p id="notices" class="dim" role="status" aria-live="polite"></p>
-<p class="dim foot">В Alpha 0.33.1 у навыков дольше откат, а лесной преследователь меняет атаки в зависимости от дистанции. На телефоне поверните экран горизонтально. Эхо рейтинга после прохождения NG+3, магазины и эффекты артефактов в этой сборке не включены.</p>
+<p class="dim foot">Талисманы действуют только в текущем забеге. Экипировать можно один. На телефоне удобнее играть горизонтально.</p>
 </main>
 <script>
 "use strict";
 const view=document.querySelector("#view"), summary=document.querySelector("#summary"), title=document.querySelector("#screenTitle"), app=document.querySelector("#app"), notices=document.querySelector("#notices");
-const storageKey="ashes-harness-run-v1", loot={fight:"Знак следопыта",samurai:"Печать дуэлянта",stalker:"Клык следопыта",chest:"Осколок янтаря"};
-let node=null, path=null, screen="map", frame=null, pending=null;
-try{const saved=localStorage.getItem(storageKey);if(Object.hasOwn(loot,saved))path=saved;}catch{}
+const legacyKey="ashes-harness-run-v1", storageKey="ashes-harness-run-v2";
+const rewards={
+ fight:{id:"scout",name:"Знак следопыта",effect:"Выносливость восстанавливается на 40/с вместо 29/с."},
+ samurai:{id:"seal",name:"Печать дуэлянта",effect:"+20 к максимальному и начальному здоровью."},
+ stalker:{id:"fang",name:"Клык следопыта",effect:"+4 урона за каждое попадание обычным ударом."},
+ chest:{id:"amber",name:"Осколок янтаря",effect:"Кувырок тратит 19 выносливости вместо 26."},
+};
+const follow = first => first==="samurai" ? ["stalker"] : first==="stalker" ? ["samurai"] : ["samurai","stalker"];
+const emptyRun = () => ({completed:[], equipped:null, finished:false});
+function normalize(saved){
+ const out=emptyRun();
+ if(!saved || !Array.isArray(saved.completed))return out;
+ const [first,second]=saved.completed;
+ if(typeof first!=="string"||!Object.hasOwn(rewards,first))return out;
+ out.completed.push(first);
+ if(follow(first).includes(second))out.completed.push(second);
+ if(out.completed.some(route=>rewards[route].id===saved.equipped))out.equipped=saved.equipped;
+ out.finished=saved.finished===true || out.completed.length===2;
+ return out;
+}
+let node=null, screen="map", frame=null, pending=null, run=emptyRun();
+function save(){
+ try{localStorage.setItem(storageKey,JSON.stringify(run));}catch{}
+}
+try{
+ const saved=localStorage.getItem(storageKey), legacy=localStorage.getItem(legacyKey);
+ if(saved!==null){
+   try{run=normalize(JSON.parse(saved));}catch{}
+   // Presence of v2 always takes priority; retain v1 in case of a release rollback.
+ }else if(legacy!==null){
+   run=normalize({completed:[legacy]});save();
+ }
+}catch{}
+const owns = id => run.completed.some(route=>rewards[route].id===id);
+const gear = () => owns(run.equipped) ? run.equipped : null;
+const available = kind => !run.finished && (run.completed.length===0
+ ? Object.hasOwn(rewards,kind) : run.completed.length===1 && follow(run.completed[0]).includes(kind));
 function notice(s){notices.textContent=s}
 function action(text,fn,{primary=false,detail="",disabled=false}={}){
  const b=document.createElement("button");b.type="button";b.disabled=disabled;
@@ -24,32 +58,82 @@ function action(text,fn,{primary=false,detail="",disabled=false}={}){
  else{b.textContent=text;if(primary)b.classList.add("primary");}
  b.addEventListener("click",fn);return b;
 }
-function status(){summary.replaceChildren();if(path){const s=document.createElement("strong");s.textContent="Артефакт: "+loot[path];summary.append(s);}else{summary.textContent="Маршрут не выбран · Артефактов: 0";}}
+function status(){
+ summary.replaceChildren();
+ const item=run.completed.map(route=>rewards[route]).find(item=>item.id===gear());
+ summary.textContent="Пройдено: "+run.completed.length+"/2 · Талисманов: "+run.completed.length;
+ if(item){const label=document.createElement("strong");label.textContent="Экипирован: "+item.name;summary.append(label);}
+}
 function page(next,label,html,cardActions=[]){
  if(frame){frame.remove();frame=null;}if(pending){clearTimeout(pending);pending=null;}
  screen=next;title.textContent=label;app.classList.toggle("arena",["fight","samurai","stalker"].includes(next));view.innerHTML=html;notice("");status();
  if(cardActions.length){const row=document.createElement("div");row.className="cards";row.append(...cardActions);view.append(row);}
 }
 const trail='<svg viewBox="0 0 420 166" role="img" aria-label="Старт, выбор между поляной, дуэлью, засадой или сундуком, затем выход"><path d="M92 83 L210 24 L328 83 M92 83 L210 63 L328 83 M92 83 L210 102 L328 83 M92 83 L210 141 L328 83" fill="none" stroke="#847557" stroke-width="2" stroke-dasharray="6 6"/><g stroke="#dbb679" fill="#292e27" stroke-width="2"><circle cx="92" cy="83" r="13"/><circle cx="210" cy="24" r="15"/><circle cx="210" cy="63" r="15"/><circle cx="210" cy="102" r="15"/><circle cx="210" cy="141" r="15"/><circle cx="328" cy="83" r="13"/></g><g fill="#f3e5c7" text-anchor="middle" font-family="system-ui"><text x="92" y="87" font-size="12">●</text><text x="210" y="29" font-size="13">Б</text><text x="210" y="68" font-size="13">Д</text><text x="210" y="107" font-size="13">З</text><text x="210" y="146" font-size="13">С</text><text x="328" y="88" font-size="12">✓</text></g></svg>';
+const routeButtons={
+ fight:()=>action("Бой",fight,{detail:"Эйрин · тренировочная мишень"}),
+ samurai:()=>action("Дуэль",()=>samurai(),{detail:"Самурай · страж каменных ворот"}),
+ stalker:()=>action("Лесная засада",()=>samurai("stalker"),{detail:"Самурай · лесной преследователь"}),
+ chest:()=>action("Сундук",chest,{detail:"Без боя · один талисман"}),
+};
 function map(){
  node=null;
- page("map","Карта забега",'<div class="chapter">Глава 01 · Проклятый лес</div><h2>Развилка у старого тракта</h2>'+trail+(path?'<p>Узел пройден. Можно завершить маршрут.</p>':'<p>Выбери один узел. Остальные останутся непосещёнными в этом забеге.</p>'),
- path?[action("К выходу из леса",finish,{primary:true}),action("Новый забег",reset)]:
- [action("Бой",fight,{detail:"Эйрин · тренировочная мишень"}),action("Дуэль",()=>samurai(),{detail:"Самурай · страж каменных ворот"}),action("Лесная засада",()=>samurai("stalker"),{detail:"Новый бой · стремительный противник"}),action("Сундук",chest,{detail:"Без боя · один артефакт"})]);
+ const count=run.completed.length;
+ const detail=run.finished ? "Забег завершён. Можно посмотреть добычу или начать заново."
+  : count ? "Впереди ещё один бой. Выбери талисман перед входом или закончи забег сейчас."
+  : "Выбери первый узел. Полученный талисман поможет в следующем бою.";
+ const choices=run.finished ? [] : Object.keys(routeButtons).filter(available).map(key=>routeButtons[key]());
+ const extra=count?[action("Экипировка",()=>equipment()),run.finished?action("Новый забег",reset):action("К выходу из леса",finish)]:[];
+ page("map","Карта забега",'<div class="chapter">Глава 01 · Проклятый лес</div><h2>Развилка у старого тракта</h2>'+trail+'<p>'+detail+'</p>',choices);
+ if(extra.length){const row=document.createElement("div");row.className="cards";row.style.marginTop=choices.length?".75rem":"0";row.append(...extra);view.append(row);}
 }
-function finish(){if(!path)return;page("finish","Маршрут пройден","<h2>Выход из леса</h2><p>Артефакт сохранён в этом браузере. Это короткий тестовый забег.</p>",[action("На карту",map),action("Новый забег",reset,{primary:true})]);}
-function reset(){path=null;try{localStorage.removeItem(storageKey);}catch{}map();focus();}
+function finish(){
+ if(!run.completed.length)return;
+ run.finished=true;save();
+ page("finish","Маршрут пройден","<h2>Выход из леса</h2><p>Добыча этого забега сохранена в браузере. Новый забег начнётся без талисманов.</p>",[action("На карту",()=>{map();focus();}),action("Новый забег",reset,{primary:true})]);
+ focus();
+}
+function reset(){run=emptyRun();try{localStorage.removeItem(legacyKey);}catch{}save();map();focus();}
+function equip(id){
+ if(run.finished||!owns(id))return;
+ run.equipped=gear()===id ? null : id;
+ save();status();
+}
+function inventory(redraw){
+ const list=document.createElement("div");list.className="gear-list";
+ for(const route of run.completed){
+  const item=rewards[route], current=gear()===item.id, card=document.createElement("div");
+  card.className="gear-item";
+  const desc=document.createElement("div"),name=document.createElement("strong"),effect=document.createElement("p");
+  name.textContent=item.name;effect.textContent=item.effect;desc.append(name,effect);
+  if(current){const badge=document.createElement("span");badge.className="equipped";badge.textContent="Экипирован";desc.append(badge);}
+  card.append(desc);
+  if(!run.finished){
+   const b=action(current?"Снять":"Экипировать",()=>{equip(item.id);redraw();},{primary:!current});
+   b.setAttribute("aria-label",(current?"Снять: ":"Экипировать: ")+item.name);
+   card.append(b);
+  }
+  list.append(card);
+ }
+ return list;
+}
+function equipment(){
+ if(!run.completed.length)return;
+ page("gear","Экипировка","<p>Один талисман на бой. Эффекты действуют на самурая.</p>");
+ view.append(inventory(equipment),action("На карту",()=>{map();focus();}));
+ focus();
+}
 function focus(){title.focus();}
-function chest(){if(path)return;node="chest";page("chest","Сундук на перепутье","<p>Между корнями лежит старый сундук. Его можно открыть без боя.</p>",[action("Открыть сундук",()=>award("chest"),{primary:true}),action("На карту",()=>{map();focus();})]);focus();}
+function chest(){if(!available("chest"))return;node="chest";page("chest","Сундук на перепутье","<p>Между корнями лежит старый сундук. Его можно открыть без боя.</p>",[action("Открыть сундук",()=>award("chest"),{primary:true}),action("На карту",()=>{map();focus();})]);focus();}
 function fight(){
- if(path)return;node="fight";
+ if(!available("fight"))return;node="fight";
  page("fight","Учебная поляна",'<p>Попади стрелой в мишень, чтобы получить награду. ПК: WASD бег, Пробел кувырок (25 выносливости), ПКМ прицел, ЛКМ удерживать и отпустить. Телефон: «Лук» и «Кувырок» в горизонтальном режиме.</p>',[action("На карту без награды",()=>{map();focus();})]);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер. Сундук работает прямо из файла.");return;}
  frame=document.createElement("iframe");frame.title="3D-арена с Эйрин";frame.allow="fullscreen";frame.src="arena/index.html?quality=low";view.append(frame);
 }
 function samurai(kind="samurai"){
- if(path)return;
+ if(!["samurai","stalker"].includes(kind)||!available(kind))return;
  const forest=kind==="stalker";node=kind;
  const tips=forest
    ?"Вблизи преследователь может ударить дважды, издали — броситься вперёд. Не спеши отвечать между ударами. После промаха он открывается."
@@ -61,16 +145,25 @@ function samurai(kind="samurai"){
  duelFrame.addEventListener("load",()=>{
    if(frame===duelFrame && screen===kind && document.activeElement===title)duelFrame.contentWindow?.focus();
  });
- duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"");view.append(duelFrame);
+ const equipped=gear();
+ duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(equipped?"&gear="+equipped:"");view.append(duelFrame);
+}
+function reward(kind){
+ const item=rewards[kind];
+ page("reward","Награда",'<p class="loot"></p><p class="dim"></p>');
+ view.querySelector(".loot").textContent=item.name;
+ view.querySelector(".dim").textContent=run.finished ? "Это второй талисман. Забег завершён." : "Можешь экипировать талисман сейчас, чтобы получить его эффект в следующем бою.";
+ view.append(inventory(()=>reward(kind)));
+ const row=document.createElement("div");row.className="cards";
+ row.append(action(run.finished?"К выходу из леса":"Вернуться на карту",run.finished?finish:()=>{map();focus();},{primary:true}));
+ view.append(row);focus();
 }
 function award(kind){
- if(path||node!==kind||screen!==kind)return;
- path=kind;try{localStorage.setItem(storageKey,path);}catch{}
- page("reward","Награда",'<p class="loot"></p><p>Артефакт записан в журнал забега. В этом Harness он не меняет характеристики.</p>',[action("Вернуться на карту",()=>{map();focus();},{primary:true})]);
- view.querySelector(".loot").textContent=loot[path];focus();
+ if(!available(kind)||node!==kind||screen!==kind)return;
+ run=normalize({...run,completed:[...run.completed,kind]});save();reward(kind);
 }
 window.addEventListener("message",e=>{
- if(e.origin!==location.origin||!frame||e.source!==frame.contentWindow||screen!==node||path||pending!==null)return;
+ if(e.origin!==location.origin||!frame||e.source!==frame.contentWindow||screen!==node||!available(screen)||pending!==null)return;
  if(["samurai","stalker"].includes(screen)&&e.data?.type==="ashes-samurai-win"&&Boolean(e.data.stalker)===(screen==="stalker")){
   const won=screen;
   notice(won==="stalker"?"Засада отбита":"Дуэль выиграна");pending=setTimeout(()=>award(won),850);return;

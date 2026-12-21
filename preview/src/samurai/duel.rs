@@ -131,7 +131,75 @@ const PARRY_RECHARGE: f32 = 0.66;
 const PARRY_BEGIN: f32 = 0.05;
 const PARRY_END: f32 = 0.25;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gear {
+    #[default]
+    Standard,
+    Seal,
+    Fang,
+    Amber,
+    Scout,
+}
+
+impl Gear {
+    pub fn from_query(id: &str) -> Self {
+        match id {
+            "seal" => Self::Seal,
+            "fang" => Self::Fang,
+            "amber" => Self::Amber,
+            "scout" => Self::Scout,
+            _ => Self::Standard,
+        }
+    }
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Standard => "",
+            Self::Seal => "seal",
+            Self::Fang => "fang",
+            Self::Amber => "amber",
+            Self::Scout => "scout",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Standard => "Без талисмана",
+            Self::Seal => "Печать дуэлянта · +20 к здоровью",
+            Self::Fang => "Клык следопыта · +4 к урону обычного удара",
+            Self::Amber => "Осколок янтаря · кувырок тратит 19 выносливости",
+            Self::Scout => "Знак следопыта · восстановление 40 выносливости/с",
+        }
+    }
+
+    pub const fn max_hp(self) -> u8 {
+        MAX_PLAYER_HP + if matches!(self, Self::Seal) { 20 } else { 0 }
+    }
+    pub const fn dodge_cost(self) -> f32 {
+        if matches!(self, Self::Amber) {
+            19.0
+        } else {
+            DODGE_COST
+        }
+    }
+    const fn regen(self) -> f32 {
+        if matches!(self, Self::Scout) {
+            40.0
+        } else {
+            29.0
+        }
+    }
+    const fn light_bonus(self) -> u8 {
+        if matches!(self, Self::Fang) {
+            4
+        } else {
+            0
+        }
+    }
+}
+
 pub struct Duel {
+    pub gear: Gear,
     pub player_hp: u8,
     pub target_hp: u8,
     pub stalker: bool,
@@ -156,6 +224,7 @@ pub struct Duel {
 impl Default for Duel {
     fn default() -> Self {
         Self {
+            gear: Gear::Standard,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
             stalker: false,
@@ -180,12 +249,23 @@ impl Default for Duel {
 }
 
 impl Duel {
+    #[cfg(test)]
     pub fn new(stalker: bool) -> Self {
+        Self::equipped(stalker, Gear::Standard)
+    }
+
+    pub fn equipped(stalker: bool, gear: Gear) -> Self {
         Self {
+            gear,
+            player_hp: gear.max_hp(),
             stalker,
             target_hp: if stalker { STALKER_HP } else { MAX_TARGET_HP },
             ..Self::default()
         }
+    }
+
+    pub fn restart(&mut self) {
+        *self = Self::equipped(self.stalker, self.gear);
     }
 
     pub fn input(&mut self, keys: Keys) {
@@ -193,11 +273,11 @@ impl Duel {
             return;
         }
         if keys.dodge && self.player.can_dodge() {
-            if self.stamina < DODGE_COST {
+            if self.stamina < self.gear.dodge_cost() {
                 self.signal(Cue::NoStamina);
                 return;
             }
-            self.stamina -= DODGE_COST;
+            self.stamina -= self.gear.dodge_cost();
             self.stamina_delay = 0.72;
             self.player = Action::new(Move::Dodge);
             self.buffered = false;
@@ -239,7 +319,7 @@ impl Duel {
         self.heavy_left = (self.heavy_left - dt).max(0.0);
         self.stamina_delay = (self.stamina_delay - dt).max(0.0);
         if self.stamina_delay == 0.0 {
-            self.stamina = (self.stamina + 29.0 * dt).min(100.0);
+            self.stamina = (self.stamina + self.gear.regen() * dt).min(100.0);
         }
         self.parry_left = (self.parry_left - dt).max(0.0);
         self.target_wait = (self.target_wait - dt).max(0.0);
@@ -247,7 +327,8 @@ impl Duel {
         self.target.elapsed += dt;
         let attack = match self.player.pose {
             Move::Light(i) => self.player.contact_at(LIGHT_CONTACT).then(|| {
-                let damage = [16, 20, 32][i.saturating_sub(1).min(2) as usize];
+                let damage =
+                    [16, 20, 32][i.saturating_sub(1).min(2) as usize] + self.gear.light_bonus();
                 (1.72, 0.37, damage, Cue::Light(i, damage))
             }),
             Move::Dash => self
@@ -762,6 +843,96 @@ mod tests {
         run(&mut missed, 28, 1.4, 1.0);
         assert_eq!(missed.target_hp, STALKER_HP - 16);
         assert_eq!(missed.target.pose, Move::Hit);
+    }
+
+    #[test]
+    fn seal_sets_starting_and_max_health_and_survives_restart() {
+        let mut d = Duel::equipped(true, Gear::Seal);
+        assert_eq!(
+            (d.player_hp, d.gear.max_hp(), d.target_hp),
+            (120, 120, STALKER_HP)
+        );
+        d.player_hp = 43;
+        d.stamina = 18.0;
+        d.input(DASH);
+        d.restart();
+        assert_eq!(d.gear, Gear::Seal);
+        assert!(d.stalker);
+        assert_eq!(
+            (d.player_hp, d.target_hp, d.dash_left, d.stamina),
+            (120, STALKER_HP, 0.0, 100.0)
+        );
+    }
+
+    #[test]
+    fn fang_only_improves_each_light_hit() {
+        let mut d = Duel {
+            target_wait: 99.0,
+            ..Duel::equipped(false, Gear::Fang)
+        };
+        d.input(LIGHT);
+        run(&mut d, 29, 1.2, 1.0);
+        assert_eq!(d.target_hp, 76);
+        d.input(LIGHT);
+        run(&mut d, 61, 1.2, 1.0);
+        assert_eq!(d.target_hp, 52);
+        d.input(LIGHT);
+        run(&mut d, 67, 1.2, 1.0);
+        assert_eq!(d.target_hp, 16);
+        let mut skill = Duel::equipped(false, Gear::Fang);
+        skill.input(DASH);
+        run(&mut skill, 28, 1.2, 1.0);
+        assert_eq!(skill.target_hp, 65);
+        skill.restart();
+        skill.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        run(&mut skill, 62, 3.10, 1.0);
+        assert_eq!(skill.target_hp, MAX_TARGET_HP - HEAVY_DAMAGE);
+    }
+
+    #[test]
+    fn amber_roll_cost_and_scout_regeneration_are_independent() {
+        let dodge = Keys {
+            dodge: true,
+            ..Default::default()
+        };
+        let mut amber = Duel::equipped(false, Gear::Amber);
+        amber.stamina = 20.0;
+        amber.input(dodge);
+        assert_eq!(amber.player.pose, Move::Dodge);
+        assert_eq!(amber.stamina, 1.0);
+        let mut scout = Duel::equipped(false, Gear::Scout);
+        scout.input(dodge);
+        assert_eq!(scout.stamina, 74.0);
+        scout.stamina_delay = 0.0;
+        scout.tick(0.5, 5.0, 1.0);
+        assert_eq!(scout.stamina, 94.0);
+        amber.stamina_delay = 0.0;
+        amber.tick(0.5, 5.0, 1.0);
+        assert_eq!(amber.stamina, 15.5);
+    }
+
+    #[test]
+    fn only_known_gear_ids_apply_and_standard_keeps_old_rules() {
+        for (id, gear) in [
+            ("seal", Gear::Seal),
+            ("fang", Gear::Fang),
+            ("amber", Gear::Amber),
+            ("scout", Gear::Scout),
+        ] {
+            assert_eq!(Gear::from_query(id), gear);
+            assert_eq!(gear.id(), id);
+        }
+        for id in ["", "undefined", "SEAL", "seal&fang", "other"] {
+            assert_eq!(Gear::from_query(id), Gear::Standard);
+        }
+        let d = Duel::new(false);
+        assert_eq!(
+            (d.gear, d.player_hp, d.gear.dodge_cost(), d.gear.regen()),
+            (Gear::Standard, 100, 26.0, 29.0)
+        );
     }
 
     #[test]

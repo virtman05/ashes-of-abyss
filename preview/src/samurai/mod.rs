@@ -4,7 +4,7 @@ mod visual;
 mod web;
 
 use bevy::{app::Animation, prelude::*};
-use duel::{Cue, Duel, Keys, Move, DODGE_MOVEMENT};
+use duel::{Cue, Duel, Gear, Keys, Move, DODGE_MOVEMENT};
 
 pub use web::is_samurai;
 
@@ -69,7 +69,7 @@ struct Arena {
 impl Default for Arena {
     fn default() -> Self {
         Self {
-            duel: Duel::new(web::is_stalker()),
+            duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear())),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,
@@ -133,7 +133,7 @@ fn update_duel(
         (b, a)
     };
     if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
-        arena.duel = Duel::new(arena.duel.stalker);
+        arena.duel.restart();
         arena.flash = None;
         arena.flinches = [None; 2];
         arena.started = false;
@@ -203,7 +203,7 @@ fn update_duel(
     if !arena.duel.player.free()
         && keys.dodge
         && arena.duel.player.can_dodge()
-        && arena.duel.stamina >= duel::DODGE_COST
+        && arena.duel.stamina >= arena.duel.gear.dodge_cost()
         && walk != Vec3::ZERO
     {
         arena.facing = walk;

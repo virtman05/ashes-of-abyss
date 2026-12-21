@@ -10,8 +10,8 @@ use bevy::{
 
 use super::{
     duel::{
-        Move, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT,
-        LUNGE_CONTACT,
+        Gear, Move, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT, HEAVY_CONTACT,
+        LIGHT_CONTACT, LUNGE_CONTACT,
     },
     Actor, Arena, FLINCH_DURATION,
 };
@@ -192,6 +192,7 @@ fn scene_ready(
     names: Query<&Name>,
     materials_on_mesh: Query<&MeshMaterial3d<StandardMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut arena: ResMut<Arena>,
 ) {
     let scene = trigger.entity();
@@ -230,6 +231,21 @@ fn scene_ready(
                         .insert(MeshMaterial3d(replacement.clone()));
                 }
             }
+        }
+
+        if data.actor == Actor::Player
+            && arena.duel.gear != Gear::Standard
+            && names
+                .get(entity)
+                .is_ok_and(|name| name.as_str() == "spine_03")
+        {
+            attach_talisman(
+                &mut commands,
+                entity,
+                arena.duel.gear,
+                &mut meshes,
+                &mut materials,
+            );
         }
 
         if data.actor == Actor::Player
@@ -279,6 +295,76 @@ fn scene_ready(
             "target"
         }
     );
+}
+
+fn attach_talisman(
+    commands: &mut Commands,
+    spine: Entity,
+    gear: Gear,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    let (mesh, tint, rotation) = match gear {
+        Gear::Seal => (
+            Mesh::from(Cylinder::new(0.055, 0.024)),
+            Color::srgb(0.42, 0.90, 1.0),
+            Quat::from_rotation_x(FRAC_PI_2),
+        ),
+        Gear::Fang => (
+            Mesh::from(Capsule3d::new(0.021, 0.078)),
+            Color::srgb(0.98, 0.94, 0.74),
+            Quat::from_rotation_z(-0.57),
+        ),
+        Gear::Amber => (
+            Mesh::from(Cuboid::new(0.072, 0.072, 0.035)),
+            Color::srgb(1.0, 0.69, 0.16),
+            Quat::from_rotation_z(FRAC_PI_4),
+        ),
+        Gear::Scout => (
+            Mesh::from(Cuboid::new(0.067, 0.105, 0.025)),
+            Color::srgb(0.49, 1.0, 0.61),
+            Quat::from_rotation_z(-0.25),
+        ),
+        Gear::Standard => return,
+    };
+    let token = meshes.add(mesh);
+    let rim = meshes.add(Cylinder::new(0.069, 0.021));
+    let dark = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.15, 0.11, 0.09),
+        metallic: 0.38,
+        ..default()
+    });
+    let light = materials.add(StandardMaterial {
+        base_color: tint,
+        emissive: tint.to_linear(),
+        ..default()
+    });
+    commands.entity(spine).with_children(|mount| {
+        // Authored glTF torso is bounded by roughly +0.175/-0.195m in rest pose.
+        // Mount both faces of the badge to the actual animated upper-spine joint.
+        for (face, x, y, z) in [("front", 0.073, 0.02, 0.211), ("back", 0.073, 0.03, -0.219)] {
+            mount
+                .spawn((
+                    Name::new(format!("Talisman {} {face}", gear.id())),
+                    Transform::from_xyz(x, y, z),
+                    Visibility::Inherited,
+                ))
+                .with_children(|mark| {
+                    mark.spawn((
+                        Mesh3d(rim.clone()),
+                        MeshMaterial3d(dark.clone()),
+                        Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                    ));
+                    mark.spawn((
+                        Mesh3d(token.clone()),
+                        MeshMaterial3d(light.clone()),
+                        Transform::from_xyz(0.0, 0.0, 0.024 * z.signum()).with_rotation(rotation),
+                    ));
+                });
+        }
+    });
+    info!("Samurai talisman attached to spine_03: {}", gear.id());
 }
 
 pub(super) fn animate(

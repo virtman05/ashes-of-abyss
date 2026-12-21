@@ -14,6 +14,7 @@ const ACTIONS = [
     ['Заново','Начать заново',128,'R'],
 ];
 export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
+export function duel_gear() { return new URLSearchParams(location.search).get("gear") || ""; }
 export function is_stalker() { return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
 export function samurai_win() {
     if (parent !== window && location.origin !== 'null') {
@@ -159,7 +160,7 @@ export function duel_status(text) {
     const node = document.getElementById('ashes-duel-status');
     if (node && node.textContent !== text) node.textContent = text;
 }
-export function duel_controls() {
+export function duel_controls(gearId, gearLabel) {
     if (ui) return ui.touch;
     const touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
     const panel = document.createElement('div');
@@ -167,9 +168,14 @@ export function duel_controls() {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.33.1</span>
+      <span class="duel-version">ALPHA 0.34</span>
+      <span id="ashes-duel-gear"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
         <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter></div>`;
+    const gear = panel.querySelector('#ashes-duel-gear');
+    gear.textContent = gearLabel;
+    gear.dataset.gear = gearId || 'standard';
+    gear.classList.toggle('duel-sr-only', !gearId);
     document.body.append(panel);
     installAudio(panel);
     document.addEventListener('contextmenu', event => { if (event.target instanceof HTMLCanvasElement || panel.contains(event.target)) event.preventDefault(); });
@@ -180,6 +186,9 @@ export function duel_controls() {
       .duel-version,.duel-vigor {position:absolute;left:50%;transform:translateX(-50%);width:max-content;
         max-width:90vw;background:#13111be8;border:1px solid #756254;border-radius:20px;padding:3px 9px}
       .duel-version {top:max(5px,env(safe-area-inset-top));color:#f4cc9d;letter-spacing:.07em;font-size:10px}
+      #ashes-duel-gear:not(.duel-sr-only) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 27px);
+        left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
+        border:1px solid #827356;border-radius:20px;background:#13111be8;color:#ffe8ce;font-size:clamp(9px,2.4vw,11px);}
       #ashes-duel-sound {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 76px);left:max(12px,env(safe-area-inset-left));
         pointer-events:auto;min-width:82px;min-height:44px;padding:2px 6px;
         border:1px solid #9a7e61;border-radius:20px;background:#13111be8;color:#ffe8ce;font:650 11px system-ui;
@@ -282,10 +291,11 @@ export function duel_read_controls() { const bits = down | presses; presses = 0;
 extern "C" {
     pub fn is_samurai() -> bool;
     pub fn is_stalker() -> bool;
+    pub fn duel_gear() -> String;
     pub fn duel_sound(event: &str);
     pub fn samurai_win();
     pub fn duel_status(text: &str);
-    pub fn duel_controls() -> bool;
+    pub fn duel_controls(gear_id: &str, gear_label: &str) -> bool;
     pub fn duel_hud(stamina: f32, dodge_ready_s: f32, skill1_ready_s: f32, skill2_ready_s: f32);
     pub fn duel_read_controls() -> u32;
 }
@@ -307,10 +317,17 @@ pub fn duel_status(_: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_hud(_: f32, _: f32, _: f32, _: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
-pub fn duel_controls() -> bool {
+pub fn duel_controls(_: &str, _: &str) -> bool {
     false
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_read_controls() -> u32 {
     0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_gear() -> String {
+    std::env::args()
+        .find_map(|arg| arg.strip_prefix("--gear=").map(str::to_owned))
+        .unwrap_or_default()
 }

@@ -4,8 +4,8 @@ use bevy::prelude::*;
 
 use super::{
     duel::{
-        Cue, Move, DODGE_COST, ENEMY_AREA_CONTACT, ENEMY_AREA_RADIUS, HEAVY_CONTACT, HEAVY_RADIUS,
-        MAX_PLAYER_HP, MAX_TARGET_HP,
+        Cue, Move, ENEMY_AREA_CONTACT, ENEMY_AREA_RADIUS, HEAVY_CONTACT, HEAVY_RADIUS,
+        MAX_TARGET_HP,
     },
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
@@ -49,7 +49,7 @@ pub(super) fn setup(
     mut arena: ResMut<Arena>,
     assets: Res<AssetServer>,
 ) {
-    arena.mobile = web::duel_controls();
+    arena.mobile = web::duel_controls(arena.duel.gear.id(), arena.duel.gear.description());
     commands.insert_resource(ClearColor(if arena.duel.stalker {
         Color::srgb(0.086, 0.145, 0.156)
     } else {
@@ -782,7 +782,7 @@ pub(super) fn update_view(
     };
     for (kind, mut label, mut tint) in &mut readouts {
         let value = match kind {
-            Readout::Player => format!("Самурай  {}/{}", duel.player_hp, MAX_PLAYER_HP),
+            Readout::Player => format!("Самурай  {}/{}", duel.player_hp, duel.gear.max_hp()),
             Readout::Target => format!("{enemy_name}  {}/{}", duel.target_hp, enemy_hp_max),
             Readout::Cue => {
                 tint.0 = color;
@@ -814,7 +814,11 @@ pub(super) fn update_view(
     };
     web::duel_hud(
         duel.stamina / 100.0,
-        if !duel.won && !duel.lost && duel.player.can_dodge() && duel.stamina >= DODGE_COST {
+        if !duel.won
+            && !duel.lost
+            && duel.player.can_dodge()
+            && duel.stamina >= duel.gear.dodge_cost()
+        {
             0.0
         } else {
             -1.0
@@ -828,7 +832,7 @@ pub(super) fn update_view(
     ));
     for (kind, mut node) in &mut bars {
         let (hp, max) = match kind {
-            HealthBar::Player => (duel.player_hp, MAX_PLAYER_HP),
+            HealthBar::Player => (duel.player_hp, duel.gear.max_hp()),
             HealthBar::Target => (duel.target_hp, enemy_hp_max),
         };
         let width = Val::Percent(f32::from(hp) * 100. / f32::from(max));

@@ -28,4 +28,5 @@ pub enum Locomotion {
     Idle,
     Walk,
     Run,
+    Dodge,
 }

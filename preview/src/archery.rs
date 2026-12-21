@@ -21,12 +21,8 @@ pub struct ArcheryTuning {
     full_draw: f32,
     flight_life: f32,
     stamina_max: f32,
-    sprint_cost: f32,
-    draw_cost: f32,
-    hold_cost: f32,
     recovery_rate: f32,
     recovery_delay: f32,
-    sprint_restart: f32,
 }
 
 impl Default for ArcheryTuning {
@@ -37,12 +33,8 @@ impl Default for ArcheryTuning {
             full_draw: 1.10,
             flight_life: 8.,
             stamina_max: 100.,
-            sprint_cost: 12.,
-            draw_cost: 8.,
-            hold_cost: 5.,
             recovery_rate: 18.,
             recovery_delay: 0.7,
-            sprint_restart: 20.,
         }
     }
 }
@@ -50,38 +42,24 @@ impl Default for ArcheryTuning {
 #[derive(Resource)]
 pub struct Stamina {
     pub value: f32,
-    exhausted: bool,
     recovery_in: f32,
-    run_cost: f32,
     recovery_delay: f32,
-    restart: f32,
 }
 impl Default for Stamina {
     fn default() -> Self {
         let c = ArcheryTuning::default();
         Self {
             value: c.stamina_max,
-            exhausted: false,
             recovery_in: 0.,
-            run_cost: c.sprint_cost,
             recovery_delay: c.recovery_delay,
-            restart: c.sprint_restart,
         }
     }
 }
 impl Stamina {
-    pub fn spend_running(&mut self, dt: f32) -> bool {
-        if self.exhausted {
-            if self.value < self.restart {
-                return false;
-            }
-            self.exhausted = false;
-        }
-        let ok = self.spend(self.run_cost * dt);
-        if !ok {
-            self.exhausted = true;
-        }
-        ok
+    pub const ROLL_COST: f32 = 25.0;
+
+    pub fn spend_roll(&mut self) -> bool {
+        self.spend(Self::ROLL_COST)
     }
     fn spend(&mut self, cost: f32) -> bool {
         if self.value < cost {
@@ -253,7 +231,6 @@ fn update_draw(
     cfg: Res<ArcheryTuning>,
     geom: Res<LevelGeometry>,
     mut state: ResMut<ShotState>,
-    mut stamina: ResMut<Stamina>,
     mut visual: ResMut<BowVisualInput>,
     pose: Res<BowVisualPose>,
     assets: Res<BowVisualAssets>,
@@ -286,21 +263,12 @@ fn update_draw(
             if trial.active && trial.shots >= TRIAL_SHOTS {
                 set_message(&mut state, "Испытание завершено. Повтор: T", elapsed);
             } else if arrows.iter().count() < MAX_IN_FLIGHT && elapsed - state.last_release > 0.19 {
-                if stamina.spend(cfg.draw_cost) {
-                    state.draw = Some(0.);
-                } else {
-                    set_message(&mut state, "Мало выносливости", elapsed);
-                }
+                state.draw = Some(0.);
             }
         }
         if let Some(age) = state.draw {
             if input.draw_held {
-                if age >= cfg.full_draw && !stamina.spend(cfg.hold_cost * dt) {
-                    state.draw = None;
-                    set_message(&mut state, "Выносливость закончилась", elapsed);
-                } else {
-                    state.draw = Some((age + dt).min(cfg.full_draw));
-                }
+                state.draw = Some((age + dt).min(cfg.full_draw));
             }
             if input.draw_released {
                 if let Some(charge) = state.draw.take().map(|t| (t / cfg.full_draw).clamp(0., 1.)) {
@@ -532,15 +500,18 @@ mod tests {
         assert!(end.z > advance(p, Vec3::Z * 20., 1.).0.z);
     }
     #[test]
-    fn sprint_requires_recovery_after_exhaustion() {
-        let mut s = Stamina {
-            value: 0.02,
-            ..default()
-        };
-        assert!(!s.spend_running(0.03));
-        s.recover(0.01, &ArcheryTuning::default());
-        assert!(!s.spend_running(0.01));
-        s.value = 20.0;
-        assert!(s.spend_running(0.01));
+    fn roll_spends_once_and_recovers_after_delay() {
+        let c = ArcheryTuning::default();
+        let mut s = Stamina::default();
+        for left in [75., 50., 25., 0.] {
+            assert!(s.spend_roll());
+            assert_eq!(s.value, left);
+        }
+        assert!(!s.spend_roll());
+        s.recover(0.5, &c);
+        assert_eq!(s.value, 0.);
+        s.recover(0.4, &c);
+        assert!((s.value - 3.6).abs() < 0.001);
+        assert!(!s.spend_roll());
     }
 }

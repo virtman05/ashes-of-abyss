@@ -5,6 +5,7 @@ use bevy::gltf::Gltf;
 use bevy::prelude::*;
 
 use super::{profile::MotionProfile, Locomotion};
+use crate::player_control::RollState;
 
 #[derive(Clone, Debug)]
 pub(super) struct CharacterClips {
@@ -12,6 +13,7 @@ pub(super) struct CharacterClips {
     idle: AnimationNodeIndex,
     walk: AnimationNodeIndex,
     run: AnimationNodeIndex,
+    dodge: AnimationNodeIndex,
     motion: MotionProfile,
 }
 
@@ -31,6 +33,7 @@ impl CharacterClips {
             extract(motion.idle)?,
             extract(motion.walk)?,
             extract(motion.run)?,
+            extract(motion.dodge)?,
         ];
         let (graph, nodes) = AnimationGraph::from_clips(clips);
         Ok(Self {
@@ -38,6 +41,7 @@ impl CharacterClips {
             idle: nodes[0],
             walk: nodes[1],
             run: nodes[2],
+            dodge: nodes[3],
             motion,
         })
     }
@@ -47,6 +51,7 @@ impl CharacterClips {
             Locomotion::Idle => self.idle,
             Locomotion::Walk => self.walk,
             Locomotion::Run => self.run,
+            Locomotion::Dodge => self.dodge,
         }
     }
 
@@ -89,6 +94,7 @@ pub(super) struct CharacterAnimator {
 pub(super) fn update_locomotion(
     time: Res<Time>,
     roots: Query<(&Locomotion, &Transform)>,
+    roll: Res<RollState>,
     mut animated: Query<(
         &mut CharacterAnimator,
         &mut AnimationTransitions,
@@ -103,15 +109,26 @@ pub(super) fn update_locomotion(
         animator.previous_position = root_transform.translation;
         let node = animator.clips.node(state);
         if state != animator.current {
-            transitions
-                .play(&mut player, node, Duration::from_millis(170))
-                .repeat();
+            let blend = if state == Locomotion::Dodge { 35 } else { 110 };
+            let clip = transitions.play(&mut player, node, Duration::from_millis(blend));
+            if state == Locomotion::Dodge {
+                clip.pause();
+            } else {
+                clip.repeat().resume();
+            }
             animator.current = state;
             info!("Player locomotion: {state:?}");
         }
         // Match the authored in-place gait to actual accepted world movement.
         let reference_speed = match state {
             Locomotion::Idle => continue,
+            Locomotion::Dodge => {
+                if let Some(animation) = player.animation_mut(node) {
+                    // Authored roll is 44 frames at 30 Hz; simulation controls its phase.
+                    animation.set_seek_time(roll.progress() * (44.0 / 30.0));
+                }
+                continue;
+            }
             Locomotion::Walk => animator.clips.motion.walk_reference_mps,
             Locomotion::Run => animator.clips.motion.run_reference_mps,
         };

@@ -16,6 +16,8 @@ use crate::{
 };
 
 const PLAYER_RADIUS: f32 = 0.30;
+// Bound hitch recovery without slowing locomotion on ordinary 10–20 FPS frames.
+const MAX_MOVEMENT_DT: f32 = 0.10;
 const CAMERA_RADIUS: f32 = 0.18;
 const DEFAULT_DISTANCE: f32 = 3.62;
 const DEFAULT_PITCH: f32 = 0.17;
@@ -63,6 +65,7 @@ impl Plugin for PlayerControlPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PortalBounds>()
             .init_resource::<Controls>()
+            .init_resource::<RollState>()
             .init_resource::<ArcheryInput>()
             .init_resource::<CameraTuning>()
             .init_resource::<Orbit>()
@@ -155,7 +158,7 @@ pub struct FollowCamera;
 #[derive(Resource)]
 struct Controls {
     movement: Vec2,
-    running: bool,
+    roll_pressed: bool,
     desktop_drawing: bool,
     move_finger: Option<(u64, Vec2, Vec2)>,
     look_finger: Option<(u64, Vec2)>,
@@ -167,7 +170,7 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             movement: Vec2::ZERO,
-            running: false,
+            roll_pressed: false,
             desktop_drawing: false,
             move_finger: None,
             look_finger: None,
@@ -541,12 +544,15 @@ fn read_input(
     } else {
         keyboard.clamp_length_max(1.0)
     };
-    input.running = active
-        && !archery.aiming
+    #[cfg(target_arch = "wasm32")]
+    let touch_roll = web::take_roll_press();
+    #[cfg(not(target_arch = "wasm32"))]
+    let touch_roll = false;
+    input.roll_pressed = active
         && if touch_mode {
-            joystick.length_squared() >= 0.94
+            touch_roll
         } else {
-            keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+            keys.just_pressed(KeyCode::Space)
         };
     if active && look_enabled {
         if !touch_mode {
@@ -588,55 +594,119 @@ fn read_input(
     }
 }
 
+const ROLL_DURATION: f32 = 0.48;
+const ROLL_DISTANCE: f32 = 3.20;
+const ROLL_RECOVERY: f32 = 0.18;
+
+#[derive(Resource, Default)]
+pub(crate) struct RollState {
+    elapsed: Option<f32>,
+    direction: Vec2,
+    recovery: f32,
+}
+
+impl RollState {
+    pub(crate) fn progress(&self) -> f32 {
+        self.elapsed.unwrap_or(0.0) / ROLL_DURATION
+    }
+}
+
+// Keep the displacement stable at different frame rates, with a quick start
+// and a small slowdown before returning to the run.
+fn roll_path(t: f32) -> f32 {
+    t * (1.32 - 0.32 * t) * ROLL_DISTANCE
+}
+
 fn move_player(
     time: Res<Time>,
     portal: Res<PortalBounds>,
     level: Res<LevelGeometry>,
-    input: Res<Controls>,
-    archery: Res<ArcheryInput>,
+    mut input: ResMut<Controls>,
+    mut archery: ResMut<ArcheryInput>,
     orbit: Res<Orbit>,
     mut stamina: ResMut<Stamina>,
+    mut roll: ResMut<RollState>,
     mut player: Query<(&mut Transform, &mut Locomotion, &CharacterClass), With<PlayerCharacter>>,
 ) {
     let Ok((mut transform, mut animation, class)) = player.get_single_mut() else {
         return;
     };
-    let dt = time.delta_secs().min(0.05);
+    let dt = time.delta_secs().min(MAX_MOVEMENT_DT);
     let intent = orbit.forward() * input.movement.y + orbit.right() * input.movement.x;
-    let start = Vec2::new(transform.translation.x, transform.translation.z);
-    let slide = |speed| {
-        let delta = Vec2::new(intent.x, intent.z) * speed * dt;
+    let start = transform.translation.xz();
+    let slide = |delta| {
         if level.portal {
             portal.slide(start, delta)
         } else {
             level.slide(start, delta, PLAYER_RADIUS)
         }
     };
-    let mut ran = false;
-    let mut end = start;
-    if input.running && dt > 1e-6 && intent.length_squared() > 0.005 {
-        let candidate = slide(class.run_speed);
-        if start.distance_squared(candidate) > (0.12 * dt).powi(2) && stamina.spend_running(dt) {
-            ran = true;
-            end = candidate;
+    let ground = |point| {
+        if level.portal {
+            PortalBounds::floor(point)
+        } else {
+            level.ground(point)
+        }
+    };
+
+    if !archery.active {
+        *animation = Locomotion::Idle;
+        *roll = RollState::default();
+        return;
+    }
+    if roll.elapsed == Some(ROLL_DURATION) {
+        roll.elapsed = None;
+        roll.recovery = ROLL_RECOVERY;
+    }
+    roll.recovery = (roll.recovery - dt).max(0.0);
+
+    if input.roll_pressed && roll.elapsed.is_none() && roll.recovery == 0.0 {
+        if stamina.spend_roll() {
+            let heading = if intent.length_squared() > 0.005 {
+                intent
+            } else {
+                transform.rotation * Vec3::Z
+            };
+            roll.elapsed = Some(0.0);
+            roll.direction = heading.xz().normalize_or_zero();
+            transform.rotation = Quat::from_rotation_y(heading.x.atan2(heading.z));
+            #[cfg(target_arch = "wasm32")]
+            web::cancel_touch_bow();
+            debug!("Roll accepted, stamina: {:.0}", stamina.value);
+        } else {
+            debug!("Roll rejected: insufficient stamina");
         }
     }
-    if !ran {
-        end = slide(class.walk_speed * if archery.aiming { 0.74 } else { 1.0 });
+
+    if let Some(previous) = roll.elapsed {
+        let next = (previous + dt).min(ROLL_DURATION);
+        roll.elapsed = Some(next);
+        let distance = roll_path(next / ROLL_DURATION) - roll_path(previous / ROLL_DURATION);
+        let end = slide(roll.direction * distance);
+        transform.translation = Vec3::new(end.x, ground(end), end.y);
+        *animation = Locomotion::Dodge;
+        *archery = ArcheryInput {
+            active: true,
+            cancel: true,
+            ..default()
+        };
+        input.desktop_drawing = false;
+        return;
     }
-    let y = if level.portal {
-        PortalBounds::floor(end)
+
+    let speed = if archery.aiming {
+        class.aim_speed
     } else {
-        level.ground(end)
+        class.run_speed
     };
-    transform.translation = Vec3::new(end.x, y, end.y);
-    let distance = start.distance(end);
-    *animation = if dt <= 1e-6 || distance / dt < 0.12 {
+    let end = slide(intent.xz() * speed * dt);
+    transform.translation = Vec3::new(end.x, ground(end), end.y);
+    *animation = if dt <= 1e-6 || start.distance(end) / dt < 0.12 {
         Locomotion::Idle
-    } else if ran {
-        Locomotion::Run
-    } else {
+    } else if archery.aiming {
         Locomotion::Walk
+    } else {
+        Locomotion::Run
     };
 
     if archery.aiming || intent.length_squared() > 0.005 {
@@ -646,7 +716,9 @@ fn move_player(
             intent
         };
         let facing = Quat::from_rotation_y(direction.x.atan2(direction.z));
-        transform.rotation = transform.rotation.slerp(facing, smooth(18.0, dt));
+        transform.rotation = transform
+            .rotation
+            .slerp(facing, smooth(if archery.aiming { 18.0 } else { 26.0 }, dt));
     }
 }
 
@@ -760,7 +832,8 @@ let mouseX = 0;
 let mouseY = 0;
 let lockStartedAt = Infinity;
 
-let bowButton, cancelButton;
+let bowButton, cancelButton, rollButton;
+let rollPressed = false;
 let bowFinger = null;
 let bowEdge = 0;
 let bowX = 0;
@@ -784,6 +857,7 @@ function paint_bow() {
     const landscape = window.innerWidth >= window.innerHeight;
     bowButton.hidden = !mobile || !landscape;
     cancelButton.hidden = bowButton.hidden || bowFinger === null;
+    rollButton.hidden = !mobile || !landscape;
     bowButton.setAttribute('aria-pressed', bowFinger !== null ? 'true' : 'false');
     bowButton.style.background = bowFinger === null ? '#1b202bd6' : '#574532e8';
     cancelButton.style.background = bowOutside ? '#7a312be8' : '#211c24d9';
@@ -802,7 +876,22 @@ function create_bow() {
     cancelButton.setAttribute('aria-label', 'Отменить натяжение лука');
     cancelButton.textContent = '×';
     cancelButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 98px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 32px);width:46px;height:46px;border:1px solid #e0b4a1a0;border-radius:50%;color:#ffe8dd;font:24px system-ui;padding:0';
-    document.body.append(bowButton, cancelButton);
+    rollButton = document.createElement('button');
+    rollButton.type = 'button';
+    rollButton.tabIndex = -1;
+    rollButton.textContent = 'Кувырок';
+    rollButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 20px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 98px);width:64px;height:53px;border:1px solid #e6cca088;border-radius:20px;background:#1b202bd6;color:#fff7e2;font:600 12px system-ui;padding:0';
+    rollButton.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch' || document.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        canvas ||= document.querySelector('canvas');
+        if (!canvas) return;
+        touched = true;
+        rollPressed = true;
+        label();
+    });
+    document.body.append(bowButton, cancelButton, rollButton);
     bowButton.addEventListener('pointerdown', event => {
         if (event.pointerType !== 'touch' || bowFinger !== null || document.hidden) return;
         event.preventDefault();
@@ -880,8 +969,8 @@ function label() {
     } else {
         hint.hidden = !!document.pointerLockElement;
         hint.textContent = fallback
-            ? 'Захват курсора недоступен. WASD · потяните мышью для обзора · Esc: пауза'
-            : 'Пауза · кликните по сцене · WASD / Shift · Esc: пауза';
+            ? 'Захват курсора недоступен. WASD: бег · Пробел: кувырок · потяните мышью для обзора · Esc: пауза'
+            : 'Пауза · кликните по сцене · WASD: бег · Пробел: кувырок · Esc: пауза';
     }
 }
 
@@ -964,6 +1053,7 @@ export function install_controls() {
     const pause = () => {
         reset_motion();
         lockStartedAt = Infinity;
+        rollPressed = false;
         cancel_bow();
         pending = false;
         fallback = false;
@@ -995,6 +1085,8 @@ export function input_mode() {
 }
 
 export function dragging() { return drag; }
+export function cancel_touch_bow() { cancel_bow(); }
+export function take_roll_press() { const n = rollPressed; rollPressed = false; return n; }
 export function take_mouse_x() { const n = mouseX; mouseX = 0; return n; }
 export function take_mouse_y() { const n = mouseY; mouseY = 0; return n; }
 
@@ -1012,6 +1104,8 @@ export function show_stick(show, x, y, dx, dy) {
         pub fn install_controls();
         pub fn input_mode() -> u32;
         pub fn dragging() -> bool;
+        pub fn cancel_touch_bow();
+        pub fn take_roll_press() -> bool;
         pub fn take_bow_state() -> u32;
         pub fn take_bow_x() -> f32;
         pub fn take_bow_y() -> f32;

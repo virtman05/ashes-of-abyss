@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+<meta charset="UTF-8">
+<script>
+// Local Harness only: forward actual scored target impacts before startup.
+if (window.parent !== window && location.protocol !== "file:") {
+    const original = console.log.bind(console);
+    console.log = (...args) => {
+        original(...args);
+        const line = args.filter(x => typeof x === "string").join(" ");
+        const scoredHit = /Столкновение:[^;]+; очки Some\((20|50|100)\)/.exec(line);
+        if (scoredHit) window.parent.postMessage(
+            {type:"ashes-harness-hit",points:Number(scoredHit[1])}, location.origin
+        );
+    };
+}
+</script>
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no"
+  >
+
+  <title>
+    Пепел Бездны — Перерождение
+  </title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #080912;
+      color: #e3c48d;
+      font-family: Georgia, serif;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+    }
+
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      background:
+        radial-gradient(
+          ellipse at center,
+          #221534,
+          #080912 75%
+        );
+      text-align: center;
+      padding: 20px;
+    }
+
+    h1 {
+      font-size: clamp(28px, 6vw, 68px);
+      letter-spacing: 6px;
+      color: #e9c680;
+      text-shadow: 0 0 25px #9a6036;
+      margin: 15px;
+    }
+
+    .subtitle {
+      font-size: 19px;
+      letter-spacing: 5px;
+      color: #b08cdd;
+    }
+
+    .loader {
+      margin: 35px;
+      width: 65px;
+      height: 65px;
+      border: 2px solid #36234d;
+      border-top: 2px solid #e7bd73;
+      border-radius: 50%;
+      animation: spin 1.3s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    #message {
+      color: #d5c9e8;
+      font-size: 17px;
+      max-width: 90%;
+      overflow-wrap: anywhere;
+    }
+
+    .version {
+      position: absolute;
+      bottom: 25px;
+      color: #81728e;
+      font-size: 13px;
+      letter-spacing: 3px;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="loading">
+
+    <h1>ПЕПЕЛ БЕЗДНЫ</h1>
+
+    <div class="subtitle">
+      ДЫХАНИЕ ЛЕСА
+    </div>
+
+    <div class="loader"></div>
+
+    <div id="message">
+      Загрузка трёхмерного мира...
+    </div>
+
+    <div class="version">
+      RUST • BEVY • ALPHA 0.31.1
+    </div>
+
+  </div>
+
+  <script type="module">
+    const loading =
+      document.getElementById("loading");
+
+    const message =
+      document.getElementById("message");
+
+    function showError(error) {
+      console.error(error);
+
+      loading.style.display = "flex";
+
+      message.style.color = "#ff8181";
+
+      message.textContent =
+        "Ошибка запуска: " +
+        (error?.message || String(error));
+    }
+
+    window.addEventListener("error", event => {
+      showError(event.error || event.message);
+    });
+
+    window.addEventListener(
+      "unhandledrejection",
+      event => showError(event.reason)
+    );
+
+    window.addEventListener(
+      "contextmenu",
+      event => event.preventDefault()
+    );
+
+    async function launch() {
+      try {
+        const testCanvas =
+          document.createElement("canvas");
+
+        if (!testCanvas.getContext("webgl2")) {
+          throw new Error(
+            "Браузер не поддерживает WebGL 2"
+          );
+        }
+
+        message.textContent =
+          "Загрузка движка Bevy...";
+
+        const module =
+          await import("./ashes_rebirth.js");
+
+        try {
+          const file = await fetch("./engine-gzip.bin");
+          if (!file.ok || !file.body) {
+            throw new Error("Не удалось загрузить игровой движок (" + file.status + ")");
+          }
+          if (typeof DecompressionStream !== "function") {
+            throw new Error("Откройте игру в обновлённом Chrome или Safari");
+          }
+          const wasm = new Response(file.body.pipeThrough(new DecompressionStream("gzip")), {
+            headers: { "Content-Type": "application/wasm" },
+          });
+          await module.default({ module_or_path: wasm });
+        } catch (error) {
+          // winit throws after installing its WASM event loop.
+          // Keep real initialization failures visible.
+          if (
+            error?.message !==
+            "Using exceptions for control flow, don't mind me. This isn't actually an error!"
+          ) {
+            throw error;
+          }
+        }
+
+        loading.style.display = "none";
+
+      } catch (error) {
+        showError(error);
+      }
+    }
+
+    launch();
+  </script>
+
+</body>
+</html>

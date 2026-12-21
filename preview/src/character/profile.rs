@@ -6,8 +6,8 @@ use super::equipment::EquipmentSocket;
 /// Speeds are meters per second; the simulation stays in world meters.
 #[derive(Component)]
 pub struct CharacterClass {
-    pub walk_speed: f32,
     pub run_speed: f32,
+    pub aim_speed: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -15,6 +15,7 @@ pub(super) struct MotionProfile {
     pub idle: &'static str,
     pub walk: &'static str,
     pub run: &'static str,
+    pub dodge: &'static str,
     pub walk_reference_mps: f32,
     pub run_reference_mps: f32,
 }
@@ -28,8 +29,8 @@ pub(super) struct Appearance {
 }
 
 pub(super) const ARCHER: CharacterClass = CharacterClass {
-    walk_speed: 1.45,
-    run_speed: 4.65,
+    run_speed: 5.80,
+    aim_speed: 1.07,
 };
 
 // Each look can use a different model, animation names, and rig mapping
@@ -41,6 +42,7 @@ pub(super) static EIRIN: Appearance = Appearance {
         idle: "Idle",
         walk: "Walk",
         run: "Run",
+        dodge: "Dodge",
         // Estimated stance velocities at the authored scale, meters/sec.
         walk_reference_mps: 0.99,
         run_reference_mps: 5.92,

@@ -81,8 +81,8 @@ jobs:
       - name: Check out approved Bevy preview
         uses: actions/checkout@v4
         with:
-          # Update this pin to promote a tested alpha-0.30 commit.
-          ref: bad0f1515c86e4b037ec37e1c47f23fa50c5d596
+          # Update this pin only to promote a tested preview commit.
+          ref: 46dafb6404363763bace5c37487a7d997cb7cbf5
           path: approved-alpha
           persist-credentials: false
 

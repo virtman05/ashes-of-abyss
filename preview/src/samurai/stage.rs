@@ -1,0 +1,557 @@
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::prelude::*;
+
+use super::{
+    duel::{Cue, Move, DASH_RECHARGE, MAX_PLAYER_HP, MAX_TARGET_HP},
+    visual::Fallback,
+    web, Actor, Arena, PLAYER_START, TARGET_START,
+};
+
+#[derive(Component)]
+pub(super) struct RoomCamera;
+#[derive(Component)]
+pub(super) struct Feedback;
+#[derive(Component)]
+pub(super) enum Readout {
+    Player,
+    Target,
+    Cue,
+    Skill,
+}
+#[derive(Component)]
+pub(super) enum HealthBar {
+    Player,
+    Target,
+}
+
+const GOLD: Color = Color::srgb(0.94, 0.77, 0.57);
+
+pub(super) fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut arena: ResMut<Arena>,
+    assets: Res<AssetServer>,
+) {
+    arena.mobile = web::duel_controls();
+    commands.insert_resource(ClearColor(Color::srgb(0.095, 0.10, 0.125)));
+    commands.insert_resource(AmbientLight {
+        color: Color::srgb(0.79, 0.83, 1.0),
+        brightness: 230.0,
+        ..default()
+    });
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 6_000.0,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-4., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    for x in [-4.6, 4.6] {
+        commands.spawn((
+            PointLight {
+                intensity: 620_000.0,
+                range: 8.0,
+                color: Color::srgb(1.0, 0.57, 0.25),
+                shadows_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(x, 2.45, -4.1),
+        ));
+    }
+    commands.spawn((
+        RoomCamera,
+        Camera3d::default(),
+        Msaa::Off,
+        Tonemapping::None,
+        Transform::from_xyz(0.0, 5.25, 10.1).looking_at(Vec3::new(0.0, 0.65, 1.0), Vec3::Y),
+    ));
+
+    let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let stone = materials.add(Color::srgb(0.205, 0.218, 0.25));
+    let pale = materials.add(Color::srgb(0.28, 0.285, 0.31));
+    let pillar = materials.add(Color::srgb(0.29, 0.25, 0.25));
+    let wood = materials.add(Color::srgb(0.22, 0.123, 0.105));
+    let red = materials.add(Color::srgb(0.53, 0.12, 0.15));
+    let dark = materials.add(Color::srgb(0.127, 0.138, 0.17));
+    let brass = materials.add(Color::srgb(0.49, 0.32, 0.18));
+    let glow = materials.add(StandardMaterial {
+        base_color: Color::srgb(1., 0.59, 0.27),
+        emissive: LinearRgba::rgb(3.0, 0.65, 0.19),
+        unlit: true,
+        ..default()
+    });
+    let mut block = |m: &Handle<StandardMaterial>, position: Vec3, size: Vec3| {
+        commands.spawn((
+            Mesh3d(cube.clone()),
+            MeshMaterial3d(m.clone()),
+            Transform::from_translation(position).with_scale(size),
+        ));
+    };
+    block(
+        &dark,
+        Vec3::new(0., -0.22, -0.65),
+        Vec3::new(13.2, 0.40, 13.2),
+    );
+    for x in -4i32..=4 {
+        for z in -4i32..=4 {
+            block(
+                if (x * 7 + z * 3).rem_euclid(5) < 2 {
+                    &pale
+                } else {
+                    &stone
+                },
+                Vec3::new(x as f32 * 1.44, -0.055, z as f32 * 1.44 - 0.62),
+                Vec3::new(1.405, 0.11, 1.405),
+            );
+        }
+    }
+    for x in [-6.25, 6.25] {
+        block(&dark, Vec3::new(x, 0.54, -0.7), Vec3::new(0.46, 1.1, 13.2));
+        block(
+            &pillar,
+            Vec3::new(x, 1.12, -0.7),
+            Vec3::new(0.56, 0.13, 13.2),
+        );
+        for z in [-6.65, -3.4, 0., 3.75] {
+            block(&pillar, Vec3::new(x, 1.24, z), Vec3::new(0.76, 2.55, 0.76));
+            block(&wood, Vec3::new(x, 2.53, z), Vec3::new(0.94, 0.20, 0.94));
+        }
+        let lamp_x = x.signum() * 4.6;
+        block(
+            &wood,
+            Vec3::new(lamp_x, 0.64, -4.1),
+            Vec3::new(0.34, 1.28, 0.34),
+        );
+        block(
+            &brass,
+            Vec3::new(lamp_x, 1.37, -4.1),
+            Vec3::new(0.72, 0.18, 0.72),
+        );
+        block(
+            &glow,
+            Vec3::new(lamp_x, 1.66, -4.1),
+            Vec3::new(0.49, 0.54, 0.49),
+        );
+        block(
+            &wood,
+            Vec3::new(lamp_x, 2.0, -4.1),
+            Vec3::new(0.69, 0.17, 0.69),
+        );
+    }
+    block(
+        &dark,
+        Vec3::new(0., 1.54, -7.05),
+        Vec3::new(12.8, 3.24, 0.48),
+    );
+    block(
+        &wood,
+        Vec3::new(0., 2.99, -6.68),
+        Vec3::new(12.7, 0.22, 0.79),
+    );
+    for x in [-4.03, -1.65, 1.65, 4.03] {
+        block(
+            &red,
+            Vec3::new(x, 2.08, -6.71),
+            Vec3::new(1.36, 1.91, 0.035),
+        );
+        block(
+            &brass,
+            Vec3::new(x, 2.99, -6.63),
+            Vec3::new(1.52, 0.052, 0.09),
+        );
+    }
+    block(
+        &brass,
+        Vec3::new(0., 2.43, -6.64),
+        Vec3::new(0.87, 0.87, 0.125),
+    );
+    block(
+        &dark,
+        Vec3::new(0., 2.43, -6.55),
+        Vec3::new(0.69, 0.69, 0.082),
+    );
+    for x in [-5.0, 5.0] {
+        block(&wood, Vec3::new(x, 0.23, -5.7), Vec3::new(1.0, 0.46, 0.67));
+    }
+
+    let ring = meshes.add(Torus::new(0.39, 0.47));
+    let ring_mat = |c| StandardMaterial {
+        base_color: c,
+        unlit: true,
+        ..default()
+    };
+    let p_ring = materials.add(ring_mat(Color::srgb(0.40, 0.84, 0.74)));
+    let t_ring = materials.add(ring_mat(Color::srgb(0.84, 0.23, 0.23)));
+    for (actor, pos, color, marker) in [
+        (
+            Actor::Player,
+            PLAYER_START,
+            Color::srgb(0.17, 0.41, 0.39),
+            p_ring,
+        ),
+        (
+            Actor::Target,
+            TARGET_START,
+            Color::srgb(0.47, 0.11, 0.16),
+            t_ring,
+        ),
+    ] {
+        let root = commands
+            .spawn((
+                actor,
+                Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(
+                    if actor == Actor::Player {
+                        std::f32::consts::PI
+                    } else {
+                        0.0
+                    },
+                )),
+                Visibility::Inherited,
+            ))
+            .id();
+        commands.entity(root).with_children(|c| {
+            c.spawn((
+                Mesh3d(ring.clone()),
+                MeshMaterial3d(marker),
+                Transform::from_xyz(0.0, 0.075, 0.0),
+            ));
+            // A simple training silhouette stays visible only while the scene loads.
+            c.spawn((Fallback, Transform::default(), Visibility::Inherited))
+                .with_children(|model| {
+                    let body = materials.add(color);
+                    model.spawn((
+                        Mesh3d(cube.clone()),
+                        MeshMaterial3d(body.clone()),
+                        Transform::from_xyz(0., 1.02, 0.).with_scale(Vec3::new(0.55, 0.72, 0.32)),
+                    ));
+                    model.spawn((
+                        Mesh3d(cube.clone()),
+                        MeshMaterial3d(dark.clone()),
+                        Transform::from_xyz(0., 1.55, 0.).with_scale(Vec3::new(0.42, 0.37, 0.39)),
+                    ));
+                    for x in [-0.16, 0.16] {
+                        model.spawn((
+                            Mesh3d(cube.clone()),
+                            MeshMaterial3d(body.clone()),
+                            Transform::from_xyz(x, 0.39, 0.)
+                                .with_scale(Vec3::new(0.18, 0.74, 0.20)),
+                        ));
+                    }
+                    model.spawn((
+                        Mesh3d(cube.clone()),
+                        MeshMaterial3d(brass.clone()),
+                        Transform::from_xyz(-0.4, 0.85, 0.39)
+                            .with_rotation(Quat::from_rotation_x(1.02))
+                            .with_scale(Vec3::new(0.055, 0.90, 0.10)),
+                    ));
+                });
+        });
+    }
+
+    commands.spawn((
+        Feedback,
+        Mesh3d(meshes.add(Torus::new(0.54, 0.62))),
+        MeshMaterial3d(materials.add(ring_mat(Color::WHITE))),
+        Transform::default(),
+        Visibility::Hidden,
+    ));
+    add_ui(
+        &mut commands,
+        arena.mobile,
+        &assets.load("fonts/Carlito-Regular.ttf"),
+    );
+}
+
+fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
+    let font_at = |font_size| TextFont {
+        font: font.clone(),
+        font_size,
+        ..default()
+    };
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                align_items: AlignItems::FlexStart,
+                justify_content: JustifyContent::SpaceBetween,
+                padding: UiRect::all(Val::Px(12.)),
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+            GlobalZIndex(2),
+        ))
+        .with_children(|row| {
+            for left in [true, false] {
+                row.spawn((
+                    Node {
+                        min_width: Val::Px(if mobile { 112. } else { 150. }),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.),
+                        padding: UiRect::all(Val::Px(8.)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.04, 0.08, 0.84)),
+                ))
+                .with_children(|col| {
+                    col.spawn((
+                        if left {
+                            Readout::Player
+                        } else {
+                            Readout::Target
+                        },
+                        Text::new(""),
+                        font_at(if mobile { 13. } else { 17. }),
+                        TextColor(GOLD),
+                    ));
+                    col.spawn((
+                        Node {
+                            width: Val::Percent(100.),
+                            height: Val::Px(5.),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.21, 0.18, 0.21)),
+                    ))
+                    .with_children(|back| {
+                        back.spawn((
+                            if left {
+                                HealthBar::Player
+                            } else {
+                                HealthBar::Target
+                            },
+                            Node {
+                                width: Val::Percent(100.),
+                                height: Val::Px(5.),
+                                ..default()
+                            },
+                            BackgroundColor(if left {
+                                Color::srgb(0.32, 0.77, 0.66)
+                            } else {
+                                Color::srgb(0.83, 0.29, 0.30)
+                            }),
+                        ));
+                    });
+                });
+            }
+        });
+    let y = if mobile { 106. } else { 14. };
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                bottom: Val::Px(y),
+                position_type: PositionType::Absolute,
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(5.),
+                ..default()
+            },
+            GlobalZIndex(2),
+        ))
+        .with_children(|column| {
+            column.spawn((
+                Readout::Cue,
+                Text::new(""),
+                font_at(if mobile { 17. } else { 24. }),
+                TextColor(GOLD),
+                BackgroundColor(Color::srgba(0.05, 0.04, 0.08, 0.82)),
+                Node {
+                    padding: UiRect::axes(Val::Px(11.), Val::Px(6.)),
+                    ..default()
+                },
+            ));
+            column.spawn((
+                Readout::Skill,
+                Text::new(""),
+                font_at(if mobile { 12. } else { 15. }),
+                TextColor(GOLD),
+                BackgroundColor(Color::srgba(0.05, 0.04, 0.08, 0.82)),
+                Node {
+                    padding: UiRect::axes(Val::Px(7.), Val::Px(4.)),
+                    ..default()
+                },
+            ));
+        });
+}
+
+fn cue_text(cue: Cue) -> (String, Color) {
+    match cue {
+        Cue::Ready => ("Зал клинков".to_owned(), GOLD),
+        Cue::Windup => (
+            "Замах! Парируй у вспышки".to_owned(),
+            Color::srgb(1.0, 0.72, 0.32),
+        ),
+        Cue::Miss => ("Мимо".to_owned(), GOLD),
+        Cue::Light(n, hit) => (
+            format!("Связка {n}/3 · −{hit}"),
+            Color::srgb(1., 0.76, 0.40),
+        ),
+        Cue::Dash(hit) => (
+            format!("Рывок с ударом · −{hit}"),
+            Color::srgb(0.54, 0.86, 1.),
+        ),
+        Cue::Parry => (
+            "Парирование! Страж открыт".to_owned(),
+            Color::srgb(0.57, 0.93, 1.0),
+        ),
+        Cue::Hurt(hit) => (
+            format!("Получен удар · −{hit}"),
+            Color::srgb(1.0, 0.49, 0.42),
+        ),
+        Cue::Win => (
+            "Победа · Страж повержен".to_owned(),
+            Color::srgb(0.72, 1.0, 0.62),
+        ),
+        Cue::Loss => (
+            "Поражение · начни заново".to_owned(),
+            Color::srgb(1.0, 0.49, 0.42),
+        ),
+    }
+}
+
+pub(super) fn update_view(
+    time: Res<Time>,
+    arena: Res<Arena>,
+    actors: Query<(&Actor, &Transform), (Without<RoomCamera>, Without<Feedback>)>,
+    mut camera: Query<&mut Transform, (With<RoomCamera>, Without<Feedback>)>,
+    mut feedback: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &MeshMaterial3d<StandardMaterial>,
+        ),
+        (With<Feedback>, Without<RoomCamera>),
+    >,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut readouts: Query<(&Readout, &mut Text, &mut TextColor)>,
+    mut bars: Query<(&HealthBar, &mut Node)>,
+) {
+    let duel = &arena.duel;
+    let player = actors
+        .iter()
+        .find(|(&a, _)| a == Actor::Player)
+        .map(|(_, t)| t.translation)
+        .unwrap_or(PLAYER_START);
+    let enemy = actors
+        .iter()
+        .find(|(&a, _)| a == Actor::Target)
+        .map(|(_, t)| t.translation)
+        .unwrap_or(TARGET_START);
+    if let Ok(mut cam) = camera.get_single_mut() {
+        let position = Vec3::new(player.x * 0.55, 5.25, player.z * 0.50 + 8.2);
+        cam.translation = cam
+            .translation
+            .lerp(position, 1.0 - (-time.delta_secs() * 6.0).exp());
+        cam.look_at(
+            Vec3::new(player.x * 0.67, 0.68, player.z * 0.69 - 0.55),
+            Vec3::Y,
+        );
+    }
+    if let Ok((mut tr, mut visible, material)) = feedback.get_single_mut() {
+        let flash = arena.flash.filter(|(_, _, timer)| *timer > 0.0);
+        let tint = if duel.target.pose == Move::Windup && !duel.lost {
+            let near = duel.target.elapsed > 0.39;
+            Some((
+                enemy,
+                if near {
+                    Color::srgb(1.0, 0.22, 0.12)
+                } else {
+                    Color::srgb(0.97, 0.69, 0.22)
+                },
+                if near { 2.0 } else { 1.35 },
+            ))
+        } else if let Some((cue, pos, remaining)) = flash {
+            let (_, tint) = cue_text(cue);
+            Some((pos, tint, 1.0 + (0.48 - remaining) * 2.5))
+        } else {
+            None
+        };
+        if let Some((pos, tint, scale)) = tint {
+            *visible = Visibility::Inherited;
+            tr.translation = pos + Vec3::Y * 0.13;
+            tr.scale = Vec3::new(scale, 0.80, scale);
+            if let Some(mat) = materials.get_mut(&material.0) {
+                mat.base_color = tint;
+            }
+        } else {
+            *visible = Visibility::Hidden;
+        }
+    }
+
+    let ongoing = if duel.won {
+        Cue::Win
+    } else if duel.lost {
+        Cue::Loss
+    } else if duel.target.pose == Move::Windup {
+        Cue::Windup
+    } else if duel.cue_left > 0.0 {
+        duel.cue
+    } else {
+        Cue::Ready
+    };
+    let (mut text, mut color) = cue_text(ongoing);
+    if ongoing == Cue::Windup && (0.42..0.57).contains(&duel.target.elapsed) {
+        text = "Парируй сейчас".to_owned();
+        color = Color::srgb(1.0, 0.53, 0.40);
+    }
+    if !arena.model_ready.iter().all(|&ready| ready) {
+        if !arena.model_problem {
+            text = "Загрузка модели бойца…".to_owned();
+        } else if !arena.started {
+            text = "Учебный силуэт · модель недоступна".to_owned();
+        }
+    }
+    for (kind, mut label, mut tint) in &mut readouts {
+        let value = match kind {
+            Readout::Player => format!("Самурай  {}/{}", duel.player_hp, MAX_PLAYER_HP),
+            Readout::Target => format!("Страж  {}/{}", duel.target_hp, MAX_TARGET_HP),
+            Readout::Cue => {
+                tint.0 = color;
+                text.clone()
+            }
+            Readout::Skill => {
+                if duel.won || duel.lost {
+                    if arena.mobile {
+                        "Заново".to_owned()
+                    } else {
+                        "R — начать заново".to_owned()
+                    }
+                } else if arena.mobile {
+                    if duel.dash_left > 0.0 {
+                        format!("Рывок: {:.1} с", duel.dash_left)
+                    } else {
+                        "Рывок готов".into()
+                    }
+                } else {
+                    let dash = if duel.dash_left > 0.0 {
+                        format!(
+                            "Q Рывок {:.0}%",
+                            (1.0 - duel.dash_left / DASH_RECHARGE) * 100.0
+                        )
+                    } else {
+                        "Q Рывок".into()
+                    };
+                    format!("WASD Движение  ·  ЛКМ/X Удар  ·  ПКМ/C Парирование  ·  {dash}  ·  R Заново")
+                }
+            }
+        };
+        if label.0 != value {
+            label.0 = value;
+        }
+    }
+    web::duel_status(&format!(
+        "{text} · Самурай {} · Страж {}",
+        duel.player_hp, duel.target_hp
+    ));
+    for (kind, mut node) in &mut bars {
+        let (hp, max) = match kind {
+            HealthBar::Player => (duel.player_hp, MAX_PLAYER_HP),
+            HealthBar::Target => (duel.target_hp, MAX_TARGET_HP),
+        };
+        let width = Val::Percent(f32::from(hp) * 100. / f32::from(max));
+        if node.width != width {
+            node.width = width;
+        }
+    }
+}

@@ -1,0 +1,79 @@
+name: Alpha 0.32 - Samurai candidate
+
+on:
+  push:
+    branches:
+      - alpha-0.32-samurai
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: samurai-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_WASM_RELEASE_STRIP: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: preview -> target
+          key: samurai-032
+      - name: Verify the run map
+        run: |
+          node preview/tests/run-map.cjs
+          rustc --test preview/src/samurai/duel.rs -o "$RUNNER_TEMP/duel-tests"
+          "$RUNNER_TEMP/duel-tests"
+      - name: Check and build Rust
+        working-directory: preview
+        run: |
+          cargo fmt --all -- --check
+          cargo check --locked --tests --target wasm32-unknown-unknown
+          cargo build --locked --profile wasm-release --target wasm32-unknown-unknown
+      - name: Build the local browser package
+        run: |
+          version=$(python3 - <<'PY'
+          import tomllib
+          with open("preview/Cargo.lock", "rb") as f:
+              print(next(p["version"] for p in tomllib.load(f)["package"] if p["name"] == "wasm-bindgen"))
+          PY
+          )
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          mkdir -p dist/arena
+          wasm-bindgen --target web --out-dir dist/arena --out-name ashes_rebirth \
+            preview/target/wasm32-unknown-unknown/wasm-release/ashes_rebirth.wasm
+          gzip -n -6 -c dist/arena/ashes_rebirth_bg.wasm > dist/arena/engine-gzip.bin
+          gzip -t dist/arena/engine-gzip.bin
+          rm dist/arena/ashes_rebirth_bg.wasm
+          cp -r preview/assets dist/arena/assets
+          cp preview/web-run/arena.html dist/arena/index.html
+          cp preview/web-run/index.html dist/index.html
+          grep -F 'arena/index.html?quality=low&samurai' dist/index.html
+          test -s dist/arena/ashes_rebirth.js
+          test -s dist/arena/assets/models/characters/archer/eirin.glb
+          test -s dist/arena/assets/models/characters/samurai/samurai.glb
+          touch dist/.nojekyll
+          printf '%s\n' '@echo off' 'cd /d "%~dp0"' 'start "" http://127.0.0.1:8132/' 'py -m http.server 8132 --bind 127.0.0.1' > dist/Start-Map.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ashes-Alpha-032-Samurai
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

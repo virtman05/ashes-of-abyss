@@ -1,0 +1,340 @@
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Move {
+    #[default]
+    Idle,
+    Walk,
+    Light(u8),
+    Parry,
+    Dash,
+    Hit,
+    Windup,
+    Countered,
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cue {
+    #[default]
+    Ready,
+    Windup,
+    Miss,
+    Light(u8, u8),
+    Dash(u8),
+    Parry,
+    Hurt(u8),
+    Win,
+    Loss,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Keys {
+    pub light: bool,
+    pub parry: bool,
+    pub dash: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Action {
+    pub pose: Move,
+    pub elapsed: f32,
+    contact_done: bool,
+}
+
+impl Action {
+    fn new(pose: Move) -> Self {
+        Self {
+            pose,
+            elapsed: 0.0,
+            contact_done: false,
+        }
+    }
+
+    pub const fn duration(self) -> f32 {
+        match self.pose {
+            Move::Light(1) => 0.42,
+            Move::Light(2) => 0.45,
+            Move::Light(_) => 0.56,
+            Move::Parry => 0.49,
+            Move::Dash => 0.42,
+            Move::Hit => 0.31,
+            Move::Windup => 0.67,
+            Move::Countered => 0.84,
+            _ => 1.0,
+        }
+    }
+
+    fn contact_at(&mut self, time: f32) -> bool {
+        if self.contact_done || self.elapsed < time {
+            return false;
+        }
+        self.contact_done = true;
+        true
+    }
+
+    pub fn free(self) -> bool {
+        matches!(self.pose, Move::Idle | Move::Walk)
+    }
+}
+
+pub const MAX_PLAYER_HP: u8 = 100;
+pub const MAX_TARGET_HP: u8 = 96;
+pub const DASH_RECHARGE: f32 = 1.35;
+const PARRY_RECHARGE: f32 = 0.66;
+const PARRY_BEGIN: f32 = 0.05;
+const PARRY_END: f32 = 0.25;
+
+pub struct Duel {
+    pub player_hp: u8,
+    pub target_hp: u8,
+    pub player: Action,
+    pub target: Action,
+    pub cue: Cue,
+    pub cue_left: f32,
+    pub dash_left: f32,
+    pub parry_left: f32,
+    pub target_wait: f32,
+    pub won: bool,
+    pub lost: bool,
+    buffered: bool,
+}
+
+impl Default for Duel {
+    fn default() -> Self {
+        Self {
+            player_hp: MAX_PLAYER_HP,
+            target_hp: MAX_TARGET_HP,
+            player: Action::default(),
+            target: Action::default(),
+            cue: Cue::Ready,
+            cue_left: 0.0,
+            dash_left: 0.0,
+            parry_left: 0.0,
+            target_wait: 0.7,
+            won: false,
+            lost: false,
+            buffered: false,
+        }
+    }
+}
+
+impl Duel {
+    pub fn input(&mut self, keys: Keys) {
+        if self.won || self.lost {
+            return;
+        }
+        if keys.light && matches!(self.player.pose, Move::Light(1 | 2)) {
+            self.buffered = true;
+        }
+        if !self.player.free() {
+            return;
+        }
+        if keys.parry && self.parry_left <= 0.0 {
+            self.player = Action::new(Move::Parry);
+            self.parry_left = PARRY_RECHARGE;
+        } else if keys.dash && self.dash_left <= 0.0 {
+            self.player = Action::new(Move::Dash);
+            self.dash_left = DASH_RECHARGE;
+        } else if keys.light {
+            self.player = Action::new(Move::Light(1));
+            self.buffered = false;
+        }
+    }
+
+    fn signal(&mut self, cue: Cue) {
+        self.cue = cue;
+        self.cue_left = 0.8;
+    }
+
+    pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
+        if self.won || self.lost {
+            return None;
+        }
+        self.cue_left = (self.cue_left - dt).max(0.0);
+        self.dash_left = (self.dash_left - dt).max(0.0);
+        self.parry_left = (self.parry_left - dt).max(0.0);
+        self.target_wait = (self.target_wait - dt).max(0.0);
+        self.player.elapsed += dt;
+        self.target.elapsed += dt;
+        let attack = match self.player.pose {
+            Move::Light(i) => self.player.contact_at(0.16).then(|| {
+                let damage = [16, 20, 32][i.saturating_sub(1).min(2) as usize];
+                (1.72, 0.37, damage, Cue::Light(i, damage))
+            }),
+            Move::Dash => self
+                .player
+                .contact_at(0.235)
+                .then_some((1.95, 0.12, 31, Cue::Dash(31))),
+            _ => None,
+        };
+        let mut outcome = None;
+        if let Some((reach, arc, damage, cue)) = attack {
+            if distance <= reach && facing >= arc {
+                self.target_hp = self.target_hp.saturating_sub(damage);
+                if self.target_hp == 0 {
+                    self.won = true;
+                    self.target = Action::new(Move::Down);
+                    outcome = Some(Cue::Win);
+                } else {
+                    if self.target.pose != Move::Windup {
+                        self.target = Action::new(Move::Hit);
+                        self.target_wait = 0.45;
+                    }
+                    outcome = Some(cue);
+                }
+            } else {
+                outcome = Some(Cue::Miss);
+            }
+        }
+        if !self.won && self.target.pose == Move::Windup && self.target.contact_at(0.57) {
+            if distance <= 2.04 {
+                if self.player.pose == Move::Parry
+                    && (PARRY_BEGIN..=PARRY_END).contains(&self.player.elapsed)
+                    && facing > 0.05
+                {
+                    self.target = Action::new(Move::Countered);
+                    self.target_wait = 0.30;
+                    outcome = Some(Cue::Parry);
+                } else {
+                    self.player_hp = self.player_hp.saturating_sub(24);
+                    self.player = Action::new(if self.player_hp == 0 {
+                        Move::Down
+                    } else {
+                        Move::Hit
+                    });
+                    self.buffered = false;
+                    self.lost = self.player_hp == 0;
+                    outcome = Some(if self.lost { Cue::Loss } else { Cue::Hurt(24) });
+                }
+            }
+        }
+        if !self.won && !self.lost {
+            if !self.player.free() && self.player.elapsed >= self.player.duration() {
+                let next = match self.player.pose {
+                    Move::Light(i) if i < 3 && self.buffered => Move::Light(i + 1),
+                    _ => Move::Idle,
+                };
+                self.buffered = false;
+                self.player = Action::new(next);
+            }
+            if !self.target.free() && self.target.elapsed >= self.target.duration() {
+                if self.target.pose == Move::Windup {
+                    self.target_wait = 0.88;
+                }
+                self.target = Action::default();
+            }
+            if self.target.free() && distance <= 1.9 && self.target_wait <= 0.0 {
+                self.target = Action::new(Move::Windup);
+                if outcome.is_none() {
+                    outcome = Some(Cue::Windup);
+                }
+            }
+        }
+        if let Some(cue) = outcome {
+            self.signal(cue);
+        }
+        outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn run(d: &mut Duel, frames: usize, range: f32, facing: f32) {
+        for _ in 0..frames {
+            d.tick(0.01, range, facing);
+        }
+    }
+    const LIGHT: Keys = Keys {
+        light: true,
+        parry: false,
+        dash: false,
+    };
+    const PARRY: Keys = Keys {
+        light: false,
+        parry: true,
+        dash: false,
+    };
+    const DASH: Keys = Keys {
+        light: false,
+        parry: false,
+        dash: true,
+    };
+
+    #[test]
+    fn one_press_lands_once_and_combo_needs_buffered_presses() {
+        let mut d = Duel {
+            target_wait: 5.0,
+            ..Default::default()
+        };
+        d.input(LIGHT);
+        run(&mut d, 25, 1.2, 1.0);
+        assert_eq!(d.target_hp, 80);
+        d.input(LIGHT);
+        run(&mut d, 41, 1.2, 1.0);
+        assert_eq!(d.target_hp, 60);
+        d.input(LIGHT);
+        run(&mut d, 60, 1.2, 1.0);
+        assert_eq!(d.target_hp, 28);
+        run(&mut d, 60, 1.2, 1.0);
+        assert_eq!(d.target_hp, 28);
+    }
+
+    #[test]
+    fn out_of_range_or_turned_away_misses_and_dash_has_cooldown() {
+        let mut d = Duel::default();
+        d.input(LIGHT);
+        run(&mut d, 45, 2.7, 1.0);
+        assert_eq!(d.cue, Cue::Miss);
+        d.input(LIGHT);
+        run(&mut d, 45, 1.4, -1.0);
+        assert_eq!(d.target_hp, 96);
+        d.input(DASH);
+        run(&mut d, 43, 1.85, 1.0);
+        assert_eq!(d.target_hp, 65);
+        d.input(DASH);
+        assert_ne!(d.player.pose, Move::Dash);
+    }
+
+    #[test]
+    fn parry_disables_telegraphed_hit_only_in_active_window() {
+        let mut on_time = Duel {
+            target: Action::new(Move::Windup),
+            ..Default::default()
+        };
+        run(&mut on_time, 42, 1.4, 1.0);
+        on_time.input(PARRY);
+        run(&mut on_time, 20, 1.4, 1.0);
+        assert_eq!(on_time.cue, Cue::Parry);
+        assert_eq!(on_time.player_hp, 100);
+        assert_eq!(on_time.target.pose, Move::Countered);
+        let mut early = Duel {
+            target: Action::new(Move::Windup),
+            ..Default::default()
+        };
+        early.input(PARRY);
+        run(&mut early, 64, 1.4, 1.0);
+        assert_eq!(early.player_hp, 76);
+        assert_eq!(early.cue, Cue::Hurt(24));
+    }
+
+    #[test]
+    fn win_and_loss_are_terminal_until_reset() {
+        let mut win = Duel {
+            target_hp: 10,
+            ..Default::default()
+        };
+        win.input(LIGHT);
+        run(&mut win, 20, 1.2, 1.0);
+        assert!(win.won);
+        assert_eq!(win.cue, Cue::Win);
+        assert_eq!(win.tick(0.2, 1.0, 1.0), None);
+        let mut loss = Duel {
+            player_hp: 10,
+            target: Action::new(Move::Windup),
+            ..Default::default()
+        };
+        run(&mut loss, 65, 1.2, 1.0);
+        assert!(loss.lost);
+        assert_eq!(loss.cue, Cue::Loss);
+    }
+}

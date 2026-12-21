@@ -1,0 +1,205 @@
+mod duel;
+mod stage;
+mod visual;
+mod web;
+
+use bevy::prelude::*;
+use duel::{Cue, Duel, Keys, Move};
+
+pub use web::is_samurai;
+
+pub struct SamuraiPlugin;
+
+impl Plugin for SamuraiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Arena>()
+            .add_systems(Startup, (stage::setup, visual::load_model))
+            .add_systems(
+                Update,
+                (
+                    update_duel,
+                    visual::resolve_model,
+                    visual::animate,
+                    stage::update_view,
+                )
+                    .chain(),
+            );
+    }
+}
+
+const PLAYER_START: Vec3 = Vec3::new(0.0, 0.0, 3.8);
+const TARGET_START: Vec3 = Vec3::new(0.0, 0.0, -0.5);
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Actor {
+    Player,
+    Target,
+}
+
+#[derive(Resource)]
+struct Arena {
+    duel: Duel,
+    facing: Vec3,
+    direction: Vec3,
+    flash: Option<(Cue, Vec3, f32)>,
+    reward_posted: bool,
+    started: bool,
+    mobile: bool,
+    model_ready: [bool; 2],
+    model_problem: bool,
+}
+
+impl Default for Arena {
+    fn default() -> Self {
+        Self {
+            duel: Duel::default(),
+            facing: Vec3::NEG_Z,
+            direction: Vec3::NEG_Z,
+            flash: None,
+            reward_posted: false,
+            started: false,
+            mobile: false,
+            model_ready: [false; 2],
+            model_problem: false,
+        }
+    }
+}
+
+fn inside(pos: Vec3) -> Vec3 {
+    Vec3::new(pos.x.clamp(-5.65, 5.65), 0.0, pos.z.clamp(-6.3, 5.55))
+}
+fn rotate(tr: &mut Transform, facing: Vec3) {
+    tr.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));
+}
+
+fn update_duel(
+    time: Res<Time>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut arena: ResMut<Arena>,
+    mut actors: Query<(&Actor, &mut Transform)>,
+) {
+    let touch = web::duel_read_controls();
+    let has = |mask| touch & mask != 0u32;
+    let input = |names: [KeyCode; 2], mask| keyboard.any_pressed(names) || has(mask);
+    let walk = Vec3::new(
+        i32::from(input([KeyCode::KeyD, KeyCode::ArrowRight], 8)) as f32
+            - i32::from(input([KeyCode::KeyA, KeyCode::ArrowLeft], 4)) as f32,
+        0.0,
+        i32::from(input([KeyCode::KeyS, KeyCode::ArrowDown], 2)) as f32
+            - i32::from(input([KeyCode::KeyW, KeyCode::ArrowUp], 1)) as f32,
+    )
+    .normalize_or_zero();
+    let keys = Keys {
+        light: mouse.just_pressed(MouseButton::Left)
+            || keyboard.just_pressed(KeyCode::KeyX)
+            || has(16),
+        parry: mouse.just_pressed(MouseButton::Right)
+            || keyboard.just_pressed(KeyCode::KeyC)
+            || has(32),
+        dash: keyboard.just_pressed(KeyCode::KeyQ) || has(64),
+    };
+    let mut list = actors.iter_mut();
+    let (Some((first, a)), Some((_, b))) = (list.next(), list.next()) else {
+        return;
+    };
+    let (mut player, mut target) = if *first == Actor::Player {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
+        arena.duel = Duel::default();
+        arena.flash = None;
+        arena.started = false;
+        arena.facing = Vec3::NEG_Z;
+        arena.direction = Vec3::NEG_Z;
+        player.translation = PLAYER_START;
+        target.translation = TARGET_START;
+        rotate(&mut player, Vec3::NEG_Z);
+        rotate(&mut target, Vec3::Z);
+        return;
+    }
+    if !arena.model_ready.iter().all(|&ready| ready) && !arena.model_problem {
+        return;
+    }
+    arena.started |= walk != Vec3::ZERO || keys.light || keys.parry || keys.dash;
+    if !arena.started {
+        return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    if let Some((_, _, ref mut remaining)) = arena.flash {
+        *remaining -= dt;
+    }
+    if arena.duel.won || arena.duel.lost {
+        return;
+    }
+
+    let delta = target.translation - player.translation;
+    let enemy_dir = delta.normalize_or_zero();
+    if arena.duel.player.free() {
+        let d = if keys.light || keys.parry || keys.dash {
+            if walk != Vec3::ZERO {
+                walk
+            } else if delta.length() < 4.65 && enemy_dir != Vec3::ZERO {
+                enemy_dir
+            } else {
+                arena.facing
+            }
+        } else if walk != Vec3::ZERO {
+            walk
+        } else {
+            arena.facing
+        };
+        arena.facing = d;
+        arena.direction = d;
+        rotate(&mut player, d);
+        arena.duel.player.pose = if walk != Vec3::ZERO {
+            Move::Walk
+        } else {
+            Move::Idle
+        };
+    }
+    arena.duel.input(keys);
+
+    let action = arena.duel.player;
+    let step = match action.pose {
+        Move::Idle | Move::Walk => walk * (3.15 * dt),
+        Move::Dash if action.elapsed < 0.24 => arena.direction * (10.4 * dt),
+        Move::Light(_) if action.elapsed < 0.12 => arena.direction * (1.35 * dt),
+        _ => Vec3::ZERO,
+    };
+    let next = inside(player.translation + step);
+    if next.distance(target.translation) >= 0.84
+        || next.distance(target.translation) > delta.length()
+    {
+        player.translation = next;
+    }
+    let back = player.translation - target.translation;
+    let pursuit = back.normalize_or_zero();
+    if arena.duel.target.free() {
+        if pursuit != Vec3::ZERO {
+            rotate(&mut target, pursuit);
+        }
+        if back.length() > 1.53 {
+            target.translation =
+                inside(target.translation + pursuit * (1.8 * dt).min(back.length() - 1.53));
+            arena.duel.target.pose = Move::Walk;
+        } else {
+            arena.duel.target.pose = Move::Idle;
+        }
+    }
+    let final_delta = target.translation - player.translation;
+    let facing = arena.facing.dot(final_delta.normalize_or_zero());
+    if let Some(cue) = arena.duel.tick(dt, final_delta.length(), facing) {
+        let center = match cue {
+            Cue::Hurt(_) | Cue::Loss | Cue::Miss => player.translation,
+            _ => target.translation,
+        };
+        arena.flash = Some((cue, center, 0.48));
+        if cue == Cue::Win && !arena.reward_posted {
+            arena.reward_posted = true;
+            web::samurai_win();
+        }
+    }
+}

@@ -7,6 +7,7 @@ mod hud;
 mod level;
 mod player_control;
 mod ruins;
+mod samurai;
 mod terrain031;
 mod training;
 mod world;
@@ -29,12 +30,18 @@ fn use_portal_scene() -> bool {
 }
 
 fn main() {
+    let duel = samurai::is_samurai();
+    let title = if duel {
+        "Пепел Бездны · Зал клинков"
+    } else {
+        "Пепел Бездны · Забытые руины"
+    };
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "Пепел Бездны · Забытые руины".into(),
+                    title: title.into(),
                     resolution: (1280.0_f32, 720.0_f32).into(),
                     fit_canvas_to_parent: true,
                     ..default()
@@ -46,6 +53,10 @@ fn main() {
                 ..default()
             }),
     );
+    if duel {
+        app.add_plugins(samurai::SamuraiPlugin).run();
+        return;
+    }
     if use_portal_scene() {
         app.insert_resource(level::LevelGeometry {
             portal: true,

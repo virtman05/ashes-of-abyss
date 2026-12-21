@@ -10,7 +10,8 @@ use bevy::{
     render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
 };
 
-pub const HORIZON: Color = Color::srgb(0.277, 0.365, 0.429);
+pub const HORIZON: Color = Color::srgb(0.272, 0.345, 0.393);
+const FIRE_INTENSITY: f32 = 17_200.;
 
 #[derive(Resource)]
 pub struct Quality(pub u8);
@@ -77,11 +78,15 @@ fn twilight() -> Mesh {
             let a = u as f32 / slices as f32 * std::f32::consts::TAU;
             let unit = Vec3::new(a.sin() * lat.cos(), lat.sin(), a.cos() * lat.cos());
             let high = (unit.y.max(0.) * 2.35).min(1.).powf(0.72_f32);
-            let mut color = linear(0.277, 0.365, 0.429).lerp(linear(0.044, 0.079, 0.147), high);
+            let horizon = Vec3::from_array(HORIZON.to_linear().to_f32_array_no_alpha());
+            let mut color = horizon.lerp(linear(0.054, 0.086, 0.143), high);
             let direction = (unit.dot(moon).max(0.)).powf(10.);
             let veil = (unit.x * 13. + unit.y * 25. + (unit.z * 11.).sin()).sin()
                 * (unit.x * 21. - unit.z * 13.).cos();
-            color += linear(0.25_f32, 0.28_f32, 0.36_f32) * direction * (0.32 + 0.10 * veil);
+            color += linear(0.29, 0.30, 0.35) * direction * (0.34 + 0.12 * veil);
+            // Low, soft bands keep the sky from reading as a flat colour behind the canopy.
+            let band = (unit.y * 19. + (unit.x * 5. + unit.z * 4.).sin()).sin();
+            color += linear(0.18, 0.20, 0.23) * band.max(0.) * (1. - high) * 0.08;
             positions.push((unit * 120.).to_array());
             normals.push((-unit).to_array());
             colors.push([color.x, color.y, color.z, 1.]);
@@ -111,15 +116,16 @@ fn create(
 ) {
     commands.insert_resource(ClearColor(HORIZON));
     commands.insert_resource(AmbientLight {
-        color: Color::srgb(0.79, 0.84, 0.98),
-        brightness: 265.,
+        // Broad, near-neutral skylight preserves the green cloth inside tree shadows.
+        color: Color::srgb(0.88, 0.93, 1.0),
+        brightness: 515.,
         ..default()
     });
     commands.spawn((
         Name::new("Сумеречный свет между деревьями"),
         DirectionalLight {
-            color: Color::srgb(0.75, 0.87, 1.),
-            illuminance: 9300.,
+            color: Color::srgb(0.81, 0.90, 1.0),
+            illuminance: 8_100.,
             shadows_enabled: quality.0 > 0,
             ..default()
         },
@@ -129,7 +135,7 @@ fn create(
             ..default()
         }
         .build(),
-        Transform::from_xyz(8., 13., -11.).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(9., 12., -12.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     let sky = materials.add(StandardMaterial {
         unlit: true,
@@ -149,10 +155,10 @@ fn create(
     commands.spawn((
         Name::new("Мягкий свет углей"),
         PointLight {
-            color: Color::srgb(1., 0.58, 0.24),
-            intensity: 18700.,
+            color: Color::srgb(1., 0.66, 0.34),
+            intensity: FIRE_INTENSITY,
             range: 8.5,
-            radius: 0.38,
+            radius: 0.46,
             shadows_enabled: false,
             ..default()
         },
@@ -168,13 +174,16 @@ fn create(
         ..default()
     };
     let flame = materials.add(sprite("textures/forest031/camp-flame.png"));
-    let smoke = materials.add(sprite("textures/forest031/camp-smoke.png"));
+    let smoke = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.90, 0.93, 0.98, 0.72),
+        ..sprite("textures/forest031/camp-smoke.png")
+    });
     let dot = materials.add(sprite("textures/forest031/spark.png"));
     for (kind, num, mat) in [
         (0, 3, &flame),
         (1, [2, 5, 7][quality.0 as usize], &smoke),
         (2, [7, 14, 18][quality.0 as usize], &dot),
-        (3, [0, 15, 32][quality.0 as usize], &dot),
+        (3, [0, 10, 20][quality.0 as usize], &dot),
     ] {
         for i in 0..num {
             let origin = if kind == 3 {
@@ -211,12 +220,13 @@ fn create(
 fn setup_fog(mut commands: Commands, cameras: Query<Entity, Added<FollowCamera>>) {
     for entity in &cameras {
         commands.entity(entity).insert((
+            // Keep the LDR WebGL2 path: exposure is balanced by the lights, not an HDR pass.
             Tonemapping::None,
             DistanceFog {
                 color: HORIZON,
                 falloff: FogFalloff::Linear {
-                    start: 9.,
-                    end: 62.,
+                    start: 17.,
+                    end: 81.,
                 },
                 ..default()
             },
@@ -239,7 +249,7 @@ fn animate(
         s.translation = cam.translation;
     }
     for mut l in &mut light {
-        l.intensity = 18400. + 2300. * (t * 4.21).sin() + 1200. * (t * 9.39).cos();
+        l.intensity = FIRE_INTENSITY + 1000. * (t * 3.8).sin() + 480. * (t * 8.7).cos();
     }
     for (sprite, mut pose) in &mut sprites {
         let i = sprite.seed;

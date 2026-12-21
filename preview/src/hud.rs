@@ -10,6 +10,60 @@ use crate::{
 
 const GOLD: Color = Color::srgb(0.90, 0.74, 0.49);
 const MUTED: Color = Color::srgb(0.79, 0.80, 0.72);
+const WEAPON_INTRO_SECONDS: f32 = 5.;
+const ZONE_SECONDS: f32 = 4.6;
+const ZONES: [(Vec2, f32, &str); 7] = [
+    (Vec2::new(4.65, 20.1), 4.1, "Разбитая повозка"),
+    (FIRING_LINE, 5., "Учебная поляна"),
+    (Vec2::new(-2.9, -19.9), 4.6, "Старый мост"),
+    (Vec2::new(-13.85, -24.), 6., "Разрушенная башня"),
+    (Vec2::new(13.2, -26.), 6., "Лагерь разбойников"),
+    (Vec2::new(0., -33.), 7., "Древние ворота"),
+    (Vec2::new(0., 0.), 0., "Лесная дорога"),
+];
+const ROAD_ZONE: usize = ZONES.len() - 1;
+const CAMP_ZONE: usize = ZONES.len();
+
+fn zone_at(position: Vec2) -> (usize, &'static str) {
+    if position.y > 25. {
+        return (CAMP_ZONE, "Угасший костёр");
+    }
+    let index = ZONES
+        .iter()
+        .position(|(center, radius, _)| position.distance_squared(*center) < radius * radius)
+        .unwrap_or(ROAD_ZONE);
+    (index, ZONES[index].2)
+}
+
+#[derive(Default)]
+struct IntroHud {
+    weapon_elapsed: f32,
+    zone_elapsed: f32,
+    seen: [bool; ZONES.len() + 1],
+    displayed: Option<usize>,
+}
+
+impl IntroHud {
+    // Re-entering a visited area should not reset its title or restart the current fade.
+    fn show_zone(&mut self, zone: usize) -> bool {
+        if self.seen[zone] {
+            return false;
+        }
+        self.seen[zone] = true;
+        self.displayed = Some(zone);
+        self.zone_elapsed = 0.;
+        true
+    }
+
+    fn zone_alpha(&self) -> f32 {
+        if self.displayed.is_none() {
+            return 0.;
+        }
+        let age = self.zone_elapsed;
+        (age / 0.35).clamp(0., 1.) * ((ZONE_SECONDS - age) / 1.15).clamp(0., 1.)
+    }
+}
+
 const INK: Color = Color::srgba(0.024, 0.036, 0.047, 0.79);
 
 #[derive(Component)]
@@ -20,6 +74,8 @@ struct ChargeBar;
 struct Aim;
 #[derive(Component)]
 struct TrialStatus;
+#[derive(Component)]
+struct TrialPanel;
 #[derive(Component)]
 struct ImpactMessage;
 #[derive(Component)]
@@ -116,7 +172,8 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, geom: Res<LevelGeomet
             });
             p.spawn(label("ВЫНОСЛИВОСТЬ", &body, 10., MUTED));
         });
-    let landmark = panel(None, Some(12.), Some(12.), None);
+    let mut landmark = panel(None, Some(12.), Some(12.), None);
+    landmark.max_width = Val::Percent(48.);
     commands
         .spawn((
             landmark,
@@ -126,20 +183,24 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, geom: Res<LevelGeomet
         ))
         .with_children(|p| {
             p.spawn((
-                label("П Р О К Л Я Т Ы Й   Л Е С", &body, 11., MUTED),
+                label("ПРОКЛЯТЫЙ ЛЕС", &body, 11., MUTED.with_alpha(0.)),
                 RegionEyebrow,
             ));
-            p.spawn((label("Угасший костёр", &title, 26., GOLD), Landmark));
+            p.spawn((label("", &title, 24., GOLD.with_alpha(0.)), Landmark));
         });
     commands
         .spawn((
-            trial_panel(),
+            Node {
+                display: Display::None,
+                ..trial_panel()
+            },
+            TrialPanel,
             BackgroundColor(INK),
             BorderColor(Color::srgba(0.73, 0.55, 0.29, 0.68)),
             BorderRadius::all(Val::Px(3.)),
         ))
         .with_children(|p| {
-            p.spawn((label(" Свободная стрельба", &body, 14., GOLD), TrialStatus));
+            p.spawn((label("", &body, 14., GOLD), TrialStatus));
             p.spawn((label("", &body, 12., MUTED), Hint));
         });
     commands
@@ -253,6 +314,7 @@ fn update(
         Query<&mut Node, With<ChargeBar>>,
         Query<&mut Node, With<Aim>>,
         Query<&mut Node, With<Pause>>,
+        Query<&mut Node, With<TrialPanel>>,
     )>,
     mut labels: ParamSet<(
         Query<&mut Text, With<TrialStatus>>,
@@ -265,7 +327,7 @@ fn update(
         Or<(With<Landmark>, With<RegionEyebrow>)>,
     >,
     mut region_back: Query<&mut BackgroundColor, With<RegionBack>>,
-    mut region_clock: Local<(Option<&'static str>, f32)>,
+    mut intro: Local<IntroHud>,
 ) {
     if geom.portal {
         return;
@@ -307,10 +369,22 @@ fn update(
             n.display = display;
         }
     }
-    if let Ok(mut t) = labels.p0().get_single_mut() {
-        let status = if !trial.active {
-            "Лук · свободная стрельба".to_owned()
+    if input.active {
+        intro.weapon_elapsed = (intro.weapon_elapsed + time.delta_secs()).min(WEAPON_INTRO_SECONDS);
+    }
+    let weapon_intro = intro.weapon_elapsed < WEAPON_INTRO_SECONDS;
+    if let Ok(mut n) = bars.p4().get_single_mut() {
+        let display = if input.active && (trial.active || near || weapon_intro) {
+            Display::Flex
         } else {
+            Display::None
+        };
+        if n.display != display {
+            n.display = display;
+        }
+    }
+    if let Ok(mut t) = labels.p0().get_single_mut() {
+        let status = if trial.active {
             let pct = if trial.shots > 0 {
                 trial.hits as u32 * 100 / (trial.shots - trial.pending).max(1) as u32
             } else {
@@ -324,6 +398,12 @@ fn update(
                 trial.hits,
                 pct
             )
+        } else if weapon_intro {
+            "Лук · свободная стрельба".to_owned()
+        } else if near {
+            "Стрельбище".to_owned()
+        } else {
+            String::new()
         };
         if t.0 != status {
             t.0 = status;
@@ -351,32 +431,27 @@ fn update(
             t.0 = msg.into();
         }
     }
-    let area = if position.y > 25. {
-        "Угасший костёр"
-    } else if near {
-        "Учебная поляна"
-    } else if position.y < -24. {
-        "Забытые руины"
-    } else {
-        "Лесная дорога"
-    };
-    if region_clock.0 != Some(area) && input.active {
-        *region_clock = (Some(area), time.elapsed_secs());
-        if let Ok(mut t) = labels.p3().get_single_mut() {
-            t.0 = area.into();
+    if input.active {
+        let (zone, title) = zone_at(position);
+        if intro.show_zone(zone) {
+            if let Ok(mut t) = labels.p3().get_single_mut() {
+                t.0 = title.into();
+            }
+        }
+        intro.zone_elapsed = (intro.zone_elapsed + time.delta_secs()).min(ZONE_SECONDS);
+    }
+    let blend = if input.active { intro.zone_alpha() } else { 0. };
+    for (mut color, title) in &mut region_tint {
+        let tint = (if title { GOLD } else { MUTED }).with_alpha(blend);
+        if color.0 != tint {
+            color.0 = tint;
         }
     }
-    let age = time.elapsed_secs() - region_clock.1;
-    let blend = if region_clock.0.is_some() && age < 4.5 {
-        (age / 0.35).clamp(0., 1.) * ((4.5 - age) / 1.25).clamp(0., 1.)
-    } else {
-        0.
-    };
-    for (mut color, title) in &mut region_tint {
-        color.0 = (if title { GOLD } else { MUTED }).with_alpha(blend);
-    }
     if let Ok(mut bg) = region_back.get_single_mut() {
-        bg.0 = INK.with_alpha(blend * 0.69);
+        let tint = INK.with_alpha(blend * 0.69);
+        if bg.0 != tint {
+            bg.0 = tint;
+        }
     }
     #[cfg(target_arch = "wasm32")]
     web::show_trial(near && input.active, trial.active);
@@ -424,5 +499,35 @@ export function take_trial_press(){const out=tap;tap=false;return out;}
         pub fn take_trial_press() -> bool;
         pub fn take_free_press() -> bool;
         pub fn is_touch_ui() -> bool;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zone_title_fades_and_appears_only_once_per_visit_session() {
+        let mut intro = IntroHud::default();
+        assert_eq!(intro.zone_alpha(), 0.);
+        assert!(intro.show_zone(CAMP_ZONE));
+        intro.zone_elapsed = 1.;
+        assert_eq!(intro.zone_alpha(), 1.);
+        assert!(!intro.show_zone(CAMP_ZONE));
+        intro.zone_elapsed = ZONE_SECONDS - 0.5;
+        assert!((0. ..1.).contains(&intro.zone_alpha()));
+        intro.zone_elapsed = ZONE_SECONDS;
+        assert_eq!(intro.zone_alpha(), 0.);
+        assert!(intro.show_zone(ROAD_ZONE));
+        assert!(!intro.show_zone(CAMP_ZONE));
+        assert_eq!(intro.displayed, Some(ROAD_ZONE));
+    }
+
+    #[test]
+    fn zone_centres_resolve_to_their_own_title() {
+        for (index, (position, _, name)) in ZONES.iter().copied().enumerate() {
+            assert_eq!(zone_at(position), (index, name));
+        }
+        assert_eq!(zone_at(Vec2::new(0., 34.)), (CAMP_ZONE, "Угасший костёр"));
     }
 }

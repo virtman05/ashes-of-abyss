@@ -17,6 +17,10 @@ use crate::{
 
 const PLAYER_RADIUS: f32 = 0.30;
 const CAMERA_RADIUS: f32 = 0.18;
+const DEFAULT_DISTANCE: f32 = 3.62;
+const DEFAULT_PITCH: f32 = 0.17;
+const NORMAL_FOV_DEGREES: f32 = 58.0;
+const AIM_FOV_DEGREES: f32 = 48.0;
 
 pub struct PlayerControlPlugin;
 
@@ -72,7 +76,77 @@ impl Plugin for PlayerControlPlugin {
                 )
                     .chain(),
             );
+        #[cfg(target_arch = "wasm32")]
+        if review_tools::review_enabled() {
+            app.add_systems(
+                Update,
+                apply_review_view
+                    .after(PlayerControlSet::Movement)
+                    .before(PlayerControlSet::Camera),
+            );
+        }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod review_tools {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(inline_js = r#"
+    let frame = "";
+    export function review_enabled() {
+        if (!new URLSearchParams(location.search).has('review')) return false;
+        window.ashesReviewView = (x,z,yaw,pitch,zoom,face) => { frame = [x,z,yaw,pitch,zoom,face].join(','); };
+        return true;
+    }
+    export function take_review_view() {
+        const last = frame; frame = ""; return last;
+    }
+    "#)]
+    extern "C" {
+        pub fn review_enabled() -> bool;
+        pub fn take_review_view() -> String;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn apply_review_view(
+    mut orbit: ResMut<Orbit>,
+    geom: Res<crate::level::LevelGeometry>,
+    mut player: Query<&mut Transform, With<crate::character::PlayerCharacter>>,
+) {
+    if geom.portal {
+        return;
+    }
+    let pending = review_tools::take_review_view();
+    if pending.is_empty() {
+        return;
+    }
+    let parsed = pending
+        .split(',')
+        .map(str::parse::<f32>)
+        .collect::<Result<Vec<_>, _>>();
+    let Ok(values) = parsed else {
+        return;
+    };
+    let [x, z, yaw, pitch, zoom, face] = values.as_slice() else {
+        return;
+    };
+    if !values.iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let Ok(mut transform) = player.get_single_mut() else {
+        return;
+    };
+    let at = Vec2::new(*x, *z).clamp(-geom.half_size + Vec2::ONE, geom.half_size - Vec2::ONE);
+    transform.translation = Vec3::new(at.x, geom.ground(at), at.y);
+    transform.rotation = Quat::from_rotation_y(*face);
+    orbit.yaw = *yaw;
+    orbit.target_yaw = *yaw;
+    orbit.pitch = pitch.clamp(-0.41, 1.02);
+    orbit.target_pitch = orbit.pitch;
+    orbit.zoom = zoom.clamp(2.4, 7.5);
+    orbit.distance = orbit.zoom;
+    orbit.focus = None;
 }
 
 #[derive(Component)]
@@ -121,15 +195,15 @@ impl Default for Orbit {
     fn default() -> Self {
         Self {
             yaw: PI,
-            pitch: 0.23,
-            zoom: 4.25,
+            pitch: DEFAULT_PITCH,
+            zoom: DEFAULT_DISTANCE,
             target_yaw: PI,
-            target_pitch: 0.23,
+            target_pitch: DEFAULT_PITCH,
             shoulder: 1.0,
             shoulder_target: 1.0,
             aim_blend: 0.0,
             focus: None,
-            distance: 4.5,
+            distance: DEFAULT_DISTANCE,
         }
     }
 }
@@ -287,11 +361,11 @@ fn spawn_camera(mut commands: Commands) {
         Camera3d::default(),
         Tonemapping::None,
         Projection::Perspective(PerspectiveProjection {
-            fov: 60_f32.to_radians(),
+            fov: NORMAL_FOV_DEGREES.to_radians(),
             near: 0.08,
             ..default()
         }),
-        Transform::from_xyz(0.45, 2.85, 8.6).looking_at(Vec3::new(0.0, 1.8, 4.2), Vec3::Y),
+        Transform::from_xyz(0.52, 2.19, 7.77).looking_at(Vec3::new(0.20, 1.62, 4.2), Vec3::Y),
         FollowCamera,
     ));
 }
@@ -492,7 +566,7 @@ fn read_input(
         orbit.target_yaw = (orbit.target_yaw - look.x * sensitivity).rem_euclid(TAU);
         orbit.target_pitch = (orbit.target_pitch + look.y * sensitivity).clamp(-0.41, 1.02);
         if !touch_mode && !archery.aiming {
-            orbit.zoom = (orbit.zoom - scroll).clamp(3.55, 4.55);
+            orbit.zoom = (orbit.zoom - scroll).clamp(3.20, 3.95);
         }
     }
     if active && keys.just_pressed(KeyCode::KeyV) {
@@ -607,7 +681,7 @@ fn follow_camera(
     orbit.aim_blend += (aim - orbit.aim_blend) * blend;
     orbit.shoulder += (orbit.shoulder_target - orbit.shoulder) * blend;
     let b = orbit.aim_blend;
-    let target = player.translation + Vec3::Y * (1.51 + 0.10 * b);
+    let target = player.translation + Vec3::Y * (1.34 + 0.27 * b);
     let desired_focus = orbit
         .focus
         .map(|f| f.lerp(target, smooth(15.0, dt)))
@@ -629,7 +703,7 @@ fn follow_camera(
     orbit.focus = Some(focus);
     let backward = -orbit.forward() * orbit.pitch.cos() + Vec3::Y * orbit.pitch.sin();
     let side = orbit.right() * orbit.shoulder;
-    let offset = backward * (orbit.zoom + (2.03 - orbit.zoom) * b) + side * (0.54 + 0.14 * b);
+    let offset = backward * (orbit.zoom + (2.03 - orbit.zoom) * b) + side * (0.52 + 0.16 * b);
     let wanted = offset.length();
     let ray = offset / wanted;
     // Snap inward to keep walls out of the line of sight; only ease outward.
@@ -638,10 +712,10 @@ fn follow_camera(
     camera.translation = focus + ray * orbit.distance.max(0.045);
     // Raise the lateral sight line in aim mode rather than staring at the
     // heroine. The projectile system uses the resulting center camera ray.
-    let look_at = focus + side * (0.22 + 0.49 * b) + Vec3::Y * (0.03 + 0.03 * b);
+    let look_at = focus + side * (0.20 + 0.51 * b) + Vec3::Y * (0.03 + 0.03 * b);
     camera.look_at(look_at, Vec3::Y);
     if let Projection::Perspective(lens) = &mut *projection {
-        lens.fov = (60.0_f32 - 12.0 * b).to_radians();
+        lens.fov = (NORMAL_FOV_DEGREES + (AIM_FOV_DEGREES - NORMAL_FOV_DEGREES) * b).to_radians();
     }
 }
 
@@ -684,6 +758,7 @@ let pending = false;
 let canvas = null;
 let mouseX = 0;
 let mouseY = 0;
+let lockStartedAt = Infinity;
 
 let bowButton, cancelButton;
 let bowFinger = null;
@@ -858,13 +933,22 @@ export function install_controls() {
     }, true);
     document.addEventListener('pointermove', event => {
         if (event.pointerType !== 'mouse' || !canvas) return;
-        if (document.pointerLockElement === canvas || (fallback && drag)) {
-            mouseX += event.movementX;
-            mouseY += event.movementY;
+        if (document.pointerLockElement === canvas) {
+            // Lock can deliver absolute travel and an opposite recenter warp in
+            // separate events. Never feed either to the game during acquisition.
+            const sinceLock = event.timeStamp - lockStartedAt;
+            if (sinceLock < 0 || !Number.isFinite(sinceLock)) return;
+            if (sinceLock < 75 && Math.hypot(event.movementX, event.movementY) > 110) return;
+        } else if (!(fallback && drag)) {
+            return;
         }
+        mouseX += event.movementX;
+        mouseY += event.movementY;
     }, true);
-    document.addEventListener('pointerlockchange', () => {
+    document.addEventListener('pointerlockchange', event => {
         reset_motion();
+        lockStartedAt = canvas !== null && document.pointerLockElement === canvas
+            ? event.timeStamp : Infinity;
         pending = false;
         fallback = false;
         drag = false;
@@ -879,6 +963,7 @@ export function install_controls() {
     }, true);
     const pause = () => {
         reset_motion();
+        lockStartedAt = Infinity;
         cancel_bow();
         pending = false;
         fallback = false;

@@ -9,8 +9,8 @@ use bevy::render::render_resource::{PrimitiveTopology, TextureFormat};
 const TILES: usize = 4;
 const TILE_WIDTH: usize = 21;
 const TILE_DEPTH: usize = 25;
-const TILE_PIXELS: f32 = 768.0;
-const GUTTER: f32 = 8.0;
+const TILE_PIXELS: f32 = 1024.0;
+const GUTTER: f32 = 12.0;
 
 pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
@@ -45,6 +45,12 @@ pub fn trail_distance(x: f32, z: f32) -> f32 {
 /// Game terrain height in meters, before the separate walkable wooden deck.
 /// Keep the practice lane and spawn gentle and let terrain roll outside the path.
 fn terrain_relief(x: f32, z: f32) -> f32 {
+    // Smooth elliptical banks, cut by the road/training/bridge masks below.
+    let mound = |cx, cz, rx, rz| {
+        let u: f32 = (x - cx) / rx;
+        let v: f32 = (z - cz) / rz;
+        1.0 - smoothstep(0.0, 1.0, u * u + v * v)
+    };
     let distance = trail_distance(x, z);
     let wooded = smoothstep(2.5, 12.0, distance);
     let practice = smoothstep(5.2, 9.0, (x + 8.0).abs()) + smoothstep(18.0, 25.0, (z - 1.0).abs());
@@ -61,7 +67,18 @@ fn terrain_relief(x: f32, z: f32) -> f32 {
         * smoothstep(-17.0, -13.0, z)
         * (1.0 - smoothstep(31.0, 36.0, z))
         * (0.024 + 0.011 * (z * 0.31).sin());
-    wave + rough * hill - 0.68 * creek + edges - rut
+    let hills = (1.42 * mound(-23.0, 23.0, 11.0, 17.0)
+        + 1.85 * mound(19.0, 22.0, 13.0, 17.0)
+        + 1.65 * mound(-23.0, -3.0, 6.1, 15.0)
+        + 1.80 * mound(22.0, -11.0, 10.0, 15.0)
+        + 1.48 * mound(-20.0, -31.0, 12.0, 10.0)
+        + 1.65 * mound(22.0, -35.0, 12.0, 12.0)
+        - 0.46 * mound(14.0, 6.0, 6.5, 7.5)
+        - 0.37 * mound(-18.0, -17.5, 7.0, 6.5))
+        * smoothstep(3.2, 8.0, distance)
+        * smoothstep(1.0, 4.0, (z + 20.0 + x * 0.035).abs())
+        * practice.min(1.0);
+    wave + rough * hill - 0.68 * creek + edges - rut + hills
 }
 
 const WORLD_WIDTH: usize = TILES * TILE_WIDTH;
@@ -174,6 +191,9 @@ pub fn spawn_terrain(
                     s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                         address_mode_u: ImageAddressMode::ClampToEdge,
                         address_mode_v: ImageAddressMode::ClampToEdge,
+                        // Linear mipmaps handle distance; anisotropy preserves detail
+                        // at grazing angles. wgpu falls back to 1x if unsupported.
+                        anisotropy_clamp: 8,
                         ..ImageSamplerDescriptor::linear()
                     });
                 },

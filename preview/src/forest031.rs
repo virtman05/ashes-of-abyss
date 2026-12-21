@@ -1,8 +1,12 @@
-use std::f32::consts::TAU;
+use std::{collections::BTreeMap, f32::consts::TAU};
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::render::{
+    mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology,
+    view::VisibilityRange,
+};
 use bevy::scene::SceneInstanceReady;
 
 use crate::{
@@ -27,6 +31,9 @@ enum Flora {
     Grass,
     Mushrooms,
     Pebble,
+    Root,
+    Twig,
+    Stone,
 }
 
 impl Flora {
@@ -38,7 +45,7 @@ impl Flora {
             Self::BroadOak => "models/forest/oak_broad.glb",
             Self::CrookedOak => "models/forest/twisted.glb",
             Self::Snag => "models/forest/snag.glb",
-            Self::Log => "models/forest/log.glb",
+            Self::Log | Self::Root | Self::Twig => "models/forest/log.glb",
             Self::Stump => "models/forest/stump.glb",
             Self::Fern => "models/forest/fern.glb",
             Self::Shrub => "models/forest/shrub.glb",
@@ -46,11 +53,12 @@ impl Flora {
             Self::Grass => "models/forest/thatch.glb",
             Self::Mushrooms => "models/forest/mushroom.glb",
             Self::Pebble => "models/forest/pebble.glb",
+            Self::Stone => "models/environment/rock.glb",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     kind: Flora,
     location: Vec2,
@@ -68,7 +76,18 @@ impl Placement {
     fn position(self) -> Vec3 {
         Vec3::new(
             self.location.x,
-            ground_height(self.location.x, self.location.y) - 0.045,
+            ground_height(self.location.x, self.location.y)
+                - match self.kind {
+                    Flora::Root => 0.085,
+                    Flora::Log | Flora::Twig | Flora::Stump | Flora::Stone => 0.042,
+                    Flora::Grass
+                    | Flora::Sedge
+                    | Flora::Fern
+                    | Flora::Mushrooms
+                    | Flora::Pebble
+                    | Flora::Shrub => 0.016,
+                    _ => 0.045,
+                },
             self.location.y,
         )
     }
@@ -78,7 +97,12 @@ impl Placement {
         let (s, c) = self.yaw.sin_cos();
         let half = Vec3::new(
             c.abs() * local.x + s.abs() * local.z,
-            local.y,
+            local.y
+                + if self.kind == Flora::Log {
+                    local.x * self.lean.y.sin().abs() * 0.5
+                } else {
+                    0.0
+                },
             s.abs() * local.x + c.abs() * local.z,
         );
         Some(Obstacle {
@@ -97,7 +121,7 @@ impl Placement {
         self.solid.is_some()
             && near_road
             && (quality > 0 || self.location.y > 19.0)
-            && self.scale.y > 2.0
+            && self.scale.y > 4.5
     }
 }
 
@@ -137,6 +161,53 @@ fn clear_of_structure(at: Vec2, padding: f32, base_obstacles: &[Obstacle]) -> bo
     })
 }
 
+// These world-space corridors intentionally reserve a little more than the centerline
+// visible on the ground. Keep the two approaches open even through dense groves.
+const MAIN_APPROACH: [Vec2; 4] = [
+    Vec2::new(-2.9, -19.9),
+    Vec2::new(-2.9, -25.0),
+    Vec2::new(-1.0, -30.0),
+    Vec2::new(0.0, -32.0),
+];
+const EAST_APPROACH: [Vec2; 7] = [
+    Vec2::new(4.0, 8.0),
+    Vec2::new(9.0, 3.0),
+    Vec2::new(11.0, -7.0),
+    Vec2::new(10.0, -14.0),
+    Vec2::new(8.0, -21.0),
+    Vec2::new(5.0, -28.0),
+    Vec2::new(0.0, -32.0),
+];
+
+fn approach_distance(p: Vec2) -> f32 {
+    [MAIN_APPROACH.as_slice(), EAST_APPROACH.as_slice()]
+        .into_iter()
+        .flat_map(|line| line.windows(2))
+        .map(|pair| {
+            let d = pair[1] - pair[0];
+            p.distance(pair[0] + d * ((p - pair[0]).dot(d) / d.length_squared()).clamp(0.0, 1.0))
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+fn gentle_ground(p: Vec2, limit: f32) -> bool {
+    let gradient = Vec2::new(
+        ground_height(p.x + 0.5, p.y) - ground_height(p.x - 0.5, p.y),
+        ground_height(p.x, p.y + 0.5) - ground_height(p.x, p.y - 0.5),
+    );
+    gradient.length_squared() <= limit * limit
+}
+
+fn clears_approach(p: Placement) -> bool {
+    // Radial bound of the yawed collider is conservative, including log tips.
+    let reserve = p
+        .obstacle()
+        .map_or(if p.scale.y > 0.54 { 0.32 } else { 0.0 }, |o| {
+            Vec2::new(o.half.x, o.half.z).length()
+        });
+    approach_distance(p.location) >= 1.15 + reserve
+}
+
 fn tree(kind: Flora, location: Vec2, h: f32, yaw: f32, seed: u32, distant: bool) -> Placement {
     let widen = 0.86 + noise(seed + 29) * 0.25;
     // Per-tree uniform height with preserved source proportions and a slight width variation.
@@ -160,7 +231,11 @@ fn tree(kind: Flora, location: Vec2, h: f32, yaw: f32, seed: u32, distant: bool)
         } else {
             0
         },
-        solid: (!distant).then_some(Vec3::new(radius, 1.65, radius * 0.95)),
+        solid: (!distant).then_some(Vec3::new(
+            radius.max(0.11),
+            (h * 0.47).clamp(0.70, 1.65),
+            (radius * 0.95).max(0.10),
+        )),
     }
 }
 
@@ -170,12 +245,27 @@ fn ground_prop(kind: Flora, location: Vec2, h: f32, yaw: f32, quality: u8) -> Pl
         Flora::Stump if h > 0.42 => Some(Vec3::new(h * 0.69, h * 0.43, h * 0.62)),
         _ => None,
     };
+    let scale = match kind {
+        Flora::Root => Vec3::new(h * 1.7, h, h * 0.54),
+        Flora::Twig => Vec3::new(h * 1.2, h, h * 0.55),
+        Flora::Stone => Vec3::new(h * 2.85, h, h * 2.0),
+        _ => Vec3::splat(h),
+    };
+    let roll = if matches!(kind, Flora::Log | Flora::Root | Flora::Twig) {
+        let span = (scale.x * 1.65).max(0.15);
+        let direction = Vec2::new(yaw.cos(), -yaw.sin()) * span;
+        let a = location - direction;
+        let b = location + direction;
+        ((ground_height(b.x, b.y) - ground_height(a.x, a.y)) / (2.0 * span)).atan()
+    } else {
+        0.0
+    };
     Placement {
         kind,
         location,
-        scale: Vec3::splat(h),
+        scale,
         yaw,
-        lean: Vec2::ZERO,
+        lean: Vec2::new(0.0, roll),
         quality,
         solid,
     }
@@ -185,7 +275,7 @@ fn ground_prop(kind: Flora, location: Vec2, h: f32, yaw: f32, quality: u8) -> Pl
 /// Supply only base architecture/prop obstacles, not previously returned trees.
 pub fn forest_plan(base_obstacles: &[Obstacle]) -> Vec<Placement> {
     use Flora::*;
-    let mut plan = Vec::with_capacity(245);
+    let mut plan = Vec::with_capacity(320);
     // Hand-composed foreground silhouettes frame the camp from the starting camera.
     // Less expensive trees supply depth behind this asymmetric pair.
     for (i, (kind, x, z, h, yaw)) in [
@@ -216,9 +306,11 @@ pub fn forest_plan(base_obstacles: &[Obstacle]) -> Vec<Placement> {
     // groves, rather than a grid: elliptical patches with breathing space between crowns
     let groves = [
         (-13.6, 34.4, 10.3, 10.6, 12),
-        (14.0, 31.6, 12.1, 10.5, 15),
+        (13.7, 31.1, 11.6, 10.1, 17),
         (-21.0, 15.0, 9.6, 11.3, 12),
-        (18.9, 15.3, 11.4, 14.4, 15),
+        (17.7, 16.3, 9.5, 13.4, 18),
+        (7.5, 23.7, 4.7, 6.7, 9),
+        (-17.9, 22.8, 6.4, 9.0, 10),
         (-23.0, -2.0, 10.1, 11.1, 13),
         (23.0, -4.7, 8.1, 14.5, 12),
         (-20.7, -21.2, 11.4, 10.7, 12),
@@ -236,6 +328,7 @@ pub fn forest_plan(base_obstacles: &[Obstacle]) -> Vec<Placement> {
             if trail_distance(at.x, at.y) < 3.45
                 || in_battle_lane(at, 1.75)
                 || reserved_plaza(at, 1.2)
+                || !gentle_ground(at, 0.68)
                 || !clear_of_structure(at, 1.30, base_obstacles)
                 || plan
                     .iter()
@@ -258,7 +351,10 @@ pub fn forest_plan(base_obstacles: &[Obstacle]) -> Vec<Placement> {
                 Spruce
             };
             let size = 6.7 + noise(seed + 227) * 5.0 + if distant { 0.75 } else { 0.0 };
-            plan.push(tree(kind, at, size, noise(seed + 679) * TAU, seed, distant));
+            let plant = tree(kind, at, size, noise(seed + 679) * TAU, seed, distant);
+            if clears_approach(plant) {
+                plan.push(plant);
+            }
         }
     }
 
@@ -284,74 +380,206 @@ pub fn forest_plan(base_obstacles: &[Obstacle]) -> Vec<Placement> {
         }
     }
 
-    // Low cover follows the planted road shoulders and scattered micro-groves.
-    // Do not put bush/fern mass in the firing lanes, path, camp or bridge deck.
-    for i in 0..264u32 {
-        let seed = 7_237 + i * 233;
-        let z = -36.3 + noise(seed + 29) * 75.0;
-        let x = -26.7 + noise(seed + 33) * 53.4;
-        let at = Vec2::new(x, z);
-        let road = trail_distance(x, z);
-        if road < 1.6
-            || in_battle_lane(at, 0.35)
-            || reserved_plaza(at, -0.2)
-            || !clear_of_structure(at, 0.35, base_obstacles)
-            || (noise(seed + 4) < 0.36 && road > 8.2)
-            || plan.iter().any(|p| p.location.distance_squared(at) < 0.34)
-        {
+    // Canopy light gaps support a taller understory, neither a uniform grid nor
+    // isolated bushes. Use a fixed seed and link each young tree to a mature grove.
+    let parents: Vec<_> = plan
+        .iter()
+        .copied()
+        .filter(|p| {
+            p.scale.y > 5.2
+                && p.solid.is_some()
+                && trail_distance(p.location.x, p.location.y) < 14.0
+                && (-34.0..37.0).contains(&p.location.y)
+        })
+        .collect();
+    let mut young = 0;
+    for (i, p) in parents.iter().enumerate() {
+        let s0 = 8463 + i as u32 * 197;
+        if young >= 21 {
+            break;
+        }
+        if noise(s0 + 109) > 0.88 {
             continue;
         }
-        let v = noise(seed + 31);
-        let (k, h) = if v < 0.13 {
-            (Shrub, 0.36 + noise(seed + 5) * 0.40)
-        } else if v < 0.27 {
-            (Fern, 0.34 + noise(seed + 5) * 0.39)
-        } else if v < 0.48 {
-            (Sedge, 0.27 + noise(seed + 5) * 0.26)
-        } else if v < 0.85 {
-            (Grass, 0.16 + noise(seed + 5) * 0.25)
-        } else if v < 0.91 {
-            (Mushrooms, 0.10 + noise(seed + 5) * 0.17)
-        } else {
-            (Pebble, 0.075 + noise(seed + 5) * 0.13)
-        };
-        let tier = if noise(seed + 35) < 0.55 || road < 4.0 {
-            0
-        } else if noise(seed + 35) < 0.84 {
-            1
-        } else {
-            2
-        };
-        plan.push(ground_prop(k, at, h, noise(seed + 44) * TAU, tier));
+        for attempt in 0..5u32 {
+            let seed = s0 + attempt * 3929;
+            let angle = noise(seed + 7) * TAU;
+            let r = 1.8 + noise(seed + 39) * 2.8;
+            let at = p.location + Vec2::new(angle.cos(), angle.sin()) * r;
+            if at.x.abs() > 28.8
+                || at.y.abs() > 39.0
+                || trail_distance(at.x, at.y) < 2.68
+                || in_battle_lane(at, 0.7)
+                || reserved_plaza(at, 0.47)
+                || !gentle_ground(at, 0.64)
+                || !clear_of_structure(at, 0.80, base_obstacles)
+                || plan
+                    .iter()
+                    .any(|q| q.solid.is_some() && q.location.distance_squared(at) < 2.4)
+            {
+                continue;
+            }
+            let kind = if noise(seed + 19) > 0.36 {
+                Spruce
+            } else {
+                WildPine
+            };
+            let sapling = tree(
+                kind,
+                at,
+                2.1 + noise(seed + 47) * 1.6,
+                noise(seed + 31) * TAU,
+                seed,
+                false,
+            );
+            if clears_approach(sapling) {
+                plan.push(sapling);
+                young += 1;
+                break;
+            }
+        }
     }
-    // Readable, uneven verge bands between the first two areas. The central trail and
-    // practice lanes still stay clear; small tufts have no standalone collider/shadow.
-    for i in 0..52u32 {
-        let seed = 3787 + i * 41;
-        let z = 17.8 + noise(seed + 15) * 18.5;
-        let x = -7.0 + noise(seed + 2) * 16.0;
-        let at = Vec2::new(x, z);
-        let edge = trail_distance(x, z);
-        if !(1.65..=3.55).contains(&edge)
-            || in_battle_lane(at, 0.35)
-            || reserved_plaza(at, -1.30)
-            || !clear_of_structure(at, 0.27, base_obstacles)
-        {
+
+    // Tiered beds at selected tree feet. A clump is a single shared GLB,
+    // never a draw entity per blade. Root and twig visuals reuse the mossy-log model.
+    let acceptable = |at: Vec2, road_min: f32, padding: f32| {
+        trail_distance(at.x, at.y) >= road_min
+            && approach_distance(at) > 1.24
+            && !in_battle_lane(at, 0.26)
+            && !reserved_plaza(at, -0.75)
+            && gentle_ground(at, 0.59)
+            && clear_of_structure(at, padding, base_obstacles)
+    };
+    for (i, p) in parents.iter().enumerate() {
+        let seed = 27941 + i as u32 * 751;
+        if noise(seed + 14) > 0.82 {
             continue;
         }
-        let h = 0.20 + noise(seed + 3) * 0.23;
-        plan.push(ground_prop(Sedge, at, h, noise(seed + 238) * TAU, 0));
-        let near = at + polar(seed + 61, Vec2::splat(0.39));
-        if trail_distance(near.x, near.y) >= 1.65 {
-            plan.push(ground_prop(
-                Grass,
-                near,
-                h * 0.74,
-                noise(seed + 110) * TAU,
-                0,
-            ));
+        for (j, (kind, min, size)) in [
+            (Root, 0.14, 0.19),
+            (Fern, 0.33, 0.43),
+            (Shrub, 0.35, 0.43),
+            (Sedge, 0.29, 0.42),
+            (Mushrooms, 0.12, 0.18),
+            (Twig, 0.09, 0.10),
+            (Pebble, 0.12, 0.15),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let j = j as u32;
+            let pseed = seed + j * 89;
+            let at = p.location
+                + polar(
+                    pseed + 1,
+                    Vec2::splat(if kind == Root { 1.25 } else { 3.2 }),
+                );
+            if !acceptable(at, if kind == Shrub { 2.45 } else { 1.68 }, 0.32)
+                || plan.iter().any(|q| q.location.distance_squared(at) < 0.20)
+            {
+                continue;
+            }
+            let tier = if p.location.y > 21.0 && j < 4 || j == 0 || j == 3 {
+                0
+            } else if j < 5 {
+                1
+            } else {
+                2
+            };
+            let yaw = if kind == Root {
+                let v = at - p.location;
+                (-v.y).atan2(v.x)
+            } else {
+                noise(pseed + 18) * TAU
+            };
+            let plant = ground_prop(kind, at, min + noise(pseed + 31) * size, yaw, tier);
+            if clears_approach(plant) {
+                plan.push(plant);
+            }
         }
     }
+
+    // Punctuated shoulder bands, across both route shapes and beyond the spawn.
+    // Patch rolls leave small bare gaps, unlike a continuous border.
+    for i in 0..37u32 {
+        let seed = 3787 + i * 127;
+        let z = -35.6 + i as f32 * 2.02 + (noise(seed + 15) - 0.5) * 1.73;
+        if i % 7 == 3 {
+            continue;
+        }
+        // Sample the *mask*, not spawned points, to find suitable strips at
+        // bends/junctions. Then grow each small patch from the sampled anchor.
+        let mut candidates: Vec<(f32, Vec2)> = (-24..=40)
+            .filter_map(|x| {
+                let x = x as f32 * 0.49;
+                let at = Vec2::new(x, z);
+                let d = trail_distance(x, z).min(approach_distance(at));
+                ((1.69..=4.05).contains(&d) && acceptable(at, 1.63, 0.33))
+                    .then_some((noise(seed + (x * 120.0 + 3200.0) as u32), at))
+            })
+            .collect();
+        candidates.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        let mut last_anchor = None::<Vec2>;
+        let cap = if z > 21.0 || i % 3 == 0 { 2 } else { 1 };
+        let mut accepted = 0;
+        for (_, at) in candidates {
+            if accepted >= cap {
+                break;
+            }
+            if last_anchor.is_some_and(|p| p.distance_squared(at) < 7.3) {
+                continue;
+            }
+            let mut placed_this = 0;
+            let seed = seed + accepted * 717;
+            for j in 0..6u32 {
+                let nearby = if j == 0 {
+                    at
+                } else {
+                    at + polar(seed + 14 + j * 173, Vec2::new(1.48, 1.22))
+                };
+                if !acceptable(nearby, 1.59, 0.25)
+                    || plan
+                        .iter()
+                        .any(|q| q.location.distance_squared(nearby) < 0.20)
+                {
+                    continue;
+                }
+                let kind = match j {
+                    0 => Sedge,
+                    1 => Grass,
+                    2 if noise(seed + 62) > 0.47 => Fern,
+                    3 if noise(seed + 83) > 0.60 => Pebble,
+                    4 if noise(seed + 130) > 0.62 => Stone,
+                    5 if noise(seed + 160) > 0.74 => Mushrooms,
+                    _ => Grass,
+                };
+                let h = match kind {
+                    Stone => 0.22 + noise(seed + j) * 0.16,
+                    Pebble => 0.13 + noise(seed + j) * 0.13,
+                    Mushrooms => 0.10 + noise(seed + j) * 0.14,
+                    _ => 0.17 + noise(seed + j) * 0.28,
+                };
+                let tier = if j < 3 || (z > 22.0 && j < 4) {
+                    0
+                } else if j < 5 {
+                    1
+                } else {
+                    2
+                };
+                let plant = ground_prop(kind, nearby, h, noise(seed + j * 31) * TAU, tier);
+                if clears_approach(plant) {
+                    plan.push(plant);
+                    placed_this += 1;
+                }
+            }
+            if placed_this > 0 {
+                last_anchor = Some(at);
+                accepted += 1;
+            }
+        }
+    }
+
+    plan.retain(|p| clears_approach(*p));
     plan
 }
 
@@ -360,6 +588,41 @@ pub fn forest_obstacles(plan: &[Placement]) -> Vec<Obstacle> {
         .copied()
         .filter_map(Placement::obstacle)
         .collect()
+}
+
+#[derive(Component)]
+struct CoverRendering {
+    range: Option<VisibilityRange>,
+    casts_shadow: bool,
+}
+
+fn cover_range(p: Placement, quality: u8) -> Option<VisibilityRange> {
+    let stop = match p.kind {
+        Flora::Grass | Flora::Pebble | Flora::Mushrooms | Flora::Twig => 16.0,
+        Flora::Root | Flora::Sedge => 21.0,
+        Flora::Fern | Flora::Shrub | Flora::Stone => 28.0,
+        // Large trunks, including every solid tree, never pop out of a playable lane.
+        Flora::Spruce
+        | Flora::WildPine
+        | Flora::SweptPine
+        | Flora::BroadOak
+        | Flora::CrookedOak
+        | Flora::Snag
+            if p.solid.is_some() =>
+        {
+            return None
+        }
+        Flora::Log | Flora::Stump if p.solid.is_some() => return None,
+        Flora::Log | Flora::Stump => 36.0,
+        _ => 78.0,
+    };
+    // Small fixed set of ranges: avoids filling Bevy WebGL2 visibility uniform slots.
+    let end = stop + f32::from(quality) * 4.0;
+    Some(VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: end..end + 3.0,
+        use_aabb: false,
+    })
 }
 
 pub fn spawn_forest(
@@ -372,35 +635,193 @@ pub fn spawn_forest(
         let rotation = Quat::from_rotation_y(placed.yaw)
             * Quat::from_rotation_x(placed.lean.x)
             * Quat::from_rotation_z(placed.lean.y);
-        let mut scene = commands.spawn((
-            Name::new(format!("Forest — {:?}", placed.kind)),
-            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(placed.kind.asset()))),
-            Transform::from_translation(placed.position())
-                .with_rotation(rotation)
-                .with_scale(placed.scale),
-        ));
-        if !placed.replaces_shadow(quality) {
-            scene.observe(skip_shadow);
+        commands
+            .spawn((
+                Name::new(format!("Forest — {:?}", placed.kind)),
+                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(placed.kind.asset()))),
+                Transform::from_translation(placed.position())
+                    .with_rotation(rotation)
+                    .with_scale(placed.scale),
+                CoverRendering {
+                    range: cover_range(placed, quality),
+                    casts_shadow: placed.replaces_shadow(quality),
+                },
+            ))
+            .observe(configure_cover_meshes);
+    }
+    spawn_litter(commands, plan, quality);
+}
+
+fn configure_cover_meshes(
+    trigger: Trigger<SceneInstanceReady>,
+    mut commands: Commands,
+    spawner: Res<SceneSpawner>,
+    rendering: Query<&CoverRendering>,
+    mesh: Query<(), With<Mesh3d>>,
+) {
+    let Ok(config) = rendering.get(trigger.entity()) else {
+        return;
+    };
+    for entity in spawner.iter_instance_entities(trigger.event().instance_id) {
+        if mesh.contains(entity) {
+            let mut item = commands.entity(entity);
+            if let Some(range) = &config.range {
+                item.insert(range.clone());
+            }
+            if !config.casts_shadow {
+                item.insert(NotShadowCaster);
+            }
         }
     }
 }
 
-fn skip_shadow(
-    trigger: Trigger<SceneInstanceReady>,
-    mut commands: Commands,
-    spawner: Res<SceneSpawner>,
-    mesh: Query<(), With<Mesh3d>>,
-) {
-    for entity in spawner.iter_instance_entities(trigger.event().instance_id) {
-        if mesh.contains(entity) {
-            commands.entity(entity).insert(NotShadowCaster);
+#[derive(Default)]
+struct LitterTile {
+    positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+}
+
+fn spawn_litter(commands: &mut Commands, plan: &[Placement], quality: u8) {
+    // Small creased leaf silhouettes are combined by 10 m terrain tile. At
+    // most one local mesh per populated tile, one material for the whole layer.
+    let mut tiles = BTreeMap::<(i32, i32), LitterTile>::new();
+    for (i, p) in plan.iter().enumerate().filter(|(i, p)| {
+        p.quality <= quality
+            && matches!(p.kind, Flora::Fern | Flora::Grass | Flora::Root)
+            && i % 3 == 0
+    }) {
+        let seed = 11889 + i as u32 * 89;
+        for leaf in 0..5 + u32::from(quality) {
+            let ss = seed + leaf * 127;
+            let at = p.location + polar(ss, Vec2::splat(1.01));
+            if trail_distance(at.x, at.y) < 1.17 || approach_distance(at) < 1.08 {
+                continue;
+            }
+            let key = ((at.x / 10.0).floor() as i32, (at.y / 10.0).floor() as i32);
+            let origin = Vec2::new(key.0 as f32, key.1 as f32) * 10.0;
+            let t = tiles.entry(key).or_default();
+            let base = t.positions.len() as u32;
+            let rot = noise(ss + 17) * TAU;
+            let along = Vec2::new(rot.cos(), rot.sin());
+            let side = Vec2::new(-along.y, along.x);
+            let l = 0.034 + noise(ss + 24) * 0.081;
+            for (dx, dz, crease) in [
+                (-1.0, 0.0, 0.0),
+                (-0.2, 0.46, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.14, -0.47, 0.0),
+                (0.0, 0.0, 0.010),
+            ] {
+                let q = at + along * (dx * l) + side * (dz * l);
+                t.positions.push([
+                    q.x - origin.x,
+                    ground_height(q.x, q.y) + 0.014 + crease,
+                    q.y - origin.y,
+                ]);
+                let lum = 0.58 + noise(ss + 30) * 0.33 + crease * 5.2;
+                t.colors.push([
+                    0.24 * lum,
+                    (0.125 + noise(ss + 9) * 0.04) * lum,
+                    0.058 * lum,
+                    1.0,
+                ]);
+            }
+            t.indices.extend([
+                base,
+                base + 1,
+                base + 4,
+                base + 1,
+                base + 2,
+                base + 4,
+                base + 2,
+                base + 3,
+                base + 4,
+                base + 3,
+                base,
+                base + 4,
+            ]);
         }
     }
+    commands.queue(move |world: &mut World| {
+        let material = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.94,
+                cull_mode: None,
+                double_sided: true,
+                ..default()
+            });
+        for ((x, z), tile) in tiles {
+            let mesh = Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::default(),
+            )
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_NORMAL,
+                vec![[0.0, 1.0, 0.0]; tile.positions.len()],
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, tile.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, tile.colors)
+            .with_inserted_indices(Indices::U32(tile.indices));
+            let handle = world.resource_mut::<Assets<Mesh>>().add(mesh);
+            world.spawn((
+                Name::new("Understory — leaf litter tile"),
+                Mesh3d(handle),
+                MeshMaterial3d(material.clone()),
+                Transform::from_xyz(x as f32 * 10.0, 0.0, z as f32 * 10.0),
+                NotShadowCaster,
+                VisibilityRange {
+                    start_margin: 0.0..0.0,
+                    end_margin: 20.0..25.0,
+                    use_aabb: true,
+                },
+            ));
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stable_seed_and_both_approaches_clear() {
+        let plan = forest_plan(&[]);
+        assert_eq!(plan, forest_plan(&[]));
+        assert!(plan.iter().all(|p| clears_approach(*p)));
+        assert!(plan
+            .iter()
+            .any(|p| matches!(p.kind, Flora::Root | Flora::Twig)));
+        assert!(plan
+            .iter()
+            .any(|p| p.solid.is_some() && (2.1..3.7).contains(&p.scale.y)));
+        let solids = forest_obstacles(&plan);
+        let shape = crate::level::LevelGeometry {
+            portal: false,
+            half_size: Vec2::new(30.0, 40.0),
+            floor: ground_height,
+            obstacles: solids,
+        };
+        for route in [MAIN_APPROACH.as_slice(), EAST_APPROACH.as_slice()] {
+            for pair in route.windows(2) {
+                let velocity = (pair[1] - pair[0]) / 24.0;
+                for check in 0..24 {
+                    let p = pair[0] + velocity * check as f32;
+                    let moved = shape.slide(p, velocity, 0.35);
+                    assert!(
+                        moved.distance(p + velocity) < 0.002,
+                        "movement corridor {p:?}"
+                    );
+                    let start = Vec3::new(p.x, shape.ground(p) + 1.55, p.y);
+                    let axis = Vec3::new(velocity.x, 0.0, velocity.y).normalize();
+                    let distance = shape.visible_distance(start, -axis, 0.82, 0.27);
+                    assert!(distance >= 0.815, "camera corridor {p:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn large_props_stay_out_of_training_and_at_every_quality() {
         let plan = forest_plan(&[]);

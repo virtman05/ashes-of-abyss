@@ -1,4 +1,4 @@
-name: Ashes of the Abyss - Alpha 0.31.1 Preview
+name: Ashes of the Abyss - Alpha 0.31.1 Eldrain Preview
 
 on:
   push:
@@ -333,7 +333,7 @@ jobs:
       - name: Upload Alpha 0.31.1
         uses: actions/upload-artifact@v4
         with:
-          name: Ashes-of-the-Abyss-Alpha-0.31.1
+          name: Ashes-of-the-Abyss-Alpha-0.31.1-Eldrain
           path: dist/
           retention-days: 14
           if-no-files-found: error

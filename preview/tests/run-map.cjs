@@ -407,3 +407,16 @@ assert.deepEqual(new Set(routes2.flat()),new Set(Object.keys(stops).filter(id=>s
 for(const r of routes2)r.forEach((id,i)=>assert(layers2[i].includes(id),id+" in wrong layer"));
 assert.equal(routes.length*routes2.length,576);
 console.log("PASS: 576 two-chapter routes, first boss opens chapter 2, second boss required for NG+, old one-chapter wins preserved.");
+
+const bossPractice=setup(),beforePractice=state(bossPractice);
+for(const boss of ["king","queen"]){
+ call(bossPractice,"training",boss);
+ assert.match(active(bossPractice).src,/&samurai&elite&boss/);
+ assert.equal(active(bossPractice).src.includes("&queen"),boss==="queen");
+ assert.equal(active(bossPractice).src.includes("&run"),false);
+ win(bossPractice,24,{elite:true,boss:true,queen:boss==="queen"});
+ send(bossPractice,{type:"ashes-samurai-loss",elite:true,boss:true});
+ assert.deepEqual(state(bossPractice),beforePractice);
+ call(bossPractice,"returned");
+}
+console.log("PASS: direct boss practice cannot modify campaign, wounds, or rewards");

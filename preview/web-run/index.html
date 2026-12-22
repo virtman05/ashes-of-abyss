@@ -453,7 +453,7 @@ function map(){
  '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Щ · щитоносец</span><span>М · маг</span><span>? · событие</span><span>Э · элита</span><span>К · босс</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
  renderCardOffer();
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
- aux.append(action("Учебная поляна Эйрин",training));view.append(aux);
+ aux.append(action("Учебная поляна Эйрин",()=>training()),action("Испытание: Король гнили",()=>training("king")),action("Испытание: Королева пепла",()=>training("queen")));view.append(aux);
 }
 function finish(){
  const won=run.outcome==="won", lost=run.outcome==="lost";
@@ -599,6 +599,7 @@ function reward(name,duplicate="",fresh=true){
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
+function loadoutQuery(){return (run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
 function combat(){
  const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
  const archer=run.fighter==="archer",magician=run.fighter==="mage";
@@ -611,7 +612,7 @@ function combat(){
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+(s.region===2?"&chapter2":"")+(s.queen?"&queen":"")+
-  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");
+  "&run&hp="+visit.hp+loadoutQuery();
  view.append(duelFrame);
 }
 function confirmAbandon(){
@@ -625,13 +626,14 @@ function confirmAbandon(){
  }),action("Остаться в бою",()=>{panel.remove();frame?.contentWindow?.focus();}));
  view.append(panel);panel.querySelector("button")?.focus();
 }
-function training(){
+function training(boss){
  if(screen!=="map"||run.visit||run.outcome)return;
- page("training","Учебная поляна Эйрин","<p>Попрактикуйся в стрельбе. Тренировка не даёт монет, талисманов или шагов маршрута.</p>");
+ const name=boss==="queen"?"Королева пепла":boss==="king"?"Король гнили":"Учебная поляна Эйрин";
+ page("training",name,boss?"<p>Тренировочный бой с текущей экипировкой и полным здоровьем. Без наград, ранений и изменений забега. Можно повторять.</p>":"<p>Попрактикуйся в стрельбе. Тренировка не даёт монет, талисманов или шагов маршрута.</p>");
  const exit=action("Вернуться на карту",returned);exit.id="training-exit";view.append(exit);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-тренировки нужен локальный HTTP-сервер.");return;}
- frame=document.createElement("iframe");frame.title="Тренировка Эйрин";frame.allow="fullscreen";frame.src="arena/index.html?quality=low";view.append(frame);mobileFullscreen();
+ frame=document.createElement("iframe");frame.title="Тренировка: "+name;frame.allow="fullscreen; autoplay";frame.src="arena/index.html?quality=low"+(boss?"&samurai&elite&boss"+(boss==="queen"?"&chapter2&queen":"")+loadoutQuery():"");view.append(frame);mobileFullscreen();
 }
 function gearInfo(target,name,effect){
  const heading=document.createElement("strong"),body=document.createElement("p");

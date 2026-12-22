@@ -639,6 +639,7 @@ pub struct Duel {
     archer_focus_left: f32,
     archer_mark_left: f32,
     pub reflection_left: f32,
+    pub reflection_magic: bool,
     pub ranged_missed: bool,
     pub rage_surge: bool,
     pub technique: Technique,
@@ -716,6 +717,7 @@ impl Default for Duel {
             archer_focus_left: 0.0,
             archer_mark_left: 0.0,
             reflection_left: 0.0,
+            reflection_magic: false,
             ranged_missed: false,
             rage_surge: false,
             technique: Technique::None,
@@ -1523,13 +1525,20 @@ impl Duel {
         }
     }
 
+    pub fn telekinetic_guard(&self) -> bool {
+        self.class == FighterClass::Archer
+            && self.mage
+            && self.mini
+            && self.target.pose == Move::Cast
+            && (0.18..0.80).contains(&self.target.elapsed)
+    }
+
     pub fn reflects_arrow(&self, shot: Shot, bearing: f32) -> bool {
         self.class == FighterClass::Archer
-            && self.shield
             && self.mini
-            && self.target.pose == Move::Guard
-            && bearing >= 0.25
             && shot != Shot::Pierce
+            && (self.telekinetic_guard()
+                || (self.shield && self.target.pose == Move::Guard && bearing >= 0.25))
     }
 
     pub fn reflected_impact(&mut self) -> Option<Cue> {
@@ -1574,7 +1583,14 @@ impl Duel {
             return String::new();
         }
         if self.reflection_left > 0.0 {
-            return "Отражённая стрела! Уйди в сторону".into();
+            return if self.reflection_magic {
+                "Телекинез! Вернувшаяся стрела — уйди в сторону".into()
+            } else {
+                "Отражённая стрела! Уйди в сторону".into()
+            };
+        }
+        if self.telekinetic_guard() {
+            return "Телекинез · Q прерывает заклинание".into();
         }
         if self.archer_mark_left > 0.0 {
             return format!("Метка · {:.0} с · E +10", self.archer_mark_left.ceil());
@@ -4833,6 +4849,26 @@ mod archer_mobile_tests {
         assert_eq!(d.reflected_impact(), Some(Cue::DodgeAvoided));
         assert_eq!(d.player_hp, hp - 12);
     }
+    #[test]
+    fn necromancer_telekinesis_has_a_window_and_piercing_can_interrupt() {
+        let mut d = archer().with_mage(true).with_mini(true);
+        d.target = Action::new(Move::Cast);
+        d.target.elapsed = 0.1;
+        assert!(!d.reflects_arrow(Shot::Normal, 1.));
+        d.target.elapsed = 0.40;
+        assert!(d.reflects_arrow(Shot::Normal, -1.));
+        assert!(d.reflects_arrow(Shot::Volley, 1.));
+        assert!(!d.reflects_arrow(Shot::Pierce, 1.));
+        let hp = d.target_hp;
+        d.ranged_hit = Some((Shot::Pierce, 1.));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::CastInterrupted));
+        assert_eq!(d.target_hp, hp - 33);
+        assert!(!d.reflects_arrow(Shot::Normal, 1.));
+        d.target = Action::new(Move::Cast);
+        d.target.elapsed = 0.81;
+        assert!(!d.reflects_arrow(Shot::Normal, 1.));
+    }
+
     #[test]
     fn venom_applies_on_actual_hit_and_cannot_refresh_or_stack() {
         let mut d = archer().with_rune(Rune::Venom);

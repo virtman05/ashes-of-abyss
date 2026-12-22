@@ -304,6 +304,14 @@ pub(super) fn weapon_ribbons(
         }
     }
 }
+pub(super) fn reflected_arrow(effects: &Effects, magic: bool) -> Handle<StandardMaterial> {
+    if magic {
+        effects.violet.clone()
+    } else {
+        effects.rune_colors[0].clone()
+    }
+}
+
 pub(super) fn rune_arrow(
     effects: &Effects,
     rune: super::duel::Rune,

@@ -473,6 +473,7 @@ fn update_duel(
         let mut hit_linked = false;
         let mut reflection = None;
         let reflection_enabled = arena.duel.reflects_arrow(Shot::Normal, 1.0);
+        let telekinetic = arena.duel.telekinetic_guard();
         let mut expired = Vec::new();
         let enemy = target.translation;
         let forward = target.rotation * Vec3::Z;
@@ -511,19 +512,23 @@ fn update_duel(
                 [enemy.x, enemy.z],
                 if magician { 0.52 } else { 0.44 },
             ) {
-                if hit.is_some() {
+                if hit_group.is_some() {
                     return true;
                 }
                 hit_linked = a.linked;
                 let bearing = forward.dot(-a.direction);
-                if reflection_enabled && bearing >= 0.25 && a.shot != Shot::Pierce {
+                if reflection_enabled && (telekinetic || bearing >= 0.25) && a.shot != Shot::Pierce
+                {
                     let center = enemy + Vec3::Y * 1.12;
                     let dir = (player.translation + Vec3::Y * 1.12 - center).normalize_or_zero();
                     if dir != Vec3::ZERO {
-                        reflection = Some((center + dir * 0.48, dir));
+                        reflection = Some((center + dir * 0.48, dir, telekinetic));
                     }
                 }
-                hit = Some((a.shot, bearing));
+                // Telekinesis catches the projectile before any on-hit effects.
+                if reflection.is_none() || !telekinetic {
+                    hit = Some((a.shot, bearing));
+                }
                 hit_group = Some(a.group);
                 commands.entity(a.entity).despawn();
                 return false;
@@ -558,16 +563,18 @@ fn update_duel(
                 .any(|group| !arena.arrows.iter().any(|a| a.group == group));
         arena.duel.ranged_hit = hit;
         arena.duel.ranged_linked = hit_linked;
-        if let Some((pos, direction)) = reflection {
+        if let Some((pos, direction, magic)) = reflection {
             arena.shot_group = arena.shot_group.wrapping_add(1);
             let group = arena.shot_group;
             let entity = commands
                 .spawn((
-                    Name::new("Reflected Eirin arrow"),
+                    Name::new(if magic {
+                        "Telekinetic Eirin arrow"
+                    } else {
+                        "Reflected Eirin arrow"
+                    }),
                     Mesh3d(arrow_assets.arrow_mesh.clone()),
-                    MeshMaterial3d(
-                        effects::rune_arrow(&effects, Rune::Blood).expect("blood material"),
-                    ),
+                    MeshMaterial3d(effects::reflected_arrow(&effects, magic)),
                     Transform::from_translation(pos)
                         .with_rotation(Quat::from_rotation_arc(Vec3::Z, direction))
                         .with_scale(Vec3::splat(1.25)),
@@ -585,8 +592,16 @@ fn update_duel(
                 delay: 0.32,
             });
             arena.duel.reflection_left = 1.4;
-            web::duel_sound("parry");
-            info!("Bastion reflected an arrow");
+            arena.duel.reflection_magic = magic;
+            web::duel_sound(if magic { "magic" } else { "parry" });
+            info!(
+                "{}",
+                if magic {
+                    "Ash eater returned an arrow by telekinesis"
+                } else {
+                    "Bastion reflected an arrow"
+                }
+            );
         }
     }
     let previous_target_pose = arena.duel.target.pose;

@@ -47,7 +47,14 @@ pub(super) fn setup(
     assets: Res<AssetServer>,
 ) {
     let duel = &arena.duel;
-    let mut gear_label = duel.gear.description().to_owned();
+    let mut gear_label = if duel.gear == super::duel::Gear::Amber {
+        format!(
+            "Осколок янтаря · кувырок {:.0} выносливости",
+            duel.dodge_cost()
+        )
+    } else {
+        duel.gear.description().to_owned()
+    };
     if duel.weapon == super::duel::Weapon::Storm {
         gear_label.push_str(" · Клинок шквала");
     }

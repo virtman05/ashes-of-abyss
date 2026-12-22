@@ -217,7 +217,7 @@ export function duel_controls(gearId, gearLabel) {
       #ashes-duel-gear:not(.duel-sr-only) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 27px);
         left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
         border:1px solid #827356;border-radius:20px;background:#13111be8;color:#ffe8ce;font-size:clamp(9px,2.4vw,11px);}
-      #ashes-duel-technique:not(:empty) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 53px);
+      #ashes-duel-technique:not(:empty) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 86px);
         left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
         border:1px solid #827356;border-radius:20px;background:#13111be8;color:#ffe8ce;font-size:clamp(9px,2.4vw,11px);}
       #ashes-duel-sound {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 76px);left:max(12px,env(safe-area-inset-left));

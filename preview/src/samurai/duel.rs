@@ -45,6 +45,7 @@ pub enum Cue {
     DodgeAvoided,
     AreaBlast,
     NoStamina,
+    NoMana,
     Parry,
     Block(u8),
     ShieldRaise,
@@ -277,6 +278,8 @@ pub enum Technique {
     Berserk,
     EagleEye,
     ArrowChain,
+    Resonance,
+    AshCircle,
 }
 
 impl Technique {
@@ -289,6 +292,8 @@ impl Technique {
             "berserk" => Self::Berserk,
             "eagle-eye" => Self::EagleEye,
             "arrow-chain" => Self::ArrowChain,
+            "resonance" => Self::Resonance,
+            "ash-circle" => Self::AshCircle,
             _ => Self::None,
         }
     }
@@ -303,6 +308,8 @@ impl Technique {
             Self::Berserk => "Ярость стража",
             Self::EagleEye => "Глаз сокола",
             Self::ArrowChain => "Ливень стрел",
+            Self::Resonance => "Резонанс",
+            Self::AshCircle => "Круг пепла",
         }
     }
 }
@@ -316,6 +323,8 @@ pub enum Weapon {
     Maul,
     Recurve,
     Longbow,
+    RuneStaff,
+    Orb,
 }
 impl Weapon {
     pub fn from_query(id: &str) -> Self {
@@ -325,6 +334,8 @@ impl Weapon {
             "maul" => Self::Maul,
             "recurve" => Self::Recurve,
             "longbow" => Self::Longbow,
+            "staff" => Self::RuneStaff,
+            "orb" => Self::Orb,
             _ => Self::Katana,
         }
     }
@@ -391,12 +402,14 @@ pub enum FighterClass {
     Samurai,
     Barbarian,
     Archer,
+    Mage,
 }
 impl FighterClass {
     pub fn from_query(id: &str) -> Self {
         match id {
             "barbarian" => Self::Barbarian,
             "archer" => Self::Archer,
+            "mage" => Self::Mage,
             _ => Self::Samurai,
         }
     }
@@ -404,6 +417,7 @@ impl FighterClass {
         match self {
             Self::Barbarian => "Варвар",
             Self::Archer => "Эйрин",
+            Self::Mage => "Маг",
             Self::Samurai => "Самурай",
         }
     }
@@ -448,6 +462,8 @@ pub struct Duel {
     pub cards: Cards,
     pub class: FighterClass,
     pub rage: u8,
+    pub mana: f32,
+    pub player_spell_distance: f32,
     pub released_shot: Option<Shot>,
     pub ranged_hit: Option<(Shot, f32)>,
     pub ranged_missed: bool,
@@ -500,6 +516,8 @@ impl Default for Duel {
             cards: Cards::default(),
             class: FighterClass::Samurai,
             rage: 0,
+            mana: 100.0,
+            player_spell_distance: f32::INFINITY,
             released_shot: None,
             ranged_hit: None,
             ranged_missed: false,
@@ -701,6 +719,7 @@ impl Duel {
         self.weapon = match class {
             FighterClass::Barbarian => Weapon::Axe,
             FighterClass::Archer => Weapon::Recurve,
+            FighterClass::Mage => Weapon::RuneStaff,
             _ => Weapon::Katana,
         };
         self
@@ -710,6 +729,7 @@ impl Duel {
         match self.class {
             FighterClass::Barbarian => self.gear.max_hp() + 20,
             FighterClass::Archer => self.gear.max_hp() - 10,
+            FighterClass::Mage => self.gear.max_hp() - 15,
             _ => self.gear.max_hp(),
         }
     }
@@ -719,7 +739,7 @@ impl Duel {
             (FighterClass::Barbarian, Technique::Riposte)
             | (FighterClass::Samurai, Technique::Berserk)
             | (
-                FighterClass::Archer,
+                FighterClass::Archer | FighterClass::Mage,
                 Technique::Riposte
                 | Technique::Berserk
                 | Technique::FollowThrough
@@ -727,8 +747,12 @@ impl Duel {
                 | Technique::CrimsonMark,
             )
             | (
-                FighterClass::Samurai | FighterClass::Barbarian,
+                FighterClass::Samurai | FighterClass::Barbarian | FighterClass::Mage,
                 Technique::EagleEye | Technique::ArrowChain,
+            )
+            | (
+                FighterClass::Samurai | FighterClass::Barbarian | FighterClass::Archer,
+                Technique::Resonance | Technique::AshCircle,
             ) => Technique::None,
             _ => technique,
         };
@@ -741,6 +765,8 @@ impl Duel {
             | (FighterClass::Samurai, Weapon::Katana | Weapon::Storm) => weapon,
             (FighterClass::Archer, Weapon::Recurve | Weapon::Longbow) => weapon,
             (FighterClass::Archer, _) => Weapon::Recurve,
+            (FighterClass::Mage, Weapon::RuneStaff | Weapon::Orb) => weapon,
+            (FighterClass::Mage, _) => Weapon::RuneStaff,
             (FighterClass::Barbarian, _) => Weapon::Axe,
             _ => Weapon::Katana,
         };
@@ -835,13 +861,22 @@ impl Duel {
             }
     }
     pub fn shot_range(&self) -> f32 {
-        if self.weapon == Weapon::Longbow {
-            9.0
-        } else {
-            7.0
+        match self.weapon {
+            Weapon::Longbow => 9.0,
+            Weapon::RuneStaff => 8.0,
+            _ => 7.0,
         }
     }
     fn shot_damage(&self, shot: Shot) -> u8 {
+        if self.class == FighterClass::Mage {
+            return match shot {
+                Shot::Normal => self.basic_card_damage(13 + self.normal_bonus()),
+                Shot::Pierce => {
+                    self.q_card_damage(if self.weapon == Weapon::Orb { 29 } else { 34 })
+                }
+                Shot::Volley => 0,
+            };
+        }
         match shot {
             Shot::Normal => self.basic_card_damage(
                 (if self.weapon == Weapon::Longbow {
@@ -863,6 +898,8 @@ impl Duel {
             Weapon::Storm => 3.8,
             Weapon::Axe => 3.5,
             Weapon::Maul => 4.1,
+            Weapon::RuneStaff => 3.2,
+            Weapon::Orb => 4.0,
             _ => HEAVY_RADIUS,
         }
     }
@@ -872,6 +909,8 @@ impl Duel {
             Weapon::Storm => 12,
             Weapon::Axe => 18,
             Weapon::Maul => 16,
+            Weapon::RuneStaff => 17,
+            Weapon::Orb => 13,
             _ => HEAVY_DAMAGE,
         }
     }
@@ -952,6 +991,32 @@ impl Duel {
         if !self.player.free() {
             return;
         }
+        if self.class == FighterClass::Mage {
+            let (action, cost) = if keys.heavy && self.heavy_left <= 0.0 {
+                (Move::Heavy, 42.0)
+            } else if keys.parry && self.parry_left <= 0.0 {
+                (Move::Parry, 20.0)
+            } else if keys.dash && self.dash_left <= 0.0 {
+                (Move::Shoot(Shot::Pierce), 30.0)
+            } else if keys.light {
+                (Move::Shoot(Shot::Normal), 0.0)
+            } else {
+                return;
+            };
+            if self.mana < cost {
+                self.signal(Cue::NoMana);
+                return;
+            }
+            self.mana -= cost;
+            self.player = Action::new(action);
+            match action {
+                Move::Heavy => self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 9.0 },
+                Move::Parry => self.parry_left = 5.0,
+                Move::Shoot(Shot::Pierce) => self.dash_left = self.q_card_cooldown(7.0),
+                _ => {}
+            }
+            return;
+        }
         if self.class == FighterClass::Archer {
             if keys.heavy && self.heavy_left <= 0.0 {
                 self.player = Action::new(Move::Shoot(Shot::Volley));
@@ -1005,6 +1070,9 @@ impl Duel {
             return None;
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
+        if self.class == FighterClass::Mage {
+            self.mana = (self.mana + 12.0 * dt).min(100.0);
+        }
         self.riposte_left = (self.riposte_left - dt).max(0.0);
         self.wind_left = (self.wind_left - dt).max(0.0);
         self.mark_left = (self.mark_left - dt).max(0.0);
@@ -1066,7 +1134,13 @@ impl Duel {
         };
         let mut outcome = std::mem::take(&mut self.ranged_missed).then_some(Cue::Miss);
         if let Some((reach, arc, damage, cue)) = attack {
-            if distance <= reach && facing >= arc {
+            let reach_distance = if self.class == FighterClass::Mage && matches!(cue, Cue::Heavy(_))
+            {
+                self.player_spell_distance
+            } else {
+                distance
+            };
+            if reach_distance <= reach && facing >= arc {
                 let casting = self.mage && self.target.pose == Move::Cast;
                 let guarded = self.shield
                     && self.target.pose == Move::Guard
@@ -1079,6 +1153,12 @@ impl Duel {
                     outcome = Some(Cue::ShieldBlock);
                 } else {
                     match (self.technique, cue) {
+                        (Technique::Resonance, Cue::Arrow(Shot::Pierce, _)) => {
+                            self.mana = (self.mana + 10.0).min(100.0)
+                        }
+                        (Technique::AshCircle, Cue::Heavy(_)) => {
+                            self.dash_left = (self.dash_left - 2.0).max(0.0)
+                        }
                         (Technique::EagleEye, Cue::Arrow(Shot::Normal, _)) => {
                             self.dash_left = (self.dash_left - 0.8).max(0.0)
                         }
@@ -1351,6 +1431,10 @@ impl Duel {
                     } else {
                         damage
                     };
+                    let ward = self.class == FighterClass::Mage
+                        && self.player.pose == Move::Parry
+                        && (0.05..=0.40).contains(&self.player.elapsed);
+                    let damage = if ward { (damage / 2).max(1) } else { damage };
                     if !area && !spell && self.set_count(SetPiece::Guard) == 4 {
                         self.stamina = (self.stamina + 12.0).min(100.0);
                     }
@@ -1358,15 +1442,19 @@ impl Duel {
                     if self.class == FighterClass::Barbarian {
                         self.rage = (self.rage + 10).min(100);
                     }
-                    self.player = Action::new(if self.player_hp == 0 {
-                        Move::Down
-                    } else {
-                        Move::Hit
-                    });
+                    if !ward || self.player_hp == 0 {
+                        self.player = Action::new(if self.player_hp == 0 {
+                            Move::Down
+                        } else {
+                            Move::Hit
+                        });
+                    }
                     self.buffered = false;
                     self.lost = self.player_hp == 0;
                     outcome = Some(if self.lost {
                         Cue::Loss
+                    } else if ward {
+                        Cue::Block(damage)
                     } else {
                         Cue::Hurt(damage)
                     });
@@ -3028,5 +3116,89 @@ mod card_tests {
         assert!((d.dodge_left - 1.56).abs() < 0.001);
         d.restart();
         assert_eq!(d.cards.count(), 3);
+    }
+}
+
+#[cfg(test)]
+mod playable_mage_tests {
+    use super::*;
+    fn mage() -> Duel {
+        Duel::new(false).with_class(FighterClass::Mage)
+    }
+    #[test]
+    fn mage_spells_cost_mana_and_cooldowns_start_on_use() {
+        let mut d = mage().with_technique(Technique::Resonance);
+        assert_eq!(d.max_hp(), 85);
+        assert_eq!(d.weapon, Weapon::RuneStaff);
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        assert_eq!(d.mana, 70.0);
+        assert_eq!(d.dash_left, 7.0);
+        d.tick(0.58, 4., 1.);
+        assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+        assert_eq!(d.target_hp, MAX_TARGET_HP);
+        let before = d.mana;
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Pierce, 34)));
+        assert!(d.mana > before + 9.9);
+        d.player = Action::new(Move::Idle);
+        d.mana = 15.0;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.cue, Cue::NoMana);
+        assert_eq!(d.heavy_left, 0.);
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        assert_eq!(d.player.pose, Move::Shoot(Shot::Normal));
+        assert_eq!(d.mana, 15.0);
+    }
+    #[test]
+    fn mage_area_is_anchored_and_weapon_changes_radius() {
+        let mut d = mage()
+            .with_equipment(Weapon::Orb, Armor::Ronin)
+            .with_technique(Technique::AshCircle);
+        d.dash_left = 6.0;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.mana, 58.0);
+        assert_eq!(d.heavy_left, 9.0);
+        d.player_spell_distance = 3.9;
+        assert_eq!(d.tick(0.60, 6.0, 1.0), Some(Cue::Heavy(13)));
+        assert!((d.dash_left - 3.4).abs() < 0.001);
+        let mut miss = mage();
+        miss.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        miss.player_spell_distance = 3.9;
+        assert_eq!(miss.tick(0.60, 1.5, 1.0), Some(Cue::Miss));
+        assert_eq!(miss.target_hp, MAX_TARGET_HP);
+    }
+    #[test]
+    fn timed_ward_half_damage_without_stagger_or_parry() {
+        let mut d = mage();
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.4;
+        d.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        assert_eq!(d.mana, 80.0);
+        assert_eq!(d.parry_left, 5.0);
+        assert_eq!(d.tick(0.18, 1.5, 1.0), Some(Cue::Block(12)));
+        assert_eq!(d.player_hp, 73);
+        assert_eq!(d.player.pose, Move::Parry);
+        assert_ne!(d.target.pose, Move::Countered);
+        d.restart();
+        assert_eq!(d.mana, 100.0);
+        assert_eq!(d.class, FighterClass::Mage);
     }
 }

@@ -350,6 +350,59 @@ fn scene_ready(
             });
             info!("Bulwark shield mounted to animated left forearm");
         }
+        if data.actor == Actor::Player && arena.duel.class == super::duel::FighterClass::Mage {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            if name.starts_with("Samurai_Blade")
+                || name.starts_with("SamuraiArmor_Head") && arena.duel.kit.head == SetPiece::Plain
+            {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            if name.starts_with("Ranger_Body")
+                || name.starts_with("Ranger_Legs")
+                || name.starts_with("SamuraiArmor_spine")
+            {
+                if let Ok(mesh) = materials_on_mesh.get(entity) {
+                    if let Some(mut tint) = materials.get(&mesh.0).cloned() {
+                        tint.base_color = Color::srgb(0.38, 0.24, 0.58);
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(materials.add(tint)));
+                    }
+                }
+            }
+            if name == "hand_r" {
+                let grip = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.30, 0.19, 0.11),
+                    ..default()
+                });
+                let gem = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.67, 0.36, 1.0),
+                    emissive: Color::srgb(0.64, 0.31, 1.0).to_linear(),
+                    ..default()
+                });
+                let focus = arena.duel.weapon == Weapon::Orb;
+                let shaft = meshes.add(Cuboid::new(0.045, 0.045, if focus { 0.35 } else { 0.96 }));
+                let orb = meshes.add(Sphere::new(if focus { 0.125 } else { 0.085 }));
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Mage staff"),
+                        Mesh3d(shaft),
+                        MeshMaterial3d(grip),
+                        Transform::from_xyz(0.0, 0.04, if focus { 0.12 } else { 0.40 }),
+                    ));
+                    c.spawn((
+                        Name::new("Mage focus gem"),
+                        Mesh3d(orb),
+                        MeshMaterial3d(gem),
+                        Transform::from_xyz(0.0, 0.04, if focus { 0.32 } else { 0.92 }),
+                    ));
+                });
+                info!(
+                    "Player magic focus mounted: {}",
+                    if focus { "orb" } else { "staff" }
+                );
+            }
+        }
         if data.actor == Actor::Player && arena.duel.class == super::duel::FighterClass::Barbarian {
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
             if name.starts_with("Samurai_Blade")
@@ -688,7 +741,15 @@ pub(super) fn animate(
         } else {
             action.pose
         };
-        let (name, node, asset) = actor.clips.choose(pose);
+        let visual_pose = if actor.actor == Actor::Player
+            && arena.duel.class == super::duel::FighterClass::Mage
+            && matches!(pose, Move::Shoot(_))
+        {
+            Move::Cast
+        } else {
+            pose
+        };
+        let (name, node, asset) = actor.clips.choose(visual_pose);
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
         let looping = matches!(
             pose,

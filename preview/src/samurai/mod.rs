@@ -70,6 +70,7 @@ struct Arena {
     model_ready: [bool; 2],
     model_problem: bool,
     cast_center: Vec3,
+    player_cast_center: Vec3,
     arrows: Vec<Flight>,
     shot_group: u32,
 }
@@ -107,12 +108,18 @@ impl Default for Arena {
             model_ready: [false; 2],
             model_problem: false,
             cast_center: PLAYER_START,
+            player_cast_center: TARGET_START,
             arrows: Vec::new(),
             shot_group: 0,
         }
     }
 }
 
+#[derive(Resource)]
+struct MagicAssets {
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+}
 struct Flight {
     entity: Entity,
     pos: Vec3,
@@ -134,6 +141,7 @@ fn update_duel(
     mut bow: ResMut<crate::bow_visual::BowVisualInput>,
     release: Res<crate::bow_visual::BowVisualPose>,
     arrow_assets: Res<crate::bow_visual::BowVisualAssets>,
+    magic_assets: Res<MagicAssets>,
     mut arrows: Query<&mut Transform, (Without<Actor>, Without<stage::RoomCamera>)>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -233,6 +241,8 @@ fn update_duel(
     }
 
     let archer = arena.duel.class == FighterClass::Archer;
+    let magician = arena.duel.class == FighterClass::Mage;
+    let ranged = archer || magician;
     let delta = target.translation - player.translation;
     let enemy_dir = delta.normalize_or_zero();
     if arena.duel.player.free() {
@@ -242,10 +252,10 @@ fn update_duel(
             } else {
                 walk
             }
-        } else if keys.light || keys.parry || keys.dash || archer && keys.heavy {
+        } else if keys.light || keys.parry || keys.dash || ranged && keys.heavy {
             if walk != Vec3::ZERO {
                 walk
-            } else if (archer || delta.length() < 4.65) && enemy_dir != Vec3::ZERO {
+            } else if (ranged || delta.length() < 4.65) && enemy_dir != Vec3::ZERO {
                 enemy_dir
             } else {
                 arena.facing
@@ -277,7 +287,9 @@ fn update_duel(
     }
     let before_action = arena.duel.player.pose;
     arena.duel.input(keys);
-
+    if magician && arena.duel.player.pose == Move::Heavy && before_action != Move::Heavy {
+        arena.player_cast_center = target.translation;
+    }
     let action = arena.duel.player;
     let step = match action.pose {
         Move::Idle | Move::Walk | Move::Run => walk * (4.65 * dt),
@@ -353,8 +365,8 @@ fn update_duel(
     let facing = arena.facing.dot(final_delta.normalize_or_zero());
     let hp = [arena.duel.player_hp, arena.duel.target_hp];
     arena.duel.target_bearing = (target.rotation * Vec3::Z).dot(-final_delta.normalize_or_zero());
-    if archer {
-        // Arrow meshes travel along a fixed heading. Position updates use the same swept segment as hit detection.
+    if ranged {
+        // Projectile meshes travel along a fixed heading. Position updates use the same swept segment as hit detection.
         let mut hit_group = None;
         let mut hit = None;
         let mut expired = Vec::new();
@@ -365,14 +377,14 @@ fn update_duel(
                 commands.entity(a.entity).despawn();
                 return false;
             }
-            let travel = (16.0 * dt).min(a.remaining);
+            let travel = ((if magician { 13.0 } else { 16.0 }) * dt).min(a.remaining);
             let next = a.pos + a.direction * travel;
             if hit.is_none()
                 && duel::arrow_intersects(
                     [a.pos.x, a.pos.z],
                     [next.x, next.z],
                     [enemy.x, enemy.z],
-                    0.44,
+                    if magician { 0.52 } else { 0.44 },
                 )
             {
                 hit = Some((a.shot, forward.dot(-a.direction)));
@@ -410,10 +422,16 @@ fn update_duel(
     }
     let was_casting = arena.duel.target.pose == Move::Cast;
     arena.duel.hazard_distance = player.translation.distance(arena.cast_center);
+    arena.duel.player_spell_distance = target.translation.distance(arena.player_cast_center);
     let cue = arena.duel.tick(dt, final_delta.length(), facing);
-    if archer {
+    if ranged {
         if let Some(shot) = arena.duel.released_shot.take() {
-            if let Some(origin) = release.release {
+            let origin = if magician {
+                Some(player.translation + Vec3::Y * 1.25 + arena.direction * 0.35)
+            } else {
+                release.release.map(|o| o.position)
+            };
+            if let Some(pos) = origin {
                 let direction = arena.direction;
                 arena.shot_group = arena.shot_group.wrapping_add(1);
                 let group = arena.shot_group;
@@ -426,13 +444,30 @@ fn update_duel(
                 for &angle in angles {
                     let dir = Quat::from_rotation_y(angle) * direction;
                     let rotation = Quat::from_rotation_arc(Vec3::Z, dir);
-                    let pos = origin.position;
                     let entity = commands
                         .spawn((
-                            Name::new("Flying Eirin arrow"),
-                            Mesh3d(arrow_assets.arrow_mesh.clone()),
-                            MeshMaterial3d(arrow_assets.arrow_material.clone()),
-                            Transform::from_translation(pos).with_rotation(rotation),
+                            Name::new(if magician {
+                                "Arcane orb"
+                            } else {
+                                "Flying Eirin arrow"
+                            }),
+                            Mesh3d(if magician {
+                                magic_assets.mesh.clone()
+                            } else {
+                                arrow_assets.arrow_mesh.clone()
+                            }),
+                            MeshMaterial3d(if magician {
+                                magic_assets.material.clone()
+                            } else {
+                                arrow_assets.arrow_material.clone()
+                            }),
+                            Transform::from_translation(pos)
+                                .with_rotation(rotation)
+                                .with_scale(Vec3::splat(if magician && shot == Shot::Pierce {
+                                    1.6
+                                } else {
+                                    1.0
+                                })),
                         ))
                         .id();
                     arena.arrows.push(Flight {
@@ -444,10 +479,17 @@ fn update_duel(
                         group,
                     });
                 }
-                web::duel_sound("arrow");
-                info!("Eirin released {:?} ({})", shot, angles.len());
+                web::duel_sound(if magician { "magic" } else { "arrow" });
+                info!(
+                    "{} released {:?} ({})",
+                    if magician { "Mage" } else { "Eirin" },
+                    shot,
+                    angles.len()
+                );
             }
         }
+    }
+    if archer {
         let action = arena.duel.player;
         *bow = if let Move::Shoot(shot) = action.pose {
             crate::bow_visual::BowVisualInput {
@@ -468,7 +510,7 @@ fn update_duel(
             Move::Light(_) => web::duel_sound("slash"),
             Move::Dodge | Move::Backstep => web::duel_sound("dodge"),
             Move::Dash => web::duel_sound("dash"),
-            Move::Heavy => web::duel_sound("sweep"),
+            Move::Heavy => web::duel_sound(if magician { "magic" } else { "sweep" }),
             _ => {}
         }
     }

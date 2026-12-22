@@ -373,3 +373,16 @@ const cardWin=setup([[initialV4,JSON.stringify({...baseWin,cards:["edge","echo",
 assert.equal(state(cardWin).cards.length,3);
 call(cardWin,"advanceCycle");assert.deepEqual(state(cardWin).cards,[]);
 console.log("PASS: card offers persist, one selection per victory, invalid picks rejected, offers skip, query propagates, NG+ resets the cards.");
+let playableMage=setup();
+call(playableMage,"chooseClass","mage");assert.equal(state(playableMage).weapon,"staff");assert.equal(playableMage.value("hp(run)"),85);
+call(playableMage,"chooseTechnique","eagle-eye");assert.equal(state(playableMage).technique,null);
+call(playableMage,"chooseTechnique","resonance");assert.equal(state(playableMage).technique,"resonance");
+playableMage=reload(playableMage);call(playableMage,"enter","ash-grove");
+assert.match(active(playableMage).src,/&mage&run.*&class=mage/);
+ready(playableMage,{fighter:"mage"});assert.equal(state(playableMage).visit.started,false);
+ready(playableMage,{fighter:"mage",mage:true});assert.equal(state(playableMage).visit.started,true);
+win(playableMage,70,{fighter:"mage",mage:true});
+assert.equal(state(playableMage).gold,30);call(playableMage,"equipSlot","weapon","orb");assert.equal(state(playableMage).weapon,"orb");
+const mageWin=setup([[initialV4,JSON.stringify({...baseWin,fighter:"mage",weapon:"orb",technique:"ash-circle"})]]);
+call(mageWin,"advanceCycle");assert.equal(state(mageWin).fighter,"mage");assert.equal(mageWin.value("hp(run)"),105);
+console.log("PASS: fourth playable class, mage-versus-mage handshake, weapon and technique eligibility, NG+.");

@@ -48,6 +48,15 @@ pub(super) fn setup(
     mut arena: ResMut<Arena>,
     assets: Res<AssetServer>,
 ) {
+    commands.insert_resource(super::MagicAssets {
+        mesh: meshes.add(Sphere::new(0.13)),
+        material: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.57, 0.42, 1.0),
+            emissive: Color::srgb(0.72, 0.38, 1.0).to_linear(),
+            unlit: true,
+            ..default()
+        }),
+    });
     let duel = &arena.duel;
     let mut gear_label = if duel.gear == super::duel::Gear::Amber {
         format!(
@@ -613,6 +622,7 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Уворот! Удар не достиг цели".to_owned(),
             Color::srgb(0.46, 0.95, 0.8),
         ),
+        Cue::NoMana => ("Не хватает маны".to_owned(), Color::srgb(0.64, 0.54, 1.0)),
         Cue::NoStamina => (
             "Не хватает выносливости".to_owned(),
             Color::srgb(1.0, 0.49, 0.42),
@@ -813,7 +823,11 @@ pub(super) fn update_view(
             (
                 duel.player,
                 Move::Heavy,
-                player,
+                if duel.class == super::duel::FighterClass::Mage {
+                    arena.player_cast_center
+                } else {
+                    player
+                },
                 duel.heavy_radius(),
                 HEAVY_CONTACT,
             )
@@ -908,6 +922,22 @@ pub(super) fn update_view(
             );
         }
     }
+    if duel.class == super::duel::FighterClass::Mage {
+        text = match ongoing {
+            Cue::Arrow(shot, damage) => format!(
+                "{} · -{damage} HP",
+                if shot == super::duel::Shot::Normal {
+                    "Искра"
+                } else {
+                    "Копьё молнии"
+                }
+            ),
+            Cue::Heavy(damage) => format!("Буря пепла · -{damage} HP"),
+            Cue::Windup => "Замах! Барьер или уворот".to_owned(),
+            Cue::Block(damage) => format!("Барьер · −{damage} HP"),
+            _ => text,
+        };
+    }
     if duel.class == super::duel::FighterClass::Archer && ongoing == Cue::Windup {
         text = "Замах! Отступи или увернись".to_owned();
     }
@@ -916,6 +946,8 @@ pub(super) fn update_view(
             "Блокируй сейчас"
         } else if duel.class == super::duel::FighterClass::Archer {
             "Увернись сейчас"
+        } else if duel.class == super::duel::FighterClass::Mage {
+            "Барьер или уворот сейчас"
         } else {
             "Парируй сейчас"
         }
@@ -991,10 +1023,18 @@ pub(super) fn update_view(
     {
         match duel.player.pose {
             Move::Shoot(shot) if duel.player.elapsed < shot.contact() => {
-                text = match shot {
-                    super::duel::Shot::Normal => "Натяжение",
-                    super::duel::Shot::Pierce => "Пробивная стрела · натяжение",
-                    super::duel::Shot::Volley => "Веер стрел · натяжение",
+                text = if duel.class == super::duel::FighterClass::Mage {
+                    if shot == super::duel::Shot::Normal {
+                        "Искра · подготовка"
+                    } else {
+                        "Копьё молнии · подготовка"
+                    }
+                } else {
+                    match shot {
+                        super::duel::Shot::Normal => "Натяжение",
+                        super::duel::Shot::Pierce => "Пробивная стрела · натяжение",
+                        super::duel::Shot::Volley => "Веер стрел · натяжение",
+                    }
                 }
                 .to_owned();
                 color = GOLD;
@@ -1019,6 +1059,8 @@ pub(super) fn update_view(
                         } else {
                             "Раскол"
                         }
+                    } else if duel.class == super::duel::FighterClass::Mage {
+                        "Буря пепла"
                     } else {
                         "Круговой взмах"
                     },
@@ -1108,6 +1150,13 @@ pub(super) fn update_view(
             0.0
         }
     };
+    let mana_available = |cd: f32, cost: f32| {
+        if duel.class == super::duel::FighterClass::Mage && duel.mana < cost && cd <= 0.0 {
+            -1.0
+        } else {
+            available(cd, 0.0)
+        }
+    };
     web::duel_hud(
         duel.stamina / 100.0,
         if duel.dodge_left > 0.0 && !duel.won && !duel.lost {
@@ -1121,10 +1170,11 @@ pub(super) fn update_view(
         } else {
             -1.0
         },
-        available(duel.dash_left, 0.0),
-        available(duel.heavy_left, 0.0),
+        mana_available(duel.dash_left, 30.0),
+        mana_available(duel.heavy_left, 42.0),
         duel.rage,
-        available(duel.parry_left, 0.0),
+        mana_available(duel.parry_left, 20.0),
+        duel.mana,
     );
     web::duel_status(
         &format!(

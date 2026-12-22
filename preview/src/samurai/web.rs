@@ -13,7 +13,7 @@ const ACTIONS = [
     ['Заново','Начать заново',128,'R'],
 ];
 export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
-export function duel_class() { const c=new URLSearchParams(location.search).get("class");return ["barbarian","archer"].includes(c)?c:"samurai"; }
+export function duel_class() { const c=new URLSearchParams(location.search).get("class");return ["barbarian","archer","mage"].includes(c)?c:"samurai"; }
 export function duel_piece(slot) { return new URLSearchParams(location.search).get(slot) || ""; }
 export function duel_cards() { return new URLSearchParams(location.search).get("cards") || ""; }
 export function duel_weapon() { return new URLSearchParams(location.search).get("weapon") || ""; }
@@ -163,13 +163,14 @@ export function duel_sound(event) {
     lastSound.set(event,now);
     const t = now + 0.009;
     switch (event) {
+        case 'magic': tone(t,0.22,0.16,550,170,'sine',0.02);grit(t+0.035,0.18,0.19,1800,680,1.3,0.035);break;
         case 'arrow': grit(t,0.12,0.28,2700,620,0.95,0.004); tone(t,0.09,0.12,290,140,'triangle'); break;
         case 'slash':
             grit(t,0.235,0.34,2050,390,1.25,0.032,110); grit(t+0.043,0.11,0.12,3650,1210,0.85,0.016,660); break;
         case 'dash':
             grit(t,0.31,0.37,960,270,0.90,0.025); grit(t+0.075,0.15,0.16,3000,890,1.2,0.022,560); break;
         case 'sweep':
-            grit(t,0.41,0.47,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
+            grit(t,0.41,0.48,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
         case 'hit-target': metal(t,false); tone(t,0.13,0.21,132,59,'triangle'); break;
         case 'hit-player': grit(t,0.18,0.32,720,240,1.2,0.012); tone(t,0.16,0.26,108,49,'triangle'); break;
         case 'parry': metal(t,true); metal(t+0.032,false); break;
@@ -199,18 +200,18 @@ export function duel_status(text, technique) {
 }
 export function duel_controls(gearId, gearLabel) {
     if (ui) return ui.touch;
-    const barbarian=duel_class()==="barbarian",archer=duel_class()==="archer";
+    const barbarian=duel_class()==="barbarian",archer=duel_class()==="archer",magician=duel_class()==="mage";
     const touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
     const panel = document.createElement('div');
     panel.id = 'ashes-duel-overlay';
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.47</span>
+      <span class="duel-version">ALPHA 0.48</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
-        <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter>${barbarian?'<label for="ashes-duel-rage">Ярость</label><meter id="ashes-duel-rage" min="0" max="100" value="0">0%</meter>':''}</div>`;
+        <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter>${barbarian?'<label for="ashes-duel-rage">Ярость</label><meter id="ashes-duel-rage" min="0" max="100" value="0">0%</meter>':''}${magician?'<label for="ashes-duel-mana">Мана</label><meter id="ashes-duel-mana" min="0" max="100" value="100">100%</meter>':''}</div>`;
     const gear = panel.querySelector('#ashes-duel-gear');
     gear.textContent = gearLabel;
     gear.dataset.gear = gearId || 'standard';
@@ -224,6 +225,7 @@ export function duel_controls(gearId, gearLabel) {
       .duel-sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       .duel-version,.duel-vigor {position:absolute;left:50%;transform:translateX(-50%);width:max-content;
         max-width:90vw;background:#13111be8;border:1px solid #756254;border-radius:20px;padding:3px 9px}
+      #ashes-duel-mana{accent-color:#bfa2ff} #ashes-duel-mana::-webkit-meter-optimum-value{background:#a78af6}
       .duel-version {top:max(5px,env(safe-area-inset-top));color:#f4cc9d;letter-spacing:.07em;font-size:10px}
       #ashes-duel-gear:not(.duel-sr-only) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 27px);
         left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
@@ -310,7 +312,7 @@ export function duel_controls(gearId, gearLabel) {
             if (movement) b.style.gridArea=detail;
             else {
                 const hint = document.createElement('small');
-                const tracked = bit === 64 || bit === 256 || bit === 512 || (archer && bit === 32);
+                const tracked = bit === 64 || bit === 256 || bit === 512 || ((archer||magician) && bit === 32);
                 hint.textContent = touch ? (tracked ? 'Готов' : '') : detail;
                 if (hint.textContent || tracked) b.append(hint);
                 if (tracked) statuses.set(bit,{b,hint,key:touch ? '' : detail,name});
@@ -353,17 +355,18 @@ export function duel_controls(gearId, gearLabel) {
         const release=e=>{if(e.pointerId!==stickFinger)return;active.delete(e.pointerId);resetStick();recalc();};
         for(const ev of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(ev,release);
     }
-    const actions=archer?ACTIONS.map(a=>a[2]===16?['Стрела','Стрела',16,'ЛКМ / X']:a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:a[2]===64?['Пробой','Пробивная стрела',64,'Q']:a[2]===512?['Веер','Веер стрел',512,'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
+    const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===16?['Стрела','Стрела',16,'ЛКМ / X']:a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:a[2]===64?['Пробой','Пробивная стрела',64,'Q']:a[2]===512?['Веер','Веер стрел',512,'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
     pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);
     ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina')};
     return touch;
 }
-export function duel_hud(stamina, dodge, skill1, skill2, rage, defense) {
+export function duel_hud(stamina, dodge, skill1, skill2, rage, defense, mana) {
     if (!ui) return;
     const pct = Math.round(Math.max(0, Math.min(1, stamina)) * 100);
     if (ui.meter.value !== pct) ui.meter.value = pct;
     const rageMeter=document.getElementById("ashes-duel-rage"); if(rageMeter && rageMeter.value!==rage)rageMeter.value=rage;
-    for (const [bit, seconds] of [[256,dodge],[64,skill1],[512,skill2],...(duel_class()==="archer"?[[32,defense]]:[])]) {
+    const manaMeter=document.getElementById("ashes-duel-mana");if(manaMeter)manaMeter.value=Math.round(mana);
+    for (const [bit, seconds] of [[256,dodge],[64,skill1],[512,skill2],...(["archer","mage"].includes(duel_class())?[[32,defense]]:[])]) {
         const {b,hint,key,name} = ui.statuses.get(bit);
         const remaining = seconds > 0 ? (Math.ceil(seconds * 10) / 10).toFixed(1) : '';
         const status = seconds < 0 ? 'Не готов' : remaining ? remaining.replace('.', ',') + ' с' : 'Готов';
@@ -411,6 +414,7 @@ extern "C" {
         skill2_ready_s: f32,
         rage: u8,
         defense: f32,
+        mana: f32,
     );
     pub fn duel_read_controls() -> u32;
     pub fn duel_move_x() -> f32;
@@ -454,7 +458,7 @@ pub fn duel_result(_: bool, _: u8) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_status(_: &str, _: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
-pub fn duel_hud(_: f32, _: f32, _: f32, _: f32, _: u8, _: f32) {}
+pub fn duel_hud(_: f32, _: f32, _: f32, _: f32, _: u8, _: f32, _: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_controls(_: &str, _: &str) -> bool {
     false

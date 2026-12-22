@@ -56,7 +56,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.39.1 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.40 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -109,7 +109,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 </details>
 </div>
 <p id="notices" class="dim summary-note" role="status" aria-live="polite"></p>
-<p class="dim foot">Оружие, броня, техника и один талисман действуют в текущем забеге. На телефоне удобнее играть горизонтально.</p>
+<p class="dim foot">Экипировка сохраняется на следующую сложность после победы. Монеты и раны не переносятся. На телефоне удобнее играть горизонтально.</p>
 </main>
 <script>
 "use strict";
@@ -180,14 +180,34 @@ const isCombat=s=>["guard","stalker","elite","boss"].includes(s?.kind);
 const isOwn=(o,k)=>typeof k==="string"&&Object.hasOwn(o,k);
 const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
 const nextChoices=r=>paths[r.path.at(-1)||"start"];
-const emptyRun=()=>({path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",wounds:0,visit:null,outcome:null});
+const MAX_NG=4;
+const cycleName=n=>n===0?"NG":"NG+"+n;
+const emptyRun=()=>({cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",wounds:0,visit:null,outcome:null});
 const maxHp=r=>r.equipped==="seal"?120:100;
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
 const returned=()=>{map();focus();};
+const unlocked=(r,piece)=>r.cycle>0||r.path.length>=piece.unlock;
+function loadoutSnapshot(raw){
+ const inventory=Array.isArray(raw?.inventory)?[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))]:[];
+ return {inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
+  technique:isOwn(techniques,raw?.technique)?raw.technique:null,
+  weapon:isOwn(equipment.weapon,raw?.weapon)?raw.weapon:"katana",
+  armor:isOwn(equipment.armor,raw?.armor)?raw.armor:"ronin"};
+}
+function newCycle(cycle,best,inherited){
+ const baseline=cycle>0?loadoutSnapshot(inherited):null;
+ const r={...emptyRun(),cycle,best,inherited:baseline};
+ if(baseline)Object.assign(r,loadoutSnapshot(baseline));
+ return r;
+}
+
 
 function normalize(raw){
  const r=emptyRun();
  if(!raw||typeof raw!=="object")return r;
+ r.best=int(raw.best,-1,MAX_NG,-1);
+ r.cycle=int(raw.cycle,0,Math.min(MAX_NG,r.best+1),0);
+ r.inherited=r.cycle>0?loadoutSnapshot(raw.inherited):null;
  if(Array.isArray(raw.path))for(const id of raw.path){
   if(!nextChoices(r).includes(id))break;
   r.path.push(id);
@@ -197,10 +217,10 @@ function normalize(raw){
  r.technique=isOwn(techniques,raw.technique)?raw.technique:null;
  for(const kind of ["weapon","armor"]){
   const id=raw[kind];
-  if(isOwn(equipment[kind],id)&&r.path.length>=equipment[kind][id].unlock)r[kind]=id;
+  if(isOwn(equipment[kind],id)&&unlocked(r,equipment[kind][id]))r[kind]=id;
  }
  r.gold=int(raw.gold,0,500,0);r.wounds=int(raw.wounds,0,120,0);
- if(r.path.at(-1)==="rot-king")r.outcome="won";
+ if(r.path.at(-1)==="rot-king"){r.outcome="won";r.best=Math.max(r.best,r.cycle);}
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
  if(!r.outcome&&raw.visit&&nextChoices(r).includes(raw.visit.id)){
   const id=raw.visit.id;
@@ -255,6 +275,7 @@ function action(text,fn,{primary=false,detail="",disabled=false}={}){
 function status(){
  summary.replaceChildren();
  const add=(name,value)=>{const chip=document.createElement("span"), strong=document.createElement("strong");chip.className="stat";chip.textContent=name+" ";strong.textContent=value;chip.append(strong);summary.append(chip);};
+ if(run.cycle>0||run.best>=0){add("Режим",cycleName(run.cycle));if(run.best>=0)add("Пройдено",cycleName(run.best));}
  add("Узлы",run.path.length+"/6");add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);
  if(storageBlocked)add("Сохранение","не доступно");
 }
@@ -300,9 +321,11 @@ function difficulty(id){
  const s=stops[id];
  if(s.kind==="shop")return "Покупки · лечит до 35 HP за 15 монет";
  if(s.kind==="chest")return "Без боя · "+gearList[s.reward].name+" и 10 монет";
- if(s.kind==="elite")return "Элитный бой · после победы перевязка до 25 HP";
- if(s.kind==="boss")return "Финальный босс · три фазы";
- return (s.kind==="stalker"?"Преследователь":"Страж")+" · 30 монет";
+ const enemyHp=({guard:96,stalker:78,elite:144,boss:210})[s.kind]+({guard:12,stalker:12,elite:16,boss:10})[s.kind]*run.cycle;
+ const tougher=run.cycle>0?" · "+enemyHp+" HP, +"+(run.cycle*2)+" урона":"";
+ if(s.kind==="elite")return "Элитный бой"+tougher+" · после победы перевязка до 25 HP";
+ if(s.kind==="boss")return "Финальный босс · три фазы"+tougher;
+ return (s.kind==="stalker"?"Преследователь":"Страж")+tougher+" · 30 монет";
 }
 function map(){
  if(run.visit){if(screen!=="combat"||!frame)resumeVisit();return;}
@@ -310,7 +333,7 @@ function map(){
  const choices=nextChoices(run).map(id=>{
   const b=action(stops[id].name,()=>enter(id),{detail:difficulty(id)});b.dataset.kind=stops[id].kind;b.dataset.node=id;return b;
  });
- page("map","Карта забега",'<div class="next-phase">Глава 01 · Этап '+(run.path.length+1)+' из 6</div><h2>Проклятый лес</h2>'+trail()+
+ page("map","Карта забега",'<div class="next-phase">Глава 01 · '+cycleName(run.cycle)+' · Этап '+(run.path.length+1)+' из 6</div><h2>Проклятый лес</h2>'+trail()+
  '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Э · элита</span><span>К · босс</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
  aux.append(action("Учебная поляна Эйрин",training));view.append(aux);
@@ -318,15 +341,24 @@ function map(){
 function finish(){
  const won=run.outcome==="won", lost=run.outcome==="lost";
  const heading=won?"Глава пройдена":lost?"Самурай повержен":"Забег прекращён";
- const text=won?"Король гнили повержен. Это конец главы: можешь начать новый маршрут."
-  :lost?"Поражение завершило этот забег. Монеты и талисманы останутся в его итогах до нового старта."
+ const text=won
+  ?(run.cycle<MAX_NG?"Король гнили повержен. Открыт "+cycleName(run.cycle+1)+". В следующем круге враги сильнее, экипировка переносится, здоровье восстанавливается.":"Король гнили повержен на максимальной сложности этой версии.")
+  :lost?"Поражение завершило этот забег. Можно повторить текущую сложность с её стартовым снаряжением."
   :"Ты вышел из боя. Узел не пройден, награда не получена.";
- page("finish",heading,trail()+"<p>"+text+"</p>",[action("Новый забег",reset,{primary:true})]);
+ const buttons=[];
+ if(won&&run.cycle<MAX_NG)buttons.push(action("Начать "+cycleName(run.cycle+1),advanceCycle,{primary:true}));
+ buttons.push(action(run.cycle>0?"Повторить "+cycleName(run.cycle):"Новый забег",reset,{primary:buttons.length===0}));
+ const echoes=run.best>=3?"<p class='build-note'>NG+3 пройден: условие для будущих встреч с эхо игроков выполнено. Рейтинг и сетевые эхо ещё не подключены.</p>":"";
+ page("finish",heading,trail()+"<p>"+text+"</p>"+echoes,buttons);
  if(abandonBack){notice(abandonBack);abandonBack=null;}
 }
 function reset(){
  if(!run.outcome)return;
- run=emptyRun();save();map();focus();
+ run=newCycle(run.cycle,run.best,run.inherited);save();map();focus();
+}
+function advanceCycle(){
+ if(run.outcome!=="won"||run.cycle>=MAX_NG||run.best<run.cycle)return;
+ run=newCycle(run.cycle+1,run.best,run);save();map();focus();
 }
 function focus(){title.focus();}
 function grant(id){
@@ -417,7 +449,7 @@ function combat(){
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+
-  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!=="katana"?"&weapon="+run.weapon:"")+(run.armor!=="ronin"?"&armor="+run.armor:"");
+  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!=="katana"?"&weapon="+run.weapon:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+(run.cycle?"&ng="+run.cycle:"");
  view.append(duelFrame);
 }
 function confirmAbandon(){
@@ -454,7 +486,7 @@ function chooseTechnique(id){
  run.technique=run.technique===id?null:id;save();renderLoadout("tech:"+id);
 }
 function equipSlot(kind,id){
- if(!canEquip()||!isOwn(equipment,kind)||!isOwn(equipment[kind],id)||run.path.length<equipment[kind][id].unlock)return;
+ if(!canEquip()||!isOwn(equipment,kind)||!isOwn(equipment[kind],id)||!unlocked(run,equipment[kind][id]))return;
  selectedSlot=kind;run[kind]=id;save();renderLoadout("slot:"+kind+":"+id);
 }
 function renderLoadout(refocus=""){
@@ -477,8 +509,8 @@ function renderLoadout(refocus=""){
   const list=document.createElement("ul");list.className="gear-list";
   for(const [id,piece] of Object.entries(choices)){
    const card=document.createElement("li");card.className="gear-item";gearInfo(card,piece.name,piece.effect);
-   const unlocked=run.path.length>=piece.unlock, selected=run[kind]===id;
-   if(!unlocked){const label=document.createElement("p");label.textContent="Открывается после "+(piece.unlock===1?"первого узла":"второго узла");card.append(label);}
+   const available=unlocked(run,piece), selected=run[kind]===id;
+   if(!available){const label=document.createElement("p");label.textContent="Открывается после "+(piece.unlock===1?"первого узла":"второго узла");card.append(label);}
    else if(canEquip()){
     const b=action(selected?"Надето":"Надеть",()=>equipSlot(kind,id),{primary:selected,disabled:selected});
     b.setAttribute("aria-label",kind==="weapon"?"Оружие: "+piece.name:"Броня: "+piece.name);b.setAttribute("aria-pressed",String(selected));card.append(b);
@@ -534,7 +566,7 @@ window.addEventListener("message",e=>{
  }
  if(screen!=="combat"||!run.visit)return;
  const s=stops[run.visit.id],d=e.data;
- if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss"))return;
+ if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.ng??0)!==run.cycle)return;
  if(d.type==="ashes-samurai-ready"){
   if(!run.visit.started){run.visit.started=true;save();notice("Арена готова. Теперь выход из боя завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
   frame.contentWindow.postMessage({type:"ashes-samurai-start"},location.origin);
@@ -551,7 +583,7 @@ window.addEventListener("message",e=>{
  // Removing this visit before rendering makes a duplicate/stale result harmless.
  run.wounds=Math.min(120,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
- if(s.kind==="boss"){run.outcome="won";save();finish();focus();return;}
+ if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);save();finish();focus();return;}
  if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);save();reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
  const newItem=grant(s.reward);save();
  reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет","Талисман уже в инвентаре.",newItem);

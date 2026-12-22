@@ -114,7 +114,9 @@ pub const MAX_TARGET_HP: u8 = 96;
 pub const STALKER_HP: u8 = 78;
 pub const ELITE_HP: u8 = 144;
 pub const BOSS_HP: u8 = 210;
+#[cfg(test)]
 const ELITE_PHASE_TWO_HP: u8 = ELITE_HP / 2;
+pub const MAX_NG: u8 = 4;
 pub const LUNGE_BEGIN: f32 = 0.40;
 pub const LUNGE_CONTACT: f32 = 0.68;
 pub const CLOSE_CONTACT_1: f32 = 0.31;
@@ -274,6 +276,7 @@ pub struct Duel {
     pub technique: Technique,
     pub weapon: Weapon,
     pub armor: Armor,
+    pub cycle: u8,
     riposte_left: f32,
     pub player_hp: u8,
     pub target_hp: u8,
@@ -310,6 +313,7 @@ impl Default for Duel {
             technique: Technique::None,
             weapon: Weapon::Katana,
             armor: Armor::Ronin,
+            cycle: 0,
             riposte_left: 0.0,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
@@ -417,16 +421,23 @@ impl Duel {
         }
     }
 
+    pub fn with_cycle(mut self, cycle: u8) -> Self {
+        self.cycle = cycle.min(MAX_NG);
+        self.target_hp = self.enemy_hp_max();
+        self
+    }
+
     pub fn enemy_hp_max(&self) -> u8 {
-        if self.boss {
-            BOSS_HP
+        let (base, step) = if self.boss {
+            (BOSS_HP, 10)
         } else if self.elite {
-            ELITE_HP
+            (ELITE_HP, 16)
         } else if self.stalker {
-            STALKER_HP
+            (STALKER_HP, 12)
         } else {
-            MAX_TARGET_HP
-        }
+            (MAX_TARGET_HP, 12)
+        };
+        base + step * self.cycle
     }
 
     fn elite_next(&self) -> (Move, Cue, f32) {
@@ -505,6 +516,7 @@ impl Duel {
         *self = Self::equipped(self.stalker, self.gear)
             .with_elite_guard(self.elite)
             .with_boss(self.boss)
+            .with_cycle(self.cycle)
             .with_technique(self.technique)
             .with_equipment(self.weapon, self.armor);
         self.start_hp = hp;
@@ -610,11 +622,12 @@ impl Duel {
                     outcome = Some(Cue::Win);
                 } else if self.elite
                     && (self.boss
-                        && (self.boss_phase == 1 && self.target_hp <= 140
-                            || self.boss_phase == 2 && self.target_hp <= 70)
+                        && (self.boss_phase == 1
+                            && u16::from(self.target_hp) <= u16::from(self.enemy_hp_max()) * 2 / 3
+                            || self.boss_phase == 2 && self.target_hp <= self.enemy_hp_max() / 3)
                         || !self.boss
                             && !self.elite_phase_two
-                            && self.target_hp <= ELITE_PHASE_TWO_HP)
+                            && self.target_hp <= self.enemy_hp_max() / 2)
                 {
                     // A distinct visible breath between phases: cancel any current strike,
                     // then allow the player to reposition before the faster pattern.
@@ -727,6 +740,7 @@ impl Duel {
                     } else {
                         24
                     };
+                    let damage = damage + 2 * self.cycle;
                     let damage = if self.armor == Armor::Guard && !area {
                         damage - 3
                     } else {
@@ -1706,5 +1720,67 @@ mod equipment_tests {
         assert_eq!(d.armor, Armor::Guard);
         assert_eq!(Armor::from_query("constructor"), Armor::Ronin);
         assert_eq!(Weapon::from_query("unknown"), Weapon::Katana);
+    }
+}
+
+#[cfg(test)]
+mod ng_tests {
+    use super::*;
+    #[test]
+    fn ng_scales_enemies_and_preserves_old_combat() {
+        for cycle in 0..=MAX_NG {
+            let guard = Duel::new(false).with_cycle(cycle);
+            let stalker = Duel::new(true).with_cycle(cycle);
+            let elite = Duel::new(false).with_elite_guard(true).with_cycle(cycle);
+            let king = Duel::new(false)
+                .with_elite_guard(true)
+                .with_boss(true)
+                .with_cycle(cycle);
+            assert_eq!(guard.target_hp, 96 + 12 * cycle);
+            assert_eq!(stalker.target_hp, 78 + 12 * cycle);
+            assert_eq!(elite.target_hp, 144 + 16 * cycle);
+            assert_eq!(king.target_hp, 210 + 10 * cycle);
+            assert_eq!(king.enemy_hp_max(), king.target_hp);
+            assert_eq!(king.player_hp, 100);
+        }
+        let mut d = Duel::new(false).with_cycle(3);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.56;
+        d.tick(0.02, 1.3, 1.0);
+        assert_eq!(d.cue, Cue::Hurt(30));
+        d.restart();
+        assert_eq!(d.cycle, 3);
+        assert_eq!(d.target_hp, 132);
+        assert_eq!(
+            Duel::new(false)
+                .with_elite_guard(true)
+                .with_boss(true)
+                .with_cycle(255)
+                .target_hp,
+            250
+        );
+    }
+
+    #[test]
+    fn ng_boss_and_elite_thresholds_scale_with_maximum_health() {
+        let mut king = Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_cycle(4);
+        for (hp, phase, radius) in [(180, 2, 4.0), (97, 3, 4.6)] {
+            king.target_hp = hp;
+            king.target = Action::new(Move::AreaWindup);
+            king.target.elapsed = ENEMY_AREA_CONTACT - LIGHT_CONTACT;
+            king.player = Action::new(Move::Light(1));
+            king.tick(LIGHT_CONTACT + 0.015, 1.4, 1.0);
+            assert_eq!(king.cue, Cue::ElitePhase);
+            assert_eq!(king.elite_phase(), phase);
+            assert_eq!(king.enemy_area_radius(), radius);
+        }
+        let mut elite = Duel::new(false).with_elite_guard(true).with_cycle(4);
+        elite.target_hp = 115;
+        elite.player = Action::new(Move::Light(1));
+        elite.tick(LIGHT_CONTACT + 0.01, 1.3, 1.0);
+        assert_eq!(elite.elite_phase(), 2);
     }
 }

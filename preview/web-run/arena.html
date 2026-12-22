@@ -151,7 +151,7 @@ if (window.parent !== window && location.protocol !== "file:") {
     const route = new URLSearchParams(location.search);
     if (route.has("samurai")) {
       loading.querySelector(".subtitle").textContent = route.has("stalker") ? "ЛЕСНАЯ ЗАСАДА" : route.has("boss") ? "КОРОЛЬ ГНИЛИ" : route.has("elite") ? "СТРАЖ РУИН" : "ЗАЛ КЛИНКОВ";
-      loading.querySelector(".version").textContent = "RUST • BEVY • ALPHA 0.39.1";
+      loading.querySelector(".version").textContent = "RUST • BEVY • ALPHA 0.40";
     }
 
     const message =
@@ -161,7 +161,9 @@ if (window.parent !== window && location.protocol !== "file:") {
       console.error(error);
       if (parent !== window && location.origin !== "null" && route.has("samurai") && route.has("run")) {
         const stalker=route.has("stalker"), elite=!stalker&&route.has("elite"), boss=elite&&route.has("boss");
-        parent.postMessage({type:"ashes-samurai-startup-error",stalker,elite,boss},location.origin);
+        const rawNg = new URLSearchParams(location.search).get("ng") || "";
+        const ng = /^[0-4]$/.test(rawNg) ? Number(rawNg) : 0;
+        parent.postMessage({type:"ashes-samurai-startup-error",stalker,elite,boss,ng},location.origin);
       }
 
       loading.style.display = "flex";

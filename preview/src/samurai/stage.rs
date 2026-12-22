@@ -889,6 +889,9 @@ pub(super) fn update_view(
     } else {
         "Страж"
     };
+    if duel.cycle > 0 && duel.cue == Cue::Ready {
+        text = format!("NG+{} · {text}", duel.cycle);
+    }
     let enemy_hp_max = duel.enemy_hp_max();
     let phase = if duel.elite {
         match duel.elite_phase() {

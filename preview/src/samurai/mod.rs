@@ -78,6 +78,7 @@ impl Default for Arena {
                 )
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
+                .with_cycle(web::duel_ng())
                 .with_start_hp(&web::duel_hp()),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,

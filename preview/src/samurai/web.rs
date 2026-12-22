@@ -21,6 +21,10 @@ export function is_stalker() { return is_samurai() && new URLSearchParams(locati
 export function is_elite() { return is_samurai() && !is_stalker() && new URLSearchParams(location.search).has('elite'); }
 export function is_boss() { return is_elite() && new URLSearchParams(location.search).has("boss"); }
 export function is_campaign() { return is_samurai() && new URLSearchParams(location.search).has('run'); }
+export function duel_ng() {
+    const raw = new URLSearchParams(location.search).get('ng') || '';
+    return /^[0-4]$/.test(raw) ? Number(raw) : 0;
+}
 export function duel_hp() { return new URLSearchParams(location.search).get('hp') || ''; }
 let entryOffered = false, entryAccepted = false;
 export function duel_entry_ready() {
@@ -33,14 +37,14 @@ export function duel_entry_ready() {
         });
         // Wait for the loaded actors and browser render, not just iframe load or WASM import.
         requestAnimationFrame(() => requestAnimationFrame(() =>
-            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss()},location.origin)
+            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), ng:duel_ng()},location.origin)
         ));
     }
     return entryAccepted;
 }
 export function duel_result(won, hp) {
     if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
-    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss()};
+    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), ng:duel_ng()};
     const result = won ? {type:'ashes-samurai-win', ...context, hp}
                        : {type:'ashes-samurai-loss', ...context};
     parent.postMessage(result, location.origin);
@@ -195,7 +199,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.39.1</span>
+      <span class="duel-version">ALPHA 0.40</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -373,6 +377,7 @@ extern "C" {
     pub fn is_elite() -> bool;
     pub fn is_boss() -> bool;
     pub fn is_campaign() -> bool;
+    pub fn duel_ng() -> u8;
     pub fn duel_hp() -> String;
     pub fn duel_entry_ready() -> bool;
     pub fn duel_gear() -> String;
@@ -470,4 +475,14 @@ pub fn duel_armor() -> String {
     std::env::args()
         .find_map(|arg| arg.strip_prefix("--armor=").map(str::to_owned))
         .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_ng() -> u8 {
+    std::env::args()
+        .find_map(|arg| {
+            arg.strip_prefix("--ng=")
+                .and_then(|n| n.parse::<u8>().ok().filter(|v| *v <= super::duel::MAX_NG))
+        })
+        .unwrap_or(0)
 }

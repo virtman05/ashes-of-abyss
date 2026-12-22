@@ -29,14 +29,14 @@ function setup(initial=[],protocol="https:"){
 const state=a=>json(a.value("run"));
 const call=(a,name,...args)=>a.value(name+"("+args.map(JSON.stringify).join(",")+")");
 const active=a=>a.value("frame");
-const send=(a,data,options={})=>a.publish({origin,source:active(a)?.contentWindow,data,...options});
-const win=(a,hp,attrs={})=>send(a,{type:"ashes-samurai-win",stalker:false,elite:false,boss:false,hp,...attrs});
+const send=(a,data,options={})=>a.publish({origin,source:active(a)?.contentWindow,data:{mini:!!active(a)?.src?.includes("&mini"),...data},...options});
+const win=(a,hp,attrs={})=>send(a,{type:"ashes-samurai-win",stalker:false,elite:false,boss:false,mini:!!active(a)?.src?.includes("&mini"),hp,...attrs});
 const button=(root,text)=>{
  if(root.textContent===text)return root;
  for(const child of root.children??[]){const result=button(child,text);if(result)return result;}
 };
 const reload=a=>setup(a.store);
-const ready=(a,attrs={},opts={})=>send(a,{type:"ashes-samurai-ready",stalker:false,elite:false,boss:false,...attrs},opts);
+const ready=(a,attrs={},opts={})=>send(a,{type:"ashes-samurai-ready",stalker:false,elite:false,boss:false,mini:!!active(a)?.src?.includes("&mini"),...attrs},opts);
 const open=(a,id)=>{
  call(a,"enter",id);
  if(!active(a))return;
@@ -95,14 +95,14 @@ open(a,"marsh-ambush");
 assert.match(active(a).src,/&stalker&run&hp=120&gear=seal&technique=riposte$/);
 win(a,80,{stalker:true});assert.equal(state(a).gold,45);
 assert.equal(a.value("hp(run)"),80);
-assert.deepEqual(state(a).inventory,["seal","fang"]);
+assert.deepEqual(state(a).inventory,["seal","mirror","fang"]);
 call(a,"map");assert.deepEqual(visibleChoices(a),["wood-market","final-cache"]);
 open(a,"wood-market");call(a,"purchase","scout");assert.equal(state(a).gold,20);
 call(a,"purchase","fang");assert.equal(state(a).gold,20);
 a=reload(a);assert.equal(state(a).visit.bought,true);
 call(a,"heal");assert.equal(a.value("hp(run)"),115);assert.equal(state(a).gold,5);
 call(a,"leaveShop");assert.deepEqual(visibleChoices(a),["ruin-elite"]);
-open(a,"ruin-elite");assert.match(active(a).src,/&samurai&elite&run&hp=115&gear=seal&technique=riposte$/);
+open(a,"ruin-elite");assert.match(active(a).src,/&samurai&mini&elite&run&hp=115&gear=seal&technique=riposte$/);
 win(a,73);
 assert.equal(state(a).outcome,null);
 win(a,73,{elite:true});assert.equal(state(a).outcome,null);assert.equal(state(a).gold,35);
@@ -138,7 +138,7 @@ call(chest,"map");assert.deepEqual(visibleChoices(chest),["old-bridge","shield-w
 open(chest,"old-bridge");win(chest,60);call(chest,"map");
 assert.deepEqual(visibleChoices(chest),["final-cache","ash-altar"]);
 open(chest,"final-cache");call(chest,"collectChest");
-assert.equal(state(chest).gold,80);assert.deepEqual(state(chest).inventory,["fang","scout","seal"]);
+assert.equal(state(chest).gold,80);assert.deepEqual(state(chest).inventory,["fang","scout","execution","seal"]);
 call(chest,"map");assert.deepEqual(visibleChoices(chest),["ruin-elite"]);
 
 const lost=setup();
@@ -420,3 +420,28 @@ for(const boss of ["king","queen"]){
  call(bossPractice,"returned");
 }
 console.log("PASS: direct boss practice cannot modify campaign, wounds, or rewards");
+const relics=setup([[initialV4,JSON.stringify({path:["forest-track","scout-cache"],inventory:["fang"],equipped:"fang",gold:50,wounds:0})]]);
+call(relics,"enter","old-bridge");
+assert.match(active(relics).src,/&mini&run/);
+ready(relics,{mini:false});assert.equal(state(relics).visit.started,false);
+ready(relics,{mini:true});assert.equal(state(relics).visit.started,true);
+win(relics,80,{mini:false});assert(!state(relics).inventory.includes("execution"));
+win(relics,80,{mini:true});assert(state(relics).inventory.includes("execution"));
+const goldWithRelic=state(relics).gold;
+win(relics,80,{mini:true});assert.equal(state(relics).gold,goldWithRelic);
+call(relics,"selectSlot","talisman");call(relics,"equip","execution");
+assert.equal(state(relics).equipped,"execution");
+const relicReload=reload(relics);
+assert.equal(state(relicReload).equipped,"execution");
+assert.match(relicReload.value("loadoutQuery()"),/&gear=execution/);
+console.log("PASS: verified miniboss result grants unique relic, rejects ordinary duel result, saves and equips relic");
+const miniLab=setup(),miniBefore=state(miniLab);
+for(const id of ["marsh-ambush","old-bridge","shield-watch","glass-archive","ruin-elite","obsidian-warden"]){
+ call(miniLab,"training",id);
+ assert.match(active(miniLab).src,/&mini/);
+ assert.equal(active(miniLab).src.includes("&run"),false);
+ win(miniLab,70,{mini:true});
+ assert.deepEqual(state(miniLab),miniBefore);
+ call(miniLab,"returned");
+}
+console.log("PASS: six isolated miniboss training encounters, no relic farming");

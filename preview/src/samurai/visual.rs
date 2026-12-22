@@ -220,12 +220,20 @@ fn scene_ready(
     let mut storm_parts = 0;
     let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
-        if (arena.duel.stalker || arena.duel.elite || arena.duel.shield || arena.duel.mage)
+        if (arena.duel.stalker
+            || arena.duel.elite
+            || arena.duel.shield
+            || arena.duel.mage
+            || arena.duel.mini)
             && data.actor == Actor::Target
         {
             // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
             // Leave charcoal mask, black linen and plate on the same animated rig.
-            if (arena.duel.stalker || arena.duel.shield || arena.duel.mage || arena.duel.boss)
+            if (arena.duel.stalker
+                || arena.duel.shield
+                || arena.duel.mage
+                || arena.duel.boss
+                || arena.duel.mini)
                 && names.get(entity).is_ok_and(|name| {
                     matches!(
                         name.as_str(),
@@ -292,7 +300,7 @@ fn scene_ready(
             }
         }
 
-        if data.actor == Actor::Target && arena.duel.mage {
+        if data.actor == Actor::Target && arena.duel.mage && !arena.duel.mini {
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
             if name.starts_with("Samurai_Blade") {
                 commands.entity(entity).insert(Visibility::Hidden);
@@ -453,6 +461,135 @@ fn scene_ready(
                         "King greatblade mounted"
                     }
                 );
+            }
+        }
+        if data.actor == Actor::Target && arena.duel.mini {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            let d = &arena.duel;
+            if name.starts_with("Samurai_Blade") {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            if name == "Socket_Head" {
+                let tint = if d.stalker {
+                    Color::srgb(0.82, 0.79, 0.65)
+                } else if d.mage {
+                    Color::srgb(0.69, 0.32, 1.0)
+                } else if d.shield {
+                    Color::srgb(0.67, 0.53, 0.24)
+                } else {
+                    Color::srgb(0.74, 0.71, 0.57)
+                };
+                let mat = materials.add(StandardMaterial {
+                    base_color: tint,
+                    metallic: if d.stalker { 0.05 } else { 0.5 },
+                    ..default()
+                });
+                let helm = meshes.add(Cuboid::new(if d.shield { 0.37 } else { 0.30 }, 0.22, 0.25));
+                commands.entity(entity).with_children(|c| {
+                    if d.mage {
+                        c.spawn((
+                            Name::new("Ash eater halo"),
+                            Mesh3d(meshes.add(Torus::new(0.24, 0.28))),
+                            MeshMaterial3d(mat.clone()),
+                            Transform::from_xyz(0.0, 0.22, -0.07)
+                                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                        ));
+                    } else {
+                        c.spawn((
+                            Name::new("Miniboss helmet"),
+                            Mesh3d(helm),
+                            MeshMaterial3d(mat.clone()),
+                            Transform::from_xyz(0.0, 0.11, 0.0),
+                        ));
+                        for side in [-1.0f32, 1.0] {
+                            let (height, angle) = if d.stalker {
+                                (0.32, side * -0.42)
+                            } else if d.shield {
+                                (0.12, side * -0.15)
+                            } else {
+                                (0.21, side * -0.2)
+                            };
+                            c.spawn((
+                                Name::new("Crest"),
+                                Mesh3d(meshes.add(Cuboid::new(0.055, height, 0.08))),
+                                MeshMaterial3d(mat.clone()),
+                                Transform::from_xyz(side * 0.14, 0.20 + height * 0.30, 0.0)
+                                    .with_rotation(Quat::from_rotation_z(angle)),
+                            ));
+                        }
+                    }
+                });
+            }
+            if name == "hand_r" || (d.stalker && name == "hand_l") {
+                let metal = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.48, 0.48, 0.46),
+                    metallic: 0.70,
+                    ..default()
+                });
+                let wood = materials.add(Color::srgb(0.25, 0.15, 0.08));
+                let gem = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.75, 0.36, 1.0),
+                    emissive: Color::srgb(0.75, 0.36, 1.0).to_linear(),
+                    ..default()
+                });
+                commands.entity(entity).with_children(|c| {
+                    if d.stalker {
+                        for i in [-1.0f32, 0.0, 1.0] {
+                            c.spawn((
+                                Name::new("Hunter claws"),
+                                Mesh3d(meshes.add(Cuboid::new(0.028, 0.04, 0.34))),
+                                MeshMaterial3d(metal.clone()),
+                                Transform::from_xyz(i * 0.055, 0.06, 0.17)
+                                    .with_rotation(Quat::from_rotation_y(i * 0.10)),
+                            ));
+                        }
+                    } else if d.mage {
+                        c.spawn((
+                            Name::new("Ash eater staff"),
+                            Mesh3d(meshes.add(Cuboid::new(0.06, 0.06, 1.10))),
+                            MeshMaterial3d(wood.clone()),
+                            Transform::from_xyz(0.0, 0.04, 0.43),
+                        ));
+                        c.spawn((
+                            Name::new("Ash eater focus"),
+                            Mesh3d(meshes.add(Sphere::new(0.14))),
+                            MeshMaterial3d(gem),
+                            Transform::from_xyz(0.0, 0.04, 1.04),
+                        ));
+                    } else {
+                        let haft = if d.elite {
+                            1.25
+                        } else if d.shield {
+                            0.62
+                        } else {
+                            0.98
+                        };
+                        c.spawn((
+                            Name::new("Miniboss haft"),
+                            Mesh3d(meshes.add(Cuboid::new(0.055, 0.055, haft))),
+                            MeshMaterial3d(wood),
+                            Transform::from_xyz(0.0, 0.04, haft * 0.34),
+                        ));
+                        let head = if d.shield {
+                            Vec3::new(0.23, 0.25, 0.22)
+                        } else if d.elite {
+                            Vec3::new(0.09, 0.29, 0.36)
+                        } else {
+                            Vec3::new(0.09, 0.48, 0.32)
+                        };
+                        c.spawn((
+                            Name::new("Miniboss weapon head"),
+                            Mesh3d(meshes.add(Cuboid::new(head.x, head.y, head.z))),
+                            MeshMaterial3d(metal.clone()),
+                            Transform::from_xyz(
+                                0.0,
+                                if d.shield { 0.04 } else { 0.18 },
+                                haft * 0.83,
+                            ),
+                        ));
+                    }
+                });
+                info!("Miniboss weapon mounted: {}", d.mini_name());
             }
         }
         if data.actor == Actor::Target
@@ -818,6 +955,26 @@ fn attach_talisman(
             Color::srgb(0.91, 0.38, 0.16),
             Quat::from_rotation_z(FRAC_PI_4),
         ),
+        Gear::Execution => (
+            Mesh::from(Cuboid::new(0.075, 0.11, 0.04)),
+            Color::srgb(1.0, 0.31, 0.18),
+            Quat::from_rotation_z(FRAC_PI_4),
+        ),
+        Gear::Mirror => (
+            Mesh::from(Cylinder::new(0.065, 0.025)),
+            Color::srgb(0.65, 0.91, 1.0),
+            Quat::from_rotation_x(FRAC_PI_2),
+        ),
+        Gear::Bastion => (
+            Mesh::from(Cuboid::new(0.095, 0.095, 0.035)),
+            Color::srgb(1.0, 0.73, 0.20),
+            Quat::IDENTITY,
+        ),
+        Gear::Oath => (
+            Mesh::from(Cuboid::new(0.06, 0.12, 0.04)),
+            Color::srgb(0.72, 0.29, 1.0),
+            Quat::from_rotation_z(-0.2),
+        ),
         Gear::Standard => return,
     };
     let token = meshes.add(mesh);
@@ -883,7 +1040,7 @@ pub(super) fn animate(
         let knife_contact =
             guard_contact.is_some_and(|t| ((t - 0.19)..=(t + 0.09)).contains(&action.elapsed));
         let committed_boss = actor.actor == Actor::Target
-            && arena.duel.boss
+            && (arena.duel.boss || arena.duel.mini)
             && (guard_contact.is_some() || action.pose.is_cast());
         let flinch =
             arena.flinches[actor.actor.index()].filter(|_| !knife_contact && !committed_boss);
@@ -1107,6 +1264,17 @@ pub(super) fn emphasize_pose(
         }
         if scene.actor == Actor::Target && arena.duel.boss {
             pose.scale = Vec3::splat(if arena.duel.queen { 1.10 } else { 1.23 });
+        } else if scene.actor == Actor::Target && arena.duel.mini {
+            let d = &arena.duel;
+            pose.scale = if d.stalker {
+                Vec3::new(0.92, 1.02, 0.92)
+            } else if d.mage {
+                Vec3::new(0.95, 1.14, 0.95)
+            } else if d.shield {
+                Vec3::new(1.20, 1.13, 1.20)
+            } else {
+                Vec3::new(1.12, 1.20, 1.12)
+            };
         }
         *tr = pose;
     }

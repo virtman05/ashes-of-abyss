@@ -379,7 +379,7 @@ pub(super) fn setup(
                 ));
             }
         }
-        if arena.duel.elite || arena.duel.stalker {
+        if arena.duel.elite || arena.duel.stalker || arena.duel.mini {
             let line = materials.add(StandardMaterial {
                 base_color: Color::srgba(1.0, 0.31, 0.12, 0.44),
                 unlit: true,
@@ -508,7 +508,7 @@ pub(super) fn setup(
             ));
         }
     }
-    if arena.duel.queen {
+    if arena.duel.queen || (arena.duel.mini && arena.duel.mage) {
         commands.spawn((
             AreaRing {
                 enemy: true,
@@ -819,6 +819,10 @@ pub(super) fn update_view(
     for (ring, material) in &build_rings {
         let active = !duel.won && !duel.lost;
         let color = match ring.0 {
+            Actor::Player if active && duel.relic_barrier_left > 0.0 => {
+                Color::srgb(1.0, 0.72, 0.16)
+            }
+            Actor::Player if active && duel.relic_ready => Color::srgb(0.92, 0.60, 1.0),
             Actor::Player if active && duel.wind_left > 0.0 => Color::srgb(0.40, 0.72, 1.0),
             Actor::Target if active && duel.mark_left > 0.0 => Color::srgb(1.0, 0.22, 0.77),
             Actor::Player => Color::srgb(0.40, 0.84, 0.74),
@@ -1009,7 +1013,13 @@ pub(super) fn update_view(
     {
         warning
     } else if duel.target.pose == Move::Open {
-        if duel.shield {
+        if duel.mini {
+            if duel.cue == Cue::ElitePhase {
+                Cue::ElitePhase
+            } else {
+                Cue::EliteOpen
+            }
+        } else if duel.shield {
             Cue::ShieldBreak
         } else if duel.mage {
             Cue::CastInterrupted
@@ -1113,6 +1123,16 @@ pub(super) fn update_view(
             Cue::CloseWarning(1) => text = "Связка стража · первый удар".to_owned(),
             Cue::CloseWarning(_) => text = "Связка стража · второй удар".to_owned(),
             _ => {}
+        }
+    }
+    if duel.mini {
+        text = match ongoing {
+            Cue::Ready => format!("Мини-босс · {}", duel.mini_name()),
+            Cue::Win => format!("Победа · {} повержен", duel.mini_name()),
+            Cue::ElitePhase => format!("Фаза II · {} меняет стойку", duel.mini_name()),
+            Cue::EliteOpen | Cue::StalkerOpen => "Мини-босс открыт · контратакуй".to_owned(),
+            Cue::AreaWindup if duel.shield => "Удар щитом · покинь опасную зону".to_owned(),
+            _ => text,
         }
     }
     if duel.boss {
@@ -1250,7 +1270,9 @@ pub(super) fn update_view(
             text = "Учебный силуэт · модель недоступна".to_owned();
         }
     }
-    let enemy_name = if duel.queen {
+    let enemy_name = if duel.mini {
+        duel.mini_name()
+    } else if duel.queen {
         "Королева пепла"
     } else if duel.boss {
         "Король гнили"
@@ -1273,7 +1295,7 @@ pub(super) fn update_view(
         text = format!("NG+{} · {text}", duel.cycle);
     }
     let enemy_hp_max = duel.enemy_hp_max();
-    let phase = if duel.elite {
+    let phase = if duel.elite || duel.mini {
         match duel.elite_phase() {
             3 => " · III",
             2 => " · II",

@@ -234,6 +234,10 @@ pub enum Gear {
     Amber,
     Scout,
     Ash,
+    Execution,
+    Mirror,
+    Bastion,
+    Oath,
 }
 
 impl Gear {
@@ -244,6 +248,10 @@ impl Gear {
             "amber" => Self::Amber,
             "scout" => Self::Scout,
             "ash" => Self::Ash,
+            "execution" => Self::Execution,
+            "mirror" => Self::Mirror,
+            "bastion" => Self::Bastion,
+            "oath" => Self::Oath,
             _ => Self::Standard,
         }
     }
@@ -256,6 +264,10 @@ impl Gear {
             Self::Amber => "amber",
             Self::Scout => "scout",
             Self::Ash => "ash",
+            Self::Execution => "execution",
+            Self::Mirror => "mirror",
+            Self::Bastion => "bastion",
+            Self::Oath => "oath",
         }
     }
 
@@ -267,6 +279,10 @@ impl Gear {
             Self::Amber => "Осколок янтаря · кувырок тратит 19 выносливости",
             Self::Scout => "Знак следопыта · восстановление 40 выносливости/с",
             Self::Ash => "Печать пепла · E 6,5 с, Q 6,5 с",
+            Self::Execution => "Клеймо палача · три попадания → усиленный Q",
+            Self::Mirror => "Осколок зеркала · точный уворот → усиленное E",
+            Self::Bastion => "Сердце бастиона · попадание E создаёт щит",
+            Self::Oath => "Чёрный обет · сильнее по открытому врагу",
         }
     }
 
@@ -517,6 +533,10 @@ pub struct Duel {
     pub boss: bool,
     pub chapter2: bool,
     pub queen: bool,
+    pub mini: bool,
+    pub relic_hits: u8,
+    pub relic_ready: bool,
+    pub relic_barrier_left: f32,
     boss_phase: u8,
     start_hp: u8,
     elite_phase_two: bool,
@@ -573,6 +593,10 @@ impl Default for Duel {
             boss: false,
             chapter2: false,
             queen: false,
+            mini: false,
+            relic_hits: 0,
+            relic_ready: false,
+            relic_barrier_left: 0.0,
             boss_phase: 1,
             start_hp: MAX_PLAYER_HP,
             elite_phase_two: false,
@@ -653,6 +677,26 @@ impl Duel {
         self.target_hp = self.enemy_hp_max();
         self
     }
+    pub fn with_mini(mut self, mini: bool) -> Self {
+        self.mini = mini && !self.boss;
+        self.target_hp = self.enemy_hp_max();
+        self
+    }
+    pub fn mini_name(&self) -> &'static str {
+        if self.stalker {
+            "Серый охотник"
+        } else if self.mage {
+            "Пожиратель пепла"
+        } else if self.shield {
+            "Железный бастион"
+        } else if self.elite && self.chapter2 {
+            "Обсидиановый рыцарь"
+        } else if self.elite {
+            "Гробовой страж"
+        } else {
+            "Костяной палач"
+        }
+    }
     pub fn enemy_area_radius(&self) -> f32 {
         if self.boss && self.boss_phase >= 2 {
             if self.boss_phase == 3 {
@@ -716,11 +760,51 @@ impl Duel {
         } else {
             (MAX_TARGET_HP, 12)
         };
-        (base + step * self.cycle).saturating_add(if self.chapter2 && !self.queen && !self.boss {
-            8
+        (base + step * self.cycle)
+            .saturating_add(if self.chapter2 && !self.queen && !self.boss {
+                8
+            } else {
+                0
+            })
+            .saturating_add(if self.mini {
+                if self.elite {
+                    12
+                } else {
+                    20
+                }
+            } else {
+                0
+            })
+    }
+
+    fn mini_next(&self) -> (Move, Cue, f32) {
+        use Move::*;
+        let late = self.elite_phase_two;
+        let sequence = if self.mage {
+            [Cast, Nova, Cast]
+        } else if self.shield {
+            [Guard, if late { Cleave } else { Windup }, AreaWindup]
+        } else if self.stalker {
+            [Lunge, CloseSlash(1), Lunge]
+        } else if self.elite {
+            [if late { Cleave } else { AreaWindup }, Lunge, CloseSlash(1)]
         } else {
-            0
-        })
+            [
+                Cleave,
+                if late { CloseSlash(1) } else { Windup },
+                AreaWindup,
+            ]
+        };
+        match sequence[self.elite_pattern % sequence.len()] {
+            Cast => (Cast, Cue::CastWarning, 6.0),
+            Nova => (Nova, Cue::NovaWarning, 5.4),
+            Guard => (Guard, Cue::ShieldRaise, 2.5),
+            Cleave => (Cleave, Cue::CleaveWarning, 3.2),
+            Windup => (Windup, Cue::Windup, 1.9),
+            AreaWindup => (AreaWindup, Cue::AreaWindup, 2.25),
+            Lunge => (Lunge, Cue::LungeWarning, 2.85),
+            _ => (CloseSlash(1), Cue::CloseWarning(1), 1.73),
+        }
     }
 
     fn elite_next(&self) -> (Move, Cue, f32) {
@@ -919,12 +1003,23 @@ impl Duel {
             .max(1)
     }
     fn q_card_damage(&self, damage: u8) -> u8 {
-        damage + if self.cards.has(Cards::EDGE) { 7 } else { 0 }
+        damage
+            + if self.cards.has(Cards::EDGE) { 7 } else { 0 }
+            + if self.gear == Gear::Execution && self.relic_ready {
+                18
+            } else {
+                0
+            }
     }
     fn e_card_damage(&self, damage: u8) -> u8 {
-        damage
-            .saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
-            .max(1)
+        (damage
+            + if self.gear == Gear::Mirror && self.relic_ready {
+                12
+            } else {
+                0
+            })
+        .saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
+        .max(1)
     }
     fn q_card_cooldown(&self, seconds: f32) -> f32 {
         seconds
@@ -968,14 +1063,20 @@ impl Duel {
         }
     }
     pub fn heavy_radius(&self) -> f32 {
-        match self.weapon {
+        let radius = match self.weapon {
             Weapon::Storm => 3.8,
             Weapon::Axe => 3.5,
             Weapon::Maul => 4.1,
             Weapon::RuneStaff => 3.2,
             Weapon::Orb => 4.0,
             _ => HEAVY_RADIUS,
-        }
+        };
+        radius
+            + if self.gear == Gear::Mirror && self.relic_ready {
+                0.8
+            } else {
+                0.0
+            }
     }
 
     pub fn heavy_damage(&self) -> u8 {
@@ -991,6 +1092,20 @@ impl Duel {
 
     pub fn technique_status(&self) -> String {
         if !self.won && !self.lost {
+            match self.gear {
+                Gear::Execution => {
+                    return if self.relic_ready {
+                        "Клеймо заряжено · Q +18".into()
+                    } else {
+                        format!("Клеймо: {}/3 попаданий", self.relic_hits)
+                    }
+                }
+                Gear::Mirror if self.relic_ready => return "Зеркало заряжено · E +12".into(),
+                Gear::Bastion if self.relic_barrier_left > 0.0 => {
+                    return format!("Щит бастиона · {:.0} с", self.relic_barrier_left.ceil())
+                }
+                _ => {}
+            }
             if self.riposte_left > 0.0 {
                 return format!(
                     "Ответ клинка готов: обычный удар · {:.0} с",
@@ -1033,6 +1148,7 @@ impl Duel {
             .with_shield(self.shield)
             .with_mage(self.mage)
             .with_chapter2(self.chapter2, self.queen)
+            .with_mini(self.mini)
             .with_cycle(self.cycle)
             .with_class(self.class)
             .with_technique(self.technique)
@@ -1135,6 +1251,15 @@ impl Duel {
         }
     }
 
+    fn absorb_relic(&mut self, damage: u8) -> u8 {
+        if self.gear == Gear::Bastion && self.relic_barrier_left > 0.0 {
+            self.relic_barrier_left = 0.0;
+            (damage / 2).max(1)
+        } else {
+            damage
+        }
+    }
+
     fn signal(&mut self, cue: Cue) {
         self.cue = cue;
         self.cue_left = 0.8;
@@ -1145,6 +1270,7 @@ impl Duel {
             return None;
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
+        self.relic_barrier_left = (self.relic_barrier_left - dt).max(0.0);
         if self.class == FighterClass::Mage {
             self.mana = (self.mana + 12.0 * dt).min(100.0);
         }
@@ -1227,6 +1353,22 @@ impl Duel {
                     }
                     outcome = Some(Cue::ShieldBlock);
                 } else {
+                    let damage = if self.gear == Gear::Oath {
+                        if matches!(self.target.pose, Move::Open | Move::Countered) {
+                            damage + damage / 2
+                        } else {
+                            (damage * 4 / 5).max(1)
+                        }
+                    } else {
+                        damage
+                    };
+                    let cue = match cue {
+                        Cue::Light(n, _) => Cue::Light(n, damage),
+                        Cue::Dash(_) => Cue::Dash(damage),
+                        Cue::Heavy(_) => Cue::Heavy(damage),
+                        Cue::Arrow(shot, _) => Cue::Arrow(shot, damage),
+                        _ => cue,
+                    };
                     match (self.technique, cue) {
                         (Technique::Resonance, Cue::Arrow(Shot::Pierce, _)) => {
                             self.mana = (self.mana + 10.0).min(100.0)
@@ -1261,6 +1403,22 @@ impl Duel {
                     let normal = matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _));
                     let q = matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
                     let e = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _));
+                    if self.gear == Gear::Execution {
+                        if q && self.relic_ready {
+                            self.relic_ready = false;
+                            self.relic_hits = 0;
+                        }
+                        if normal && !self.relic_ready {
+                            self.relic_hits += 1;
+                            self.relic_ready = self.relic_hits >= 3;
+                        }
+                    }
+                    if self.gear == Gear::Mirror && e {
+                        self.relic_ready = false;
+                    }
+                    if self.gear == Gear::Bastion && e {
+                        self.relic_barrier_left = 6.0;
+                    }
                     if normal && self.cards.has(Cards::FOCUS) {
                         self.heavy_left = (self.heavy_left - 0.65).max(0.0);
                     }
@@ -1294,7 +1452,7 @@ impl Duel {
                         self.won = true;
                         self.target = Action::new(Move::Down);
                         outcome = Some(Cue::Win);
-                    } else if self.elite
+                    } else if (self.elite || self.mini)
                         && (self.boss
                             && (self.boss_phase == 1
                                 && u16::from(self.target_hp)
@@ -1319,7 +1477,7 @@ impl Duel {
                     } else {
                         // King's stance absorbs ordinary stagger; the player must respect attacks.
                         // Phase transitions, parries, and a timed heavy interrupt remain real openings.
-                        if (!self.boss
+                        if (!(self.boss || self.mini)
                             && !matches!(cue, Cue::Arrow(..))
                             && !matches!(
                                 self.target.pose,
@@ -1441,7 +1599,10 @@ impl Duel {
                 {
                     // Invulnerability defeats this hit, not the next swing.
                     // Geometric escapes and parries still end the close chain.
-                    self.target_missed = (self.stalker || self.elite) && close != 1;
+                    self.target_missed = (self.stalker || self.elite || self.mini) && close != 1;
+                    if self.gear == Gear::Mirror {
+                        self.relic_ready = true;
+                    }
                     if self.technique == Technique::WindStep {
                         self.wind_left = 4.0;
                         self.dash_left = (self.dash_left - 2.0).max(0.0);
@@ -1475,6 +1636,7 @@ impl Duel {
                         .saturating_sub(self.direct_reduction())
                         .max(1);
                     let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
+                    let damage = self.absorb_relic(damage);
                     self.player_hp = self.player_hp.saturating_sub(damage);
                     self.rage = (self.rage
                         + if self.technique == Technique::Berserk {
@@ -1516,7 +1678,11 @@ impl Duel {
                     outcome = Some(Cue::Parry);
                 } else {
                     let damage = if cleave {
-                        32
+                        if self.mini {
+                            24
+                        } else {
+                            32
+                        }
                     } else if nova {
                         16
                     } else if echo {
@@ -1548,6 +1714,7 @@ impl Duel {
                         && self.player.pose == Move::Parry
                         && (0.05..=0.40).contains(&self.player.elapsed);
                     let damage = if ward { (damage / 2).max(1) } else { damage };
+                    let damage = self.absorb_relic(damage);
                     if !area && !spell && !nova && !cleave && self.set_count(SetPiece::Guard) == 4 {
                         self.stamina = (self.stamina + 12.0).min(100.0);
                     }
@@ -1608,11 +1775,23 @@ impl Duel {
                 if state == Move::Guard {
                     self.target_wait = 0.26;
                 }
-                let next = if self.queen && self.boss_phase >= 2 && state == Move::Cast {
+                let next = if (self.queen && self.boss_phase >= 2
+                    || self.mini && self.mage && self.elite_phase_two)
+                    && state == Move::Cast
+                {
                     // The second seal anchors to the new player position, not the first circle.
                     outcome.get_or_insert(Cue::EchoWarning);
                     Move::EchoCast
-                } else if self.boss
+                } else if self.mini
+                    && self.stalker
+                    && self.elite_phase_two
+                    && state == Move::Lunge
+                    && !self.target_missed
+                    && distance <= 1.90
+                {
+                    outcome.get_or_insert(Cue::CloseWarning(2));
+                    Move::CloseSlash(2)
+                } else if (self.boss || self.mini)
                     && matches!(
                         state,
                         Move::Cleave
@@ -1622,6 +1801,7 @@ impl Duel {
                             | Move::AreaWindup
                             | Move::Lunge
                             | Move::CloseSlash(2)
+                            | Move::Windup
                     )
                 {
                     // Guaranteed recovery after a committed attack, even if it landed.
@@ -1635,7 +1815,7 @@ impl Duel {
                 {
                     outcome.get_or_insert(Cue::CleaveWarning);
                     Move::Cleave
-                } else if (self.stalker || self.elite)
+                } else if (self.stalker || self.elite || self.mini)
                     && matches!(state, Move::Lunge | Move::CloseSlash(_))
                 {
                     if self.target_missed
@@ -1668,7 +1848,19 @@ impl Duel {
                 self.target_missed = false;
                 self.target = Action::new(next);
             }
-            if self.target.free() && self.stalker && distance <= 2.85 && self.target_wait <= 0.0 {
+            if self.target.free() && self.mini && self.target_wait <= 0.0 {
+                let (pose, cue, reach) = self.mini_next();
+                if distance <= reach {
+                    self.elite_pattern = (self.elite_pattern + 1) % 3;
+                    self.target_missed = false;
+                    self.target = Action::new(pose);
+                    outcome.get_or_insert(cue);
+                }
+            } else if self.target.free()
+                && self.stalker
+                && distance <= 2.85
+                && self.target_wait <= 0.0
+            {
                 self.target_missed = false;
                 let (pose, cue) = if distance <= CLOSE_DISTANCE {
                     (Move::CloseSlash(1), Cue::CloseWarning(1))
@@ -3507,5 +3699,136 @@ mod boss_moveset_tests {
             assert!(seen.contains(&Move::Cast));
             assert!(!seen.contains(&Move::Cleave));
         }
+    }
+}
+
+#[cfg(test)]
+mod relic_miniboss_tests {
+    use super::*;
+    fn hit(d: &mut Duel, action: Move, distance: f32, target: Move) -> Option<Cue> {
+        d.target_wait = 100.0;
+        d.target = Action::new(target);
+        d.player = Action::new(action);
+        let contact = match action {
+            Move::Dash => 0.235,
+            Move::Heavy => HEAVY_CONTACT,
+            _ => LIGHT_CONTACT,
+        };
+        d.tick(contact + 0.01, distance, 1.0)
+    }
+    #[test]
+    fn execution_mark_requires_three_landed_normals_then_spends_on_landed_q() {
+        let mut d = Duel::equipped(false, Gear::Execution);
+        d.target_hp = 240;
+        hit(&mut d, Move::Light(1), 5.0, Move::Idle);
+        assert_eq!(d.relic_hits, 0);
+        for n in 1..=3 {
+            hit(&mut d, Move::Light(1), 1.3, Move::Idle);
+            assert_eq!(d.relic_hits, n);
+        }
+        assert!(d.relic_ready);
+        hit(&mut d, Move::Dash, 5.0, Move::Idle);
+        assert!(d.relic_ready);
+        assert_eq!(
+            hit(&mut d, Move::Dash, 1.3, Move::Idle),
+            Some(Cue::Dash(49))
+        );
+        assert!(!d.relic_ready);
+        assert_eq!(d.relic_hits, 0);
+        assert_eq!(
+            hit(&mut d, Move::Dash, 1.3, Move::Idle),
+            Some(Cue::Dash(31))
+        );
+    }
+    #[test]
+    fn mirror_requires_timed_dodge_then_increases_e_radius_and_damage() {
+        let mut d = Duel::equipped(false, Gear::Mirror);
+        d.target_hp = 240;
+        d.target = Action::new(Move::AreaWindup);
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        d.player = Action::new(Move::Dodge);
+        d.player.elapsed = 0.23;
+        assert_eq!(d.tick(0.02, 4.0, 1.0), Some(Cue::AreaBlast));
+        assert!(!d.relic_ready);
+        d.target = Action::new(Move::AreaWindup);
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        d.player = Action::new(Move::Dodge);
+        d.player.elapsed = 0.23;
+        assert_eq!(d.tick(0.02, 2.0, 1.0), Some(Cue::DodgeAvoided));
+        assert!(d.relic_ready);
+        assert!((d.heavy_radius() - 4.0).abs() < 0.001);
+        assert_eq!(hit(&mut d, Move::Heavy, 5.0, Move::Idle), Some(Cue::Miss));
+        assert!(d.relic_ready);
+        assert_eq!(
+            hit(&mut d, Move::Heavy, 3.8, Move::Idle),
+            Some(Cue::Heavy(27))
+        );
+        assert!(!d.relic_ready);
+        assert!((d.heavy_radius() - 3.2).abs() < 0.001);
+    }
+    #[test]
+    fn bastion_absorbs_only_one_actual_incoming_hit_and_expires() {
+        let mut d = Duel::equipped(false, Gear::Bastion);
+        d.target_hp = 240;
+        hit(&mut d, Move::Heavy, 1.5, Move::Idle);
+        assert_eq!(d.relic_barrier_left, 6.0);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.56;
+        d.player = Action::new(Move::Idle);
+        d.tick(0.02, 1.3, 1.0);
+        assert_eq!(d.player_hp, 88);
+        assert_eq!(d.relic_barrier_left, 0.0);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.56;
+        d.player = Action::new(Move::Idle);
+        d.tick(0.02, 1.3, 1.0);
+        assert_eq!(d.player_hp, 64);
+        hit(&mut d, Move::Heavy, 1.5, Move::Idle);
+        d.target = Action::new(Move::Idle);
+        d.tick(6.01, 5.0, 1.0);
+        assert_eq!(d.relic_barrier_left, 0.0);
+    }
+    #[test]
+    fn oath_rewards_recovery_not_attack_spam() {
+        let mut d = Duel::equipped(false, Gear::Oath);
+        d.target_hp = 240;
+        assert_eq!(
+            hit(&mut d, Move::Light(1), 1.3, Move::Idle),
+            Some(Cue::Light(1, 12))
+        );
+        assert_eq!(
+            hit(&mut d, Move::Light(1), 1.3, Move::Open),
+            Some(Cue::Light(1, 24))
+        );
+        assert_eq!(
+            hit(&mut d, Move::Dash, 1.3, Move::Countered),
+            Some(Cue::Dash(46))
+        );
+    }
+    #[test]
+    fn miniboss_variants_have_different_patterns_and_phase_transition() {
+        let mut executioner = Duel::new(false).with_mini(true);
+        assert_eq!(executioner.target_hp, 116);
+        assert_eq!(executioner.mini_next().0, Move::Cleave);
+        let hunter = Duel::new(true).with_mini(true);
+        assert_eq!(hunter.mini_next().0, Move::Lunge);
+        let shield = Duel::new(false).with_shield(true).with_mini(true);
+        assert_eq!(shield.mini_next().0, Move::Guard);
+        let mut mage = Duel::new(false).with_mage(true).with_mini(true);
+        assert_eq!(mage.mini_next().0, Move::Cast);
+        mage.elite_pattern = 1;
+        assert_eq!(mage.mini_next().0, Move::Nova);
+        executioner.target_hp = 61;
+        assert_eq!(
+            hit(&mut executioner, Move::Light(1), 1.3, Move::Cleave),
+            Some(Cue::ElitePhase)
+        );
+        assert_eq!(executioner.elite_phase(), 2);
+        executioner.elite_pattern = 1;
+        assert_eq!(executioner.mini_next().0, Move::CloseSlash(1));
+        executioner.restart();
+        assert_eq!(executioner.target_hp, 116);
+        assert!(executioner.mini);
+        assert_eq!(executioner.elite_phase(), 1);
     }
 }

@@ -96,6 +96,7 @@ impl Default for Arena {
                 .with_shield(web::is_shield())
                 .with_mage(web::is_mage())
                 .with_chapter2(web::is_chapter2(), web::is_queen())
+                .with_mini(web::is_mini())
                 .with_cycle(web::duel_ng())
                 .with_start_hp(&web::duel_hp()),
             facing: Vec3::NEG_Z,
@@ -338,7 +339,7 @@ fn update_duel(
             arena.duel.target.pose = Move::Idle;
         }
     }
-    if arena.duel.stalker || arena.duel.elite {
+    if arena.duel.stalker || arena.duel.elite || arena.duel.mini {
         let enemy = arena.duel.target;
         let forward = target.rotation * Vec3::Z;
         if matches!(enemy.pose, Move::CloseSlash(_)) && enemy.elapsed < 0.15 {

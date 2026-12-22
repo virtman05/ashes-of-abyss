@@ -19,6 +19,7 @@ pub enum Move {
     Cleave,
     Nova,
     EchoCast,
+    MeteorRain,
     Lunge,
     CloseSlash(u8),
     Open,
@@ -36,6 +37,7 @@ pub enum Cue {
     CleaveWarning,
     NovaWarning,
     EchoWarning,
+    MeteorWarning,
     LungeWarning,
     LungeMiss,
     CloseWarning(u8),
@@ -169,6 +171,7 @@ impl Action {
             Move::Cleave => 1.72,
             Move::Nova => 1.67,
             Move::EchoCast => 1.12,
+            Move::MeteorRain => METEOR_END,
             Move::Lunge => 0.81,
             Move::CloseSlash(1) => 0.56,
             Move::CloseSlash(_) => 0.77,
@@ -241,6 +244,14 @@ pub const NOVA_CONTACT: f32 = 1.32;
 pub const NOVA_OUTER: f32 = 4.8;
 pub const NOVA_INNER: f32 = NOVA_OUTER * 0.35;
 pub const ECHO_CONTACT: f32 = 0.78;
+/// Three separately locked ground targets, each shown for a full 1.15s before impact.
+pub const METEOR_RADIUS: f32 = 1.25;
+pub const METEOR_WARN: [f32; 3] = [0.0, 0.60, 1.20];
+pub const METEOR_FALL: f32 = 1.15;
+pub const METEOR_END: f32 = METEOR_WARN[2] + METEOR_FALL + 0.38;
+pub fn meteor_progress(index: usize, elapsed: f32) -> f32 {
+    ((elapsed - METEOR_WARN[index]) / METEOR_FALL).clamp(0.0, 1.0)
+}
 impl Move {
     pub fn is_cast(self) -> bool {
         matches!(self, Self::Cast | Self::EchoCast)
@@ -250,6 +261,7 @@ impl Move {
             Self::Cleave => Some((Cue::CleaveWarning, CLEAVE_CONTACT)),
             Self::Nova => Some((Cue::NovaWarning, NOVA_CONTACT)),
             Self::EchoCast => Some((Cue::EchoWarning, ECHO_CONTACT)),
+            Self::MeteorRain => Some((Cue::MeteorWarning, METEOR_WARN[2] + METEOR_FALL)),
             _ => None,
         }
     }
@@ -657,6 +669,10 @@ pub struct Duel {
     pub shield: bool,
     pub mage: bool,
     pub hazard_distance: f32,
+    pub player_location: [f32; 2],
+    pub meteor_centers: [Option<[f32; 2]>; 3],
+    pub meteor_impacts: u8,
+    meteor_landed: u8,
     shield_pattern: u8,
     pub elite: bool,
     pub boss: bool,
@@ -735,6 +751,10 @@ impl Default for Duel {
             shield: false,
             mage: false,
             hazard_distance: f32::INFINITY,
+            player_location: [0.0; 2],
+            meteor_centers: [None; 3],
+            meteor_impacts: 0,
+            meteor_landed: 0,
             shield_pattern: 0,
             elite: false,
             boss: false,
@@ -931,7 +951,11 @@ impl Duel {
         use Move::*;
         let late = self.elite_phase_two;
         let sequence = if self.mage {
-            [Cast, Nova, Cast]
+            if late {
+                [MeteorRain, Cast, Nova]
+            } else {
+                [Cast, Nova, Cast]
+            }
         } else if self.shield {
             [Guard, if late { Cleave } else { Windup }, AreaWindup]
         } else if self.stalker {
@@ -947,6 +971,7 @@ impl Duel {
         };
         match sequence[self.elite_pattern % sequence.len()] {
             Cast => (Cast, Cue::CastWarning, 6.0),
+            MeteorRain => (MeteorRain, Cue::MeteorWarning, 6.0),
             Nova => (Nova, Cue::NovaWarning, 5.4),
             Guard => (Guard, Cue::ShieldRaise, 2.5),
             Cleave => (Cleave, Cue::CleaveWarning, 3.2),
@@ -1814,7 +1839,91 @@ impl Duel {
         self.cue_left = 0.8;
     }
 
+    fn clear_meteors(&mut self) {
+        self.meteor_centers = [None; 3];
+        self.meteor_landed = 0;
+    }
+
+    fn meteor_rain(&mut self) -> Option<Cue> {
+        if self.target.pose != Move::MeteorRain || self.won || self.lost {
+            return None;
+        }
+        let elapsed = self.target.elapsed;
+        let mut outcome = None;
+        for (index, warning) in METEOR_WARN.iter().copied().enumerate() {
+            if elapsed >= warning && self.meteor_centers[index].is_none() {
+                self.meteor_centers[index] = Some(self.player_location);
+            }
+            let bit = 1 << index;
+            if elapsed < warning + METEOR_FALL || self.meteor_landed & bit != 0 {
+                continue;
+            }
+            self.meteor_landed |= bit;
+            self.meteor_impacts |= bit;
+            let center = self.meteor_centers[index].expect("meteor warning preceded impact");
+            let dx = self.player_location[0] - center[0];
+            let dz = self.player_location[1] - center[1];
+            if dx * dx + dz * dz > METEOR_RADIUS * METEOR_RADIUS {
+                outcome.get_or_insert(Cue::CastMiss);
+                continue;
+            }
+            if self.player.pose == Move::Dodge
+                && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
+            {
+                if self.gear == Gear::Mirror {
+                    self.relic_ready = true;
+                }
+                if self.technique == Technique::WindStep {
+                    self.wind_left = 4.0;
+                    self.dash_left = (self.dash_left - 2.0).max(0.0);
+                }
+                if self.cards.has(Cards::BREATH) {
+                    self.stamina = (self.stamina + 14.0).min(100.0);
+                }
+                if self.set_count(SetPiece::Wind) == 4 {
+                    self.heavy_left = (self.heavy_left - 2.5).max(0.0);
+                }
+                self.boss_defense();
+                outcome = Some(Cue::DodgeAvoided);
+                continue;
+            }
+            // Meteors are area damage: sword parries and the barbarian's block
+            // cannot deflect falling rocks. Mage ward and Bastion still mitigate.
+            let ward = self.class == FighterClass::Mage
+                && self.player.pose == Move::Parry
+                && (0.05..=0.40).contains(&self.player.elapsed);
+            let damage = 13 + 2 * self.cycle + if self.chapter2 { 2 } else { 0 };
+            let damage = self.absorb_relic(if ward { (damage / 2).max(1) } else { damage });
+            self.player_hp = self.player_hp.saturating_sub(damage);
+            if self.class == FighterClass::Barbarian {
+                self.rage = (self.rage + 10).min(100);
+            }
+            self.lost = self.player_hp == 0;
+            if !ward || self.lost {
+                self.player = Action::new(if self.lost { Move::Down } else { Move::Hit });
+            }
+            self.buffered = false;
+            self.break_flow();
+            self.archer_focus_hits = 0;
+            outcome = Some(if self.lost {
+                Cue::Loss
+            } else if ward {
+                Cue::Block(damage)
+            } else {
+                Cue::Hurt(damage)
+            });
+            if self.lost {
+                break;
+            }
+        }
+        outcome
+    }
+
     pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
+        self.meteor_impacts = 0;
+        if self.target.pose != Move::MeteorRain {
+            self.clear_meteors();
+        }
         self.rune_flash = false;
         self.periodic_damage = 0;
         if self.won || self.lost {
@@ -2303,6 +2412,9 @@ impl Duel {
                 outcome = Some(Cue::AreaBlast);
             }
         }
+        if let Some(meteor) = self.meteor_rain() {
+            outcome = Some(meteor);
+        }
         if !self.won && !self.lost {
             if !self.player.free() && self.player.elapsed >= self.player.duration() {
                 let next = match self.player.pose {
@@ -2353,6 +2465,7 @@ impl Duel {
                         Move::Cleave
                             | Move::Nova
                             | Move::EchoCast
+                            | Move::MeteorRain
                             | Move::Cast
                             | Move::AreaWindup
                             | Move::Lunge
@@ -2410,6 +2523,10 @@ impl Duel {
                     self.elite_pattern = (self.elite_pattern + 1) % 3;
                     self.target_missed = false;
                     self.target = Action::new(pose);
+                    if pose == Move::MeteorRain {
+                        self.clear_meteors();
+                        self.meteor_centers[0] = Some(self.player_location);
+                    }
                     outcome.get_or_insert(cue);
                 }
             } else if self.target.free()
@@ -4884,5 +5001,81 @@ mod archer_mobile_tests {
         d.tick(3.0, 4., 1.);
         assert_eq!(d.periodic_damage, 6);
         assert_eq!(d.rune_ticks, 0);
+    }
+}
+
+#[cfg(test)]
+mod meteor_rain_tests {
+    use super::*;
+
+    fn ash_eater() -> Duel {
+        let mut d = Duel::new(false).with_mage(true).with_mini(true);
+        assert_eq!(d.damage_target(60), Some(Cue::ElitePhase));
+        assert_eq!(d.elite_phase(), 2);
+        // Real transition: after the phase-change recovery the new phase's first
+        // attack must be the meteor rain, not the normal single seal.
+        d.tick(1.0, 4.0, 1.0);
+        d.tick(0.5, 4.0, 1.0);
+        assert_eq!(d.target.pose, Move::MeteorRain);
+        assert_eq!(d.meteor_centers[0], Some([0.0, 0.0]));
+        d
+    }
+
+    #[test]
+    fn three_markers_lock_separately_and_only_hit_inside_at_contact() {
+        let mut d = ash_eater();
+        assert_eq!(d.player_hp, 100);
+        assert_eq!(d.meteor_centers[1], None);
+        d.player_location = [2.4, 0.0];
+        d.tick(0.62, 4.0, 1.0);
+        assert_eq!(d.meteor_centers, [Some([0.0, 0.0]), Some([2.4, 0.0]), None]);
+        assert_eq!(d.meteor_impacts, 0);
+        d.tick(0.54, 4.0, 1.0); // first falls, player is outside its circle
+        assert_eq!(d.meteor_impacts, 0b001);
+        assert_eq!(d.player_hp, 100);
+        d.player_location = [4.8, 0.0];
+        d.tick(0.08, 4.0, 1.0);
+        assert_eq!(d.meteor_centers[2], Some([4.8, 0.0]));
+        d.player_location = [2.4, 0.0];
+        d.tick(0.52, 4.0, 1.0); // second lands exactly on player
+        assert_eq!(d.meteor_impacts, 0b010);
+        assert_eq!(d.player_hp, 87);
+        d.tick(0.2, 4.0, 1.0);
+        assert_eq!(d.meteor_impacts, 0);
+        assert_eq!(d.player_hp, 87); // no repeated damage from the same rock
+        d.tick(0.40, 4.0, 1.0);
+        assert_eq!(d.meteor_impacts, 0b100);
+        assert_eq!(d.player_hp, 87); // third misses
+        d.tick(0.5, 4.0, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+    }
+
+    #[test]
+    fn timed_roll_avoids_meteor_but_parry_does_not() {
+        let mut d = ash_eater();
+        d.target.elapsed = METEOR_FALL - 0.01;
+        d.player = Action::new(Move::Dodge);
+        d.player.elapsed = 0.22;
+        assert_eq!(d.tick(0.02, 4.0, 1.0), Some(Cue::DodgeAvoided));
+        assert_eq!(d.player_hp, 100);
+        d.target.elapsed = METEOR_WARN[1] + METEOR_FALL - 0.01;
+        d.player = Action::new(Move::Parry);
+        d.player.elapsed = PARRY_BEGIN;
+        assert_eq!(d.tick(0.02, 4.0, 1.0), Some(Cue::Hurt(13)));
+        assert_eq!(d.player_hp, 87);
+    }
+
+    #[test]
+    fn meteor_rain_stops_on_death_and_never_uses_blanket_damage() {
+        let mut d = ash_eater();
+        d.target_hp = 1;
+        d.damage_target(1);
+        d.tick(3.0, 4.0, 1.0);
+        assert_eq!(d.meteor_impacts, 0);
+        assert_eq!(d.player_hp, 100);
+        assert!(d.won);
+        assert_eq!(meteor_progress(0, 0.0), 0.0);
+        assert!((meteor_progress(1, METEOR_WARN[1] + METEOR_FALL / 2.0) - 0.5).abs() < 0.001);
+        assert_eq!(meteor_progress(2, 3.0), 1.0);
     }
 }

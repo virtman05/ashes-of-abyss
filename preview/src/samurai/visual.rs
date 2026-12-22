@@ -101,7 +101,7 @@ impl Clips {
                 Move::Light(2) => "Light2",
                 Move::Light(_) => "Light3",
                 Move::Parry | Move::Guard => "Parry",
-                Move::Cast | Move::EchoCast => "HeavyCombo",
+                Move::Cast | Move::EchoCast | Move::MeteorRain => "HeavyCombo",
                 Move::Dash | Move::Lunge => "Dash",
                 Move::Shoot(_) => "Idle",
                 Move::Backstep => "Walk",
@@ -1226,6 +1226,7 @@ pub(super) fn animate(
             Move::Heavy | Move::Nova if mage => Some("MageArea"),
             Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => Some("CombatSweep"),
             Move::Cast | Move::EchoCast => Some("MagePower"),
+            Move::MeteorRain => Some("MageArea"),
             Move::Shoot(super::duel::Shot::Normal) if mage => Some("MageQuick"),
             Move::Shoot(_) if mage => Some("MagePower"),
             Move::Shoot(shot)

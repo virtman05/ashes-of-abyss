@@ -50,6 +50,7 @@ pub(super) struct Particle {
 
 pub(super) fn setup(
     mut commands: Commands,
+    arena: Res<Arena>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -112,6 +113,9 @@ pub(super) fn setup(
         Transform::from_scale(Vec3::splat(0.01)),
         Visibility::Hidden,
     ));
+    if arena.duel.mage && arena.duel.mini {
+        setup_meteor_visuals(&mut commands, &mut meshes, &mut materials);
+    }
     commands.insert_resource(Effects {
         ribbons,
         samples: std::array::from_fn(|_| Vec::with_capacity(12)),
@@ -473,5 +477,158 @@ pub(super) fn area_burst(
                 .with_rotation(Quat::from_rotation_arc(Vec3::Z, dir))
                 .with_scale(size),
         ));
+    }
+}
+
+#[derive(Component)]
+pub(super) struct MeteorVisual {
+    index: usize,
+    kind: MeteorKind,
+}
+#[derive(Clone, Copy)]
+enum MeteorKind {
+    Ring,
+    Disk,
+    Core,
+    Glow,
+    Trail,
+}
+
+fn setup_meteor_visuals(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    // All three share meshes/materials: a bounded 15 drawables, no shadow/light costs.
+    let ring = meshes.add(Torus::new(0.94, 1.0));
+    let disk = meshes.add(Cylinder::new(1.0, 0.012));
+    let core = meshes.add(Sphere::new(1.0).mesh().uv(10, 5));
+    let mat = |materials: &mut Assets<StandardMaterial>, color: Color, blend: bool| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            alpha_mode: if blend {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            },
+            cull_mode: None,
+            ..default()
+        })
+    };
+    let rim = mat(materials, Color::srgb(1.0, 0.24, 0.06), false);
+    let danger = mat(materials, Color::srgba(1.0, 0.17, 0.035, 0.23), true);
+    let rock = mat(materials, Color::srgb(0.92, 0.24, 0.055), false);
+    let glow = mat(materials, Color::srgb(1.0, 0.75, 0.22), false);
+    let trail = mat(materials, Color::srgba(1.0, 0.43, 0.07, 0.46), true);
+    for index in 0..3 {
+        for (kind, mesh, material, name) in [
+            (
+                MeteorKind::Ring,
+                ring.clone(),
+                rim.clone(),
+                "Meteor radius ring",
+            ),
+            (
+                MeteorKind::Disk,
+                disk.clone(),
+                danger.clone(),
+                "Meteor marked ground",
+            ),
+            (
+                MeteorKind::Core,
+                core.clone(),
+                rock.clone(),
+                "Falling meteor",
+            ),
+            (
+                MeteorKind::Glow,
+                core.clone(),
+                glow.clone(),
+                "Meteor glowing heart",
+            ),
+            (
+                MeteorKind::Trail,
+                core.clone(),
+                trail.clone(),
+                "Meteor falling trail",
+            ),
+        ] {
+            commands.spawn((
+                Name::new(name),
+                MeteorVisual { index, kind },
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+            ));
+        }
+    }
+}
+
+pub(super) fn update_meteors(
+    arena: Res<Arena>,
+    mut q: Query<(&MeteorVisual, &mut Transform, &mut Visibility)>,
+) {
+    use super::duel::{meteor_progress, METEOR_FALL, METEOR_RADIUS, METEOR_WARN};
+    for (visual, mut transform, mut visibility) in &mut q {
+        let d = &arena.duel;
+        let t = d.target.elapsed;
+        let start = METEOR_WARN[visual.index];
+        let contact = start + METEOR_FALL;
+        let center = d.meteor_centers[visual.index];
+        let active = d.target.pose == Move::MeteorRain
+            && !d.won
+            && !d.lost
+            && t >= start
+            && t <= contact + 0.25;
+        if !active || center.is_none() {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+        let [x, z] = center.unwrap();
+        let p = meteor_progress(visual.index, t);
+        let landed = t >= contact;
+        let pulse = ((t - contact) / 0.25).clamp(0.0, 1.0);
+        let y = 5.0 * (1.0 - p).powf(1.22) + 0.16;
+        *visibility = Visibility::Inherited;
+        match visual.kind {
+            MeteorKind::Ring => {
+                transform.translation = Vec3::new(x, 0.095 + 0.003 * visual.index as f32, z);
+                // Exact radius during warning; impact ring then expands for 0.25s.
+                let radius = METEOR_RADIUS * if landed { 1.0 + pulse * 0.20 } else { 1.0 };
+                transform.scale = Vec3::new(radius, 0.8, radius);
+            }
+            MeteorKind::Disk => {
+                transform.translation = Vec3::new(x, 0.042 + 0.004 * visual.index as f32, z);
+                transform.scale = Vec3::new(METEOR_RADIUS, 1.0, METEOR_RADIUS);
+                if landed {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            MeteorKind::Core => {
+                transform.translation = Vec3::new(x, y, z);
+                transform.rotation =
+                    Quat::from_rotation_x(t * 2.7) * Quat::from_rotation_y(t * 2.1);
+                transform.scale = Vec3::splat(0.36);
+                if landed {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            MeteorKind::Glow => {
+                transform.translation = Vec3::new(x + 0.08, y - 0.08, z + 0.10);
+                transform.scale = Vec3::splat(0.27);
+                if landed {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            MeteorKind::Trail => {
+                transform.translation = Vec3::new(x, y + 0.48, z);
+                transform.scale = Vec3::new(0.22, 0.78, 0.22);
+                if landed {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+        }
     }
 }

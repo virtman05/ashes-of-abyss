@@ -32,6 +32,7 @@ impl Plugin for SamuraiPlugin {
                 Update,
                 (
                     update_duel,
+                    effects::update_meteors,
                     visual::resolve_model,
                     visual::animate,
                     visual::emphasize_pose,
@@ -606,12 +607,34 @@ fn update_duel(
     }
     let previous_target_pose = arena.duel.target.pose;
     arena.duel.hazard_distance = player.translation.distance(arena.cast_center);
+    arena.duel.player_location = [player.translation.x, player.translation.z];
     arena.duel.player_spell_distance = target.translation.distance(arena.player_cast_center);
     let heavy_contact = action.pose == Move::Heavy
         && action.elapsed < duel::HEAVY_CONTACT
         && action.elapsed + dt >= duel::HEAVY_CONTACT;
     let effect_radius = arena.duel.heavy_radius();
     let mut cue = arena.duel.tick(dt, final_delta.length(), facing);
+    if arena.duel.meteor_impacts != 0 {
+        for (index, center) in arena.duel.meteor_centers.iter().copied().enumerate() {
+            if arena.duel.meteor_impacts & (1 << index) != 0 {
+                if let Some([x, z]) = center {
+                    effects::area_burst(
+                        &mut commands,
+                        &effects,
+                        Vec3::new(x, 0.06, z),
+                        duel::METEOR_RADIUS,
+                        true,
+                    );
+                    info!(
+                        "Meteor {} impacted at ({x:.2}, {z:.2}), player HP {}",
+                        index + 1,
+                        arena.duel.player_hp
+                    );
+                }
+            }
+        }
+        web::duel_sound("heavy-impact");
+    }
     if reflected_hit {
         cue = arena.duel.reflected_impact().or(cue);
     }
@@ -839,6 +862,7 @@ fn update_duel(
             }
             Cue::ShieldRaise | Cue::CastWarning => web::duel_sound("warning"),
             Cue::EchoWarning => web::duel_sound("queen-echo"),
+            Cue::MeteorWarning => web::duel_sound("queen-nova"),
             Cue::NovaWarning => web::duel_sound("queen-nova"),
             Cue::CleaveWarning => web::duel_sound("king-cleave"),
             Cue::CastInterrupted => web::duel_sound("parry"),

@@ -730,6 +730,10 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Кольцо пепла · в центр или за край".to_owned(),
             Color::srgb(0.86, 0.42, 1.0),
         ),
+        Cue::MeteorWarning => (
+            "Метеоритный дождь · уходи из отмеченных кругов".to_owned(),
+            Color::srgb(1.0, 0.37, 0.10),
+        ),
         Cue::EchoWarning => (
             "Вторая печать · снова смени позицию".to_owned(),
             Color::srgb(0.86, 0.42, 1.0),
@@ -1267,6 +1271,7 @@ pub(super) fn update_view(
                 | Cue::CleaveWarning
                 | Cue::NovaWarning
                 | Cue::EchoWarning
+                | Cue::MeteorWarning
                 | Cue::LungeWarning
                 | Cue::CloseWarning(_)
                 | Cue::StalkerOpen

@@ -1288,7 +1288,7 @@ pub(super) fn update_view(
         )
     {
         match duel.player.pose {
-            Move::Shoot(shot) if duel.player.elapsed < shot.contact() => {
+            Move::Shoot(shot) if duel.player.elapsed < duel.player.shot_contact(shot) => {
                 text = if duel.class == super::duel::FighterClass::Mage {
                     if shot == super::duel::Shot::Normal {
                         "Искра · подготовка"
@@ -1447,7 +1447,12 @@ pub(super) fn update_view(
         mana_available(duel.dash_left, 30.0, Some(super::duel::Link::Q)),
         mana_available(duel.heavy_left, 42.0, Some(super::duel::Link::E)),
         duel.rage,
-        mana_available(duel.parry_left, 20.0, None),
+        mana_available(
+            duel.parry_left,
+            20.0,
+            (duel.class == super::duel::FighterClass::Archer)
+                .then_some(super::duel::Link::Backstep),
+        ),
         duel.mana,
     );
     let mut build = duel.rune_status();
@@ -1464,6 +1469,13 @@ pub(super) fn update_view(
     } else if !technique.is_empty() {
         build.push_str(" · ");
         build.push_str(&technique);
+    }
+    let archer = duel.archer_status();
+    if !archer.is_empty() {
+        if !build.is_empty() {
+            build.push_str(" · ");
+        }
+        build.push_str(&archer);
     }
     let flow = duel.flow_status();
     if !flow.is_empty() {

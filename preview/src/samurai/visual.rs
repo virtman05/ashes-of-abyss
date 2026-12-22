@@ -38,7 +38,7 @@ const NAMES: [&str; 14] = [
 ];
 
 const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
-const AUTHORED: [&str; 19] = [
+const AUTHORED: [&str; 22] = [
     "CombatRoll",
     "CombatSlash1",
     "CombatSlash2",
@@ -58,6 +58,9 @@ const AUTHORED: [&str; 19] = [
     "LinkSlash",
     "BowPierce",
     "BowVolley",
+    "BowStrafe",
+    "BowStrafePierce",
+    "BowStrafeVolley",
 ];
 
 #[derive(Resource)]
@@ -141,6 +144,7 @@ pub(super) struct FighterAnimation {
     actor: Actor,
     clips: Clips,
     current: Move,
+    current_clip: &'static str,
     seen: HashSet<&'static str>,
 }
 
@@ -1031,6 +1035,7 @@ fn scene_ready(
                 actor: data.actor,
                 clips: data.clips.clone(),
                 current: Move::Idle,
+                current_clip: "Idle",
                 seen: HashSet::new(),
             },
         ));
@@ -1223,6 +1228,16 @@ pub(super) fn animate(
             Move::Cast | Move::EchoCast => Some("MagePower"),
             Move::Shoot(super::duel::Shot::Normal) if mage => Some("MageQuick"),
             Move::Shoot(_) if mage => Some("MagePower"),
+            Move::Shoot(shot)
+                if player_class == Some(super::duel::FighterClass::Archer)
+                    && arena.archer_strafe =>
+            {
+                Some(match shot {
+                    super::duel::Shot::Normal => "BowStrafe",
+                    super::duel::Shot::Pierce => "BowStrafePierce",
+                    super::duel::Shot::Volley => "BowStrafeVolley",
+                })
+            }
             Move::Shoot(super::duel::Shot::Pierce) => Some("BowPierce"),
             Move::Shoot(super::duel::Shot::Volley) => Some("BowVolley"),
             Move::Shoot(_) => Some("BowFocus"),
@@ -1234,7 +1249,7 @@ pub(super) fn animate(
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
         let looping =
             matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat) || name == "Idle";
-        if actor.current != pose {
+        if actor.current != pose || actor.current_clip != name {
             if authored.is_some() && actor.seen.insert(name) {
                 info!(
                     "Playing authored clip {name} ({})",
@@ -1262,6 +1277,7 @@ pub(super) fn animate(
                 next.set_repeat(RepeatAnimation::Never).set_speed(0.0);
             }
             actor.current = pose;
+            actor.current_clip = name;
         }
         if !looping {
             let t = action.elapsed;
@@ -1319,14 +1335,14 @@ pub(super) fn animate(
                     Move::Nova => Some((super::duel::NOVA_CONTACT, 0.596)),
                     Move::EchoCast => Some((super::duel::ECHO_CONTACT, 0.671)),
                     Move::Shoot(shot) if mage => Some((
-                        shot.contact(),
+                        action.shot_contact(shot),
                         if shot == super::duel::Shot::Normal {
                             0.563
                         } else {
                             0.671
                         },
                     )),
-                    Move::Shoot(shot) => Some((shot.contact(), 0.74)),
+                    Move::Shoot(shot) => Some((action.shot_contact(shot), 0.74)),
                     _ => None,
                 };
                 if let Some((at, fraction)) = contact {

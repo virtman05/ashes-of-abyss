@@ -220,7 +220,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.55</span>
+      <span class="duel-version">ALPHA 0.56</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -357,9 +357,10 @@ export function duel_controls(gearId, gearLabel) {
             b.addEventListener('pointerdown', e => {
                 if (e.pointerType === 'mouse' && e.button !== 0) return;
                 e.preventDefault(); e.stopPropagation();
-                if (movement) {
+                if (movement || archer && bit===16) {
                     b.setPointerCapture(e.pointerId);
                     active.set(e.pointerId,bit); recalc();
+                    if(!movement)presses |= bit;
                 } else presses |= bit;
             });
             for (const ev of ['pointerup','pointercancel','lostpointercapture']) {
@@ -392,7 +393,7 @@ export function duel_controls(gearId, gearLabel) {
         const release=e=>{if(e.pointerId!==stickFinger)return;active.delete(e.pointerId);resetStick();recalc();};
         for(const ev of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(ev,release);
     }
-    const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===16?['Стрела','Стрела',16,'ЛКМ / X']:a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:a[2]===64?['Пробой','Пробивная стрела',64,'Q']:a[2]===512?['Веер','Веер стрел',512,'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
+    const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===16?['Стрела','Стрела',16,'Удерж. ЛКМ/X']:a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:a[2]===64?['Пробой','Пробивная стрела',64,'Q']:a[2]===512?['Веер','Веер стрел',512,'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
     pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);
     ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina')};
     return touch;

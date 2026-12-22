@@ -21,7 +21,7 @@ def floats(j,b,i):
 j,b=read(root/'samurai/combat-clips.glb')
 assert not j.get('meshes')
 path=paths(j)
-required={'CombatRoll','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley'}
+required={'CombatRoll','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley','BowStrafe','BowStrafePierce','BowStrafeVolley'}
 assert {a['name'] for a in j['animations']}==required
 targets={path[c['target']['node']] for a in j['animations'] for c in a['channels']}
 for ref in ['samurai/samurai.glb','archer/eirin.glb']:
@@ -41,4 +41,4 @@ q=floats(j,b,roll['samplers'][pelvis['sampler']]['output'])
 angles=[2*math.degrees(math.acos(min(1,abs(sum(x*y for x,y in zip(q[0],r)))))) for r in q]
 assert max(angles)>150
 assert angles[-1]<1
-print('PASS: 19 authored clips, matching rig paths for Samurai and Eirin, normalized curves, continuous complete roll.')
+print('PASS: 22 authored clips, matching rig paths for Samurai and Eirin, normalized curves, continuous complete roll.')

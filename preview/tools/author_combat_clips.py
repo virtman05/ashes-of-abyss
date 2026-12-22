@@ -105,6 +105,19 @@ bow_power=blend(bow,sample('Light1',.16),.35)
 bow_volley=blend(bow,sample('Light2',.18),.45)
 clips['BowPierce']=[(0,idle),(.26,bow_power),(.74,bow_power),(.86,bow),(1,idle)]
 clips['BowVolley']=[(0,idle),(.22,bow_volley),(.52,bow_power),(.74,bow_volley),(.85,bow),(1,idle)]
+# Moving shots preserve the draw pose of the chest and arms while the
+# lower body takes alternating steps; bow IK still handles both wrists.
+for name,upper in [('BowStrafe',bow),('BowStrafePierce',bow_power),('BowStrafeVolley',bow_volley)]:
+ frames=[]
+ for t in np.linspace(0,1,13):
+  u=float(t)
+  v=blend(idle,upper,min(1,u*7,(1-u)*7))
+  legs=sample('Walk',u)
+  for key in paths:
+   if nodes[key[0]]['name'].startswith(('thigh','calf','foot','ball')) or nodes[key[0]]['name']=='pelvis':
+    v[key]=legs[key]
+  frames.append((u,v))
+ clips[name]=frames
 # Retreat with a reversed walking motion, with the feet returning to the stance.
 clips['CombatBackstep']=retime('Walk',[(0,None),(.18,.85),(.44,.55),(.70,.25),(1,None)])
 

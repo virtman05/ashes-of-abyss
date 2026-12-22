@@ -470,4 +470,5 @@ win(runeReload,85);call(runeReload,"equipRune","frost");assert.equal(state(runeR
 assert.equal(state(reload(runeReload)).rune,"frost");
 assert.equal(runeReload.value('newCycle(1,0,run).rune'),"frost");
 call(runeReload,"equipRune","frost");assert.equal(state(runeReload).rune,null);
+call(runeReload,"equipRune","venom");assert.equal(state(reload(runeReload)).rune,"venom");
 console.log("PASS: runes selected independently, saved, locked during combat and inherited in NG+");

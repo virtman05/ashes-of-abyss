@@ -33,7 +33,7 @@ pub(super) struct Effects {
     dust_mesh: Handle<Mesh>,
     gold: Handle<StandardMaterial>,
     violet: Handle<StandardMaterial>,
-    rune_colors: [Handle<StandardMaterial>; 3],
+    rune_colors: [Handle<StandardMaterial>; 4],
     dust: Handle<StandardMaterial>,
     trail_reported: [bool; 2],
     ribbon_visible: [bool; 2],
@@ -89,6 +89,7 @@ pub(super) fn setup(
         Color::srgb(0.95, 0.12, 0.2),
         Color::srgb(1.0, 0.36, 0.05),
         Color::srgb(0.3, 0.82, 1.0),
+        Color::srgb(0.36, 0.93, 0.25),
     ]
     .map(|color| {
         materials.add(StandardMaterial {
@@ -194,8 +195,8 @@ pub(super) fn weapon_ribbons(
             ));
             effects.mage_tip = Some(tip);
             let windup = match a.pose {
-                Move::Shoot(shot) if a.elapsed < shot.contact() => {
-                    Some((a.elapsed / shot.contact()).clamp(0.0, 1.0))
+                Move::Shoot(shot) if a.elapsed < a.shot_contact(shot) => {
+                    Some((a.elapsed / a.shot_contact(shot)).clamp(0.0, 1.0))
                 }
                 Move::Heavy if a.elapsed < HEAVY_CONTACT => {
                     Some((a.elapsed / HEAVY_CONTACT).clamp(0.0, 1.0))
@@ -303,6 +304,21 @@ pub(super) fn weapon_ribbons(
         }
     }
 }
+pub(super) fn rune_arrow(
+    effects: &Effects,
+    rune: super::duel::Rune,
+) -> Option<Handle<StandardMaterial>> {
+    use super::duel::Rune;
+    let index = match rune {
+        Rune::Blood => 0,
+        Rune::Ember => 1,
+        Rune::Frost => 2,
+        Rune::Venom => 3,
+        Rune::None => return None,
+    };
+    Some(effects.rune_colors[index].clone())
+}
+
 pub(super) fn rune_burst(
     commands: &mut Commands,
     effects: &Effects,
@@ -314,6 +330,7 @@ pub(super) fn rune_burst(
         Rune::Blood => 0,
         Rune::Ember => 1,
         Rune::Frost => 2,
+        Rune::Venom => 3,
         _ => return,
     };
     for i in 0..8 {

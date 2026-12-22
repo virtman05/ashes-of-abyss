@@ -56,7 +56,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.42 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.43 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -152,9 +152,10 @@ const gearList={
  ash:{name:"Печать пепла",effect:"Откат взмаха E — 6,5 с вместо 8. Откат рывка Q — 6,5 с вместо 5."},
 };
 const paths={
- start:["north-gate","forest-track"],
+ start:["north-gate","forest-track","ash-grove"],
  "north-gate":["amber-cache","road-market"],
  "forest-track":["road-market","scout-cache"],
+ "ash-grove":["amber-cache","scout-cache"],
  "amber-cache":["marsh-ambush"],
  "road-market":["marsh-ambush","old-bridge","shield-watch"],
  "scout-cache":["old-bridge","shield-watch"],
@@ -170,6 +171,7 @@ const paths={
 const stops={
  "north-gate":{name:"Дуэль у каменных ворот",kind:"guard",reward:"seal",lane:0},
  "forest-track":{name:"Лесная засада",kind:"stalker",reward:"fang",lane:2},
+ "ash-grove":{name:"Роща пепельного мага",kind:"mage",reward:"scout",lane:1},
  "amber-cache":{name:"Янтарный тайник",kind:"chest",reward:"amber",lane:0},
  "road-market":{name:"Торговец у тракта",kind:"shop",stock:["seal","amber"],lane:1},
  "scout-cache":{name:"Тайник следопыта",kind:"chest",reward:"scout",lane:2},
@@ -183,7 +185,7 @@ const stops={
  "rot-king":{name:"Король гнили",kind:"boss",lane:1},
 };
 const layers=[paths.start,["amber-cache","road-market","scout-cache"],["marsh-ambush","shield-watch","old-bridge"],["wood-market","ash-altar","final-cache"],["ruin-elite"],["rot-king"]];
-const isCombat=s=>["guard","stalker","shield","elite","boss"].includes(s?.kind);
+const isCombat=s=>["guard","stalker","shield","mage","elite","boss"].includes(s?.kind);
 const isOwn=(o,k)=>typeof k==="string"&&Object.hasOwn(o,k);
 const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
 const nextChoices=r=>paths[r.path.at(-1)||"start"];
@@ -297,7 +299,7 @@ function page(next,label,html,cardActions=[]){
  if(showLoadout)renderLoadout();
  if(cardActions.length){const row=document.createElement("div");row.className="cards";row.append(...cardActions);view.append(row);}
 }
-const symbols={guard:"Д",stalker:"З",shield:"Щ",chest:"С",shop:"Т",event:"?",elite:"Э",boss:"К"};
+const symbols={guard:"Д",stalker:"З",shield:"Щ",mage:"М",chest:"С",shop:"Т",event:"?",elite:"Э",boss:"К"};
 const point=id=>{
  if(id==="start")return [26,76];
  const col=layers.findIndex(layer=>layer.includes(id))+1;
@@ -329,11 +331,11 @@ function difficulty(id){
  if(s.kind==="shop")return "Покупки · лечит до 35 HP за 15 монет";
  if(s.kind==="event")return "Выбор · лечение, монеты или редкий талисман";
  if(s.kind==="chest")return "Без боя · "+gearList[s.reward].name+" и 10 монет";
- const enemyHp=({guard:96,stalker:78,shield:112,elite:144,boss:210})[s.kind]+({guard:12,stalker:12,shield:14,elite:16,boss:10})[s.kind]*run.cycle;
+ const enemyHp=({guard:96,stalker:78,shield:112,mage:82,elite:144,boss:210})[s.kind]+({guard:12,stalker:12,shield:14,mage:12,elite:16,boss:10})[s.kind]*run.cycle;
  const tougher=run.cycle>0?" · "+enemyHp+" HP, +"+(run.cycle*2)+" урона":"";
  if(s.kind==="elite")return "Элитный бой"+tougher+" · после победы перевязка до 25 HP";
  if(s.kind==="boss")return "Финальный босс · три фазы"+tougher;
- return (s.kind==="stalker"?"Преследователь":s.kind==="shield"?"Щитоносец":"Страж")+tougher+" · 30 монет";
+ return (s.kind==="stalker"?"Преследователь":s.kind==="shield"?"Щитоносец":s.kind==="mage"?"Пепельный маг":"Страж")+tougher+" · 30 монет";
 }
 function map(){
  if(run.visit){if(screen!=="combat"||!frame)resumeVisit();return;}
@@ -342,7 +344,7 @@ function map(){
   const b=action(stops[id].name,()=>enter(id),{detail:difficulty(id)});b.dataset.kind=stops[id].kind;b.dataset.node=id;return b;
  });
  page("map","Карта забега",'<div class="next-phase">Глава 01 · '+cycleName(run.cycle)+' · Этап '+(run.path.length+1)+' из 6</div><h2>Проклятый лес</h2>'+trail()+
- '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Щ · щитоносец</span><span>? · событие</span><span>Э · элита</span><span>К · босс</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
+ '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Щ · щитоносец</span><span>М · маг</span><span>? · событие</span><span>Э · элита</span><span>К · босс</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
  aux.append(action("Учебная поляна Эйрин",training));view.append(aux);
 }
@@ -465,8 +467,8 @@ function reward(name,duplicate="",fresh=true){
  focus();
 }
 function combat(){
- const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield";
- const hints=shield?"Щитоносец блокирует удары спереди. Сбей защиту взмахом E или обойди противника.":boss?"Три фазы: во второй и третьей радиус волны увеличивается. Уходи из круга или увернись в момент удара.":forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
+ const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
+ const hints=mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание взмахом E.":shield?"Щитоносец блокирует удары спереди. Сбей защиту взмахом E или обойди противника.":boss?"Три фазы: во второй и третьей радиус волны увеличивается. Уходи из круга или увернись в момент удара.":forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
  page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел — кувырок, Q — рывок, E — взмах. На телефоне веди левый джойстик и нажимай действия правой рукой. Перезапуск боя в забеге отключён.</p></details>',
  []);
  const exitButton=action("Назад к карте",confirmAbandon);
@@ -474,7 +476,7 @@ function combat(){
  notice("Загрузка арены… До её готовности можно спокойно вернуться на карту.");
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
- duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+
+ duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+
   "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!=="katana"?"&weapon="+run.weapon:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+(run.cycle?"&ng="+run.cycle:"");
  view.append(duelFrame);
 }
@@ -596,7 +598,7 @@ window.addEventListener("message",e=>{
  }
  if(screen!=="combat"||!run.visit)return;
  const s=stops[run.visit.id],d=e.data;
- if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.ng??0)!==run.cycle)return;
+ if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.mage??false)!==(s.kind==="mage")||(d.ng??0)!==run.cycle)return;
  if(d.type==="ashes-samurai-ready"){
   if(!run.visit.started){run.visit.started=true;save();notice("Арена готова. Теперь выход из боя завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
   frame.contentWindow.postMessage({type:"ashes-samurai-start"},location.origin);

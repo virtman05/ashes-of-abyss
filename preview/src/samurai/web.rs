@@ -21,6 +21,7 @@ export function is_stalker() { return is_samurai() && new URLSearchParams(locati
 export function is_elite() { return is_samurai() && !is_stalker() && new URLSearchParams(location.search).has('elite'); }
 export function is_boss() { return is_elite() && new URLSearchParams(location.search).has("boss"); }
 export function is_shield() { return is_samurai() && !is_stalker() && !is_elite() && new URLSearchParams(location.search).has('shield'); }
+export function is_mage() { return is_samurai() && !is_stalker() && !is_elite() && !is_shield() && new URLSearchParams(location.search).has('mage'); }
 export function is_campaign() { return is_samurai() && new URLSearchParams(location.search).has('run'); }
 export function duel_ng() {
     const raw = new URLSearchParams(location.search).get('ng') || '';
@@ -38,14 +39,14 @@ export function duel_entry_ready() {
         });
         // Wait for the loaded actors and browser render, not just iframe load or WASM import.
         requestAnimationFrame(() => requestAnimationFrame(() =>
-            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), ng:duel_ng()},location.origin)
+            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), ng:duel_ng()},location.origin)
         ));
     }
     return entryAccepted;
 }
 export function duel_result(won, hp) {
     if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
-    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), ng:duel_ng()};
+    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), ng:duel_ng()};
     const result = won ? {type:'ashes-samurai-win', ...context, hp}
                        : {type:'ashes-samurai-loss', ...context};
     parent.postMessage(result, location.origin);
@@ -200,7 +201,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.42</span>
+      <span class="duel-version">ALPHA 0.43</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -378,6 +379,7 @@ extern "C" {
     pub fn is_elite() -> bool;
     pub fn is_boss() -> bool;
     pub fn is_shield() -> bool;
+    pub fn is_mage() -> bool;
     pub fn is_campaign() -> bool;
     pub fn duel_ng() -> u8;
     pub fn duel_hp() -> String;
@@ -492,4 +494,13 @@ pub fn duel_ng() -> u8 {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_shield() -> bool {
     is_samurai() && !is_stalker() && !is_elite() && std::env::args().any(|arg| arg == "--shield")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_mage() -> bool {
+    is_samurai()
+        && !is_stalker()
+        && !is_elite()
+        && !is_shield()
+        && std::env::args().any(|arg| arg == "--mage")
 }

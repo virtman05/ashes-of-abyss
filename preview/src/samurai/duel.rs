@@ -9,6 +9,7 @@ pub enum Move {
     Light(u8),
     Parry,
     Guard,
+    Cast,
     Dash,
     Hit,
     Windup,
@@ -45,6 +46,9 @@ pub enum Cue {
     ShieldRaise,
     ShieldBlock,
     ShieldBreak,
+    CastWarning,
+    CastMiss,
+    CastInterrupted,
     Hurt(u8),
     Win,
     Loss,
@@ -82,6 +86,7 @@ impl Action {
             Move::Light(_) => 0.72,
             Move::Parry => 0.49,
             Move::Guard => 1.30,
+            Move::Cast => 1.42,
             Move::Dash => 0.42,
             Move::Dodge => 0.72,
             Move::Heavy => 0.99,
@@ -118,6 +123,9 @@ pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
 pub const STALKER_HP: u8 = 78;
 pub const SHIELD_HP: u8 = 112;
+pub const MAGE_HP: u8 = 82;
+pub const CAST_RADIUS: f32 = 1.65;
+pub const CAST_CONTACT: f32 = 0.96;
 pub const ELITE_HP: u8 = 144;
 pub const BOSS_HP: u8 = 210;
 #[cfg(test)]
@@ -301,6 +309,8 @@ pub struct Duel {
     pub target_hp: u8,
     pub stalker: bool,
     pub shield: bool,
+    pub mage: bool,
+    pub hazard_distance: f32,
     shield_pattern: u8,
     pub elite: bool,
     pub boss: bool,
@@ -343,6 +353,8 @@ impl Default for Duel {
             target_hp: MAX_TARGET_HP,
             stalker: false,
             shield: false,
+            mage: false,
+            hazard_distance: f32::INFINITY,
             shield_pattern: 0,
             elite: false,
             boss: false,
@@ -389,7 +401,7 @@ impl Duel {
     }
 
     pub fn with_elite_guard(mut self, elite: bool) -> Self {
-        self.elite = elite && !self.stalker && !self.shield;
+        self.elite = elite && !self.stalker && !self.shield && !self.mage;
         if self.elite {
             self.target_hp = ELITE_HP;
         }
@@ -397,9 +409,17 @@ impl Duel {
     }
 
     pub fn with_shield(mut self, shield: bool) -> Self {
-        self.shield = shield && !self.stalker && !self.elite;
+        self.shield = shield && !self.stalker && !self.elite && !self.mage;
         if self.shield {
             self.target_hp = SHIELD_HP;
+        }
+        self
+    }
+
+    pub fn with_mage(mut self, mage: bool) -> Self {
+        self.mage = mage && !self.stalker && !self.elite && !self.shield;
+        if self.mage {
+            self.target_hp = MAGE_HP;
         }
         self
     }
@@ -466,6 +486,8 @@ impl Duel {
             (BOSS_HP, 10)
         } else if self.elite {
             (ELITE_HP, 16)
+        } else if self.mage {
+            (MAGE_HP, 12)
         } else if self.shield {
             (SHIELD_HP, 14)
         } else if self.stalker {
@@ -566,6 +588,7 @@ impl Duel {
             .with_elite_guard(self.elite)
             .with_boss(self.boss)
             .with_shield(self.shield)
+            .with_mage(self.mage)
             .with_cycle(self.cycle)
             .with_technique(self.technique)
             .with_equipment(self.weapon, self.armor);
@@ -664,6 +687,7 @@ impl Duel {
         let mut outcome = None;
         if let Some((reach, arc, damage, cue)) = attack {
             if distance <= reach && facing >= arc {
+                let casting = self.mage && self.target.pose == Move::Cast;
                 let guarded =
                     self.shield && self.target.pose == Move::Guard && self.target_bearing >= 0.25;
                 if guarded && !matches!(cue, Cue::Heavy(_)) {
@@ -727,7 +751,11 @@ impl Duel {
                         if (!self.boss
                             && !matches!(
                                 self.target.pose,
-                                Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
+                                Move::Windup
+                                    | Move::AreaWindup
+                                    | Move::Cast
+                                    | Move::Lunge
+                                    | Move::CloseSlash(_)
                             ))
                             || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
                         {
@@ -738,7 +766,11 @@ impl Duel {
                                 0.45
                             };
                         }
-                        if guarded {
+                        if casting && matches!(cue, Cue::Heavy(_)) {
+                            self.target = Action::new(Move::Open);
+                            self.target_wait = 0.60;
+                            outcome = Some(Cue::CastInterrupted);
+                        } else if guarded {
                             self.target = Action::new(Move::Open);
                             self.target_wait = 0.60;
                             outcome = Some(Cue::ShieldBreak);
@@ -754,6 +786,7 @@ impl Duel {
                 outcome = Some(Cue::Miss);
             }
         }
+        let spell = self.target.pose == Move::Cast;
         let area = self.target.pose == Move::AreaWindup;
         let lunge = self.target.pose == Move::Lunge;
         let close = if let Move::CloseSlash(n) = self.target.pose {
@@ -761,7 +794,9 @@ impl Duel {
         } else {
             0
         };
-        let attack_contact = if area {
+        let attack_contact = if spell {
+            CAST_CONTACT
+        } else if area {
             ENEMY_AREA_CONTACT
         } else if lunge {
             LUNGE_CONTACT
@@ -775,11 +810,13 @@ impl Duel {
         if !self.won
             && matches!(
                 self.target.pose,
-                Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
+                Move::Windup | Move::AreaWindup | Move::Cast | Move::Lunge | Move::CloseSlash(_)
             )
             && self.target.contact_at(attack_contact)
         {
-            let reach = if area {
+            let reach = if spell {
+                CAST_RADIUS
+            } else if area {
                 self.enemy_area_radius()
             } else if lunge {
                 1.72
@@ -790,7 +827,12 @@ impl Duel {
             };
             let bearing = self.target_bearing.clamp(-1.0, 1.0);
             let across = distance * (1.0 - bearing * bearing).sqrt();
-            if distance <= reach
+            let hit_distance = if spell {
+                self.hazard_distance
+            } else {
+                distance
+            };
+            if hit_distance <= reach
                 && (!lunge || bearing > 0.0 && across <= 0.56)
                 && (close == 0 || bearing >= 0.35)
             {
@@ -806,6 +848,7 @@ impl Duel {
                     }
                     outcome = Some(Cue::DodgeAvoided);
                 } else if !area
+                    && !spell
                     && self.player.pose == Move::Parry
                     && (PARRY_BEGIN..=PARRY_END).contains(&self.player.elapsed)
                     && facing > 0.05
@@ -820,7 +863,9 @@ impl Duel {
                     }
                     outcome = Some(Cue::Parry);
                 } else {
-                    let damage = if area {
+                    let damage = if spell {
+                        18
+                    } else if area {
                         if self.boss && self.boss_phase >= 2 {
                             12
                         } else {
@@ -836,7 +881,7 @@ impl Duel {
                         24
                     };
                     let damage = damage + 2 * self.cycle;
-                    let damage = if self.armor == Armor::Guard && !area {
+                    let damage = if self.armor == Armor::Guard && !area && !spell {
                         damage - 3
                     } else {
                         damage
@@ -858,6 +903,8 @@ impl Duel {
             } else if lunge || close != 0 {
                 self.target_missed = true;
                 outcome = Some(Cue::LungeMiss);
+            } else if spell {
+                outcome = Some(Cue::CastMiss);
             } else if area {
                 outcome = Some(Cue::AreaBlast);
             }
@@ -878,6 +925,9 @@ impl Duel {
                 let state = self.target.pose;
                 if state == Move::Retreat || state == Move::Open {
                     self.target_wait = 0.40;
+                }
+                if state == Move::Cast {
+                    self.target_wait = 0.90;
                 }
                 if state == Move::Guard {
                     self.target_wait = 0.26;
@@ -932,6 +982,10 @@ impl Duel {
                     self.target = Action::new(pose);
                     outcome.get_or_insert(cue);
                 }
+            } else if self.target.free() && self.mage && distance <= 6.0 && self.target_wait <= 0.0
+            {
+                self.target = Action::new(Move::Cast);
+                outcome.get_or_insert(Cue::CastWarning);
             } else if self.target.free()
                 && self.shield
                 && distance <= 2.15
@@ -949,6 +1003,7 @@ impl Duel {
                 && !self.stalker
                 && !self.elite
                 && !self.shield
+                && !self.mage
                 && distance <= 1.9
                 && self.target_wait <= 0.0
             {
@@ -2096,5 +2151,72 @@ mod shield_event_tests {
         assert_eq!(d.dodge_cost(), 26.0);
         d.restart();
         assert_eq!(d.gear, Gear::Ash);
+    }
+}
+
+#[cfg(test)]
+mod mage_tests {
+    use super::*;
+    fn mage() -> Duel {
+        let mut d = Duel::new(false).with_mage(true);
+        d.target_wait = 10.0;
+        d.target = Action::new(Move::Cast);
+        d.target.elapsed = CAST_CONTACT - 0.01;
+        d
+    }
+    #[test]
+    fn mage_spell_uses_anchored_circle_not_distance_to_caster() {
+        let mut hit = mage();
+        hit.hazard_distance = 1.3;
+        hit.tick(0.02, 5.0, 1.0);
+        assert_eq!(hit.player_hp, 82);
+        assert_eq!(hit.cue, Cue::Hurt(18));
+        let mut miss = mage();
+        miss.hazard_distance = 1.66;
+        miss.tick(0.02, 1.2, 1.0);
+        assert_eq!(miss.player_hp, 100);
+        assert_eq!(miss.cue, Cue::CastMiss);
+        let mut parry = mage();
+        parry.hazard_distance = 0.0;
+        parry.player = Action::new(Move::Parry);
+        parry.player.elapsed = 0.1;
+        parry.tick(0.02, 4.0, 1.0);
+        assert_eq!(parry.player_hp, 82);
+        let mut dodge = mage();
+        dodge.hazard_distance = 0.8;
+        dodge.player = Action::new(Move::Dodge);
+        dodge.player.elapsed = 0.2;
+        dodge.technique = Technique::WindStep;
+        dodge.tick(0.02, 4.0, 1.0);
+        assert_eq!(dodge.player_hp, 100);
+        assert_eq!(dodge.cue, Cue::DodgeAvoided);
+        assert!(dodge.wind_left > 3.9);
+    }
+    #[test]
+    fn mage_casts_at_range_and_sweep_interrupts_but_light_does_not() {
+        let mut d = Duel::new(false).with_mage(true);
+        d.target_wait = 0.0;
+        d.tick(0.01, 5.0, 1.0);
+        assert_eq!(d.target.pose, Move::Cast);
+        assert_eq!(d.cue, Cue::CastWarning);
+        d.target.elapsed = 0.70;
+        d.player = Action::new(Move::Heavy);
+        d.player.elapsed = HEAVY_CONTACT - 0.01;
+        d.hazard_distance = 0.0;
+        d.tick(0.02, 2.0, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+        assert_eq!(d.cue, Cue::CastInterrupted);
+        assert_eq!(d.target_hp, MAGE_HP - 15);
+        let mut light = mage();
+        light.target.elapsed = 0.40;
+        light.player = Action::new(Move::Light(1));
+        light.player.elapsed = LIGHT_CONTACT - 0.01;
+        light.tick(0.02, 1.3, 1.0);
+        assert_eq!(light.target.pose, Move::Cast);
+        let mut ng = Duel::new(false).with_mage(true).with_cycle(4);
+        assert_eq!(ng.target_hp, 130);
+        ng.restart();
+        assert!(ng.mage);
+        assert_eq!(ng.target_hp, 130);
     }
 }

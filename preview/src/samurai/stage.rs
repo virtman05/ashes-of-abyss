@@ -3,7 +3,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 use super::{
-    duel::{Cue, Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT},
+    duel::{Cue, Move, CAST_CONTACT, CAST_RADIUS, ENEMY_AREA_CONTACT, HEAVY_CONTACT},
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
 };
@@ -73,6 +73,8 @@ pub(super) fn setup(
     arena.mobile = web::duel_controls(gear_id, &gear_label);
     commands.insert_resource(ClearColor(if arena.duel.boss {
         Color::srgb(0.055, 0.105, 0.07)
+    } else if arena.duel.mage {
+        Color::srgb(0.13, 0.10, 0.19)
     } else if arena.duel.stalker {
         Color::srgb(0.086, 0.145, 0.156)
     } else {
@@ -91,7 +93,10 @@ pub(super) fn setup(
         },
         Transform::from_xyz(-4., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    for x in [-4.6, 4.6].into_iter().filter(|_| !arena.duel.stalker) {
+    for x in [-4.6, 4.6]
+        .into_iter()
+        .filter(|_| !arena.duel.stalker && !arena.duel.mage)
+    {
         commands.spawn((
             PointLight {
                 intensity: 620_000.0,
@@ -148,8 +153,12 @@ pub(super) fn setup(
             Transform::from_translation(position).with_scale(size),
         ));
     };
-    if arena.duel.stalker {
-        let turf = materials.add(Color::srgb(0.25, 0.285, 0.215));
+    if arena.duel.stalker || arena.duel.mage {
+        let turf = materials.add(if arena.duel.mage {
+            Color::srgb(0.27, 0.25, 0.30)
+        } else {
+            Color::srgb(0.25, 0.285, 0.215)
+        });
         block(
             &turf,
             Vec3::new(0.0, -0.22, -0.65),
@@ -585,6 +594,12 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Не хватает выносливости".to_owned(),
             Color::srgb(1.0, 0.49, 0.42),
         ),
+        Cue::CastWarning => (
+            "Метка пепла · выйди из круга".to_owned(),
+            Color::srgb(0.88, 0.55, 1.0),
+        ),
+        Cue::CastMiss => ("Заклинание прошло мимо".to_owned(), GOLD),
+        Cue::CastInterrupted => ("Заклинание прервано".to_owned(), GOLD),
         Cue::ShieldRaise => (
             "Щит поднят · обойди или используй E".to_owned(),
             Color::srgb(0.74, 0.83, 0.96),
@@ -673,7 +688,7 @@ pub(super) fn update_view(
             Actor::Target if duel.shield && duel.target.pose == Move::Guard => {
                 Color::srgb(0.72, 0.83, 0.96)
             }
-            Actor::Target if duel.stalker => Color::srgb(0.66, 0.48, 0.97),
+            Actor::Target if duel.stalker || duel.mage => Color::srgb(0.66, 0.48, 0.97),
             Actor::Target => Color::srgb(0.84, 0.23, 0.23),
         };
         if materials
@@ -750,7 +765,16 @@ pub(super) fn update_view(
 
     // Visible exact collision radii, with separate expanding pulse for each area skill.
     for (ring, mut tr, mut visible) in &mut area_rings {
-        let (action, active, pos, radius, contact) = if ring.enemy {
+        let (action, active, pos, radius, contact) = if ring.enemy && duel.target.pose == Move::Cast
+        {
+            (
+                duel.target,
+                Move::Cast,
+                arena.cast_center,
+                CAST_RADIUS,
+                CAST_CONTACT,
+            )
+        } else if ring.enemy {
             (
                 duel.target,
                 Move::AreaWindup,
@@ -825,6 +849,8 @@ pub(super) fn update_view(
         Cue::CloseWarning(2)
     } else if duel.target.pose == Move::Lunge && duel.target.elapsed < super::duel::LUNGE_CONTACT {
         Cue::LungeWarning
+    } else if duel.target.pose == Move::Cast && duel.target.elapsed < CAST_CONTACT {
+        Cue::CastWarning
     } else if duel.target.pose == Move::AreaWindup && duel.target.elapsed < ENEMY_AREA_CONTACT {
         Cue::AreaWindup
     } else if duel.target.pose == Move::Guard && duel.cue_left <= 0.0 {
@@ -840,6 +866,12 @@ pub(super) fn update_view(
     if ongoing == Cue::Windup && (0.42..0.57).contains(&duel.target.elapsed) {
         text = "Парируй сейчас".to_owned();
         color = Color::srgb(1.0, 0.53, 0.40);
+    }
+    if duel.shield && ongoing == Cue::Ready {
+        text = "Дозор щитоносца".to_owned();
+    }
+    if duel.mage && ongoing == Cue::Ready {
+        text = "Пепельная роща".to_owned();
     }
     if duel.stalker && ongoing == Cue::Ready {
         text = "Сумрачная поляна".to_owned();
@@ -887,6 +919,9 @@ pub(super) fn update_view(
                 | Cue::StalkerOpen
                 | Cue::EliteOpen
                 | Cue::ElitePhase
+                | Cue::CastWarning
+                | Cue::CastInterrupted
+                | Cue::CastMiss
         )
         && !matches!(
             ongoing,
@@ -929,6 +964,8 @@ pub(super) fn update_view(
         "Король гнили"
     } else if duel.elite {
         "Элитный страж"
+    } else if duel.mage {
+        "Пепельный маг"
     } else if duel.shield {
         "Щитоносец"
     } else if duel.stalker {

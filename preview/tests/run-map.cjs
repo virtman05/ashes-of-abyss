@@ -46,7 +46,7 @@ const open=(a,id)=>{
 const visibleChoices=a=>a.el["#view"].children[0].children.map(x=>x.dataset.node);
 
 const fresh=setup();
-assert.deepEqual(visibleChoices(fresh),["north-gate","forest-track"]);
+assert.deepEqual(visibleChoices(fresh),["north-gate","forest-track","ash-grove"]);
 const graph=json(fresh.value("paths")),layers=json(fresh.value("layers")),stops=json(fresh.value("stops"));
 const visit=(ids,current)=>current==="rot-king"?(assert.equal(ids.length,6),[ids]):graph[current].flatMap(next=>visit([...ids,next],next));
 const routes=visit([],"start");
@@ -297,3 +297,11 @@ const rich=setup([[initialV4,JSON.stringify({...altarCheckpoint,wounds:90})]]);
 call(rich,"enter","ash-altar");call(rich,"chooseAltar","ash");assert.equal(rich.value("screen"),"event");assert.equal(rich.value("hp(run)"),10);
 call(rich,"chooseAltar","gold");assert.equal(state(rich).gold,115);assert.equal(rich.value("hp(run)"),10);
 console.log("PASS: shield-specific handshake, event choices, reload, no duplicated rewards, insufficient health rejected.");
+const mage=setup();
+call(mage,"enter","ash-grove");assert.match(active(mage).src,/&mage&run/);
+ready(mage);assert.equal(state(mage).visit.started,false);
+ready(mage,{mage:true});assert.equal(state(mage).visit.started,true);
+win(mage,80,{shield:true});assert.equal(state(mage).gold,0);
+win(mage,80,{mage:true});assert.deepEqual(state(mage).path,["ash-grove"]);assert(state(mage).inventory.includes("scout"));
+call(mage,"map");assert.deepEqual(visibleChoices(mage),["amber-cache","scout-cache"]);
+console.log("PASS: new mage path and context-specific results");

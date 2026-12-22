@@ -61,6 +61,7 @@ impl Clips {
             Move::Light(2) => "Light2",
             Move::Light(_) => "Light3",
             Move::Parry | Move::Guard => "Parry",
+            Move::Cast => "HeavyCombo",
             Move::Dash | Move::Lunge => "Dash",
             Move::Retreat => "Walk",
             Move::CloseSlash(1) => "Light1",
@@ -204,12 +205,12 @@ fn scene_ready(
     let mut storm_parts = 0;
     let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
-        if (arena.duel.stalker || arena.duel.elite || arena.duel.shield)
+        if (arena.duel.stalker || arena.duel.elite || arena.duel.shield || arena.duel.mage)
             && data.actor == Actor::Target
         {
             // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
             // Leave charcoal mask, black linen and plate on the same animated rig.
-            if (arena.duel.stalker || arena.duel.shield)
+            if (arena.duel.stalker || arena.duel.shield || arena.duel.mage)
                 && names.get(entity).is_ok_and(|name| {
                     matches!(
                         name.as_str(),
@@ -229,6 +230,13 @@ fn scene_ready(
                                 color.red * 0.22 + 0.02,
                                 color.green * 0.75 + 0.12,
                                 color.blue * 0.31,
+                                color.alpha,
+                            )
+                        } else if arena.duel.mage {
+                            Color::linear_rgba(
+                                color.red * 0.42 + 0.09,
+                                color.green * 0.22 + 0.015,
+                                color.blue * 0.60 + 0.16,
                                 color.alpha,
                             )
                         } else if arena.duel.shield {
@@ -262,6 +270,29 @@ fn scene_ready(
             }
         }
 
+        if data.actor == Actor::Target && arena.duel.mage {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            if name.starts_with("Samurai_Blade") {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            if name == "hand_r" {
+                let orb = meshes.add(Sphere::new(0.10));
+                let material = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.68, 0.30, 1.0),
+                    emissive: Color::srgb(0.7, 0.24, 1.0).to_linear(),
+                    ..default()
+                });
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Ash mage orb"),
+                        Mesh3d(orb),
+                        MeshMaterial3d(material),
+                        Transform::from_xyz(0.0, 0.10, 0.0),
+                    ));
+                });
+                info!("Ash mage focus mounted");
+            }
+        }
         if data.actor == Actor::Target
             && arena.duel.shield
             && names.get(entity).is_ok_and(|n| n.as_str() == "lowerarm_l")

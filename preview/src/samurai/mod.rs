@@ -65,6 +65,7 @@ struct Arena {
     mobile: bool,
     model_ready: [bool; 2],
     model_problem: bool,
+    cast_center: Vec3,
 }
 
 impl Default for Arena {
@@ -79,6 +80,7 @@ impl Default for Arena {
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
                 .with_shield(web::is_shield())
+                .with_mage(web::is_mage())
                 .with_cycle(web::duel_ng())
                 .with_start_hp(&web::duel_hp()),
             facing: Vec3::NEG_Z,
@@ -91,6 +93,7 @@ impl Default for Arena {
             mobile: false,
             model_ready: [false; 2],
             model_problem: false,
+            cast_center: PLAYER_START,
         }
     }
 }
@@ -260,7 +263,20 @@ fn update_duel(
         if pursuit != Vec3::ZERO {
             rotate(&mut target, pursuit);
         }
-        if back.length() > 1.53 {
+        if arena.duel.mage {
+            let distance = back.length();
+            if distance < 3.1 {
+                target.translation =
+                    inside(target.translation - pursuit * (1.45 * dt).min(3.1 - distance));
+                arena.duel.target.pose = Move::Walk;
+            } else if distance > 5.2 {
+                target.translation =
+                    inside(target.translation + pursuit * (1.65 * dt).min(distance - 5.2));
+                arena.duel.target.pose = Move::Walk;
+            } else {
+                arena.duel.target.pose = Move::Idle;
+            }
+        } else if back.length() > 1.53 {
             target.translation =
                 inside(target.translation + pursuit * (1.8 * dt).min(back.length() - 1.53));
             arena.duel.target.pose = Move::Walk;
@@ -297,7 +313,12 @@ fn update_duel(
     let facing = arena.facing.dot(final_delta.normalize_or_zero());
     let hp = [arena.duel.player_hp, arena.duel.target_hp];
     arena.duel.target_bearing = (target.rotation * Vec3::Z).dot(-final_delta.normalize_or_zero());
+    let was_casting = arena.duel.target.pose == Move::Cast;
+    arena.duel.hazard_distance = player.translation.distance(arena.cast_center);
     let cue = arena.duel.tick(dt, final_delta.length(), facing);
+    if !was_casting && arena.duel.target.pose == Move::Cast {
+        arena.cast_center = player.translation;
+    }
     if arena.duel.player.pose != before_action {
         match arena.duel.player.pose {
             Move::Light(_) => web::duel_sound("slash"),
@@ -330,7 +351,8 @@ fn update_duel(
     if let Some(cue) = cue {
         match cue {
             Cue::Parry | Cue::ShieldBlock | Cue::ShieldBreak => web::duel_sound("parry"),
-            Cue::ShieldRaise => web::duel_sound("warning"),
+            Cue::ShieldRaise | Cue::CastWarning => web::duel_sound("warning"),
+            Cue::CastInterrupted => web::duel_sound("parry"),
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
             Cue::LungeWarning | Cue::ElitePhase => web::duel_sound("lunge-warning"),
             Cue::Win => web::duel_sound("victory"),

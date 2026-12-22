@@ -1,0 +1,395 @@
+//! Small CPU-authored ribbons and impact particles. No added lights, textures,
+//! or full-screen postprocessing; all contact effects follow actual game events.
+use super::{
+    duel::{
+        Action, FighterClass, Move, Shot, CLEAVE_CONTACT, CLOSE_CONTACT_1, CLOSE_CONTACT_2,
+        ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT,
+    },
+    Actor, Arena,
+};
+use bevy::{
+    asset::RenderAssetUsages,
+    prelude::*,
+    render::{mesh::PrimitiveTopology, view::NoFrustumCulling},
+};
+
+#[derive(Component)]
+pub(super) struct CombatWeaponJoint(pub Actor);
+#[derive(Component)]
+pub(super) struct ChargeOrb;
+
+#[derive(Clone, Copy)]
+struct Swath {
+    base: Vec3,
+    tip: Vec3,
+    age: f32,
+}
+
+#[derive(Resource)]
+pub(super) struct Effects {
+    ribbons: [Handle<Mesh>; 2],
+    samples: [Vec<Swath>; 2],
+    spark_mesh: Handle<Mesh>,
+    dust_mesh: Handle<Mesh>,
+    gold: Handle<StandardMaterial>,
+    violet: Handle<StandardMaterial>,
+    dust: Handle<StandardMaterial>,
+    trail_reported: [bool; 2],
+    pub mage_tip: Option<Vec3>,
+}
+
+#[derive(Component)]
+pub(super) struct Particle {
+    age: f32,
+    duration: f32,
+    speed: Vec3,
+    size: Vec3,
+}
+
+pub(super) fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let ribbon_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        ..default()
+    });
+    let ribbons = std::array::from_fn(|_| {
+        let mesh = meshes.add(empty_mesh());
+        commands.spawn((
+            Name::new("Actual animated weapon ribbon"),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(ribbon_material.clone()),
+            Transform::IDENTITY,
+            NoFrustumCulling,
+        ));
+        mesh
+    });
+    let spark_mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let dust_mesh = meshes.add(Sphere::new(1.0).mesh().uv(8, 4));
+    let gold = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.70, 0.27),
+        emissive: Color::srgb(1.0, 0.50, 0.12).to_linear(),
+        unlit: true,
+        ..default()
+    });
+    let violet = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.82, 0.52, 1.0),
+        emissive: Color::srgb(0.74, 0.37, 1.0).to_linear(),
+        unlit: true,
+        ..default()
+    });
+    let dust = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.62, 0.54, 0.40, 0.30),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    commands.spawn((
+        Name::new("Magic charge at staff tip"),
+        ChargeOrb,
+        Mesh3d(dust_mesh.clone()),
+        MeshMaterial3d(violet.clone()),
+        Transform::from_scale(Vec3::splat(0.01)),
+        Visibility::Hidden,
+    ));
+    commands.insert_resource(Effects {
+        ribbons,
+        samples: std::array::from_fn(|_| Vec::with_capacity(12)),
+        spark_mesh,
+        dust_mesh,
+        gold,
+        violet,
+        dust,
+        trail_reported: [false; 2],
+        mage_tip: None,
+    });
+}
+fn empty_mesh() -> Mesh {
+    let mut m = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0]; 3]);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 3]);
+    m.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0, 0.0, 0.0, 0.0]; 3]);
+    m
+}
+fn trail_contact(a: Action) -> Option<f32> {
+    match a.pose {
+        Move::Light(_) => Some(LIGHT_CONTACT),
+        Move::Dash => Some(0.235),
+        Move::Heavy => Some(HEAVY_CONTACT),
+        Move::Lunge => Some(LUNGE_CONTACT),
+        Move::CloseSlash(1) => Some(CLOSE_CONTACT_1),
+        Move::CloseSlash(_) => Some(CLOSE_CONTACT_2),
+        Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
+        Move::Cleave => Some(CLEAVE_CONTACT),
+        Move::Windup => Some(0.57),
+        _ => None,
+    }
+}
+/// Sample the genuine animated weapon hand after transform propagation; trails
+/// are drawn between successive blade positions, not a static circle.
+pub(super) fn weapon_ribbons(
+    time: Res<Time>,
+    mut effects: ResMut<Effects>,
+    arena: Res<Arena>,
+    joints: Query<(&CombatWeaponJoint, &GlobalTransform)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut charge: Query<(&mut Transform, &mut Visibility), With<ChargeOrb>>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    effects.mage_tip = None;
+    if let Ok((_, mut vis)) = charge.get_single_mut() {
+        *vis = Visibility::Hidden;
+    }
+    for chain in &mut effects.samples {
+        for s in chain.iter_mut() {
+            s.age += dt;
+        }
+        chain.retain(|s| s.age < 0.145);
+    }
+    for (joint, tr) in &joints {
+        let index = joint.0.index();
+        let a = if index == 0 {
+            arena.duel.player
+        } else {
+            arena.duel.target
+        };
+        let caster = if index == 0 {
+            matches!(arena.duel.class, FighterClass::Mage | FighterClass::Archer)
+        } else {
+            arena.duel.mage || arena.duel.queen
+        };
+        if index == 0 && arena.duel.class == FighterClass::Mage {
+            let tip = tr.transform_point(Vec3::new(
+                0.0,
+                0.04,
+                if arena.duel.weapon == super::duel::Weapon::Orb {
+                    0.32
+                } else {
+                    0.92
+                },
+            ));
+            effects.mage_tip = Some(tip);
+            let windup = match a.pose {
+                Move::Shoot(shot) if a.elapsed < shot.contact() => {
+                    Some((a.elapsed / shot.contact()).clamp(0.0, 1.0))
+                }
+                Move::Heavy if a.elapsed < HEAVY_CONTACT => {
+                    Some((a.elapsed / HEAVY_CONTACT).clamp(0.0, 1.0))
+                }
+                Move::Parry => Some((1.0 - a.elapsed / a.duration()).clamp(0.0, 1.0)),
+                _ => None,
+            };
+            if let Some(strength) = windup {
+                if let Ok((mut trans, mut vis)) = charge.get_single_mut() {
+                    trans.translation = tip;
+                    trans.scale = Vec3::splat(0.045 + strength * 0.13);
+                    *vis = Visibility::Inherited;
+                }
+            }
+        }
+        let active = !caster
+            && !arena.duel.won
+            && !arena.duel.lost
+            && trail_contact(a).is_some_and(|at| a.elapsed > at - 0.16 && a.elapsed < at + 0.12);
+        // Current blade/haft is mounted on the armature's +Z axis.
+        if active {
+            let base = tr.transform_point(Vec3::new(0.0, 0.04, 0.18));
+            let tip = tr.transform_point(Vec3::new(
+                0.0,
+                0.04,
+                if arena.duel.class == FighterClass::Barbarian && index == 0 {
+                    0.72
+                } else {
+                    1.0
+                },
+            ));
+            let chain = &mut effects.samples[index];
+            if chain.last().is_none_or(|s| s.tip.distance(tip) > 0.025) {
+                if chain.len() == 12 {
+                    chain.remove(0);
+                }
+                chain.push(Swath {
+                    base,
+                    tip,
+                    age: 0.0,
+                });
+            }
+        }
+        let chain = &effects.samples[index];
+        let tint = if index == 0 {
+            if arena.duel.class == FighterClass::Barbarian {
+                [1.0, 0.40, 0.13]
+            } else {
+                [1.0, 0.85, 0.42]
+            }
+        } else {
+            [1.0, 0.19, 0.13]
+        };
+        let mut positions = Vec::with_capacity(chain.len() * 6);
+        let mut colors = Vec::with_capacity(chain.len() * 6);
+        for pair in chain.windows(2) {
+            let a = pair[0];
+            let b = pair[1];
+            // Discontinuous poses (restart/teleport) must never draw across the room.
+            if a.tip.distance(b.tip) > 1.65 {
+                continue;
+            }
+            for (p, age, edge) in [
+                (a.base, a.age, false),
+                (a.tip, a.age, true),
+                (b.tip, b.age, true),
+                (a.base, a.age, false),
+                (b.tip, b.age, true),
+                (b.base, b.age, false),
+            ] {
+                let fade = (1.0 - age / 0.145).clamp(0.0, 1.0);
+                positions.push(p.to_array());
+                colors.push([
+                    tint[0],
+                    tint[1],
+                    tint[2],
+                    fade * if edge { 0.80 } else { 0.14 },
+                ]);
+            }
+        }
+        if positions.len() > 0 && !effects.trail_reported[index] {
+            effects.trail_reported[index] = true;
+            info!(
+                "Combat ribbon: {} animated blade vertices ({})",
+                positions.len(),
+                if index == 0 { "player" } else { "enemy" }
+            );
+        }
+        if let Some(mesh) = meshes.get_mut(&effects.ribbons[index]) {
+            if positions.is_empty() {
+                positions.extend([[0.0, 0.0, 0.0]; 3]);
+                colors.extend([[0.0, 0.0, 0.0, 0.0]; 3]);
+            }
+            let len = positions.len();
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; len]);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        }
+    }
+}
+pub(super) fn burst(
+    commands: &mut Commands,
+    effects: &Effects,
+    center: Vec3,
+    power: bool,
+    magic: bool,
+) {
+    let n = if power { 12 } else { 7 };
+    for i in 0..n {
+        let angle = i as f32 * 2.399963;
+        let dir = Vec3::new(angle.cos(), 0.45 + (i % 3) as f32 * 0.32, angle.sin()).normalize();
+        let size = Vec3::new(0.026, 0.026, if power { 0.19 } else { 0.10 });
+        let speed = dir * if power { 3.1 } else { 2.1 };
+        commands.spawn((
+            Name::new("Contact sparks"),
+            Particle {
+                age: 0.0,
+                duration: if power { 0.31 } else { 0.22 },
+                speed,
+                size,
+            },
+            Mesh3d(effects.spark_mesh.clone()),
+            MeshMaterial3d(if magic {
+                effects.violet.clone()
+            } else {
+                effects.gold.clone()
+            }),
+            Transform::from_translation(center)
+                .with_rotation(Quat::from_rotation_arc(Vec3::Z, dir))
+                .with_scale(size),
+        ));
+    }
+}
+pub(super) fn dust(commands: &mut Commands, effects: &Effects, center: Vec3, back: Vec3) {
+    for i in 0..5 {
+        let angle = i as f32 * 2.399963;
+        let dir = Vec3::new(angle.cos(), 0.20, angle.sin()) * 0.7 + back;
+        let size = Vec3::splat(0.11 + (i % 3) as f32 * 0.035).with_y(0.06);
+        commands.spawn((
+            Name::new("Footwork dust"),
+            Particle {
+                age: 0.0,
+                duration: 0.26,
+                speed: dir,
+                size,
+            },
+            Mesh3d(effects.dust_mesh.clone()),
+            MeshMaterial3d(effects.dust.clone()),
+            Transform::from_translation(center + Vec3::Y * 0.07).with_scale(size),
+        ));
+    }
+}
+pub(super) fn update_particles(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut q: Query<(Entity, &mut Particle, &mut Transform)>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    for (entity, mut fx, mut tr) in &mut q {
+        fx.age += dt;
+        if fx.age >= fx.duration {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let u = fx.age / fx.duration;
+        tr.translation += fx.speed * dt * (1.0 - u * 0.6);
+        tr.scale = fx.size * (1.0 - u).max(0.01);
+    }
+}
+pub(super) fn impact_class(a: Action, class: FighterClass) -> (bool, bool) {
+    let power = matches!(
+        a.pose,
+        Move::Heavy
+            | Move::Dash
+            | Move::Light(3)
+            | Move::Cleave
+            | Move::Nova
+            | Move::Shoot(Shot::Pierce | Shot::Volley)
+    );
+    (power, class == FighterClass::Mage)
+}
+
+pub(super) fn area_burst(
+    commands: &mut Commands,
+    effects: &Effects,
+    center: Vec3,
+    radius: f32,
+    magic: bool,
+) {
+    for i in 0..12 {
+        let angle = i as f32 * std::f32::consts::TAU / 12.0;
+        let dir = Vec3::new(angle.cos(), 0.0, angle.sin());
+        let size = Vec3::new(0.026, 0.07, 0.26);
+        commands.spawn((
+            Name::new("Actual skill impact wave"),
+            Particle {
+                age: 0.0,
+                duration: 0.29,
+                speed: dir * (radius * 2.7),
+                size,
+            },
+            Mesh3d(effects.spark_mesh.clone()),
+            MeshMaterial3d(if magic {
+                effects.violet.clone()
+            } else {
+                effects.gold.clone()
+            }),
+            Transform::from_translation(center + dir * (radius * 0.36) + Vec3::Y * 0.12)
+                .with_rotation(Quat::from_rotation_arc(Vec3::Z, dir))
+                .with_scale(size),
+        ));
+    }
+}

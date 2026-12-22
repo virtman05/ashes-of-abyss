@@ -16,3 +16,5 @@
 | Hit | Hit_Knockback |
 | HeavyCombo | Sword_Heavy_Combo |
 | LightCombo | Sword_Regular_Combo |
+
+Alpha 0.52: combat-clips.glb — анимации, переработанные из текущих совместимых CC0 клипов и дополненные авторскими ключевыми позами; не содержит геометрии, сторонних текстур или звуков. Скрипт воспроизведения: tools/author_combat_clips.py.

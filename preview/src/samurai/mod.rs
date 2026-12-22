@@ -1,9 +1,10 @@
 mod duel;
+mod effects;
 mod stage;
 mod visual;
 mod web;
 
-use bevy::{app::Animation, prelude::*};
+use bevy::{app::Animation, prelude::*, transform::TransformSystem};
 use duel::{
     roll_distance, Armor, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move, SetPiece, Shot,
     Technique, Weapon, DODGE_MOVEMENT,
@@ -17,8 +18,16 @@ impl Plugin for SamuraiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(crate::bow_visual::BowVisualPlugin)
             .init_resource::<Arena>()
-            .add_systems(Startup, (stage::setup, visual::load_model))
-            .add_systems(PostUpdate, visual::observe_swing.after(Animation))
+            .add_systems(Startup, (stage::setup, visual::load_model, effects::setup))
+            .add_systems(
+                PostUpdate,
+                (visual::observe_swing, visual::observe_roll).after(Animation),
+            )
+            .add_systems(
+                PostUpdate,
+                effects::weapon_ribbons.after(TransformSystem::TransformPropagate),
+            )
+            .add_systems(Update, effects::update_particles)
             .add_systems(
                 Update,
                 (
@@ -73,6 +82,7 @@ struct Arena {
     player_cast_center: Vec3,
     arrows: Vec<Flight>,
     shot_group: u32,
+    footstep_distance: f32,
 }
 
 impl Default for Arena {
@@ -113,6 +123,7 @@ impl Default for Arena {
             player_cast_center: TARGET_START,
             arrows: Vec::new(),
             shot_group: 0,
+            footstep_distance: 0.0,
         }
     }
 }
@@ -140,6 +151,7 @@ fn rotate(tr: &mut Transform, facing: Vec3) {
 fn update_duel(
     mut commands: Commands,
     time: Res<Time>,
+    effects: Res<effects::Effects>,
     mut bow: ResMut<crate::bow_visual::BowVisualInput>,
     release: Res<crate::bow_visual::BowVisualPose>,
     arrow_assets: Res<crate::bow_visual::BowVisualAssets>,
@@ -201,6 +213,7 @@ fn update_duel(
         *bow = Default::default();
         arena.result_posted = false;
         arena.flash = None;
+        arena.footstep_distance = 0.0;
         arena.flinches = [None; 2];
         arena.started = false;
         arena.facing = Vec3::NEG_Z;
@@ -293,6 +306,16 @@ fn update_duel(
         arena.player_cast_center = target.translation;
     }
     let action = arena.duel.player;
+    if action.pose != before_action
+        && matches!(action.pose, Move::Dodge | Move::Dash | Move::Backstep)
+    {
+        effects::dust(
+            &mut commands,
+            &effects,
+            player.translation,
+            -arena.direction * 0.65,
+        );
+    }
     let step = match action.pose {
         Move::Idle | Move::Walk | Move::Run => walk * (4.65 * dt),
         Move::Dodge if action.elapsed < DODGE_MOVEMENT => {
@@ -309,6 +332,13 @@ fn update_duel(
     if next.distance(target.translation) >= 0.84
         || next.distance(target.translation) > delta.length()
     {
+        if action.pose == Move::Run {
+            arena.footstep_distance += player.translation.distance(next);
+            if arena.footstep_distance >= 1.15 {
+                arena.footstep_distance -= 1.15;
+                web::duel_sound("step");
+            }
+        }
         player.translation = next;
     }
     let back = player.translation - target.translation;
@@ -426,7 +456,32 @@ fn update_duel(
     let previous_target_pose = arena.duel.target.pose;
     arena.duel.hazard_distance = player.translation.distance(arena.cast_center);
     arena.duel.player_spell_distance = target.translation.distance(arena.player_cast_center);
+    let heavy_contact = action.pose == Move::Heavy
+        && action.elapsed < duel::HEAVY_CONTACT
+        && action.elapsed + dt >= duel::HEAVY_CONTACT;
+    let effect_radius = arena.duel.heavy_radius();
     let cue = arena.duel.tick(dt, final_delta.length(), facing);
+    if heavy_contact {
+        let center = if magician {
+            arena.player_cast_center
+        } else {
+            player.translation
+        };
+        effects::area_burst(&mut commands, &effects, center, effect_radius, magician);
+        web::duel_sound(if magician {
+            "spell-impact"
+        } else {
+            "heavy-impact"
+        });
+    }
+    if action.pose == Move::Dodge && action.elapsed < 0.52 && action.elapsed + dt >= 0.52 {
+        effects::dust(
+            &mut commands,
+            &effects,
+            player.translation,
+            -arena.direction * 0.35,
+        );
+    }
     if ranged {
         if let Some(shot) = arena.duel.released_shot.take() {
             let origin = if magician {
@@ -466,11 +521,17 @@ fn update_duel(
                             }),
                             Transform::from_translation(pos)
                                 .with_rotation(rotation)
-                                .with_scale(Vec3::splat(if magician && shot == Shot::Pierce {
-                                    1.6
-                                } else {
-                                    1.0
-                                })),
+                                .with_scale(
+                                    Vec3::splat(if magician && shot == Shot::Pierce {
+                                        1.6
+                                    } else {
+                                        1.0
+                                    }) * if magician && shot == Shot::Pierce {
+                                        Vec3::new(0.8, 0.8, 2.4)
+                                    } else {
+                                        Vec3::ONE
+                                    },
+                                ),
                         ))
                         .id();
                     arena.arrows.push(Flight {
@@ -481,6 +542,15 @@ fn update_duel(
                         shot,
                         group,
                     });
+                }
+                if magician {
+                    effects::burst(
+                        &mut commands,
+                        &effects,
+                        effects.mage_tip.unwrap_or(pos),
+                        shot == Shot::Pierce,
+                        true,
+                    );
                 }
                 web::duel_sound(if magician { "magic" } else { "arrow" });
                 info!(
@@ -519,9 +589,39 @@ fn update_duel(
     }
     if hp[0] > arena.duel.player_hp && !matches!(cue, Some(Cue::Block(_))) {
         web::duel_sound("hit-player");
+        effects::burst(
+            &mut commands,
+            &effects,
+            player.translation + Vec3::Y * 0.95,
+            false,
+            false,
+        );
     }
     if hp[1] > arena.duel.target_hp {
-        web::duel_sound("hit-target");
+        let (power, magic) = effects::impact_class(action, arena.duel.class);
+        web::duel_sound(if magic {
+            "spell-impact"
+        } else if power {
+            "heavy-impact"
+        } else {
+            "hit-target"
+        });
+        effects::burst(
+            &mut commands,
+            &effects,
+            target.translation + Vec3::Y * 0.98,
+            power,
+            magic,
+        );
+    }
+    if matches!(cue, Some(Cue::Parry | Cue::ShieldBlock | Cue::Block(_))) {
+        effects::burst(
+            &mut commands,
+            &effects,
+            player.translation.lerp(target.translation, 0.45) + Vec3::Y * 1.12,
+            false,
+            false,
+        );
     }
     let hp_after = [arena.duel.player_hp, arena.duel.target_hp];
     let away_from_player = final_delta.normalize_or_zero();

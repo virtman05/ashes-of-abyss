@@ -1,0 +1,139 @@
+"""Generate compact animation-only glTF from the licensed compatible base rig.
+No skin/mesh bytes duplicated. Keyframes sample the existing motions and
+compose deliberate preparation, contact, follow-through and recovery poses.
+All clips use normalized seconds; Rust aligns the contact to the real action.
+"""
+from pathlib import Path
+import copy, json, struct
+import numpy as np
+from scipy.spatial.transform import Rotation as R, Slerp
+
+root=Path(__file__).resolve().parents[1]
+src=root/'assets/models/characters/samurai/samurai.glb'
+data=src.read_bytes(); n=struct.unpack_from('<I',data,12)[0]
+g=json.loads(data[20:20+n]); raw=data[28+n:]
+nodes=g['nodes']; names={n.get('name'):i for i,n in enumerate(nodes)}
+parents={c:i for i,n in enumerate(nodes) for c in n.get('children',[])}
+joints=g['skins'][0]['joints']
+paths=[(i,'rotation') for i in joints if nodes[i]['name']!='root']+[(names['pelvis'],'translation')]
+def read(i):
+ a=g['accessors'][i];v=g['bufferViews'][a['bufferView']];size={'SCALAR':1,'VEC3':3,'VEC4':4}[a['type']]
+ return np.frombuffer(raw,dtype='<f4',count=a['count']*size,offset=v.get('byteOffset',0)+a.get('byteOffset',0)).reshape(-1,size).copy()
+anims={}
+for a in g['animations']:
+ channels={}
+ for c in a['channels']:
+  s=a['samplers'][c['sampler']]
+  t=read(s['input'])[:,0];v=read(s['output'])
+  key=(c['target']['node'],c['target']['path'])
+  if key not in paths:continue
+  channels[key]=(t,v,Slerp(t,R.from_quat(v)) if key[1]=='rotation' and len(t)>1 else None)
+ anims[a['name']]=(max(t[-1] for t,v,_ in channels.values()),channels)
+def sample(clip,u):
+ dur,ch=anims[clip];out={}
+ for i,path in paths:
+  k=(i,path)
+  if k not in ch:out[k]=np.array(nodes[i].get(path,[0,0,0,1] if path=='rotation' else [0,0,0]),dtype=float);continue
+  t,v,f=ch[k];x=np.clip(u*dur,t[0],t[-1])
+  out[k]=f([x]).as_quat()[0] if f is not None else (v[0] if len(t)==1 else np.array([np.interp(x,t,v[:,j]) for j in range(v.shape[1])]))
+ return out
+idle=sample('Idle',0.0)
+def blend(a,b,t):
+ out={}
+ for k in paths:
+  av,bv=a[k],b[k]
+  if k[1]=='rotation':
+   if np.dot(av,bv)<0:bv=-bv
+   q=av*(1-t)+bv*t
+   out[k]=q/np.linalg.norm(q)
+  else:out[k]=av*(1-t)+bv*t
+ return out
+def local(p,i,key):
+ return p.get((i,key),np.array(nodes[i].get(key,[0,0,0,1] if key=='rotation' else [0,0,0])))
+def world(p,i):
+ if i in parents:pp,pr=world(p,parents[i])
+ else:pp,pr=np.zeros(3),R.identity()
+ return pp+pr.apply(local(p,i,'translation')),pr*R.from_quat(local(p,i,'rotation'))
+def aim_staff(p,dir):
+ p=copy.deepcopy(p);i=names['hand_r'];_,r=world(p,i);_,par=world(p,parents[i]);cur=r.apply([0,0,1]);d=np.array(dir,dtype=float);d/=np.linalg.norm(d)
+ axis=np.cross(cur,d);angle=np.arctan2(np.linalg.norm(axis),np.dot(cur,d))
+ if np.linalg.norm(axis)>1e-6:
+  q=R.from_rotvec(axis/np.linalg.norm(axis)*angle)*r
+  p[(i,'rotation')]=(par.inv()*q).as_quat()
+ return p
+# One-second clips. The keyframe fraction for impact matches the Rust action timer.
+# The rotating roll keeps all of the original continuous pelvis motion, but reduces
+# the exaggerated initial hop and avoids burying the pelvis inside the ground.
+def retime(clip, keys):
+ return [(t,idle if src_u is None else sample(clip,src_u)) for t,src_u in keys]
+clips={}
+roll=[]
+for t in np.linspace(0,1,31):
+ u=np.interp(t,[0,.12,.43,.68,1],[0,.16,.43,.67,1]);p=sample('Dodge',u)
+ if t<.12:p=blend(idle,p,t/.12)
+ if t>.85:p=blend(p,idle,(t-.85)/.15)
+ k=(names['pelvis'],'translation');p[k]=p[k].copy();p[k][2]=np.clip(p[k][2],.18,.94)
+ roll.append((float(t),p))
+clips['CombatRoll']=roll
+clips['CombatSlash1']=retime('Light1',[(0,None),(.14,.02),(.26,.17),(.41,.48),(.56,.60),(.80,.86),(1,None)])
+clips['CombatSlash2']=retime('Light2',[(0,None),(.15,.03),(.27,.20),(.391,.61),(.56,.74),(.82,.93),(1,None)])
+clips['CombatSlash3']=retime('Light3',[(0,None),(.15,.0),(.347,.10),(.50,.20),(.65,.27),(.84,.80),(1,None)])
+clips['CombatDash']=retime('Dash',[(0,None),(.19,.07),(.38,.12),(.56,.20),(.65,.23),(.82,.85),(1,None)])
+# Commit one broad circular slash, not a sped-up multi-hit combo.
+clips['CombatSweep']=retime('Light3',[(0,None),(.20,.0),(.40,.035),(.596,.10),(.74,.20),(.83,.27),(.92,.82),(1,None)])
+clips['AxeSlam']=retime('HeavyCombo',[(0,None),(.20,.54),(.43,.60),(.53,.63),(.596,.70),(.76,.80),(1,None)])
+# Casting uses the actual rig, feet and torso. Point the staff along the launched
+# spell, raise it for the charge, or direct it towards the ground for the circle.
+charge=aim_staff(sample('Light1',.10),[.25,.95,.20])
+fire=aim_staff(sample('Parry',.19),[.0,.12,1.0])
+plant=aim_staff(sample('Parry',.24),[.0,-.8,.60])
+ward=aim_staff(sample('Parry',.30),[.90,.35,.12])
+clips['MageQuick']=[(0,idle),(.23,blend(idle,charge,.45)),(.45,charge),(.563,fire),(.74,fire),(1,idle)]
+clips['MagePower']=[(0,idle),(.18,blend(idle,charge,.65)),(.37,charge),(.55,charge),(.671,fire),(.80,fire),(1,idle)]
+clips['MageArea']=[(0,idle),(.20,charge),(.47,charge),(.596,plant),(.77,plant),(1,idle)]
+clips['MageWard']=[(0,idle),(.10,ward),(.78,ward),(1,idle)]
+# Archer uses the real bow IK for the hands; a planted stance changes the legs and torso.
+bow=sample('Parry',.20)
+clips['BowFocus']=[(0,idle),(.18,bow),(.74,bow),(1,idle)]
+# Retreat with a reversed walking motion, with the feet returning to the stance.
+clips['CombatBackstep']=retime('Walk',[(0,None),(.18,.85),(.44,.55),(.70,.25),(1,None)])
+
+# The few dozen samples per clip only include skeleton curves. Keep the scene
+# root/names unchanged so Bevy hashes precisely the same AnimationTargetId.
+newnodes=[]
+for i,n in enumerate(nodes):
+ v={k:copy.deepcopy(n[k]) for k in ['name','translation','rotation','scale','children','matrix'] if k in n}
+ newnodes.append(v)
+# Remove non-rig node branches: they carry no animations and no assets.
+keep=set(joints)|{74}
+for i in list(keep):
+ while i in parents:i=parents[i];keep.add(i)
+for i,n in enumerate(newnodes):
+ n['children']=[c for c in n.get('children',[]) if c in keep]
+ if not n['children']:n.pop('children',None)
+buf=bytearray();views=[];access=[]
+def append(v,typ):
+ v=np.array(v,dtype='<f4');off=len(buf);buf.extend(v.tobytes());idx=len(views)
+ views.append({'buffer':0,'byteOffset':off,'byteLength':v.nbytes})
+ a={'bufferView':idx,'componentType':5126,'count':int(v.shape[0]),'type':typ}
+ if typ=='SCALAR':a['min']=[float(v.min())];a['max']=[float(v.max())]
+ access.append(a);return len(access)-1
+out=[]
+for name,keys in clips.items():
+ time=append([t for t,p in keys],'SCALAR');channels=[];samplers=[]
+ for i,path in paths:
+  vs=[p[(i,path)].copy() for t,p in keys]
+  # preserve quaternion hemisphere continuity; no discontinuous flips
+  if path=='rotation':
+   for j in range(1,len(vs)):
+    if np.dot(vs[j-1],vs[j])<0:vs[j]=-vs[j]
+  o=append(vs,'VEC4' if path=='rotation' else 'VEC3')
+  samplers.append({'input':time,'output':o,'interpolation':'LINEAR'})
+  channels.append({'sampler':len(samplers)-1,'target':{'node':i,'path':path}})
+ out.append({'name':name,'channels':channels,'samplers':samplers})
+j={'asset':{'version':'2.0','generator':'Ashes combat clip authoring'},'scene':0,'scenes':[{'nodes':[74]}],'nodes':newnodes,'buffers':[{'byteLength':len(buf)}],'bufferViews':views,'accessors':access,'animations':out}
+body=json.dumps(j,separators=(',',':'),ensure_ascii=False).encode();body+=b' '*(-len(body)%4)
+outbin=bytes(buf)+b'\0'*(-len(buf)%4)
+res=struct.pack('<4sII',b'glTF',2,12+8+len(body)+8+len(outbin))+struct.pack('<II',len(body),0x4e4f534a)+body+struct.pack('<II',len(outbin),0x004e4942)+outbin
+dest=root/'assets/models/characters/samurai/combat-clips.glb';dest.write_bytes(res)
+print('authored',len(clips),'clips;',len(res),'bytes; no geometry')

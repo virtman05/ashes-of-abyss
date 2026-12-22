@@ -1,7 +1,10 @@
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use bevy::{
-    animation::graph::AnimationNodeIndex,
+    animation::{graph::AnimationNodeIndex, transition::AnimationTransitions, RepeatAnimation},
     asset::{LoadState, RecursiveDependencyLoadState},
     gltf::Gltf,
     prelude::*,
@@ -34,14 +37,33 @@ const NAMES: [&str; 14] = [
     "LightCombo",
 ];
 
+const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
+const AUTHORED: [&str; 13] = [
+    "CombatRoll",
+    "CombatSlash1",
+    "CombatSlash2",
+    "CombatSlash3",
+    "CombatDash",
+    "CombatSweep",
+    "AxeSlam",
+    "MageQuick",
+    "MagePower",
+    "MageArea",
+    "MageWard",
+    "BowFocus",
+    "CombatBackstep",
+];
+
 #[derive(Resource)]
-pub(super) struct SamuraiModel(Handle<Gltf>, Option<Handle<Gltf>>);
+pub(super) struct SamuraiModel(Handle<Gltf>, Option<Handle<Gltf>>, Handle<Gltf>);
 
 #[derive(Component)]
 pub(super) struct Fallback;
 
 #[derive(Component)]
 pub(super) struct PlayerSwordJoint;
+#[derive(Component)]
+pub(super) struct PlayerPelvisJoint;
 
 #[derive(Clone)]
 struct Clips {
@@ -51,27 +73,36 @@ struct Clips {
 
 impl Clips {
     fn choose(&self, pose: Move) -> (&'static str, AnimationNodeIndex, &Handle<AnimationClip>) {
-        let preferred = match pose {
-            Move::Idle => "Idle",
-            Move::Walk => "Walk",
-            Move::Run => "Run",
-            Move::Dodge => "Dodge",
-            Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => "HeavyCombo",
-            Move::Light(1) | Move::Windup => "Light1",
-            Move::Light(2) => "Light2",
-            Move::Light(_) => "Light3",
-            Move::Parry | Move::Guard => "Parry",
-            Move::Cast | Move::EchoCast => "HeavyCombo",
-            Move::Dash | Move::Lunge => "Dash",
-            Move::Shoot(_) => "Idle",
-            Move::Backstep => "Walk",
-            Move::Retreat => "Walk",
-            Move::CloseSlash(1) => "Light1",
-            Move::CloseSlash(_) => "Light2",
-            Move::Open => "HitReaction",
-            Move::Hit | Move::Countered => "HitReaction",
-            Move::Down => "Death",
-        };
+        self.choose_authored(pose, None)
+    }
+    fn choose_authored(
+        &self,
+        pose: Move,
+        authored: Option<&'static str>,
+    ) -> (&'static str, AnimationNodeIndex, &Handle<AnimationClip>) {
+        let preferred = authored
+            .filter(|n| self.indices.contains_key(n))
+            .unwrap_or_else(|| match pose {
+                Move::Idle => "Idle",
+                Move::Walk => "Walk",
+                Move::Run => "Run",
+                Move::Dodge => "Dodge",
+                Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => "HeavyCombo",
+                Move::Light(1) | Move::Windup => "Light1",
+                Move::Light(2) => "Light2",
+                Move::Light(_) => "Light3",
+                Move::Parry | Move::Guard => "Parry",
+                Move::Cast | Move::EchoCast => "HeavyCombo",
+                Move::Dash | Move::Lunge => "Dash",
+                Move::Shoot(_) => "Idle",
+                Move::Backstep => "Walk",
+                Move::Retreat => "Walk",
+                Move::CloseSlash(1) => "Light1",
+                Move::CloseSlash(_) => "Light2",
+                Move::Open => "HitReaction",
+                Move::Hit | Move::Countered => "HitReaction",
+                Move::Down => "Death",
+            });
         let name = if self.indices.contains_key(preferred) {
             preferred
         } else {
@@ -104,6 +135,7 @@ pub(super) struct FighterAnimation {
     actor: Actor,
     clips: Clips,
     current: Move,
+    seen: HashSet<&'static str>,
 }
 
 pub(super) fn load_model(mut commands: Commands, assets: Res<AssetServer>, arena: Res<Arena>) {
@@ -111,6 +143,7 @@ pub(super) fn load_model(mut commands: Commands, assets: Res<AssetServer>, arena
         assets.load(MODEL),
         (arena.duel.class == super::duel::FighterClass::Archer)
             .then(|| assets.load("models/characters/archer/eirin.glb")),
+        assets.load(COMBAT_CLIPS),
     ));
 }
 
@@ -126,7 +159,10 @@ pub(super) fn resolve_model(
     let Some(pending) = pending else {
         return;
     };
-    for handle in std::iter::once(&pending.0).chain(pending.1.iter()) {
+    for handle in std::iter::once(&pending.0)
+        .chain(pending.1.iter())
+        .chain(std::iter::once(&pending.2))
+    {
         match assets.get_load_states(handle.id()) {
             Some((LoadState::Failed(problem), _, _))
             | Some((_, _, RecursiveDependencyLoadState::Failed(problem))) => {
@@ -161,10 +197,27 @@ pub(super) fn resolve_model(
             commands.remove_resource::<SamuraiModel>();
             return;
         }
-        let named: Vec<_> = NAMES
+        let Some(combat) = gltfs.get(&pending.2) else {
+            return;
+        };
+        let mut named: Vec<_> = NAMES
             .into_iter()
             .filter_map(|name| gltf.named_animations.get(name).map(|h| (name, h.clone())))
             .collect();
+        named.extend(
+            AUTHORED
+                .into_iter()
+                .filter_map(|name| combat.named_animations.get(name).map(|h| (name, h.clone()))),
+        );
+        if AUTHORED
+            .iter()
+            .any(|name| !combat.named_animations.contains_key(*name))
+        {
+            error!("Combat animation pack is incomplete");
+            arena.model_problem = true;
+            commands.remove_resource::<SamuraiModel>();
+            return;
+        }
         let (graph, nodes) = AnimationGraph::from_clips(named.iter().map(|(_, clip)| clip.clone()));
         let indices = named
             .into_iter()
@@ -938,27 +991,41 @@ fn scene_ready(
             );
         }
 
+        if names
+            .get(entity)
+            .is_ok_and(|name| name.as_str() == "hand_r")
+        {
+            commands
+                .entity(entity)
+                .insert(super::effects::CombatWeaponJoint(data.actor));
+            if data.actor == Actor::Player {
+                commands.entity(entity).insert(PlayerSwordJoint);
+            }
+        }
+
         if data.actor == Actor::Player
             && names
                 .get(entity)
-                .is_ok_and(|name| name.as_str() == "hand_r")
+                .is_ok_and(|name| name.as_str() == "pelvis")
         {
-            commands.entity(entity).insert(PlayerSwordJoint);
+            commands.entity(entity).insert(PlayerPelvisJoint);
         }
-
         let Ok(mut player) = players.get_mut(entity) else {
             continue;
         };
-        player
-            .stop_all()
-            .start(data.clips.choose(Move::Idle).1)
+        player.stop_all();
+        let mut transitions = AnimationTransitions::new();
+        transitions
+            .play(&mut player, data.clips.choose(Move::Idle).1, Duration::ZERO)
             .repeat();
         commands.entity(entity).insert((
             AnimationGraphHandle(data.clips.graph.clone()),
+            transitions,
             FighterAnimation {
                 actor: data.actor,
                 clips: data.clips.clone(),
                 current: Move::Idle,
+                seen: HashSet::new(),
             },
         ));
         count += 1;
@@ -1088,9 +1155,13 @@ fn attach_talisman(
 pub(super) fn animate(
     arena: Res<Arena>,
     clips: Res<Assets<AnimationClip>>,
-    mut animated: Query<(&mut FighterAnimation, &mut AnimationPlayer)>,
+    mut animated: Query<(
+        &mut FighterAnimation,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+    )>,
 ) {
-    for (mut actor, mut animation) in &mut animated {
+    for (mut actor, mut animation, mut transitions) in &mut animated {
         let action = if actor.actor == Actor::Player {
             arena.duel.player
         } else {
@@ -1118,28 +1189,65 @@ pub(super) fn animate(
         } else {
             action.pose
         };
-        let visual_pose = if actor.actor == Actor::Player
-            && arena.duel.class == super::duel::FighterClass::Mage
-            && matches!(pose, Move::Shoot(_))
-        {
-            Move::Cast
+        let player_class = if actor.actor == Actor::Player {
+            Some(arena.duel.class)
         } else {
-            pose
+            None
         };
-        let (name, node, asset) = actor.clips.choose(visual_pose);
+        let mage = player_class == Some(super::duel::FighterClass::Mage)
+            || actor.actor == Actor::Target && (arena.duel.mage || arena.duel.queen);
+        let axe = player_class == Some(super::duel::FighterClass::Barbarian)
+            || actor.actor == Actor::Target
+                && arena.duel.mini
+                && !arena.duel.stalker
+                && !arena.duel.mage;
+        let authored = match pose {
+            Move::Dodge => Some("CombatRoll"),
+            Move::Light(1) | Move::Windup | Move::CloseSlash(1) => Some("CombatSlash1"),
+            Move::Light(2) | Move::CloseSlash(_) => Some("CombatSlash2"),
+            Move::Light(_) => Some("CombatSlash3"),
+            Move::Dash | Move::Lunge => Some("CombatDash"),
+            Move::Heavy | Move::AreaWindup | Move::Cleave if axe => Some("AxeSlam"),
+            Move::Heavy | Move::Nova if mage => Some("MageArea"),
+            Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => Some("CombatSweep"),
+            Move::Cast | Move::EchoCast => Some("MagePower"),
+            Move::Shoot(super::duel::Shot::Normal) if mage => Some("MageQuick"),
+            Move::Shoot(_) if mage => Some("MagePower"),
+            Move::Shoot(_) => Some("BowFocus"),
+            Move::Parry if mage => Some("MageWard"),
+            Move::Backstep => Some("CombatBackstep"),
+            _ => None,
+        };
+        let (name, node, asset) = actor.clips.choose_authored(pose, authored);
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
-        let looping = matches!(
-            pose,
-            Move::Idle | Move::Walk | Move::Run | Move::Retreat | Move::Backstep
-        ) || name == "Idle";
+        let looping =
+            matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat) || name == "Idle";
         if actor.current != pose {
-            // Strike and hit clips are the sole drivers of the real skeleton.
-            let next = animation.stop_all().start(node).set_weight(1.0);
+            if authored.is_some() && actor.seen.insert(name) {
+                info!(
+                    "Playing authored clip {name} ({})",
+                    if actor.actor == Actor::Player {
+                        "player"
+                    } else {
+                        "enemy"
+                    }
+                );
+            }
+            // Blend from the real previous skin pose; never hard-snap between strikes.
+            let blend_ms = match pose {
+                Move::Dodge | Move::Hit | Move::Dash => 45,
+                Move::Idle | Move::Run | Move::Walk => 100,
+                Move::Down => 90,
+                _ => 65,
+            };
+            let next = transitions
+                .play(&mut animation, node, Duration::from_millis(blend_ms))
+                .set_weight(1.0);
             if looping {
                 next.repeat()
                     .set_speed(if pose == Move::Run { 1.15 } else { 1.0 });
             } else {
-                next.set_speed(0.0);
+                next.set_repeat(RepeatAnimation::Never).set_speed(0.0);
             }
             actor.current = pose;
         }
@@ -1173,6 +1281,51 @@ pub(super) fn animate(
                         (FLINCH_DURATION, 0.92),
                     ],
                 )
+            } else if authored.is_some() {
+                let contact = match pose {
+                    Move::Light(_) => Some((
+                        LIGHT_CONTACT,
+                        if pose == Move::Light(1) {
+                            0.41
+                        } else if pose == Move::Light(2) {
+                            0.391
+                        } else {
+                            0.347
+                        },
+                    )),
+                    Move::Dash => Some((0.235, 0.56)),
+                    Move::Heavy => Some((HEAVY_CONTACT, 0.596)),
+                    Move::Windup => Some((0.57, 0.41)),
+                    Move::CloseSlash(1) => Some((CLOSE_CONTACT_1, 0.41)),
+                    Move::CloseSlash(_) => Some((CLOSE_CONTACT_2, 0.391)),
+                    Move::AreaWindup => Some((ENEMY_AREA_CONTACT, 0.596)),
+                    Move::Lunge => Some((LUNGE_CONTACT, 0.56)),
+                    Move::Cast => Some((super::duel::CAST_CONTACT, 0.671)),
+                    Move::Cleave => Some((super::duel::CLEAVE_CONTACT, 0.596)),
+                    Move::Nova => Some((super::duel::NOVA_CONTACT, 0.596)),
+                    Move::EchoCast => Some((super::duel::ECHO_CONTACT, 0.671)),
+                    Move::Shoot(shot) if mage => Some((
+                        shot.contact(),
+                        if shot == super::duel::Shot::Normal {
+                            0.563
+                        } else {
+                            0.671
+                        },
+                    )),
+                    Move::Shoot(shot) => Some((shot.contact(), 0.74)),
+                    _ => None,
+                };
+                if let Some((at, fraction)) = contact {
+                    // Piecewise linear clock: the skin's authored contact frame
+                    // matches the simulation's actual damage/release time.
+                    if t <= at {
+                        t / at * fraction
+                    } else {
+                        fraction + (t - at) / (action.duration() - at).max(0.001) * (1.0 - fraction)
+                    }
+                } else {
+                    t / action.duration()
+                }
             } else {
                 match pose {
                     Move::Down => 0.88,
@@ -1320,12 +1473,13 @@ pub(super) fn emphasize_pose(
                     (action.duration(), 0.),
                 ],
             );
-            pose.translation = Vec3::new(twist * -0.15 * sign, -reach.max(0.0) * 0.23, reach);
+            pose.translation =
+                Vec3::new(twist * -0.035 * sign, -reach.max(0.0) * 0.07, reach * 0.25);
             pose.rotation = Quat::from_euler(
                 EulerRot::YXZ,
-                twist * sign,
-                reach * 0.50,
-                -twist * sign * 0.22,
+                twist * sign * 0.14,
+                reach * 0.12,
+                -twist * sign * 0.05,
             );
         } else if action.pose == Move::Down {
             pose.translation.y = -0.12;
@@ -1370,6 +1524,31 @@ pub(super) fn observe_swing(
             let degrees = idle.angle_between(hand.rotation).to_degrees();
             if degrees > 15.0 {
                 info!("Samurai sword-hand actual pose: {degrees:.1}° from idle");
+                *reported = true;
+            }
+        }
+    }
+}
+
+pub(super) fn observe_roll(
+    arena: Res<Arena>,
+    joint: Query<&Transform, With<PlayerPelvisJoint>>,
+    mut rest: Local<Option<Quat>>,
+    mut reported: Local<bool>,
+) {
+    if *reported {
+        return;
+    }
+    let Ok(t) = joint.get_single() else {
+        return;
+    };
+    if arena.duel.player.free() {
+        *rest = Some(t.rotation);
+    } else if arena.duel.player.pose == Move::Dodge {
+        if let Some(base) = *rest {
+            let angle = base.angle_between(t.rotation).to_degrees();
+            if angle > 100.0 {
+                info!("Actual pelvis rotates during combat roll: {angle:.0} degrees");
                 *reported = true;
             }
         }

@@ -919,11 +919,23 @@ pub(super) fn update_view(
         .map(|(_, t)| t.translation)
         .unwrap_or(TARGET_START);
     if let Ok(mut cam) = camera.get_single_mut() {
+        let impact = arena
+            .flinches
+            .iter()
+            .flatten()
+            .map(|f| f.elapsed)
+            .filter(|&t| t < 0.17)
+            .reduce(f32::min);
+        let shake = impact.map_or(Vec3::ZERO, |t| {
+            let fade = 1.0 - t / 0.17;
+            let amplitude = if arena.mobile { 0.045 } else { 0.09 };
+            Vec3::new((t * 45.0).sin(), (t * 32.0).cos() * 0.35, 0.0) * amplitude * fade
+        });
         let position = Vec3::new(
             (player.x * 0.68 + 3.05).clamp(-5.65, 5.65),
             3.98,
             player.z * 0.65 + 6.10,
-        );
+        ) + shake;
         cam.translation = cam
             .translation
             .lerp(position, 1.0 - (-time.delta_secs() * 6.0).exp());

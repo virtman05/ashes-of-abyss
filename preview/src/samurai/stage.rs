@@ -585,6 +585,15 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Не хватает выносливости".to_owned(),
             Color::srgb(1.0, 0.49, 0.42),
         ),
+        Cue::ShieldRaise => (
+            "Щит поднят · обойди или используй E".to_owned(),
+            Color::srgb(0.74, 0.83, 0.96),
+        ),
+        Cue::ShieldBlock => (
+            "Удар заблокирован щитом".to_owned(),
+            Color::srgb(0.74, 0.83, 0.96),
+        ),
+        Cue::ShieldBreak => ("Защита пробита · атакуй".to_owned(), GOLD),
         Cue::Parry => (
             "Парирование! Страж открыт".to_owned(),
             Color::srgb(0.57, 0.93, 1.0),
@@ -661,6 +670,9 @@ pub(super) fn update_view(
             Actor::Player if active && duel.wind_left > 0.0 => Color::srgb(0.40, 0.72, 1.0),
             Actor::Target if active && duel.mark_left > 0.0 => Color::srgb(1.0, 0.22, 0.77),
             Actor::Player => Color::srgb(0.40, 0.84, 0.74),
+            Actor::Target if duel.shield && duel.target.pose == Move::Guard => {
+                Color::srgb(0.72, 0.83, 0.96)
+            }
             Actor::Target if duel.stalker => Color::srgb(0.66, 0.48, 0.97),
             Actor::Target => Color::srgb(0.84, 0.23, 0.23),
         };
@@ -815,6 +827,8 @@ pub(super) fn update_view(
         Cue::LungeWarning
     } else if duel.target.pose == Move::AreaWindup && duel.target.elapsed < ENEMY_AREA_CONTACT {
         Cue::AreaWindup
+    } else if duel.target.pose == Move::Guard && duel.cue_left <= 0.0 {
+        Cue::ShieldRaise
     } else if duel.target.pose == Move::Windup {
         Cue::Windup
     } else if duel.cue_left > 0.0 {
@@ -874,7 +888,15 @@ pub(super) fn update_view(
                 | Cue::EliteOpen
                 | Cue::ElitePhase
         )
-        && !matches!(ongoing, Cue::Parry | Cue::DodgeAvoided | Cue::Hurt(_))
+        && !matches!(
+            ongoing,
+            Cue::Parry
+                | Cue::DodgeAvoided
+                | Cue::Hurt(_)
+                | Cue::ShieldBlock
+                | Cue::ShieldBreak
+                | Cue::ShieldRaise
+        )
     {
         match duel.player.pose {
             Move::Light(n)
@@ -907,6 +929,8 @@ pub(super) fn update_view(
         "Король гнили"
     } else if duel.elite {
         "Элитный страж"
+    } else if duel.shield {
+        "Щитоносец"
     } else if duel.stalker {
         STALKER_NAME
     } else {

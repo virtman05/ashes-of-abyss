@@ -78,6 +78,7 @@ impl Default for Arena {
                 )
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
+                .with_shield(web::is_shield())
                 .with_cycle(web::duel_ng())
                 .with_start_hp(&web::duel_hp()),
             facing: Vec3::NEG_Z,
@@ -328,7 +329,8 @@ fn update_duel(
     }
     if let Some(cue) = cue {
         match cue {
-            Cue::Parry => web::duel_sound("parry"),
+            Cue::Parry | Cue::ShieldBlock | Cue::ShieldBreak => web::duel_sound("parry"),
+            Cue::ShieldRaise => web::duel_sound("warning"),
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
             Cue::LungeWarning | Cue::ElitePhase => web::duel_sound("lunge-warning"),
             Cue::Win => web::duel_sound("victory"),

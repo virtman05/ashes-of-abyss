@@ -60,7 +60,7 @@ impl Clips {
             Move::Light(1) | Move::Windup => "Light1",
             Move::Light(2) => "Light2",
             Move::Light(_) => "Light3",
-            Move::Parry => "Parry",
+            Move::Parry | Move::Guard => "Parry",
             Move::Dash | Move::Lunge => "Dash",
             Move::Retreat => "Walk",
             Move::CloseSlash(1) => "Light1",
@@ -204,10 +204,12 @@ fn scene_ready(
     let mut storm_parts = 0;
     let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
-        if (arena.duel.stalker || arena.duel.elite) && data.actor == Actor::Target {
+        if (arena.duel.stalker || arena.duel.elite || arena.duel.shield)
+            && data.actor == Actor::Target
+        {
             // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
             // Leave charcoal mask, black linen and plate on the same animated rig.
-            if arena.duel.stalker
+            if (arena.duel.stalker || arena.duel.shield)
                 && names.get(entity).is_ok_and(|name| {
                     matches!(
                         name.as_str(),
@@ -227,6 +229,13 @@ fn scene_ready(
                                 color.red * 0.22 + 0.02,
                                 color.green * 0.75 + 0.12,
                                 color.blue * 0.31,
+                                color.alpha,
+                            )
+                        } else if arena.duel.shield {
+                            Color::linear_rgba(
+                                color.red * 0.50 + 0.16,
+                                color.green * 0.44 + 0.07,
+                                color.blue * 0.19 + 0.025,
                                 color.alpha,
                             )
                         } else if arena.duel.elite {
@@ -253,6 +262,48 @@ fn scene_ready(
             }
         }
 
+        if data.actor == Actor::Target
+            && arena.duel.shield
+            && names.get(entity).is_ok_and(|n| n.as_str() == "lowerarm_l")
+        {
+            let brass = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.61, 0.40, 0.18),
+                metallic: 0.62,
+                perceptual_roughness: 0.36,
+                ..default()
+            });
+            let iron = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.24, 0.29, 0.31),
+                metallic: 0.75,
+                perceptual_roughness: 0.4,
+                ..default()
+            });
+            let rim = meshes.add(Cylinder::new(0.31, 0.055));
+            let face = meshes.add(Cylinder::new(0.27, 0.065));
+            let boss = meshes.add(Sphere::new(0.075));
+            let rot = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            commands.entity(entity).with_children(|c| {
+                c.spawn((
+                    Name::new("Shield rim"),
+                    Mesh3d(rim),
+                    MeshMaterial3d(brass.clone()),
+                    Transform::from_xyz(0.0, 0.11, 0.11).with_rotation(rot),
+                ));
+                c.spawn((
+                    Name::new("Shield face"),
+                    Mesh3d(face),
+                    MeshMaterial3d(iron),
+                    Transform::from_xyz(0.0, 0.11, 0.14).with_rotation(rot),
+                ));
+                c.spawn((
+                    Name::new("Shield boss"),
+                    Mesh3d(boss),
+                    MeshMaterial3d(brass),
+                    Transform::from_xyz(0.0, 0.11, 0.19),
+                ));
+            });
+            info!("Bulwark shield mounted to animated left forearm");
+        }
         if data.actor == Actor::Player {
             let name = names.get(entity).map(|name| name.as_str()).unwrap_or("");
             let storm = arena.duel.weapon == Weapon::Storm
@@ -379,6 +430,11 @@ fn attach_talisman(
             Mesh::from(Cuboid::new(0.067, 0.105, 0.025)),
             Color::srgb(0.49, 1.0, 0.61),
             Quat::from_rotation_z(-0.25),
+        ),
+        Gear::Ash => (
+            Mesh::from(Cuboid::new(0.083, 0.083, 0.032)),
+            Color::srgb(0.91, 0.38, 0.16),
+            Quat::from_rotation_z(FRAC_PI_4),
         ),
         Gear::Standard => return,
     };

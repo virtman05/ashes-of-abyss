@@ -8,6 +8,7 @@ pub enum Move {
     Heavy,
     Light(u8),
     Parry,
+    Guard,
     Dash,
     Hit,
     Windup,
@@ -41,6 +42,9 @@ pub enum Cue {
     AreaBlast,
     NoStamina,
     Parry,
+    ShieldRaise,
+    ShieldBlock,
+    ShieldBreak,
     Hurt(u8),
     Win,
     Loss,
@@ -77,6 +81,7 @@ impl Action {
             Move::Light(2) => 0.64,
             Move::Light(_) => 0.72,
             Move::Parry => 0.49,
+            Move::Guard => 1.30,
             Move::Dash => 0.42,
             Move::Dodge => 0.72,
             Move::Heavy => 0.99,
@@ -112,6 +117,7 @@ impl Action {
 pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
 pub const STALKER_HP: u8 = 78;
+pub const SHIELD_HP: u8 = 112;
 pub const ELITE_HP: u8 = 144;
 pub const BOSS_HP: u8 = 210;
 #[cfg(test)]
@@ -154,6 +160,7 @@ pub enum Gear {
     Fang,
     Amber,
     Scout,
+    Ash,
 }
 
 impl Gear {
@@ -163,6 +170,7 @@ impl Gear {
             "fang" => Self::Fang,
             "amber" => Self::Amber,
             "scout" => Self::Scout,
+            "ash" => Self::Ash,
             _ => Self::Standard,
         }
     }
@@ -174,6 +182,7 @@ impl Gear {
             Self::Fang => "fang",
             Self::Amber => "amber",
             Self::Scout => "scout",
+            Self::Ash => "ash",
         }
     }
 
@@ -184,6 +193,7 @@ impl Gear {
             Self::Fang => "Клык следопыта · +4 к урону обычного удара",
             Self::Amber => "Осколок янтаря · кувырок тратит 19 выносливости",
             Self::Scout => "Знак следопыта · восстановление 40 выносливости/с",
+            Self::Ash => "Печать пепла · E 6,5 с, Q 6,5 с",
         }
     }
 
@@ -290,6 +300,8 @@ pub struct Duel {
     pub player_hp: u8,
     pub target_hp: u8,
     pub stalker: bool,
+    pub shield: bool,
+    shield_pattern: u8,
     pub elite: bool,
     pub boss: bool,
     boss_phase: u8,
@@ -330,6 +342,8 @@ impl Default for Duel {
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
             stalker: false,
+            shield: false,
+            shield_pattern: 0,
             elite: false,
             boss: false,
             boss_phase: 1,
@@ -375,9 +389,17 @@ impl Duel {
     }
 
     pub fn with_elite_guard(mut self, elite: bool) -> Self {
-        self.elite = elite && !self.stalker;
+        self.elite = elite && !self.stalker && !self.shield;
         if self.elite {
             self.target_hp = ELITE_HP;
+        }
+        self
+    }
+
+    pub fn with_shield(mut self, shield: bool) -> Self {
+        self.shield = shield && !self.stalker && !self.elite;
+        if self.shield {
+            self.target_hp = SHIELD_HP;
         }
         self
     }
@@ -444,6 +466,8 @@ impl Duel {
             (BOSS_HP, 10)
         } else if self.elite {
             (ELITE_HP, 16)
+        } else if self.shield {
+            (SHIELD_HP, 14)
         } else if self.stalker {
             (STALKER_HP, 12)
         } else {
@@ -541,6 +565,7 @@ impl Duel {
         *self = Self::equipped(self.stalker, self.gear)
             .with_elite_guard(self.elite)
             .with_boss(self.boss)
+            .with_shield(self.shield)
             .with_cycle(self.cycle)
             .with_technique(self.technique)
             .with_equipment(self.weapon, self.armor);
@@ -573,13 +598,21 @@ impl Duel {
         }
         if keys.heavy && self.heavy_left <= 0.0 {
             self.player = Action::new(Move::Heavy);
-            self.heavy_left = HEAVY_RECHARGE;
+            self.heavy_left = if self.gear == Gear::Ash {
+                6.5
+            } else {
+                HEAVY_RECHARGE
+            };
         } else if keys.parry && self.parry_left <= 0.0 {
             self.player = Action::new(Move::Parry);
             self.parry_left = PARRY_RECHARGE;
         } else if keys.dash && self.dash_left <= 0.0 {
             self.player = Action::new(Move::Dash);
-            self.dash_left = DASH_RECHARGE;
+            self.dash_left = if self.gear == Gear::Ash {
+                6.5
+            } else {
+                DASH_RECHARGE
+            };
         } else if keys.light {
             self.player = Action::new(Move::Light(1));
             self.combo_hits = 0;
@@ -631,71 +664,88 @@ impl Duel {
         let mut outcome = None;
         if let Some((reach, arc, damage, cue)) = attack {
             if distance <= reach && facing >= arc {
-                match (self.technique, cue) {
-                    (Technique::Riposte, Cue::Light(..)) => self.riposte_left = 0.0,
-                    (Technique::FollowThrough, Cue::Dash(_)) => {
-                        self.heavy_left = (self.heavy_left - 3.0).max(0.0);
+                let guarded =
+                    self.shield && self.target.pose == Move::Guard && self.target_bearing >= 0.25;
+                if guarded && !matches!(cue, Cue::Heavy(_)) {
+                    if matches!(cue, Cue::Light(..)) {
+                        self.combo_hits = 0;
                     }
-                    (Technique::WindStep, Cue::Dash(_)) => self.wind_left = 0.0,
-                    (Technique::CrimsonMark, Cue::Light(n, _)) => {
-                        if self.combo_hits + 1 == n {
-                            self.combo_hits = n;
-                            if n == 3 {
-                                self.mark_left = 6.0;
+                    outcome = Some(Cue::ShieldBlock);
+                } else {
+                    match (self.technique, cue) {
+                        (Technique::Riposte, Cue::Light(..)) => self.riposte_left = 0.0,
+                        (Technique::FollowThrough, Cue::Dash(_)) => {
+                            self.heavy_left = (self.heavy_left - 3.0).max(0.0);
+                        }
+                        (Technique::WindStep, Cue::Dash(_)) => self.wind_left = 0.0,
+                        (Technique::CrimsonMark, Cue::Light(n, _)) => {
+                            if self.combo_hits + 1 == n {
+                                self.combo_hits = n;
+                                if n == 3 {
+                                    self.mark_left = 6.0;
+                                }
+                            } else {
+                                self.combo_hits = 0;
                             }
+                        }
+                        (Technique::CrimsonMark, Cue::Heavy(_)) => self.mark_left = 0.0,
+                        _ => {}
+                    }
+                    if self.weapon == Weapon::Storm && matches!(cue, Cue::Heavy(_)) {
+                        self.dash_left = (self.dash_left - 2.0).max(0.0);
+                    }
+                    self.target_hp = self.target_hp.saturating_sub(damage);
+                    if self.target_hp == 0 {
+                        self.won = true;
+                        self.target = Action::new(Move::Down);
+                        outcome = Some(Cue::Win);
+                    } else if self.elite
+                        && (self.boss
+                            && (self.boss_phase == 1
+                                && u16::from(self.target_hp)
+                                    <= u16::from(self.enemy_hp_max()) * 2 / 3
+                                || self.boss_phase == 2
+                                    && self.target_hp <= self.enemy_hp_max() / 3)
+                            || !self.boss
+                                && !self.elite_phase_two
+                                && self.target_hp <= self.enemy_hp_max() / 2)
+                    {
+                        // A distinct visible breath between phases: cancel any current strike,
+                        // then allow the player to reposition before the faster pattern.
+                        if self.boss {
+                            self.boss_phase += 1;
+                        }
+                        self.elite_phase_two = true;
+                        self.elite_pattern = 0;
+                        self.target = Action::new(Move::Open);
+                        self.target_wait = 0.50;
+                        self.target_missed = false;
+                        outcome = Some(Cue::ElitePhase);
+                    } else {
+                        // King's stance absorbs ordinary stagger; the player must respect attacks.
+                        // Phase transitions, parries, and a timed heavy interrupt remain real openings.
+                        if (!self.boss
+                            && !matches!(
+                                self.target.pose,
+                                Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
+                            ))
+                            || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
+                        {
+                            self.target = Action::new(Move::Hit);
+                            self.target_wait = if matches!(cue, Cue::Light(1 | 2, _)) {
+                                0.74
+                            } else {
+                                0.45
+                            };
+                        }
+                        if guarded {
+                            self.target = Action::new(Move::Open);
+                            self.target_wait = 0.60;
+                            outcome = Some(Cue::ShieldBreak);
                         } else {
-                            self.combo_hits = 0;
+                            outcome = Some(cue);
                         }
                     }
-                    (Technique::CrimsonMark, Cue::Heavy(_)) => self.mark_left = 0.0,
-                    _ => {}
-                }
-                if self.weapon == Weapon::Storm && matches!(cue, Cue::Heavy(_)) {
-                    self.dash_left = (self.dash_left - 2.0).max(0.0);
-                }
-                self.target_hp = self.target_hp.saturating_sub(damage);
-                if self.target_hp == 0 {
-                    self.won = true;
-                    self.target = Action::new(Move::Down);
-                    outcome = Some(Cue::Win);
-                } else if self.elite
-                    && (self.boss
-                        && (self.boss_phase == 1
-                            && u16::from(self.target_hp) <= u16::from(self.enemy_hp_max()) * 2 / 3
-                            || self.boss_phase == 2 && self.target_hp <= self.enemy_hp_max() / 3)
-                        || !self.boss
-                            && !self.elite_phase_two
-                            && self.target_hp <= self.enemy_hp_max() / 2)
-                {
-                    // A distinct visible breath between phases: cancel any current strike,
-                    // then allow the player to reposition before the faster pattern.
-                    if self.boss {
-                        self.boss_phase += 1;
-                    }
-                    self.elite_phase_two = true;
-                    self.elite_pattern = 0;
-                    self.target = Action::new(Move::Open);
-                    self.target_wait = 0.50;
-                    self.target_missed = false;
-                    outcome = Some(Cue::ElitePhase);
-                } else {
-                    // King's stance absorbs ordinary stagger; the player must respect attacks.
-                    // Phase transitions, parries, and a timed heavy interrupt remain real openings.
-                    if (!self.boss
-                        && !matches!(
-                            self.target.pose,
-                            Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
-                        ))
-                        || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
-                    {
-                        self.target = Action::new(Move::Hit);
-                        self.target_wait = if matches!(cue, Cue::Light(1 | 2, _)) {
-                            0.74
-                        } else {
-                            0.45
-                        };
-                    }
-                    outcome = Some(cue);
                 }
             } else {
                 if matches!(cue, Cue::Light(..)) {
@@ -829,6 +879,9 @@ impl Duel {
                 if state == Move::Retreat || state == Move::Open {
                     self.target_wait = 0.40;
                 }
+                if state == Move::Guard {
+                    self.target_wait = 0.26;
+                }
                 let next = if (self.stalker || self.elite)
                     && matches!(state, Move::Lunge | Move::CloseSlash(_))
                 {
@@ -880,8 +933,22 @@ impl Duel {
                     outcome.get_or_insert(cue);
                 }
             } else if self.target.free()
+                && self.shield
+                && distance <= 2.15
+                && self.target_wait <= 0.0
+            {
+                let (pose, cue) = match self.shield_pattern % 3 {
+                    0 => (Move::Guard, Cue::ShieldRaise),
+                    1 => (Move::Windup, Cue::Windup),
+                    _ => (Move::AreaWindup, Cue::AreaWindup),
+                };
+                self.shield_pattern = (self.shield_pattern + 1) % 3;
+                self.target = Action::new(pose);
+                outcome.get_or_insert(cue);
+            } else if self.target.free()
                 && !self.stalker
                 && !self.elite
+                && !self.shield
                 && distance <= 1.9
                 && self.target_wait <= 0.0
             {
@@ -1936,5 +2003,98 @@ mod new_technique_tests {
         miss.restart();
         assert_eq!(miss.mark_left, 0.0);
         assert_eq!(miss.combo_hits, 0);
+    }
+}
+
+#[cfg(test)]
+mod shield_event_tests {
+    use super::*;
+    fn tick(d: &mut Duel, frames: usize, distance: f32) {
+        for _ in 0..frames {
+            d.tick(0.01, distance, 1.0);
+        }
+    }
+    fn shield() -> Duel {
+        let mut d = Duel::new(false).with_shield(true);
+        d.target = Action::new(Move::Guard);
+        d.target_wait = 10.0;
+        d
+    }
+    #[test]
+    fn shield_blocks_front_but_not_sweep_or_flank() {
+        let mut d = shield().with_technique(Technique::FollowThrough);
+        d.heavy_left = 4.0;
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        tick(&mut d, 26, 1.3);
+        assert_eq!(d.target_hp, SHIELD_HP);
+        assert_eq!(d.cue, Cue::ShieldBlock);
+        assert!(d.dash_left > 4.5);
+        assert!(
+            d.heavy_left > 3.5,
+            "blocked Q cannot trigger follow-through"
+        );
+        let mut light = shield().with_technique(Technique::CrimsonMark);
+        light.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        tick(&mut light, 26, 1.3);
+        assert_eq!(light.cue, Cue::ShieldBlock);
+        assert_eq!(light.combo_hits, 0);
+        let mut heavy = shield();
+        heavy.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        tick(&mut heavy, 61, 1.3);
+        assert_eq!(heavy.target_hp, SHIELD_HP - 15);
+        assert_eq!(heavy.cue, Cue::ShieldBreak);
+        assert_eq!(heavy.target.pose, Move::Open);
+        let mut flank = shield();
+        flank.target_bearing = -1.0;
+        flank.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        tick(&mut flank, 26, 1.3);
+        assert_eq!(flank.target_hp, SHIELD_HP - 16);
+        let mut ng = shield().with_cycle(4);
+        assert_eq!(ng.target_hp, 168);
+        ng.restart();
+        assert!(ng.shield);
+        assert_eq!(ng.target_hp, 168);
+    }
+    #[test]
+    fn shield_has_guard_then_slash_then_area_pattern() {
+        let mut d = Duel::new(false).with_shield(true);
+        d.target_wait = 0.0;
+        d.tick(0.01, 1.7, 1.0);
+        assert_eq!(d.target.pose, Move::Guard);
+        tick(&mut d, 160, 1.7);
+        assert_eq!(d.target.pose, Move::Windup);
+        tick(&mut d, 155, 1.7);
+        assert_eq!(d.target.pose, Move::AreaWindup);
+    }
+    #[test]
+    fn ash_trades_dash_for_faster_sweep_without_changing_damage_or_roll() {
+        let mut d = Duel::equipped(false, Gear::from_query("ash"));
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.heavy_left, 6.5);
+        assert_eq!(d.heavy_damage(), 15);
+        tick(&mut d, 100, 4.0);
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        assert_eq!(d.dash_left, 6.5);
+        assert_eq!(d.dodge_cost(), 26.0);
+        d.restart();
+        assert_eq!(d.gear, Gear::Ash);
     }
 }

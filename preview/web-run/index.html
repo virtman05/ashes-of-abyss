@@ -1,19 +1,48 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Пепел Бездны · Карта забега</title>
 <style>
-:root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.cards:has(>.route){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:420px){.cards:has(>.route){grid-template-columns:1fr}}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}.gear-list{display:grid;gap:.55rem;margin:.75rem 0 1rem}.gear-item{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.6rem;padding:.7rem;border:1px solid var(--line);border-radius:.7rem}.gear-item p{margin:0;color:var(--dim);font-size:.88rem}.gear-item button{padding:.4rem .7rem}.equipped{color:var(--leaf);font-size:.84rem}[hidden]{display:none!important}
+:root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.cards:has(>.route){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:420px){.cards:has(>.route){grid-template-columns:1fr}}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}
+main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;margin-top:1.1rem;align-items:start}.play-grid>.panel{margin-top:0;min-width:0}
+#loadout{padding:1rem;margin:0;min-width:0;background:#202927}
+#loadout summary{display:flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:44px;font-weight:700;cursor:pointer;list-style:none}
+#loadout summary::-webkit-details-marker{display:none}#loadout summary::after{content:"＋";color:var(--gold)}#loadout[open] summary::after{content:"−"}
+#loadout summary:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+#loadout-heading{display:none;margin:0 0 .85rem;font-size:1.27rem}.gear-section-title{margin:.8rem 0 .35rem;font-family:inherit;font-size:.73rem;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
+.gear-list{list-style:none;display:grid;gap:.48rem;padding:0;margin:0}.gear-item{overflow-wrap:anywhere;border:1px solid var(--line);border-radius:.68rem;padding:.65rem;background:#1a2220}
+#loadout-slot{background:#262d24;border-color:#716549}.gear-item strong{display:block;font-size:.94rem}.gear-item p{margin:.2rem 0;color:var(--dim);font-size:.83rem}.gear-item button{padding:.35rem .7rem;margin-top:.36rem}.equipped{color:var(--leaf);font-size:.8rem}
+@media(min-width:781px){.has-loadout .play-grid{grid-template-columns:minmax(0,1fr) clamp(242px,27vw,315px)}#loadout{grid-column:2;grid-row:1;position:sticky;top:.8rem}#loadout summary{display:none}#loadout-heading{display:block}}
+@media(max-width:780px){#loadout{grid-row:1;padding:.35rem .75rem}#loadout[open]{padding-bottom:.8rem}}
+[hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.34 · тест забега</div>
+<div class="chapter">Пепел Бездны · Alpha 0.34.1 · тест забега</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
+<div class="play-grid">
 <section id="view" class="panel" aria-labelledby="screenTitle"></section>
+<details id="loadout" class="panel" hidden>
+ <summary>Инвентарь и экипировка</summary>
+ <div>
+  <h2 id="loadout-heading">Инвентарь и экипировка</h2>
+  <h3 class="gear-section-title">Надетый талисман</h3>
+  <div id="loadout-slot" class="gear-item"></div>
+  <h3 class="gear-section-title">Инвентарь</h3>
+  <ul id="loadout-items" class="gear-list"></ul>
+ </div>
+</details>
+</div>
 <p id="notices" class="dim" role="status" aria-live="polite"></p>
 <p class="dim foot">Талисманы действуют только в текущем забеге. Экипировать можно один. На телефоне удобнее играть горизонтально.</p>
 </main>
 <script>
 "use strict";
 const view=document.querySelector("#view"), summary=document.querySelector("#summary"), title=document.querySelector("#screenTitle"), app=document.querySelector("#app"), notices=document.querySelector("#notices");
+const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items");
+const wide=matchMedia("(min-width: 781px)");
+let mobileOpen=false;
+wide.addEventListener("change",()=>{loadout.open=wide.matches||mobileOpen;});
+loadout.addEventListener("toggle",()=>{if(!wide.matches)mobileOpen=loadout.open;});
+loadout.open=wide.matches;
 const legacyKey="ashes-harness-run-v1", storageKey="ashes-harness-run-v2";
 const rewards={
  fight:{id:"scout",name:"Знак следопыта",effect:"Выносливость восстанавливается на 40/с вместо 29/с."},
@@ -66,7 +95,12 @@ function status(){
 }
 function page(next,label,html,cardActions=[]){
  if(frame){frame.remove();frame=null;}if(pending){clearTimeout(pending);pending=null;}
- screen=next;title.textContent=label;app.classList.toggle("arena",["fight","samurai","stalker"].includes(next));view.innerHTML=html;notice("");status();
+ screen=next;title.textContent=label;app.classList.toggle("arena",["fight","samurai","stalker"].includes(next));
+ const showLoadout=["map","reward","finish","chest"].includes(next);
+ loadout.hidden=!showLoadout;app.classList.toggle("has-loadout",showLoadout);
+ view.innerHTML=html;notice("");status();
+ if(showLoadout)renderLoadout();
+
  if(cardActions.length){const row=document.createElement("div");row.className="cards";row.append(...cardActions);view.append(row);}
 }
 const trail='<svg viewBox="0 0 420 166" role="img" aria-label="Старт, выбор между поляной, дуэлью, засадой или сундуком, затем выход"><path d="M92 83 L210 24 L328 83 M92 83 L210 63 L328 83 M92 83 L210 102 L328 83 M92 83 L210 141 L328 83" fill="none" stroke="#847557" stroke-width="2" stroke-dasharray="6 6"/><g stroke="#dbb679" fill="#292e27" stroke-width="2"><circle cx="92" cy="83" r="13"/><circle cx="210" cy="24" r="15"/><circle cx="210" cy="63" r="15"/><circle cx="210" cy="102" r="15"/><circle cx="210" cy="141" r="15"/><circle cx="328" cy="83" r="13"/></g><g fill="#f3e5c7" text-anchor="middle" font-family="system-ui"><text x="92" y="87" font-size="12">●</text><text x="210" y="29" font-size="13">Б</text><text x="210" y="68" font-size="13">Д</text><text x="210" y="107" font-size="13">З</text><text x="210" y="146" font-size="13">С</text><text x="328" y="88" font-size="12">✓</text></g></svg>';
@@ -83,7 +117,7 @@ function map(){
   : count ? "Впереди ещё один бой. Выбери талисман перед входом или закончи забег сейчас."
   : "Выбери первый узел. Полученный талисман поможет в следующем бою.";
  const choices=run.finished ? [] : Object.keys(routeButtons).filter(available).map(key=>routeButtons[key]());
- const extra=count?[action("Экипировка",()=>equipment()),run.finished?action("Новый забег",reset):action("К выходу из леса",finish)]:[];
+ const extra=count?[run.finished?action("Новый забег",reset):action("К выходу из леса",finish)]:[];
  page("map","Карта забега",'<div class="chapter">Глава 01 · Проклятый лес</div><h2>Развилка у старого тракта</h2>'+trail+'<p>'+detail+'</p>',choices);
  if(extra.length){const row=document.createElement("div");row.className="cards";row.style.marginTop=choices.length?".75rem":"0";row.append(...extra);view.append(row);}
 }
@@ -95,33 +129,41 @@ function finish(){
 }
 function reset(){run=emptyRun();try{localStorage.removeItem(legacyKey);}catch{}save();map();focus();}
 function equip(id){
- if(run.finished||!owns(id))return;
+ if(loadout.hidden||run.finished||!owns(id))return;
  run.equipped=gear()===id ? null : id;
- save();status();
+ save();status();renderLoadout(true,id);
 }
-function inventory(redraw){
- const list=document.createElement("div");list.className="gear-list";
- for(const route of run.completed){
-  const item=rewards[route], current=gear()===item.id, card=document.createElement("div");
-  card.className="gear-item";
-  const desc=document.createElement("div"),name=document.createElement("strong"),effect=document.createElement("p");
-  name.textContent=item.name;effect.textContent=item.effect;desc.append(name,effect);
-  if(current){const badge=document.createElement("span");badge.className="equipped";badge.textContent="Экипирован";desc.append(badge);}
-  card.append(desc);
+function gearInfo(target,name,effect){
+ const heading=document.createElement("strong"), body=document.createElement("p");
+ heading.textContent=name;body.textContent=effect;target.append(heading,body);
+}
+function renderLoadout(refocus=false,changed=null){
+ slot.replaceChildren();items.replaceChildren();
+ const current=gear(), owned=run.completed.map(route=>rewards[route]);
+ const equipped=owned.find(item=>item.id===current);
+ let nextFocus;
+ if(equipped){
+  gearInfo(slot,equipped.name,equipped.effect);
   if(!run.finished){
-   const b=action(current?"Снять":"Экипировать",()=>{equip(item.id);redraw();},{primary:!current});
-   b.setAttribute("aria-label",(current?"Снять: ":"Экипировать: ")+item.name);
-   card.append(b);
+   nextFocus=action("Снять",()=>equip(equipped.id));
+   nextFocus.setAttribute("aria-label","Снять: "+equipped.name);slot.append(nextFocus);
   }
-  list.append(card);
+ }else gearInfo(slot,"Ячейка пуста","Можно надеть один талисман перед боем самурая.");
+ for(const item of owned){
+  const card=document.createElement("li");card.className="gear-item";
+  gearInfo(card,item.name,item.effect);
+  if(item.id===current){
+   const badge=document.createElement("span");badge.className="equipped";badge.textContent="Надет";card.append(badge);
+  }else if(!run.finished){
+   const verb=current?"Заменить на":"Надеть";
+   const button=action(verb,()=>equip(item.id),{primary:true});
+   button.setAttribute("aria-label",verb+": "+item.name);card.append(button);
+   if(changed===item.id)nextFocus=button;
+  }
+  items.append(card);
  }
- return list;
-}
-function equipment(){
- if(!run.completed.length)return;
- page("gear","Экипировка","<p>Один талисман на бой. Эффекты действуют на самурая.</p>");
- view.append(inventory(equipment),action("На карту",()=>{map();focus();}));
- focus();
+ if(!owned.length){const empty=document.createElement("li");empty.className="gear-item dim";empty.textContent="Пока пусто. Первый талисман можно получить за бой или в сундуке.";items.append(empty);}
+ if(refocus)nextFocus?.focus();
 }
 function focus(){title.focus();}
 function chest(){if(!available("chest"))return;node="chest";page("chest","Сундук на перепутье","<p>Между корнями лежит старый сундук. Его можно открыть без боя.</p>",[action("Открыть сундук",()=>award("chest"),{primary:true}),action("На карту",()=>{map();focus();})]);focus();}
@@ -138,7 +180,7 @@ function samurai(kind="samurai"){
  const tips=forest
    ?"Вблизи преследователь может ударить дважды, издали — броситься вперёд. Не спеши отвечать между ударами. После промаха он открывается."
    :"Обычный замах можно парировать. Когда под стражем появляется красный круг, выйди за него или увернись в момент удара.";
- page(kind,forest?"Лесная засада":"Дуэль у каменных ворот",'<p>'+tips+' <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с откатом 5 с, E — круговой взмах с откатом 8 с, R — заново. Промах тоже запускает откат. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Настройка звука находится на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
+ page(kind,forest?"Лесная засада":"Дуэль у каменных ворот",'<p>'+tips+' <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с откатом 5 с, E — круговой взмах с откатом 8 с, R — заново. Кувырок самурая: откат 1,8 с и 26 выносливости (19 с «Осколком янтаря»). Промах тоже запускает откат. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Настройка звука находится на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер.");return;}
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title=forest?"3D-арена лесной засады":"3D-арена самурая";duelFrame.allow="fullscreen; autoplay";
@@ -153,7 +195,7 @@ function reward(kind){
  page("reward","Награда",'<p class="loot"></p><p class="dim"></p>');
  view.querySelector(".loot").textContent=item.name;
  view.querySelector(".dim").textContent=run.finished ? "Это второй талисман. Забег завершён." : "Можешь экипировать талисман сейчас, чтобы получить его эффект в следующем бою.";
- view.append(inventory(()=>reward(kind)));
+ if(!wide.matches){loadout.open=true;mobileOpen=true;}
  const row=document.createElement("div");row.className="cards";
  row.append(action(run.finished?"К выходу из леса":"Вернуться на карту",run.finished?finish:()=>{map();focus();},{primary:true}));
  view.append(row);focus();

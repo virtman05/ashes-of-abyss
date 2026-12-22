@@ -487,7 +487,7 @@ fn cue_text(cue: Cue) -> (String, Color) {
             Color::srgb(1.0, 0.60, 0.28),
         ),
         Cue::CloseWarning(_) => (
-            "Ближняя связка · второй удар".to_owned(),
+            "Ближняя связка · второй удар с задержкой".to_owned(),
             Color::srgb(1.0, 0.48, 0.29),
         ),
         Cue::StalkerOpen => (
@@ -624,6 +624,8 @@ pub(super) fn update_view(
                 enemy,
                 if near {
                     Color::srgb(1.0, 0.22, 0.12)
+                } else if duel.target.pose == Move::CloseSlash(2) {
+                    Color::srgb(0.98, 0.46, 0.40)
                 } else {
                     Color::srgb(0.97, 0.69, 0.22)
                 },
@@ -814,7 +816,9 @@ pub(super) fn update_view(
     };
     web::duel_hud(
         duel.stamina / 100.0,
-        if !duel.won
+        if duel.dodge_left > 0.0 && !duel.won && !duel.lost {
+            duel.dodge_left
+        } else if !duel.won
             && !duel.lost
             && duel.player.can_dodge()
             && duel.stamina >= duel.gear.dodge_cost()

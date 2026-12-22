@@ -83,7 +83,7 @@ impl Action {
             Move::AreaWindup => 1.23,
             Move::Lunge => 0.81,
             Move::CloseSlash(1) => 0.56,
-            Move::CloseSlash(_) => 0.61,
+            Move::CloseSlash(_) => 0.77,
             Move::Open => 0.93,
             Move::Retreat => 0.57,
             Move::Countered => 0.84,
@@ -113,11 +113,12 @@ pub const STALKER_HP: u8 = 78;
 pub const LUNGE_BEGIN: f32 = 0.40;
 pub const LUNGE_CONTACT: f32 = 0.68;
 pub const CLOSE_CONTACT_1: f32 = 0.31;
-pub const CLOSE_CONTACT_2: f32 = 0.39;
+pub const CLOSE_CONTACT_2: f32 = 0.53;
 const CLOSE_DISTANCE: f32 = 1.63;
 pub const DASH_RECHARGE: f32 = 5.0;
 pub const HEAVY_RECHARGE: f32 = 8.0;
 pub const DODGE_COST: f32 = 26.0;
+pub const DODGE_RECHARGE: f32 = 1.8;
 pub const LIGHT_CONTACT: f32 = 0.25;
 pub const HEAVY_CONTACT: f32 = 0.59;
 pub const HEAVY_RADIUS: f32 = 3.20;
@@ -209,6 +210,7 @@ pub struct Duel {
     pub cue: Cue,
     pub cue_left: f32,
     pub dash_left: f32,
+    pub dodge_left: f32,
     pub heavy_left: f32,
     pub stamina: f32,
     stamina_delay: f32,
@@ -234,6 +236,7 @@ impl Default for Duel {
             cue: Cue::Ready,
             cue_left: 0.0,
             dash_left: 0.0,
+            dodge_left: 0.0,
             heavy_left: 0.0,
             stamina: 100.0,
             stamina_delay: 0.0,
@@ -272,12 +275,13 @@ impl Duel {
         if self.won || self.lost {
             return;
         }
-        if keys.dodge && self.player.can_dodge() {
+        if keys.dodge && self.dodge_left <= 0.0 && self.player.can_dodge() {
             if self.stamina < self.gear.dodge_cost() {
                 self.signal(Cue::NoStamina);
                 return;
             }
             self.stamina -= self.gear.dodge_cost();
+            self.dodge_left = DODGE_RECHARGE;
             self.stamina_delay = 0.72;
             self.player = Action::new(Move::Dodge);
             self.buffered = false;
@@ -316,6 +320,7 @@ impl Duel {
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
         self.dash_left = (self.dash_left - dt).max(0.0);
+        self.dodge_left = (self.dodge_left - dt).max(0.0);
         self.heavy_left = (self.heavy_left - dt).max(0.0);
         self.stamina_delay = (self.stamina_delay - dt).max(0.0);
         if self.stamina_delay == 0.0 {
@@ -413,7 +418,9 @@ impl Duel {
                 if self.player.pose == Move::Dodge
                     && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
                 {
-                    self.target_missed = self.stalker;
+                    // Invulnerability defeats this hit, not the next swing.
+                    // Geometric escapes and parries still end the close chain.
+                    self.target_missed = self.stalker && close != 1;
                     outcome = Some(Cue::DodgeAvoided);
                 } else if !area
                     && self.player.pose == Move::Parry
@@ -637,7 +644,7 @@ mod tests {
         run(&mut d, 27, 1.4, 1.0);
         assert_eq!(d.cue, Cue::DodgeAvoided);
         assert_eq!(d.player_hp, 100);
-        run(&mut d, 57, 3.0, 1.0);
+        run(&mut d, 175, 3.0, 1.0);
         assert!(d.stamina > 74.0);
         d.stamina = 10.0;
         d.input(dodge);
@@ -831,7 +838,7 @@ mod tests {
         assert_eq!(close.player_hp, 90);
         assert_eq!(close.target.pose, Move::CloseSlash(2));
         assert_eq!(close.cue, Cue::CloseWarning(2));
-        run(&mut close, 40, 1.4, 1.0);
+        run(&mut close, 54, 1.4, 1.0);
         assert_eq!(close.player_hp, 77);
         let mut missed = start();
         run(&mut missed, 1, 1.4, 1.0);
@@ -933,6 +940,98 @@ mod tests {
             (d.gear, d.player_hp, d.gear.dodge_cost(), d.gear.regen()),
             (Gear::Standard, 100, 26.0, 29.0)
         );
+    }
+
+    #[test]
+    fn dodge_cooldown_is_exact_and_amber_only_changes_cost() {
+        let dodge = Keys {
+            dodge: true,
+            ..Default::default()
+        };
+        for gear in [Gear::Standard, Gear::Amber] {
+            let mut duel = Duel {
+                target_wait: 99.0,
+                ..Duel::equipped(false, gear)
+            };
+            duel.input(dodge);
+            assert_eq!(duel.dodge_left, DODGE_RECHARGE);
+            assert_eq!(duel.player.pose, Move::Dodge);
+            assert_eq!(duel.stamina, 100.0 - gear.dodge_cost());
+            // Exactly half the lifetime has elapsed; take no second action.
+            duel.tick(0.9, 10.0, 1.0);
+            let stamina = duel.stamina;
+            assert_eq!(duel.dodge_left, 0.9);
+            for _ in 0..10 {
+                duel.input(dodge);
+            }
+            assert!(duel.player.free());
+            assert_eq!(duel.dodge_left, 0.9);
+            assert_eq!(duel.stamina, stamina);
+            duel.input(LIGHT);
+            assert_eq!(duel.player.pose, Move::Light(1));
+            duel.tick(0.9, 10.0, 1.0);
+            assert!(
+                duel.player.free(),
+                "blocked rolls must not queue themselves"
+            );
+            assert_eq!(duel.dodge_left, 0.0);
+            duel.input(dodge);
+            assert_eq!(duel.player.pose, Move::Dodge);
+            assert_eq!(duel.dodge_left, DODGE_RECHARGE);
+            duel.restart();
+            assert_eq!(duel.dodge_left, 0.0);
+            assert_eq!(duel.gear, gear);
+        }
+    }
+
+    #[test]
+    fn dodging_first_in_place_does_not_cancel_delayed_followup() {
+        let dodge = Keys {
+            dodge: true,
+            ..Default::default()
+        };
+        let prepare = || {
+            let mut duel = Duel::new(true);
+            duel.target = Action::new(Move::CloseSlash(1));
+            run(&mut duel, 10, 1.4, 1.0);
+            duel.input(dodge);
+            run(&mut duel, 23, 1.4, 1.0);
+            assert_eq!(duel.cue, Cue::DodgeAvoided);
+            assert_eq!(duel.player_hp, 100);
+            duel
+        };
+
+        let mut stayed = prepare();
+        run(&mut stayed, 26, 1.4, 1.0);
+        assert_eq!(stayed.target.pose, Move::CloseSlash(2));
+        run(&mut stayed, 35, 1.4, 1.0);
+        assert_eq!(stayed.player_hp, 100, "second contact is delayed");
+        stayed.input(dodge);
+        assert!(stayed.player.free(), "re-rolling before cooldown must fail");
+        run(&mut stayed, 20, 1.4, 1.0);
+        assert_eq!(stayed.player_hp, 87);
+
+        let mut parried = prepare();
+        run(&mut parried, 61, 1.4, 1.0);
+        parried.input(PARRY);
+        run(&mut parried, 20, 1.4, 1.0);
+        assert_eq!(parried.cue, Cue::Parry);
+        assert_eq!(parried.target.pose, Move::Countered);
+        assert_eq!(parried.player_hp, 100);
+
+        let mut escaped = prepare();
+        run(&mut escaped, 26, 2.40, 1.0);
+        assert_eq!(escaped.target.pose, Move::Open);
+        assert_eq!(escaped.player_hp, 100);
+
+        let mut final_miss = prepare();
+        run(&mut final_miss, 26, 1.4, 1.0);
+        run(&mut final_miss, 76, 2.2, 1.0);
+        assert_eq!(final_miss.target.pose, Move::Open);
+        assert!(final_miss.target.duration() - final_miss.target.elapsed > 0.85);
+        final_miss.input(LIGHT);
+        run(&mut final_miss, 30, 1.4, 1.0);
+        assert_eq!(final_miss.target_hp, STALKER_HP - 16);
     }
 
     #[test]

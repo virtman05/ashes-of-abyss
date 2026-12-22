@@ -172,7 +172,7 @@ fn update_duel(
     let delta = target.translation - player.translation;
     let enemy_dir = delta.normalize_or_zero();
     if arena.duel.player.free() {
-        let d = if keys.dodge {
+        let d = if keys.dodge && arena.duel.dodge_left <= 0.0 {
             if walk == Vec3::ZERO {
                 arena.facing
             } else {
@@ -202,6 +202,7 @@ fn update_duel(
     }
     if !arena.duel.player.free()
         && keys.dodge
+        && arena.duel.dodge_left <= 0.0
         && arena.duel.player.can_dodge()
         && arena.duel.stamina >= arena.duel.gear.dodge_cost()
         && walk != Vec3::ZERO

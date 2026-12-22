@@ -101,11 +101,30 @@ pub struct Keys {
     pub heavy: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Light,
+    Q,
+    E,
+}
+
+impl Link {
+    fn keys(self) -> Keys {
+        Keys {
+            light: self == Self::Light,
+            dash: self == Self::Q,
+            heavy: self == Self::E,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Action {
     pub pose: Move,
     pub elapsed: f32,
     contact_done: bool,
+    pub linked: bool,
 }
 
 impl Action {
@@ -114,6 +133,7 @@ impl Action {
             pose,
             elapsed: 0.0,
             contact_done: false,
+            linked: false,
         }
     }
 
@@ -152,6 +172,30 @@ impl Action {
         }
         self.contact_done = true;
         true
+    }
+
+    fn link_contact(self) -> Option<(Link, f32, f32)> {
+        match self.pose {
+            Move::Light(_) => Some((Link::Light, LIGHT_CONTACT, 0.12)),
+            Move::Dash => Some((Link::Q, 0.235, 0.10)),
+            Move::Heavy => Some((Link::E, HEAVY_CONTACT, 0.20)),
+            Move::Shoot(shot) => Some((
+                match shot {
+                    Shot::Normal => Link::Light,
+                    Shot::Pierce => Link::Q,
+                    Shot::Volley => Link::E,
+                },
+                shot.contact(),
+                0.10,
+            )),
+            _ => None,
+        }
+    }
+
+    pub fn can_link(self, link: Link) -> bool {
+        self.link_contact().is_some_and(|(current, contact, _)| {
+            current != link && self.elapsed >= (contact - 0.12).max(0.0)
+        })
     }
 
     pub fn free(self) -> bool {
@@ -613,6 +657,9 @@ pub struct Duel {
     pub won: bool,
     pub lost: bool,
     buffered: bool,
+    queued_link: Option<Link>,
+    flow_count: u8,
+    flow_left: f32,
     next_area: bool,
     target_missed: bool,
 }
@@ -682,6 +729,9 @@ impl Default for Duel {
             won: false,
             lost: false,
             buffered: false,
+            queued_link: None,
+            flow_count: 0,
+            flow_left: 0.0,
             next_area: false,
             target_missed: false,
         }
@@ -1391,7 +1441,57 @@ impl Duel {
         self.player_hp = hp;
     }
 
-    pub fn input(&mut self, keys: Keys) {
+    fn link_ready(&self, link: Link) -> bool {
+        match link {
+            Link::Light => true,
+            Link::Q => {
+                self.dash_left <= 0.0 && (self.class != FighterClass::Mage || self.mana >= 30.0)
+            }
+            Link::E => {
+                self.heavy_left <= 0.0 && (self.class != FighterClass::Mage || self.mana >= 42.0)
+            }
+        }
+    }
+
+    pub fn flow_status(&self) -> String {
+        if self.won || self.lost {
+            return String::new();
+        }
+        if let Some(link) = self.queued_link {
+            return format!(
+                "Связка: {} в очереди",
+                match link {
+                    Link::Light => "удар",
+                    Link::Q => "Q",
+                    Link::E => "E",
+                }
+            );
+        }
+        if self.flow_left > 0.0 && self.flow_count > 0 {
+            return format!("Цепь приёмов ×{}", self.flow_count + 1);
+        }
+        String::new()
+    }
+
+    fn break_flow(&mut self) {
+        self.queued_link = None;
+        self.flow_count = 0;
+        self.flow_left = 0.0;
+    }
+
+    fn begin_action(&mut self, pose: Move, linked: bool) {
+        self.player = Action::new(pose);
+        self.player.linked = linked;
+        if linked {
+            self.buffered = false;
+            self.flow_count = self.flow_count.saturating_add(1).min(9);
+            self.flow_left = 1.5;
+        } else {
+            self.break_flow();
+        }
+    }
+
+    pub fn input(&mut self, mut keys: Keys) {
         if self.won || self.lost {
             return;
         }
@@ -1404,6 +1504,7 @@ impl Duel {
             self.dodge_left = DODGE_RECHARGE;
             self.stamina_delay = 0.72;
             self.player = Action::new(Move::Dodge);
+            self.break_flow();
             self.buffered = false;
             self.signal(Cue::Dodge);
             return;
@@ -1411,8 +1512,40 @@ impl Duel {
         if keys.light && matches!(self.player.pose, Move::Light(1 | 2)) {
             self.buffered = true;
         }
+        let mut linked = false;
         if !self.player.free() {
-            return;
+            let requested = if keys.heavy {
+                Some(Link::E)
+            } else if keys.dash {
+                Some(Link::Q)
+            } else if keys.light {
+                Some(Link::Light)
+            } else {
+                None
+            };
+            if let Some(link) = requested.filter(|&l| self.player.can_link(l) && self.link_ready(l))
+            {
+                if self.queued_link.is_none() {
+                    self.queued_link = Some(link);
+                }
+            }
+            if let Some(link) = self.queued_link {
+                if self
+                    .player
+                    .link_contact()
+                    .is_some_and(|(_, contact, follow)| {
+                        self.player.contact_done && self.player.elapsed >= contact + follow
+                    })
+                    && self.link_ready(link)
+                {
+                    self.queued_link = None;
+                    keys = link.keys();
+                    linked = true;
+                }
+            }
+            if !linked {
+                return;
+            }
         }
         if self.class == FighterClass::Mage {
             let (action, cost) = if keys.heavy && self.heavy_left <= 0.0 {
@@ -1431,7 +1564,7 @@ impl Duel {
                 return;
             }
             self.mana -= cost;
-            self.player = Action::new(action);
+            self.begin_action(action, linked);
             match action {
                 Move::Heavy => self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 9.0 },
                 Move::Parry => self.parry_left = 5.0,
@@ -1442,21 +1575,21 @@ impl Duel {
         }
         if self.class == FighterClass::Archer {
             if keys.heavy && self.heavy_left <= 0.0 {
-                self.player = Action::new(Move::Shoot(Shot::Volley));
+                self.begin_action(Move::Shoot(Shot::Volley), linked);
                 self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 8.0 };
             } else if keys.parry && self.parry_left <= 0.0 {
-                self.player = Action::new(Move::Backstep);
+                self.begin_action(Move::Backstep, linked);
                 self.parry_left = 4.0;
             } else if keys.dash && self.dash_left <= 0.0 {
-                self.player = Action::new(Move::Shoot(Shot::Pierce));
+                self.begin_action(Move::Shoot(Shot::Pierce), linked);
                 self.dash_left = self.q_card_cooldown(6.5);
             } else if keys.light {
-                self.player = Action::new(Move::Shoot(Shot::Normal));
+                self.begin_action(Move::Shoot(Shot::Normal), linked);
             }
             return;
         }
         if keys.heavy && self.heavy_left <= 0.0 {
-            self.player = Action::new(Move::Heavy);
+            self.begin_action(Move::Heavy, linked);
             self.rage_surge = self.class == FighterClass::Barbarian && self.rage >= 60;
             if self.rage_surge {
                 self.rage -= 60;
@@ -1467,17 +1600,17 @@ impl Duel {
                 HEAVY_RECHARGE
             };
         } else if keys.parry && self.parry_left <= 0.0 {
-            self.player = Action::new(Move::Parry);
+            self.begin_action(Move::Parry, linked);
             self.parry_left = PARRY_RECHARGE;
         } else if keys.dash && self.dash_left <= 0.0 {
-            self.player = Action::new(Move::Dash);
+            self.begin_action(Move::Dash, linked);
             self.dash_left = self.q_card_cooldown(if self.gear == Gear::Ash {
                 6.5
             } else {
                 DASH_RECHARGE
             });
         } else if keys.light {
-            self.player = Action::new(Move::Light(1));
+            self.begin_action(Move::Light(1), linked);
             self.combo_hits = 0;
             self.buffered = false;
         }
@@ -1531,6 +1664,10 @@ impl Duel {
             return None;
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
+        self.flow_left = (self.flow_left - dt).max(0.0);
+        if self.flow_left == 0.0 {
+            self.flow_count = 0;
+        }
         self.relic_barrier_left = (self.relic_barrier_left - dt).max(0.0);
         self.boss_relic_left = (self.boss_relic_left - dt).max(0.0);
         if self.class == FighterClass::Mage {
@@ -1981,6 +2118,7 @@ impl Duel {
                         });
                     }
                     self.buffered = false;
+                    self.break_flow();
                     self.lost = self.player_hp == 0;
                     outcome = Some(if self.lost {
                         Cue::Loss
@@ -2006,6 +2144,7 @@ impl Duel {
                     _ => Move::Idle,
                 };
                 self.buffered = false;
+                self.queued_link = None;
                 self.player = Action::new(next);
             }
             if !self.target.free() && self.target.elapsed >= self.target.duration() {
@@ -4314,5 +4453,123 @@ mod rune_tests {
         d.ranged_hit = Some((Shot::Normal, 1.0));
         d.tick(0.01, 4.0, 1.0);
         assert_eq!(d.rune_stacks, 1);
+    }
+}
+
+#[cfg(test)]
+mod combat_flow_tests {
+    use super::*;
+    fn run(d: &mut Duel, frames: usize) {
+        for _ in 0..frames {
+            d.input(Keys::default());
+            d.tick(0.01, 1.4, 1.0);
+        }
+    }
+    const ATTACK: Keys = Keys {
+        light: true,
+        dash: false,
+        dodge: false,
+        heavy: false,
+        parry: false,
+    };
+    const Q: Keys = Keys {
+        dash: true,
+        light: false,
+        dodge: false,
+        heavy: false,
+        parry: false,
+    };
+    const E: Keys = Keys {
+        heavy: true,
+        light: false,
+        dash: false,
+        dodge: false,
+        parry: false,
+    };
+    const DODGE: Keys = Keys {
+        dodge: true,
+        light: false,
+        dash: false,
+        heavy: false,
+        parry: false,
+    };
+
+    #[test]
+    fn actual_three_skill_chain_respects_contacts_and_cooldowns() {
+        let mut d = Duel {
+            target_wait: 20.0,
+            target_hp: 200,
+            ..Default::default()
+        };
+        d.input(ATTACK);
+        d.input(Q); // too early: no buffering or cooldown.
+        assert!(d.queued_link.is_none());
+        run(&mut d, 19);
+        d.input(Q);
+        assert_eq!(d.queued_link, Some(Link::Q));
+        assert_eq!(d.player.pose, Move::Light(1));
+        assert_eq!(d.dash_left, 0.0);
+        run(&mut d, 22);
+        assert_eq!(d.player.pose, Move::Dash);
+        assert!(d.player.linked);
+        assert!(d.dash_left > 4.8);
+        assert_eq!(d.target_hp, 184);
+        run(&mut d, 15);
+        d.input(E);
+        run(&mut d, 23);
+        assert_eq!(d.player.pose, Move::Heavy);
+        assert!(d.player.linked);
+        assert!(d.heavy_left > 6.0);
+        assert_eq!(d.target_hp, 153);
+        run(&mut d, 60);
+        assert_eq!(d.target_hp, 153 - HEAVY_DAMAGE);
+        assert!(d.flow_status().contains("×3"));
+        d.input(Q);
+        assert!(d.queued_link.is_none()); // cooldown remains active.
+    }
+
+    #[test]
+    fn dodge_cancels_the_queued_skill_without_spending_its_cooldown() {
+        let mut d = Duel {
+            target_wait: 20.0,
+            ..Default::default()
+        };
+        d.input(ATTACK);
+        run(&mut d, 18);
+        d.input(Q);
+        assert_eq!(d.queued_link, Some(Link::Q));
+        // No frames processing input between contact and dodge.
+        for _ in 0..15 {
+            d.tick(0.01, 1.4, 1.0);
+        }
+        d.input(DODGE);
+        assert_eq!(d.player.pose, Move::Dodge);
+        assert_eq!(d.queued_link, None);
+        assert_eq!(d.dash_left, 0.0);
+        run(&mut d, 100);
+        assert!(d.player.free());
+        assert_eq!(d.stamina < 100.0, true);
+    }
+
+    #[test]
+    fn mage_link_keeps_mana_cost_and_released_projectile() {
+        let mut d = Duel {
+            target_wait: 20.0,
+            ..Default::default()
+        }
+        .with_class(FighterClass::Mage);
+        d.input(ATTACK);
+        run(&mut d, 28);
+        d.input(Q);
+        run(&mut d, 21);
+        assert_eq!(d.released_shot, Some(Shot::Normal));
+        assert_eq!(d.player.pose, Move::Shoot(Shot::Pierce));
+        assert!(d.player.linked);
+        assert!(d.mana < 80.0 && d.dash_left > 0.0);
+        d.mana = 0.0;
+        run(&mut d, 55);
+        d.input(E);
+        assert!(d.queued_link.is_none());
+        assert_eq!(d.heavy_left, 0.0);
     }
 }

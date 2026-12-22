@@ -1413,22 +1413,22 @@ pub(super) fn update_view(
             label.0 = value;
         }
     }
-    let available = |cooldown: f32, cost: f32| {
+    let available = |cooldown: f32, cost: f32, link: Option<super::duel::Link>| {
         if duel.won || duel.lost || duel.stamina < cost {
             -1.0
         } else if cooldown > 0.0 {
             cooldown
-        } else if !duel.player.free() {
+        } else if !duel.player.free() && !link.is_some_and(|l| duel.player.can_link(l)) {
             -2.0
         } else {
             0.0
         }
     };
-    let mana_available = |cd: f32, cost: f32| {
+    let mana_available = |cd: f32, cost: f32, link| {
         if duel.class == super::duel::FighterClass::Mage && duel.mana < cost && cd <= 0.0 {
             -1.0
         } else {
-            available(cd, 0.0)
+            available(cd, 0.0, link)
         }
     };
     web::duel_hud(
@@ -1444,10 +1444,10 @@ pub(super) fn update_view(
         } else {
             -1.0
         },
-        mana_available(duel.dash_left, 30.0),
-        mana_available(duel.heavy_left, 42.0),
+        mana_available(duel.dash_left, 30.0, Some(super::duel::Link::Q)),
+        mana_available(duel.heavy_left, 42.0, Some(super::duel::Link::E)),
         duel.rage,
-        mana_available(duel.parry_left, 20.0),
+        mana_available(duel.parry_left, 20.0, None),
         duel.mana,
     );
     let mut build = duel.rune_status();
@@ -1464,6 +1464,13 @@ pub(super) fn update_view(
     } else if !technique.is_empty() {
         build.push_str(" · ");
         build.push_str(&technique);
+    }
+    let flow = duel.flow_status();
+    if !flow.is_empty() {
+        if !build.is_empty() {
+            build.push_str(" · ");
+        }
+        build.push_str(&flow);
     }
     web::duel_status(
         &format!(

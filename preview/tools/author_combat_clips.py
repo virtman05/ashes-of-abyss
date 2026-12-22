@@ -82,6 +82,12 @@ clips['CombatDash']=retime('Dash',[(0,None),(.19,.07),(.38,.12),(.56,.20),(.65,.
 # Commit one broad circular slash, not a sped-up multi-hit combo.
 clips['CombatSweep']=retime('Light3',[(0,None),(.20,.0),(.40,.035),(.596,.10),(.74,.20),(.83,.27),(.92,.82),(1,None)])
 clips['AxeSlam']=retime('HeavyCombo',[(0,None),(.20,.54),(.43,.60),(.53,.63),(.596,.70),(.76,.80),(1,None)])
+# The axe has a deliberate diagonal windup, reverse follow-through and overhead chop.
+clips['AxeSlash1']=retime('HeavyCombo',[(0,None),(.22,.04),(.41,.19),(.64,.30),(.82,.43),(1,None)])
+clips['AxeSlash2']=retime('Light2',[(0,None),(.20,.09),(.391,.61),(.66,.88),(1,None)])
+clips['AxeSlash3']=retime('HeavyCombo',[(0,None),(.16,.54),(.347,.70),(.58,.80),(.82,.92),(1,None)])
+# Recovery-link cuts use a reverse slash from an already extended stance.
+clips['LinkSlash']=retime('Light2',[(0,.86),(.10,.15),(.41,.61),(.70,.80),(1,None)])
 # Casting uses the actual rig, feet and torso. Point the staff along the launched
 # spell, raise it for the charge, or direct it towards the ground for the circle.
 charge=aim_staff(sample('Light1',.10),[.25,.95,.20])
@@ -95,6 +101,10 @@ clips['MageWard']=[(0,idle),(.10,ward),(.78,ward),(1,idle)]
 # Archer uses the real bow IK for the hands; a planted stance changes the legs and torso.
 bow=sample('Parry',.20)
 clips['BowFocus']=[(0,idle),(.18,bow),(.74,bow),(1,idle)]
+bow_power=blend(bow,sample('Light1',.16),.35)
+bow_volley=blend(bow,sample('Light2',.18),.45)
+clips['BowPierce']=[(0,idle),(.26,bow_power),(.74,bow_power),(.86,bow),(1,idle)]
+clips['BowVolley']=[(0,idle),(.22,bow_volley),(.52,bow_power),(.74,bow_volley),(.85,bow),(1,idle)]
 # Retreat with a reversed walking motion, with the feet returning to the stance.
 clips['CombatBackstep']=retime('Walk',[(0,None),(.18,.85),(.44,.55),(.70,.25),(1,None)])
 

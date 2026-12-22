@@ -308,6 +308,18 @@ fn update_duel(
     }
     let before_action = arena.duel.player.pose;
     arena.duel.input(keys);
+    if arena.duel.player.linked && arena.duel.player.pose != before_action {
+        let heading = if walk != Vec3::ZERO {
+            walk
+        } else if (ranged || delta.length() < 4.65) && enemy_dir != Vec3::ZERO {
+            enemy_dir
+        } else {
+            arena.facing
+        };
+        arena.direction = heading;
+        arena.facing = heading;
+        rotate(&mut player, heading);
+    }
     if magician && arena.duel.player.pose == Move::Heavy && before_action != Move::Heavy {
         arena.player_cast_center = target.translation;
     }
@@ -601,8 +613,15 @@ fn update_duel(
         arena.cast_center = player.translation;
     }
     if arena.duel.player.pose != before_action {
+        if arena.duel.player.linked {
+            web::duel_sound("link");
+        }
         match arena.duel.player.pose {
-            Move::Light(_) => web::duel_sound("slash"),
+            Move::Light(_) => web::duel_sound(if arena.duel.class == FighterClass::Barbarian {
+                "axe-slash"
+            } else {
+                "slash"
+            }),
             Move::Dodge | Move::Backstep => web::duel_sound("dodge"),
             Move::Dash => web::duel_sound("dash"),
             Move::Heavy => web::duel_sound(if magician { "magic" } else { "sweep" }),

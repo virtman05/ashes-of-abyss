@@ -174,6 +174,8 @@ export function duel_sound(event) {
             tone(t,0.23,0.13,620,410,'triangle',0.025);tone(t+0.14,0.30,0.10,830,550,'sine',0.035);break;
         case 'magic': tone(t,0.22,0.16,550,170,'sine',0.02);grit(t+0.035,0.18,0.19,1800,680,1.3,0.035);break;
         case 'arrow': grit(t,0.12,0.28,2700,620,0.95,0.004); tone(t,0.09,0.12,290,140,'triangle'); break;
+        case 'link': tone(t,0.12,0.08,660,990,'triangle',0.009); break;
+        case 'axe-slash': grit(t,0.26,0.32,720,170,1.3,0.035); tone(t+0.12,0.14,0.10,125,70,'triangle'); break;
         case 'slash':
             grit(t,0.235,0.34,2050,390,1.25,0.032,110); grit(t+0.043,0.11,0.12,3650,1210,0.85,0.016,660); break;
         case 'dash':
@@ -218,7 +220,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.54</span>
+      <span class="duel-version">ALPHA 0.55</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>

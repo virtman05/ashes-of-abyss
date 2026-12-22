@@ -241,7 +241,9 @@ pub(super) fn weapon_ribbons(
         }
         let chain = &effects.samples[index];
         let tint = if index == 0 {
-            if arena.duel.class == FighterClass::Barbarian {
+            if a.linked {
+                [0.62, 0.88, 1.0]
+            } else if arena.duel.class == FighterClass::Barbarian {
                 [1.0, 0.40, 0.13]
             } else {
                 [1.0, 0.85, 0.42]

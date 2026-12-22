@@ -376,6 +376,7 @@ pub struct Duel {
     pub rage: u8,
     pub released_shot: Option<Shot>,
     pub ranged_hit: Option<(Shot, f32)>,
+    pub ranged_missed: bool,
     pub rage_surge: bool,
     pub technique: Technique,
     pub weapon: Weapon,
@@ -425,6 +426,7 @@ impl Default for Duel {
             rage: 0,
             released_shot: None,
             ranged_hit: None,
+            ranged_missed: false,
             rage_surge: false,
             technique: Technique::None,
             weapon: Weapon::Katana,
@@ -883,7 +885,7 @@ impl Duel {
                 _ => None,
             }
         };
-        let mut outcome = None;
+        let mut outcome = std::mem::take(&mut self.ranged_missed).then_some(Cue::Miss);
         if let Some((reach, arc, damage, cue)) = attack {
             if distance <= reach && facing >= arc {
                 let casting = self.mage && self.target.pose == Move::Cast;

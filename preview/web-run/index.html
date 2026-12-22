@@ -30,7 +30,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 }
 
 #loadout-heading{margin:0 0 .45rem}
-.class-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:8px}
+.class-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-bottom:8px}
 .class-choices button{padding:.35rem;font-size:.81rem;min-height:44px}
 .class-choices button[aria-pressed=true]{border-color:var(--gold);background:#494333}
 #class-note{font-size:.77rem;color:var(--dim);margin:.3rem 0 .7rem}
@@ -42,7 +42,6 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 .doll-figure[data-fighter=archer] .bow,.doll-figure[data-fighter=archer] .hood{display:block}
 .doll-figure[data-fighter=archer] .blade,.doll-figure[data-fighter=archer] .hat{display:none}
 .doll-figure[data-fighter=archer] .armor-plate{fill:#405b42;stroke:#9b925d}
-.class-choices{flex-wrap:wrap}
 .paper-doll{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(74px,.95fr) minmax(0,1fr);grid-template-rows:repeat(3,minmax(75px,auto));gap:7px;align-items:stretch;padding:9px 5px;background:radial-gradient(ellipse at center,#3d423486,transparent 70%),#151c1b;border:1px solid #525447;border-radius:12px}
 .doll-figure{grid-column:2;grid-row:1/4;display:flex;align-items:center;justify-content:center;min-width:0;margin:0}
 .doll-figure svg{width:100%;height:auto;max-height:232px;overflow:visible;margin:0;filter:drop-shadow(0 6px 6px #0008)}
@@ -496,15 +495,16 @@ function shop(){
 function reward(name,duplicate="",fresh=true){
  page("reward","Награда",'<p class="loot"></p><p class="dim"></p>',[action("Вернуться на карту",returned,{primary:true})]);
  view.querySelector(".loot").textContent=name;
- const unlocked=run.path.length===1?" Открыт Клинок шквала.":run.path.length===2?" Открыт Доспех стража.":"";
+ const unlocked=run.path.length===1?" Открыт "+(run.fighter==="archer"?"Янтарный лук":run.fighter==="barbarian"?"Боевой молот":"Клинок шквала")+".":run.path.length===2?" Открыт Доспех стража.":"";
  view.querySelector(".dim").textContent=(fresh?"":duplicate)+unlocked;
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
 function combat(){
  const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
- const hints=mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание взмахом E.":shield?"Щитоносец блокирует удары спереди. Сбей защиту взмахом E или обойди противника.":boss?"Три фазы: во второй и третьей радиус волны увеличивается. Уходи из круга или увернись в момент удара.":forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
- page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол. На телефоне веди левый джойстик и нажимай действия правой рукой. Перезапуск боя в забеге отключён.</p></details>',
+ const archer=run.fighter==="archer";
+ const hints=mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание "+(archer?"пробивной стрелой Q.":"взмахом E."):shield?"Щитоносец блокирует удары спереди. Сбей защиту "+(archer?"пробивной стрелой Q":"взмахом E")+" или обойди противника.":boss?"Три фазы: во второй и третьей радиус волны увеличивается. Уходи из круга или увернись в момент удара.":forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":archer?"Держи дистанцию. При замахе отступай или уворачивайся.":run.fighter==="barbarian"?"Блокируй обычный замах. Из красного круга лучше выйти заранее.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
+ page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(archer?"ЛКМ/X — стрела (без движения автоприцел), ПКМ/C — отскок назад, Пробел — кувырок, Q — пробивная стрела, E — веер стрел.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол.")+' На телефоне веди левый джойстик и нажимай действия правой рукой. Перезапуск боя в забеге отключён.</p></details>',
  []);
  const exitButton=action("Назад к карте",confirmAbandon);
  exitButton.id="combat-exit";view.append(exitButton);

@@ -901,9 +901,14 @@ pub(super) fn update_view(
             );
         }
     }
+    if duel.class == super::duel::FighterClass::Archer && ongoing == Cue::Windup {
+        text = "Замах! Отступи или увернись".to_owned();
+    }
     if ongoing == Cue::Windup && (0.42..0.57).contains(&duel.target.elapsed) {
         text = if duel.class == super::duel::FighterClass::Barbarian {
             "Блокируй сейчас"
+        } else if duel.class == super::duel::FighterClass::Archer {
+            "Увернись сейчас"
         } else {
             "Парируй сейчас"
         }

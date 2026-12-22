@@ -351,6 +351,7 @@ fn update_duel(
         // Arrow meshes travel along a fixed heading. Position updates use the same swept segment as hit detection.
         let mut hit_group = None;
         let mut hit = None;
+        let mut expired = Vec::new();
         let enemy = target.translation;
         let forward = target.rotation * Vec3::Z;
         arena.arrows.retain_mut(|a| {
@@ -375,6 +376,7 @@ fn update_duel(
             }
             a.remaining -= travel;
             if a.remaining <= 0.0 || next.x.abs() > 5.7 || next.z < -6.4 || next.z > 5.6 {
+                expired.push(a.group);
                 commands.entity(a.entity).despawn();
                 return false;
             }
@@ -394,6 +396,10 @@ fn update_duel(
                 }
             });
         }
+        arena.duel.ranged_missed = hit.is_none()
+            && expired
+                .into_iter()
+                .any(|group| !arena.arrows.iter().any(|a| a.group == group));
         arena.duel.ranged_hit = hit;
     }
     let was_casting = arena.duel.target.pose == Move::Cast;

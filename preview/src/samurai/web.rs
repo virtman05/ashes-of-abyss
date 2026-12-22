@@ -318,6 +318,14 @@ export function duel_controls(gearId, gearLabel) {
       #ashes-duel-joystick{border:2px solid #977749;background:radial-gradient(circle,#382e25ab 35%,#141111b8);box-shadow:inset 0 0 0 7px #130e0daa,0 6px 20px #0006}
       #ashes-duel-stick{background:radial-gradient(circle at 35% 30%,#e0c288cb,#715137cc);border-color:#e4c487}
       #ashes-duel-sound{border-radius:4px;border-color:#9c794b;background:#211916ed}
+      /* Keep the boss warning in its own row, and put build state next to the skill bar. */
+      #ashes-duel-overlay #ashes-duel-technique:not(:empty){top:auto;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 103px);max-width:92vw}
+      #ashes-duel-overlay.is-touch #ashes-duel-technique:not(:empty){top:auto;bottom:calc(max(0px,env(safe-area-inset-bottom)) + 208px)}
+      #ashes-duel-overlay.is-touch #ashes-duel-sound{top:calc(max(0px,env(safe-area-inset-top)) + 112px)}
+      @media(min-width:560px) and (max-height:500px){
+        #ashes-duel-overlay.is-touch #ashes-duel-technique:not(:empty){bottom:calc(max(0px,env(safe-area-inset-bottom)) + 50px)}
+      }
+
     `;
     document.head.append(style);
     const active = new Map(), statuses = new Map();

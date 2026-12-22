@@ -125,6 +125,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 @media(max-width:780px),(pointer:coarse){main:not(.arena){padding:1.15rem max(12px,env(safe-area-inset-left)) 1.4rem}main:not(.arena)>h1{font-size:2.55rem}.panel{padding:1rem}.map-key{gap:.35rem .6rem}.route{min-height:100px;padding-left:44px}.route::before{left:10px}.stat{font-size:.77rem;padding:.28rem .44rem}.card-offer-grid button{min-height:105px}}
 .doll-figure[data-charm="execution"] .charm{fill:#ff6339}.doll-figure[data-charm="mirror"] .charm{fill:#b5edff}.doll-figure[data-charm="bastion"] .charm{fill:#f4c968}.doll-figure[data-charm="oath"] .charm{fill:#b683ed}
 
+@media(pointer:coarse),(max-width:780px){main.arena #combat-exit,main.arena #training-exit{top:calc(max(0px,env(safe-area-inset-top)) + 112px)}}
 </style></head>
 <body><main id="app">
 <div class="chapter">Пепел Бездны · Alpha 0.51 · Проклятый лес</div>
@@ -512,7 +513,7 @@ function map(){
  if(run.visit){if(screen!=="combat"||!frame)resumeVisit();return;}
  if(run.outcome){finish();return;}
  const choices=nextChoices(run).map(id=>{
-  const b=action(stops[id].name,()=>enter(id),{detail:difficulty(id)});b.dataset.kind=stops[id].mini?"mini":stops[id].kind;b.dataset.node=id;return b;
+  const b=action(stops[id].name,()=>enter(id),{detail:difficulty(id)});b.dataset.kind=stops[id].mini?"mini":stops[id].kind;b.dataset.node=id;b.setAttribute("aria-label",stops[id].name+" · "+difficulty(id));return b;
  });
  const second=chapter2(run);
  page("map","Карта забега",'<div class="next-phase">Глава '+(second?"02":"01")+' · '+cycleName(run.cycle)+' · Этап '+(run.path.length-(second?6:0)+1)+' из '+(second?5:6)+'</div><h2>'+(second?"Цитадель пепла":"Проклятый лес")+'</h2>'+trail()+

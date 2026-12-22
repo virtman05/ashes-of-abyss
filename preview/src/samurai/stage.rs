@@ -871,6 +871,20 @@ pub(super) fn update_view(
         Cue::Ready
     };
     let (mut text, mut color) = cue_text(ongoing);
+    if duel.class == super::duel::FighterClass::Barbarian {
+        if ongoing == Cue::Windup {
+            text = "Замах! Блокируй у вспышки".to_owned();
+        } else if let Cue::Heavy(damage) = ongoing {
+            text = format!(
+                "{} · −{damage}",
+                if duel.rage_surge {
+                    "Раскол ярости"
+                } else {
+                    "Раскол"
+                }
+            );
+        }
+    }
     if ongoing == Cue::Windup && (0.42..0.57).contains(&duel.target.elapsed) {
         text = if duel.class == super::duel::FighterClass::Barbarian {
             "Блокируй сейчас"

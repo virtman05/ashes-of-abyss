@@ -151,7 +151,7 @@ if (window.parent !== window && location.protocol !== "file:") {
     const route = new URLSearchParams(location.search);
     if (route.has("samurai")) {
       loading.querySelector(".subtitle").textContent = route.has("stalker") ? "ЛЕСНАЯ ЗАСАДА" : route.has("boss") ? "КОРОЛЬ ГНИЛИ" : route.has("elite") ? "СТРАЖ РУИН" : "ЗАЛ КЛИНКОВ";
-      loading.querySelector(".version").textContent = "RUST • BEVY • ALPHA 0.45";
+      loading.querySelector(".version").textContent = "RUST • BEVY • ALPHA 0.46";
     }
 
     const message =

@@ -1,4 +1,4 @@
-name: Alpha 0.45 - Eirin candidate
+name: Alpha 0.46 - Equipment sets candidate
 
 on:
   push:
@@ -66,7 +66,7 @@ jobs:
           cp preview/web-run/index.html dist/index.html
           grep -F 'arena/index.html?quality=low&samurai' dist/index.html
           grep -F 'Лесная засада' dist/index.html
-          grep -F 'Alpha 0.45' dist/index.html
+          grep -F 'Alpha 0.46' dist/index.html
           test -s dist/arena/ashes_rebirth.js
           test -s dist/arena/assets/models/characters/archer/eirin.glb
           test -s dist/arena/assets/models/characters/samurai/samurai.glb
@@ -74,7 +74,7 @@ jobs:
           printf '%s\n' '@echo off' 'cd /d "%~dp0"' 'start "" http://127.0.0.1:8132/' 'py -m http.server 8132 --bind 127.0.0.1' > dist/Start-Map.cmd
       - uses: actions/upload-artifact@v4
         with:
-          name: Ashes-Alpha-045-Eirin
+          name: Ashes-Alpha-046-Sets
           path: dist/
           include-hidden-files: true
           if-no-files-found: error

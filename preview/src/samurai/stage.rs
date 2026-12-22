@@ -62,6 +62,8 @@ pub(super) fn setup(
     }
     if duel.armor == super::duel::Armor::Guard {
         gear_label.push_str(" · Доспех стража");
+    } else if duel.armor == super::duel::Armor::Wind {
+        gear_label.push_str(" · Доспех ветра");
     }
     let gear_id = if duel.gear == super::duel::Gear::Standard
         && (duel.weapon != super::duel::Weapon::Katana || duel.armor != super::duel::Armor::Ronin)

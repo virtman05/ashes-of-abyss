@@ -10,7 +10,7 @@ use bevy::{
 
 use super::{
     duel::{
-        Armor, Gear, Move, Weapon, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT,
+        Armor, Gear, Move, SetPiece, Weapon, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT,
         HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT,
     },
     Actor, Arena, FLINCH_DURATION,
@@ -353,9 +353,9 @@ fn scene_ready(
         if data.actor == Actor::Player && arena.duel.class == super::duel::FighterClass::Barbarian {
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
             if name.starts_with("Samurai_Blade")
-                || name.starts_with("SamuraiArmor_Head")
-                || name.starts_with("SamuraiArmor_spine")
-                || name.starts_with("SamuraiArmor_upperarm")
+                || name.starts_with("SamuraiArmor_Head") && arena.duel.kit.head == SetPiece::Plain
+                || name.starts_with("SamuraiArmor_spine") && arena.duel.armor == Armor::Ronin
+                || name.starts_with("SamuraiArmor_upperarm") && arena.duel.armor == Armor::Ronin
             {
                 commands.entity(entity).insert(Visibility::Hidden);
             }
@@ -469,6 +469,54 @@ fn scene_ready(
             }
         }
 
+        if data.actor == Actor::Player {
+            let name = names.get(entity).map(|name| name.as_str()).unwrap_or("");
+            let piece = if name.starts_with("SamuraiArmor_Head") || name.starts_with("Ranger_Hood")
+            {
+                arena.duel.kit.head
+            } else if name.starts_with("Ranger_Bracers")
+                || name.starts_with("SamuraiArmor_lowerarm")
+            {
+                arena.duel.kit.hands
+            } else if name.starts_with("Ranger_Feet") {
+                arena.duel.kit.feet
+            } else if arena.duel.armor == Armor::Wind
+                && (name.starts_with("SamuraiArmor_spine")
+                    || name.starts_with("SamuraiArmor_upperarm")
+                    || name.starts_with("Ranger_Body")
+                    || name.starts_with("Ranger_Pauldron"))
+            {
+                SetPiece::Wind
+            } else {
+                SetPiece::Plain
+            };
+            if piece != SetPiece::Plain {
+                if let Ok(mesh) = materials_on_mesh.get(entity) {
+                    if let Some(mut tint) = materials.get(&mesh.0).cloned() {
+                        let color = tint.base_color.to_linear();
+                        tint.base_color = match piece {
+                            SetPiece::Guard => Color::linear_rgba(
+                                color.red * 0.25 + 0.035,
+                                color.green * 0.45 + 0.10,
+                                color.blue * 0.65 + 0.17,
+                                color.alpha,
+                            ),
+                            SetPiece::Wind => Color::linear_rgba(
+                                color.red * 0.32 + 0.035,
+                                color.green * 0.78 + 0.12,
+                                color.blue * 0.38 + 0.045,
+                                color.alpha,
+                            ),
+                            _ => tint.base_color,
+                        };
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(materials.add(tint)));
+                        info!("Equipment set visible: {:?} {}", piece, name);
+                    }
+                }
+            }
+        }
         if data.actor == Actor::Player
             && arena.duel.gear != Gear::Standard
             && names

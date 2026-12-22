@@ -14,6 +14,7 @@ const ACTIONS = [
 ];
 export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
 export function duel_class() { const c=new URLSearchParams(location.search).get("class");return ["barbarian","archer"].includes(c)?c:"samurai"; }
+export function duel_piece(slot) { return new URLSearchParams(location.search).get(slot) || ""; }
 export function duel_weapon() { return new URLSearchParams(location.search).get("weapon") || ""; }
 export function duel_armor() { return new URLSearchParams(location.search).get("armor") || ""; }
 export function duel_technique() { return new URLSearchParams(location.search).get("technique") || ""; }
@@ -167,7 +168,7 @@ export function duel_sound(event) {
         case 'dash':
             grit(t,0.31,0.37,960,270,0.90,0.025); grit(t+0.075,0.15,0.16,3000,890,1.2,0.022,560); break;
         case 'sweep':
-            grit(t,0.41,0.45,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
+            grit(t,0.41,0.46,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
         case 'hit-target': metal(t,false); tone(t,0.13,0.21,132,59,'triangle'); break;
         case 'hit-player': grit(t,0.18,0.32,720,240,1.2,0.012); tone(t,0.16,0.26,108,49,'triangle'); break;
         case 'parry': metal(t,true); metal(t+0.032,false); break;
@@ -204,7 +205,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.45</span>
+      <span class="duel-version">ALPHA 0.46</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -393,6 +394,7 @@ extern "C" {
     pub fn duel_entry_ready() -> bool;
     pub fn duel_gear() -> String;
     pub fn duel_class() -> String;
+    pub fn duel_piece(slot: &str) -> String;
     pub fn duel_weapon() -> String;
     pub fn duel_armor() -> String;
     pub fn duel_technique() -> String;
@@ -524,5 +526,13 @@ pub fn is_mage() -> bool {
 pub fn duel_class() -> String {
     std::env::args()
         .find_map(|arg| arg.strip_prefix("--class=").map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_piece(slot: &str) -> String {
+    let prefix = format!("--{slot}=");
+    std::env::args()
+        .find_map(|arg| arg.strip_prefix(&prefix).map(str::to_owned))
         .unwrap_or_default()
 }

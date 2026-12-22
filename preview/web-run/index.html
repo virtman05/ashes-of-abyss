@@ -47,6 +47,11 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 .doll-figure svg{width:100%;height:auto;max-height:232px;overflow:visible;margin:0;filter:drop-shadow(0 6px 6px #0008)}
 .doll-figure .armor-plate{fill:#786848;stroke:#b79c62;stroke-width:1.6}
 .doll-figure[data-armor=guard] .armor-plate{fill:#375d73;stroke:#7bc5e4}
+.doll-figure[data-armor=wind] .armor-plate{fill:#35644f;stroke:#a8e0ab}
+.doll-figure[data-head=guard] :is(.hat,.hood),.doll-figure[data-hands=guard] .bracer,.doll-figure[data-feet=guard] .boot{fill:#375d73;stroke:#7bc5e4}
+.doll-figure[data-head=wind] :is(.hat,.hood),.doll-figure[data-hands=wind] .bracer,.doll-figure[data-feet=wind] .boot{fill:#35644f;stroke:#a8e0ab}
+.doll-figure[data-fighter=barbarian]:not([data-head=plain]) .hat{display:block}
+.doll-figure[data-fighter=barbarian]:not([data-head=plain]) .bare-head{display:none}
 .doll-figure .blade{fill:#c4c6bf;stroke:#f2e7c4;stroke-width:1.5}
 .doll-figure[data-weapon=storm] .blade{fill:#479ec8;stroke:#a8e7ff}
 .doll-figure .charm{fill:none;stroke:#63675b;stroke-width:2}
@@ -68,7 +73,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.45 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.46 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -83,9 +88,9 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
   <button type="button" id="class-archer" aria-pressed="false">Эйрин</button>
   </div><p id="class-note"></p>
   <div class="paper-doll" aria-label="Расположение экипировки персонажа">
-    <div class="doll-slot head is-locked" aria-label="Головной убор — позже"><strong>Голова</strong><span>Позже</span></div>
+    <button class="doll-slot head" type="button" data-slot="head" aria-controls="equipment"><strong>Голова</strong><span id="doll-head"></span></button>
     <button class="doll-slot weapon" type="button" data-slot="weapon" aria-controls="equipment"><strong>Оружие</strong><span id="doll-weapon"></span></button>
-    <div class="doll-slot hands is-locked" aria-label="Перчатки — позже"><strong>Перчатки</strong><span>Позже</span></div>
+    <button class="doll-slot hands" type="button" data-slot="hands" aria-controls="equipment"><strong>Наручи</strong><span id="doll-hands"></span></button>
     <figure class="doll-figure" id="doll-figure" aria-label="Силуэт самурая с экипировкой"><svg viewBox="0 0 120 236" role="img" aria-label="Самурай: клинок в руке, броня на теле, талисман на груди">
       <ellipse cx="60" cy="229" rx="43" ry="5" fill="#121615"/>
       <path class="hat" d="M37 26Q60 1 82 26L96 34 24 34Z" fill="#32372b" stroke="#847958" stroke-width="2"/>
@@ -102,8 +107,8 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
       <path d="M39 121 81 121 83 132 37 132Z" fill="#302b24" stroke="#a58a55" stroke-width="2"/>
       <path d="M39 132 60 132 57 175 51 207 35 207 33 172ZM60 132 81 132 87 172 85 207 69 207 63 175Z" fill="#393e35" stroke="#6b705f" stroke-width="1.7"/>
       <path class="armor-plate" d="M36 134 54 138 52 166 32 165ZM84 134 66 138 68 166 88 165Z"/>
-      <path d="M34 185 50 185 50 215 54 225 28 225 28 217ZM70 185 86 185 92 217 92 225 66 225 70 215Z" fill="#252922" stroke="#897a57" stroke-width="1.5"/>
-      <path class="armor-plate" d="M22 104 31 105 34 128 29 137 16 132ZM98 104 89 105 86 128 91 137 104 132Z"/>
+      <path class="boot" d="M34 185 50 185 50 215 54 225 28 225 28 217ZM70 185 86 185 92 217 92 225 66 225 70 215Z" fill="#252922" stroke="#897a57" stroke-width="1.5"/>
+      <path class="armor-plate bracer" d="M22 104 31 105 34 128 29 137 16 132ZM98 104 89 105 86 128 91 137 104 132Z"/>
       <path d="M15 139 27 140 27 151 22 156 14 150ZM93 139 105 140 106 150 98 156 93 151Z" fill="#655c48" stroke="#938667"/>
       <path class="hood" d="M37 38Q39 12 60 10Q81 12 83 38L76 54 69 36Q60 28 51 36L44 54Z" fill="#46634a" stroke="#ad9e69" stroke-width="2"/>
       <path class="bow" d="M9 112Q45 143 9 181" fill="none" stroke="#c49756" stroke-width="4"/><path class="bow" d="M9 112 9 181" stroke="#f1dbc0" stroke-width="1"/>
@@ -112,9 +117,9 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
     </svg></figure>
     <button class="doll-slot talisman" type="button" data-slot="talisman" aria-controls="talisman-choices"><strong>Талисман</strong><span id="doll-talisman"></span></button>
     <button class="doll-slot armor" type="button" data-slot="armor" aria-controls="equipment"><strong>Броня</strong><span id="doll-armor"></span></button>
-    <div class="doll-slot feet is-locked" aria-label="Сапоги — позже"><strong>Сапоги</strong><span>Позже</span></div>
+    <button class="doll-slot feet" type="button" data-slot="feet" aria-controls="equipment"><strong>Сапоги</strong><span id="doll-feet"></span></button>
   </div>
-  <p class="doll-hint">Нажми на ячейку, чтобы сменить вещь. Серые ячейки пока не доступны.</p>
+  <p class="doll-hint">Нажми на ячейку, чтобы сменить вещь. Комплекты из 2 и 4 частей дают дополнительные эффекты.</p>
   <h3 id="equipment-choice-title">Оружие</h3>
   <section id="equipment" aria-label="Доступная экипировка"></section>
   <section id="talisman-choices" hidden aria-label="Доступные талисманы">
@@ -122,7 +127,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
     <h3 class="gear-section-title">Талисманы в сумке</h3>
     <ul id="loadout-items" class="gear-list"></ul>
   </section>
-  <p id="build-note" class="build-note" hidden></p>
+  <p id="set-note" class="build-note" hidden></p><p id="build-note" class="build-note" hidden></p>
   <section id="techniques" aria-label="Техника самурая"></section>
  </div>
 </details>
@@ -138,7 +143,7 @@ const wide=matchMedia("(min-width: 781px) and (hover: hover) and (pointer: fine)
 let selectedSlot="weapon";
 const classButtons={samurai:document.querySelector("#class-samurai"),barbarian:document.querySelector("#class-barbarian"),archer:document.querySelector("#class-archer")};
 for(const [id,b] of Object.entries(classButtons))b.addEventListener("click",()=>chooseClass(id));
-const slotButtons=Object.fromEntries(["weapon","armor","talisman"].map(kind=>[kind,document.querySelector('[data-slot="'+kind+'"]')]));
+const slotButtons=Object.fromEntries(["weapon","armor","head","hands","feet","talisman"].map(kind=>[kind,document.querySelector('[data-slot="'+kind+'"]')]));
 for(const [kind,b] of Object.entries(slotButtons))b.addEventListener("click",()=>selectSlot(kind));
 function selectSlot(kind){
  if(!Object.hasOwn(slotButtons,kind)||loadout.hidden)return;
@@ -169,7 +174,23 @@ const equipment={
  },
  armor:{
   ronin:{name:"Доспех ронина",effect:"Обычная защита и расход выносливости.",unlock:0},
-  guard:{name:"Доспех стража",effect:"Прямые удары наносят на 3 меньше урона; парирование возвращает 16 выносливости. Кувырок дороже на 6.",unlock:2},
+  guard:{name:"Доспех стража",effect:"Прямой урон −3; блок или парирование возвращают 16 выносливости. Кувырок дороже на 6.",unlock:2,set:"guard"},
+  wind:{name:"Доспех ветра",effect:"Кувырок дешевле на 2 выносливости.",unlock:2,set:"wind"},
+ },
+ head:{
+  plain:{name:"Обычный убор",effect:"Без дополнительного эффекта.",unlock:0},
+  guard:{name:"Убор стража",effect:"Прямой урон −1.",unlock:2,set:"guard"},
+  wind:{name:"Убор ветра",effect:"Восстановление выносливости +5/с.",unlock:2,set:"wind"},
+ },
+ hands:{
+  plain:{name:"Обычные наручи",effect:"Без дополнительного эффекта.",unlock:0},
+  guard:{name:"Наручи стража",effect:"Урон обычного попадания +2.",unlock:1,set:"guard"},
+  wind:{name:"Наручи ветра",effect:"Обычное попадание снимает 0,35 с с текущего отката E.",unlock:1,set:"wind"},
+ },
+ feet:{
+  plain:{name:"Обычные сапоги",effect:"Без дополнительного эффекта.",unlock:0},
+  guard:{name:"Сапоги стража",effect:"Кувырок дешевле на 2 выносливости.",unlock:3,set:"guard"},
+  wind:{name:"Сапоги ветра",effect:"Кувырок дешевле на 5 выносливости.",unlock:3,set:"wind"},
  },
 };
 const gearList={
@@ -223,7 +244,8 @@ const normalizeClass=id=>["samurai","barbarian","archer"].includes(id)?id:"samur
 const className=id=>id==="archer"?"Эйрин":id==="barbarian"?"Варвар":"Самурай";
 const defaultWeapon=id=>id==="archer"?"recurve":id==="barbarian"?"axe":"katana";
 const allowedClass=(fighter,piece)=>(!piece.fighter||piece.fighter===fighter)&&(!piece.melee||fighter!=="archer");
-const emptyRun=()=>({fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",wounds:0,visit:null,outcome:null});
+const emptyRun=()=>({fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",wounds:0,visit:null,outcome:null});
+const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
 const returned=()=>{map();focus();};
@@ -233,7 +255,8 @@ function loadoutSnapshot(raw,fighter=normalizeClass(raw?.fighter)){
  return {fighter,inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
   technique:isOwn(techniques,raw?.technique)&&allowedClass(fighter,techniques[raw.technique])?raw.technique:null,
   weapon:isOwn(equipment.weapon,raw?.weapon)&&allowedClass(fighter,equipment.weapon[raw.weapon])?raw.weapon:defaultWeapon(fighter),
-  armor:isOwn(equipment.armor,raw?.armor)?raw.armor:"ronin"};
+  armor:isOwn(equipment.armor,raw?.armor)?raw.armor:"ronin",
+  ...Object.fromEntries(["head","hands","feet"].map(k=>[k,isOwn(equipment[k],raw?.[k])?raw[k]:"plain"]))};
 }
 function newCycle(cycle,best,inherited,fighter=normalizeClass(inherited?.fighter)){
  const baseline=cycle>0?loadoutSnapshot(inherited,fighter):null;
@@ -257,7 +280,7 @@ function normalize(raw){
  if(Array.isArray(raw.inventory))r.inventory=[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))];
  r.equipped=r.inventory.includes(raw.equipped)?raw.equipped:null;
  r.technique=isOwn(techniques,raw.technique)&&allowedClass(r.fighter,techniques[raw.technique])?raw.technique:null;
- for(const kind of ["weapon","armor"]){
+ for(const kind of ["weapon","armor","head","hands","feet"]){
   const id=raw[kind];
   if(isOwn(equipment[kind],id)&&unlocked(r,equipment[kind][id]))r[kind]=id;
  }
@@ -495,7 +518,7 @@ function shop(){
 function reward(name,duplicate="",fresh=true){
  page("reward","Награда",'<p class="loot"></p><p class="dim"></p>',[action("Вернуться на карту",returned,{primary:true})]);
  view.querySelector(".loot").textContent=name;
- const unlocked=run.path.length===1?" Открыт "+(run.fighter==="archer"?"Янтарный лук":run.fighter==="barbarian"?"Боевой молот":"Клинок шквала")+".":run.path.length===2?" Открыт Доспех стража.":"";
+ const unlocked=run.path.length===1?" Открыт "+(run.fighter==="archer"?"Янтарный лук":run.fighter==="barbarian"?"Боевой молот":"Клинок шквала")+".":run.path.length===2?" Открыты доспехи и головные уборы комплектов.":run.path.length===3?" Открыты сапоги комплектов.":"";
  view.querySelector(".dim").textContent=(fresh?"":duplicate)+unlocked;
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
@@ -512,7 +535,7 @@ function combat(){
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+
-  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+(run.cycle?"&ng="+run.cycle:"");
+  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cycle?"&ng="+run.cycle:"");
  view.append(duelFrame);
 }
 function confirmAbandon(){
@@ -546,7 +569,7 @@ function equip(id){
 }
 function chooseClass(fighter){
  if(!canEquip()||!isOwn(classButtons,fighter)||run.path.length||run.visit||run.cycle!==0||run.fighter===fighter)return;
- run.fighter=fighter;run.weapon=defaultWeapon(fighter);run.technique=null;run.armor="ronin";selectedSlot="weapon";save();status();renderLoadout();classButtons[fighter].focus();
+ run.fighter=fighter;run.weapon=defaultWeapon(fighter);run.technique=null;run.armor="ronin";run.head=run.hands=run.feet="plain";selectedSlot="weapon";save();status();renderLoadout();classButtons[fighter].focus();
 }
 function chooseTechnique(id){
  if(!canEquip()||!isOwn(techniques,id)||!allowedClass(run.fighter,techniques[id]))return;
@@ -563,15 +586,19 @@ function renderLoadout(refocus=""){
  const kind=selectedSlot;
  document.querySelector("#doll-weapon").textContent=equipment.weapon[run.weapon].name;
  document.querySelector("#doll-armor").textContent=equipment.armor[run.armor].name;
+ for(const k of ["head","hands","feet"])document.querySelector("#doll-"+k).textContent=equipment[k][run[k]].name;
+ const setNote=document.querySelector("#set-note"),guard=setCount(run,"guard"),wind=setCount(run,"wind");
+ setNote.textContent="Страж "+guard+"/4: 2 — прямой урон −2; 4 — при прямом попадании или блоке +12 выносливости. Ветер "+wind+"/4: 2 — +7 выносливости/с; 4 — точный уворот снимает 2,5 с с E.";
+ setNote.hidden=kind==="weapon"||kind==="talisman";
  document.querySelector("#doll-talisman").textContent=current?.name||"Пусто";
  const figure=document.querySelector("#doll-figure");
- figure.dataset.weapon=run.weapon;figure.dataset.armor=run.armor;figure.dataset.charm=run.equipped||"";figure.dataset.fighter=run.fighter;
+ figure.dataset.weapon=run.weapon;figure.dataset.armor=run.armor;figure.dataset.charm=run.equipped||"";figure.dataset.fighter=run.fighter;for(const k of ["head","hands","feet"])figure.dataset[k]=run[k];
  for(const [id,b] of Object.entries(classButtons)){
   b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=!!(run.path.length||run.visit||run.outcome||run.cycle!==0);
  }
  document.querySelector("#class-note").textContent=(run.fighter==="archer"?"Эйрин: 90 HP, стрельба с дистанции, Q пробивает щит, E веер, C отскок без неуязвимости.":run.fighter==="barbarian"?"Варвар: база 120 HP, тяжёлые удары, блок вместо парирования. Ярость усиливает E.":"Самурай: база 100 HP, быстрые связки и точное парирование.")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
  for(const [name,b] of Object.entries(slotButtons))b.setAttribute("aria-pressed",String(name===kind));
- document.querySelector("#equipment-choice-title").textContent={weapon:"Оружие · выбор",armor:"Броня · выбор",talisman:"Талисман · выбор"}[kind];
+ document.querySelector("#equipment-choice-title").textContent={weapon:"Оружие · выбор",armor:"Броня · выбор",talisman:"Талисман · выбор",head:"Головной убор · выбор",hands:"Наручи · выбор",feet:"Сапоги · выбор"}[kind];
  document.querySelector("#talisman-choices").hidden=kind!=="talisman";
  equipmentPanel.hidden=kind==="talisman";
  let nextFocus;
@@ -582,10 +609,10 @@ function renderLoadout(refocus=""){
    if(!allowedClass(run.fighter,piece))continue;
    const card=document.createElement("li");card.className="gear-item";gearInfo(card,piece.name,piece.effect);
    const available=unlocked(run,piece), selected=run[kind]===id;
-   if(!available){const label=document.createElement("p");label.textContent="Открывается после "+(piece.unlock===1?"первого узла":"второго узла");card.append(label);}
+   if(!available){const label=document.createElement("p");label.textContent="Открывается после "+(["нулевого узла","первого узла","второго узла","третьего узла"][piece.unlock]);card.append(label);}
    else if(canEquip()){
     const b=action(selected?"Надето":"Надеть",()=>equipSlot(kind,id),{primary:selected,disabled:selected});
-    b.setAttribute("aria-label",kind==="weapon"?"Оружие: "+piece.name:"Броня: "+piece.name);b.setAttribute("aria-pressed",String(selected));card.append(b);
+    b.setAttribute("aria-label",({weapon:"Оружие",armor:"Броня",head:"Голова",hands:"Наручи",feet:"Сапоги"}[kind])+": "+piece.name);b.setAttribute("aria-pressed",String(selected));card.append(b);
     if(refocus==="slot:"+kind+":"+id)nextFocus=b;
    }else if(selected){const label=document.createElement("span");label.className="equipped";label.textContent="Надето";card.append(label);}
    list.append(card);

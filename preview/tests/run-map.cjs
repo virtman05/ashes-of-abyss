@@ -238,7 +238,7 @@ assert.equal(doll.el["#talisman-choices"].hidden,false);
 call(doll,"equip","amber");
 assert.equal(doll.el["#doll-talisman"].textContent,"Пусто");
 call(doll,"selectSlot","head");
-assert.equal(doll.value("selectedSlot"),"talisman");
+assert.equal(doll.value("selectedSlot"),"head");
 console.log("PASS: visual equipment slots filter choices, reflect equip/remove and saved loadout");
 
 const baseWin={path:["forest-track","scout-cache","old-bridge","final-cache","ruin-elite","rot-king"],inventory:["amber","seal"],equipped:"seal",weapon:"storm",armor:"guard",technique:"follow-through",wounds:55,gold:100};
@@ -339,3 +339,18 @@ call(archer,"chooseTechnique","arrow-chain");assert.equal(state(archer).techniqu
 const archerWin=setup([[initialV4,JSON.stringify({...baseWin,fighter:"archer",weapon:"longbow",technique:"eagle-eye"})]]);
 call(archerWin,"advanceCycle");assert.equal(state(archerWin).fighter,"archer");assert.equal(state(archerWin).weapon,"longbow");assert.equal(archerWin.value("hp(run)"),110);
 console.log("PASS: archer loadout, health, compatibility, correct class handshake and NG+ inheritance.");
+let sets=setup();
+call(sets,"equipSlot","head","guard");assert.equal(state(sets).head,"plain");
+call(sets,"equipSlot","hands","wind");assert.equal(state(sets).hands,"plain");
+sets=setup([[initialV4,JSON.stringify({path:["forest-track","scout-cache","old-bridge"],armor:"wind",head:"wind",hands:"wind",feet:"wind"})]]);
+assert.equal(sets.value('setCount(run,"wind")'),4);
+call(sets,"selectSlot","hands");assert.equal(sets.el["#doll-hands"].textContent,"Наручи ветра");
+assert.match(sets.el["#set-note"].textContent,/Ветер 4\/4/);
+call(sets,"equipSlot","feet","guard");assert.equal(sets.value('setCount(run,"wind")'),3);
+sets=reload(sets);assert.equal(state(sets).feet,"guard");
+call(sets,"enter","ash-altar");call(sets,"chooseAltar","gold");call(sets,"map");call(sets,"enter","ruin-elite");
+assert.match(active(sets).src,/&armor=wind&head=wind&hands=wind&feet=guard/);
+call(sets,"equipSlot","head","guard");assert.equal(state(sets).head,"wind");
+const setWin=setup([[initialV4,JSON.stringify({...baseWin,armor:"guard",head:"guard",hands:"guard",feet:"guard"})]]);
+call(setWin,"advanceCycle");assert.equal(setWin.value('setCount(run,"guard")'),4);
+console.log("PASS: new slots, class-compatible set counts, unlocking, combat lock, reload and NG+.");

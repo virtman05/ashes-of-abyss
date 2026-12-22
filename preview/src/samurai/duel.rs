@@ -335,17 +335,56 @@ pub enum Armor {
     #[default]
     Ronin,
     Guard,
+    Wind,
 }
 impl Armor {
     pub fn from_query(id: &str) -> Self {
-        if id == "guard" {
-            Self::Guard
-        } else {
-            Self::Ronin
+        match id {
+            "guard" => Self::Guard,
+            "wind" => Self::Wind,
+            _ => Self::Ronin,
         }
     }
 }
-
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SetPiece {
+    #[default]
+    Plain,
+    Guard,
+    Wind,
+}
+impl SetPiece {
+    pub fn from_query(id: &str) -> Self {
+        match id {
+            "guard" => Self::Guard,
+            "wind" => Self::Wind,
+            _ => Self::Plain,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Kit {
+    pub head: SetPiece,
+    pub hands: SetPiece,
+    pub feet: SetPiece,
+}
+impl Kit {
+    pub fn count(self, armor: Armor, piece: SetPiece) -> u8 {
+        [
+            self.head,
+            self.hands,
+            self.feet,
+            match armor {
+                Armor::Guard => SetPiece::Guard,
+                Armor::Wind => SetPiece::Wind,
+                Armor::Ronin => SetPiece::Plain,
+            },
+        ]
+        .iter()
+        .filter(|&&p| p == piece)
+        .count() as u8
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FighterClass {
     #[default]
@@ -381,6 +420,7 @@ pub struct Duel {
     pub technique: Technique,
     pub weapon: Weapon,
     pub armor: Armor,
+    pub kit: Kit,
     pub cycle: u8,
     riposte_left: f32,
     pub wind_left: f32,
@@ -431,6 +471,7 @@ impl Default for Duel {
             technique: Technique::None,
             weapon: Weapon::Katana,
             armor: Armor::Ronin,
+            kit: Kit::default(),
             cycle: 0,
             riposte_left: 0.0,
             wind_left: 0.0,
@@ -671,8 +712,59 @@ impl Duel {
         self
     }
 
+    pub fn with_kit(mut self, kit: Kit) -> Self {
+        self.kit = kit;
+        self
+    }
+    pub fn set_count(&self, piece: SetPiece) -> u8 {
+        self.kit.count(self.armor, piece)
+    }
+    fn direct_reduction(&self) -> u8 {
+        (if self.armor == Armor::Guard { 3 } else { 0 })
+            + (if self.kit.head == SetPiece::Guard {
+                1
+            } else {
+                0
+            })
+            + (if self.set_count(SetPiece::Guard) >= 2 {
+                2
+            } else {
+                0
+            })
+    }
+    fn normal_bonus(&self) -> u8 {
+        self.gear.light_bonus()
+            + if self.kit.hands == SetPiece::Guard {
+                2
+            } else {
+                0
+            }
+    }
+    fn regen(&self) -> f32 {
+        self.gear.regen()
+            + if self.kit.head == SetPiece::Wind {
+                5.0
+            } else {
+                0.0
+            }
+            + if self.set_count(SetPiece::Wind) >= 2 {
+                7.0
+            } else {
+                0.0
+            }
+    }
     pub fn dodge_cost(&self) -> f32 {
-        self.gear.dodge_cost() + if self.armor == Armor::Guard { 6.0 } else { 0.0 }
+        self.gear.dodge_cost()
+            + match self.armor {
+                Armor::Guard => 6.0,
+                Armor::Wind => -2.0,
+                _ => 0.0,
+            }
+            - match self.kit.feet {
+                SetPiece::Guard => 2.0,
+                SetPiece::Wind => 5.0,
+                _ => 0.0,
+            }
     }
 
     pub fn shot_range(&self) -> f32 {
@@ -689,7 +781,7 @@ impl Duel {
                     19
                 } else {
                     16
-                }) + self.gear.light_bonus()
+                }) + self.normal_bonus()
             }
             Shot::Pierce => {
                 if self.weapon == Weapon::Longbow {
@@ -737,7 +829,22 @@ impl Duel {
                 );
             }
         }
-        self.technique.name().to_owned()
+        let guard = self.set_count(SetPiece::Guard);
+        let wind = self.set_count(SetPiece::Wind);
+        let mut name = self.technique.name().to_owned();
+        if guard >= 2 {
+            if !name.is_empty() {
+                name.push_str(" · ")
+            }
+            name.push_str(&format!("Страж {guard}/4"));
+        }
+        if wind >= 2 {
+            if !name.is_empty() {
+                name.push_str(" · ")
+            }
+            name.push_str(&format!("Ветер {wind}/4"));
+        }
+        name
     }
 
     pub fn restart(&mut self) {
@@ -750,7 +857,8 @@ impl Duel {
             .with_cycle(self.cycle)
             .with_class(self.class)
             .with_technique(self.technique)
-            .with_equipment(self.weapon, self.armor);
+            .with_equipment(self.weapon, self.armor)
+            .with_kit(self.kit);
         self.start_hp = hp;
         self.player_hp = hp;
     }
@@ -839,7 +947,7 @@ impl Duel {
         self.heavy_left = (self.heavy_left - dt).max(0.0);
         self.stamina_delay = (self.stamina_delay - dt).max(0.0);
         if self.stamina_delay == 0.0 {
-            self.stamina = (self.stamina + self.gear.regen() * dt).min(100.0);
+            self.stamina = (self.stamina + self.regen() * dt).min(100.0);
         }
         self.parry_left = (self.parry_left - dt).max(0.0);
         self.target_wait = (self.target_wait - dt).max(0.0);
@@ -863,7 +971,7 @@ impl Duel {
                         [16, 20, 32]
                     };
                     let damage = base[i.saturating_sub(1).min(2) as usize]
-                        + self.gear.light_bonus()
+                        + self.normal_bonus()
                         + if self.riposte_left > 0.0 { 12 } else { 0 };
                     (1.72, 0.37, damage, Cue::Light(i, damage))
                 }),
@@ -923,6 +1031,11 @@ impl Duel {
                         }
                         (Technique::CrimsonMark, Cue::Heavy(_)) => self.mark_left = 0.0,
                         _ => {}
+                    }
+                    if self.kit.hands == SetPiece::Wind
+                        && matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _))
+                    {
+                        self.heavy_left = (self.heavy_left - 0.35).max(0.0);
                     }
                     if self.class == FighterClass::Barbarian && matches!(cue, Cue::Light(..)) {
                         self.rage = (self.rage + 15).min(100);
@@ -1067,6 +1180,9 @@ impl Duel {
                         self.wind_left = 4.0;
                         self.dash_left = (self.dash_left - 2.0).max(0.0);
                     }
+                    if self.set_count(SetPiece::Wind) == 4 {
+                        self.heavy_left = (self.heavy_left - 2.5).max(0.0);
+                    }
                     outcome = Some(Cue::DodgeAvoided);
                 } else if self.class == FighterClass::Barbarian
                     && !area
@@ -1075,7 +1191,7 @@ impl Duel {
                     && (0.05..=0.40).contains(&self.player.elapsed)
                     && facing > 0.05
                 {
-                    let direct = if lunge {
+                    let direct: u8 = if lunge {
                         21
                     } else if close == 1 {
                         10
@@ -1084,8 +1200,9 @@ impl Duel {
                     } else {
                         24
                     };
-                    let direct =
-                        direct + 2 * self.cycle - if self.armor == Armor::Guard { 3 } else { 0 };
+                    let direct = (direct + 2 * self.cycle)
+                        .saturating_sub(self.direct_reduction())
+                        .max(1);
                     let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
                     self.player_hp = self.player_hp.saturating_sub(damage);
                     self.rage = (self.rage
@@ -1097,6 +1214,9 @@ impl Duel {
                     .min(100);
                     if self.armor == Armor::Guard {
                         self.stamina = (self.stamina + 16.0).min(100.0);
+                    }
+                    if self.set_count(SetPiece::Guard) == 4 {
+                        self.stamina = (self.stamina + 12.0).min(100.0);
                     }
                     self.lost = self.player_hp == 0;
                     outcome = Some(if self.lost {
@@ -1140,11 +1260,14 @@ impl Duel {
                         24
                     };
                     let damage = damage + 2 * self.cycle;
-                    let damage = if self.armor == Armor::Guard && !area && !spell {
-                        damage - 3
+                    let damage = if !area && !spell {
+                        damage.saturating_sub(self.direct_reduction()).max(1)
                     } else {
                         damage
                     };
+                    if !area && !spell && self.set_count(SetPiece::Guard) == 4 {
+                        self.stamina = (self.stamina + 12.0).min(100.0);
+                    }
                     self.player_hp = self.player_hp.saturating_sub(damage);
                     if self.class == FighterClass::Barbarian {
                         self.rage = (self.rage + 10).min(100);
@@ -2664,5 +2787,92 @@ mod archer_tests {
             ..Default::default()
         });
         assert!(d.player.free());
+    }
+}
+
+#[cfg(test)]
+mod set_tests {
+    use super::*;
+    fn kit(piece: SetPiece) -> Kit {
+        Kit {
+            head: piece,
+            hands: piece,
+            feet: piece,
+        }
+    }
+    #[test]
+    fn guard_set_reduces_direct_damage_and_returns_stamina() {
+        let mut d = Duel::new(false)
+            .with_equipment(Weapon::Katana, Armor::Guard)
+            .with_kit(kit(SetPiece::Guard));
+        assert_eq!(d.set_count(SetPiece::Guard), 4);
+        assert_eq!(d.direct_reduction(), 6);
+        assert_eq!(d.normal_bonus(), 2);
+        assert_eq!(d.dodge_cost(), 30.0);
+        d.target = Action::new(Move::Windup);
+        d.stamina = 50.0;
+        d.stamina_delay = 1.5;
+        assert_eq!(d.tick(0.58, 1.4, 1.0), Some(Cue::Hurt(18)));
+        assert_eq!(d.stamina, 62.0);
+        assert_eq!(d.player_hp, 82);
+        d.restart();
+        assert_eq!(d.kit, kit(SetPiece::Guard));
+    }
+    #[test]
+    fn wind_set_rewards_timed_dodge_not_cooldown_spam() {
+        let mut d = Duel::new(false)
+            .with_equipment(Weapon::Katana, Armor::Wind)
+            .with_kit(kit(SetPiece::Wind));
+        assert_eq!(d.set_count(SetPiece::Wind), 4);
+        assert_eq!(d.regen(), 41.0);
+        assert_eq!(d.dodge_cost(), 19.0);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.34;
+        d.heavy_left = 5.0;
+        d.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        assert_eq!(d.dodge_left, DODGE_RECHARGE);
+        assert_eq!(d.tick(0.24, 1.4, 1.0), Some(Cue::DodgeAvoided));
+        assert_eq!(d.player_hp, 100);
+        assert!((d.heavy_left - 2.26).abs() < 0.001);
+        assert!((d.dodge_left - 1.56).abs() < 0.001);
+        let mut miss = Duel::new(false)
+            .with_equipment(Weapon::Katana, Armor::Wind)
+            .with_kit(kit(SetPiece::Wind));
+        miss.heavy_left = 5.0;
+        miss.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        miss.tick(0.24, 5.0, 1.0);
+        assert!((miss.heavy_left - 4.76).abs() < 0.001);
+    }
+    #[test]
+    fn wind_bracers_reward_only_actual_hits() {
+        let mut d = Duel::new(false).with_kit(Kit {
+            hands: SetPiece::Wind,
+            ..Default::default()
+        });
+        d.target_wait = 10.0;
+        d.heavy_left = 5.0;
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        d.tick(0.26, 1.5, 1.0);
+        assert!((d.heavy_left - 4.39).abs() < 0.001);
+        let mut miss = Duel::new(false).with_kit(Kit {
+            hands: SetPiece::Wind,
+            ..Default::default()
+        });
+        miss.heavy_left = 5.0;
+        miss.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        miss.tick(0.26, 4.0, 1.0);
+        assert!((miss.heavy_left - 4.74).abs() < 0.001);
     }
 }

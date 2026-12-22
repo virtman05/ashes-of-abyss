@@ -4,7 +4,10 @@ mod visual;
 mod web;
 
 use bevy::{app::Animation, prelude::*};
-use duel::{roll_distance, Armor, Cue, Duel, Gear, Keys, Move, Technique, Weapon, DODGE_MOVEMENT};
+use duel::{
+    roll_distance, Armor, Cue, Duel, FighterClass, Gear, Keys, Move, Technique, Weapon,
+    DODGE_MOVEMENT,
+};
 
 pub use web::is_samurai;
 
@@ -72,6 +75,7 @@ impl Default for Arena {
     fn default() -> Self {
         Self {
             duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear()))
+                .with_class(FighterClass::from_query(&web::duel_class()))
                 .with_technique(Technique::from_query(&web::duel_technique()))
                 .with_equipment(
                     Weapon::from_query(&web::duel_weapon()),
@@ -328,7 +332,7 @@ fn update_duel(
             _ => {}
         }
     }
-    if hp[0] > arena.duel.player_hp {
+    if hp[0] > arena.duel.player_hp && !matches!(cue, Some(Cue::Block(_))) {
         web::duel_sound("hit-player");
     }
     if hp[1] > arena.duel.target_hp {
@@ -337,7 +341,7 @@ fn update_duel(
     let hp_after = [arena.duel.player_hp, arena.duel.target_hp];
     let away_from_player = final_delta.normalize_or_zero();
     for index in 0..hp.len() {
-        if hp_after[index] < hp[index] {
+        if hp_after[index] < hp[index] && !(index == 0 && matches!(cue, Some(Cue::Block(_)))) {
             arena.flinches[index] = Some(Flinch {
                 elapsed: 0.0,
                 away: if index == 0 {
@@ -350,7 +354,9 @@ fn update_duel(
     }
     if let Some(cue) = cue {
         match cue {
-            Cue::Parry | Cue::ShieldBlock | Cue::ShieldBreak => web::duel_sound("parry"),
+            Cue::Parry | Cue::Block(_) | Cue::ShieldBlock | Cue::ShieldBreak => {
+                web::duel_sound("parry")
+            }
             Cue::ShieldRaise | Cue::CastWarning => web::duel_sound("warning"),
             Cue::CastInterrupted => web::duel_sound("parry"),
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
@@ -360,9 +366,12 @@ fn update_duel(
             _ => {}
         }
         let center = match cue {
-            Cue::Hurt(_) | Cue::Loss | Cue::Miss | Cue::Dodge | Cue::DodgeAvoided => {
-                player.translation
-            }
+            Cue::Hurt(_)
+            | Cue::Block(_)
+            | Cue::Loss
+            | Cue::Miss
+            | Cue::Dodge
+            | Cue::DodgeAvoided => player.translation,
             _ => target.translation,
         };
         arena.flash = Some((cue, center, 0.48));

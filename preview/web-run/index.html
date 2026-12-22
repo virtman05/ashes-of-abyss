@@ -30,6 +30,14 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 }
 
 #loadout-heading{margin:0 0 .45rem}
+.class-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:8px}
+.class-choices button{padding:.35rem;font-size:.81rem;min-height:44px}
+.class-choices button[aria-pressed=true]{border-color:var(--gold);background:#494333}
+#class-note{font-size:.77rem;color:var(--dim);margin:.3rem 0 .7rem}
+.doll-figure .axe{display:none}
+.doll-figure[data-fighter=barbarian] .axe{display:block}
+.doll-figure[data-fighter=barbarian] .blade,.doll-figure[data-fighter=barbarian] .hat{display:none}
+.doll-figure[data-fighter=barbarian] .armor-plate{fill:#674e35;stroke:#b5925e}
 .paper-doll{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(74px,.95fr) minmax(0,1fr);grid-template-rows:repeat(3,minmax(75px,auto));gap:7px;align-items:stretch;padding:9px 5px;background:radial-gradient(ellipse at center,#3d423486,transparent 70%),#151c1b;border:1px solid #525447;border-radius:12px}
 .doll-figure{grid-column:2;grid-row:1/4;display:flex;align-items:center;justify-content:center;min-width:0;margin:0}
 .doll-figure svg{width:100%;height:auto;max-height:232px;overflow:visible;margin:0;filter:drop-shadow(0 6px 6px #0008)}
@@ -56,7 +64,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.43 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.44 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -65,13 +73,17 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
  <summary><span>Инвентарь и экипировка<br><small id="active-build"></small></span></summary>
  <div>
   <h2 id="loadout-heading">Инвентарь и экипировка</h2>
+  <div class="class-choices" aria-label="Класс персонажа">
+  <button type="button" id="class-samurai" aria-pressed="true">Самурай</button>
+  <button type="button" id="class-barbarian" aria-pressed="false">Варвар</button>
+  </div><p id="class-note"></p>
   <div class="paper-doll" aria-label="Расположение экипировки персонажа">
     <div class="doll-slot head is-locked" aria-label="Головной убор — позже"><strong>Голова</strong><span>Позже</span></div>
     <button class="doll-slot weapon" type="button" data-slot="weapon" aria-controls="equipment"><strong>Оружие</strong><span id="doll-weapon"></span></button>
     <div class="doll-slot hands is-locked" aria-label="Перчатки — позже"><strong>Перчатки</strong><span>Позже</span></div>
     <figure class="doll-figure" id="doll-figure" aria-label="Силуэт самурая с экипировкой"><svg viewBox="0 0 120 236" role="img" aria-label="Самурай: клинок в руке, броня на теле, талисман на груди">
       <ellipse cx="60" cy="229" rx="43" ry="5" fill="#121615"/>
-      <path d="M37 26Q60 1 82 26L96 34 24 34Z" fill="#32372b" stroke="#847958" stroke-width="2"/>
+      <path class="hat" d="M37 26Q60 1 82 26L96 34 24 34Z" fill="#32372b" stroke="#847958" stroke-width="2"/>
       <path d="M44 34 76 34 72 49 67 56 53 56 46 49Z" fill="#6d6653" stroke="#a59472" stroke-width="1.5"/>
       <path d="M48 40 72 40 70 49 60 53 51 49Z" fill="#242923"/>
       <path d="M52 56 68 56 72 65 48 65Z" fill="#554d3b"/>
@@ -89,7 +101,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
       <path class="armor-plate" d="M22 104 31 105 34 128 29 137 16 132ZM98 104 89 105 86 128 91 137 104 132Z"/>
       <path d="M15 139 27 140 27 151 22 156 14 150ZM93 139 105 140 106 150 98 156 93 151Z" fill="#655c48" stroke="#938667"/>
       <path class="blade" d="M13 149 5 216 0 224 3 227 11 222 21 152Z"/>
-      <path d="M9 151 23 153M18 146 20 135" stroke="#c5a96c" stroke-width="3" stroke-linecap="round"/>
+      <path class="axe" d="M13 146 7 211 11 219 16 213 22 149Z" fill="#604830" stroke="#b48b5d"/><path class="axe" d="M5 196 23 197 29 212 22 224 3 222 0 210Z" fill="#8d9394" stroke="#e0cba6" stroke-width="2"/><path d="M9 151 23 153M18 146 20 135" stroke="#c5a96c" stroke-width="3" stroke-linecap="round"/>
     </svg></figure>
     <button class="doll-slot talisman" type="button" data-slot="talisman" aria-controls="talisman-choices"><strong>Талисман</strong><span id="doll-talisman"></span></button>
     <button class="doll-slot armor" type="button" data-slot="armor" aria-controls="equipment"><strong>Броня</strong><span id="doll-armor"></span></button>
@@ -117,6 +129,8 @@ const view=document.querySelector("#view"), summary=document.querySelector("#sum
 const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items"), techniquesPanel=document.querySelector("#techniques"), equipmentPanel=document.querySelector("#equipment");
 const wide=matchMedia("(min-width: 781px) and (hover: hover) and (pointer: fine)");
 let selectedSlot="weapon";
+const classButtons={samurai:document.querySelector("#class-samurai"),barbarian:document.querySelector("#class-barbarian")};
+for(const [id,b] of Object.entries(classButtons))b.addEventListener("click",()=>chooseClass(id));
 const slotButtons=Object.fromEntries(["weapon","armor","talisman"].map(kind=>[kind,document.querySelector('[data-slot="'+kind+'"]')]));
 for(const [kind,b] of Object.entries(slotButtons))b.addEventListener("click",()=>selectSlot(kind));
 function selectSlot(kind){
@@ -129,15 +143,18 @@ loadout.addEventListener("toggle",()=>{if(!wide.matches)mobileOpen=loadout.open;
 loadout.open=wide.matches;
 const v1="ashes-harness-run-v1",v2="ashes-harness-run-v2",v3="ashes-harness-run-v3",v4="ashes-harness-run-v4";
 const techniques={
- riposte:{name:"Ответ клинка",effect:"После парирования: +12 урона первому обычному попаданию в течение 3 с."},
+ riposte:{fighter:"samurai",name:"Ответ клинка",effect:"После парирования: +12 урона первому обычному попаданию в течение 3 с."},
  "follow-through":{name:"Цепь стали",effect:"Попадание рывком снимает 3 с с текущего отката кругового взмаха."},
  "wind-step":{name:"Шаг ветра",effect:"Точный уворот в момент попадания врага снимает 2 с с отката рывка. Следующий попавший рывок за 4 с наносит +10 урона. Синий круг — заряд."},
- "crimson-mark":{name:"Багровая метка",effect:"Попади всеми тремя ударами комбо: розовая метка на 6 с. Круговой взмах срывает метку и наносит +8 урона. Промах не снимает метку."},
+ "crimson-mark":{name:"Багровая метка",effect:"Попади всеми тремя ударами комбо: розовая метка на 6 с. Умение E срывает метку и наносит +8 урона. Промах не снимает метку."},
+ berserk:{fighter:"barbarian",name:"Ярость стража",effect:"Успешный блок заряжает 40 ярости вместо 25. Попавший Раскол ярости сокращает откат Q ещё на 2 с."},
 };
 const equipment={
  weapon:{
-  katana:{name:"Катана ронина",effect:"Обычная стойка: круговой взмах 15 урона, 3,2 м.",unlock:0},
-  storm:{name:"Клинок шквала",effect:"Взмах: 12 урона, радиус 3,8 м. Попадание сокращает откат рывка на 2 с.",unlock:1},
+  katana:{fighter:"samurai",name:"Катана ронина",effect:"Обычная стойка: круговой взмах 15 урона, 3,2 м.",unlock:0},
+  storm:{fighter:"samurai",name:"Клинок шквала",effect:"Взмах: 12 урона, радиус 3,8 м. Попадание сокращает откат рывка на 2 с.",unlock:1},
+  axe:{fighter:"barbarian",name:"Боевой топор",effect:"Раскол: 18 урона, радиус 3,5 м. За 60 ярости — ещё +10.",unlock:0},
+  maul:{fighter:"barbarian",name:"Боевой молот",effect:"Раскол: 16 урона, радиус 4,1 м. Попадание сокращает откат рывка на 2 с.",unlock:1},
  },
  armor:{
   ronin:{name:"Доспех ронина",effect:"Обычная защита и расход выносливости.",unlock:0},
@@ -191,21 +208,24 @@ const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
 const nextChoices=r=>paths[r.path.at(-1)||"start"];
 const MAX_NG=4;
 const cycleName=n=>n===0?"NG":"NG+"+n;
-const emptyRun=()=>({cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",wounds:0,visit:null,outcome:null});
-const maxHp=r=>r.equipped==="seal"?120:100;
+const className=id=>id==="barbarian"?"Варвар":"Самурай";
+const defaultWeapon=id=>id==="barbarian"?"axe":"katana";
+const allowedClass=(fighter,piece)=>!piece.fighter||piece.fighter===fighter;
+const emptyRun=()=>({fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",wounds:0,visit:null,outcome:null});
+const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
 const returned=()=>{map();focus();};
-const unlocked=(r,piece)=>r.cycle>0||r.path.length>=piece.unlock;
-function loadoutSnapshot(raw){
+const unlocked=(r,piece)=>allowedClass(r.fighter,piece)&&(r.cycle>0||r.path.length>=piece.unlock);
+function loadoutSnapshot(raw,fighter=raw?.fighter==="barbarian"?"barbarian":"samurai"){
  const inventory=Array.isArray(raw?.inventory)?[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))]:[];
- return {inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
-  technique:isOwn(techniques,raw?.technique)?raw.technique:null,
-  weapon:isOwn(equipment.weapon,raw?.weapon)?raw.weapon:"katana",
+ return {fighter,inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
+  technique:isOwn(techniques,raw?.technique)&&allowedClass(fighter,techniques[raw.technique])?raw.technique:null,
+  weapon:isOwn(equipment.weapon,raw?.weapon)&&allowedClass(fighter,equipment.weapon[raw.weapon])?raw.weapon:defaultWeapon(fighter),
   armor:isOwn(equipment.armor,raw?.armor)?raw.armor:"ronin"};
 }
-function newCycle(cycle,best,inherited){
- const baseline=cycle>0?loadoutSnapshot(inherited):null;
- const r={...emptyRun(),cycle,best,inherited:baseline};
+function newCycle(cycle,best,inherited,fighter=inherited?.fighter==="barbarian"?"barbarian":"samurai"){
+ const baseline=cycle>0?loadoutSnapshot(inherited,fighter):null;
+ const r={...emptyRun(),fighter,weapon:defaultWeapon(fighter),cycle,best,inherited:baseline};
  if(baseline)Object.assign(r,loadoutSnapshot(baseline));
  return r;
 }
@@ -214,21 +234,22 @@ function newCycle(cycle,best,inherited){
 function normalize(raw){
  const r=emptyRun();
  if(!raw||typeof raw!=="object")return r;
+ r.fighter=raw.fighter==="barbarian"?"barbarian":"samurai";r.weapon=defaultWeapon(r.fighter);
  r.best=int(raw.best,-1,MAX_NG,-1);
  r.cycle=int(raw.cycle,0,Math.min(MAX_NG,r.best+1),0);
- r.inherited=r.cycle>0?loadoutSnapshot(raw.inherited):null;
+ r.inherited=r.cycle>0?loadoutSnapshot(raw.inherited,r.fighter):null;
  if(Array.isArray(raw.path))for(const id of raw.path){
   if(!nextChoices(r).includes(id))break;
   r.path.push(id);
  }
  if(Array.isArray(raw.inventory))r.inventory=[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))];
  r.equipped=r.inventory.includes(raw.equipped)?raw.equipped:null;
- r.technique=isOwn(techniques,raw.technique)?raw.technique:null;
+ r.technique=isOwn(techniques,raw.technique)&&allowedClass(r.fighter,techniques[raw.technique])?raw.technique:null;
  for(const kind of ["weapon","armor"]){
   const id=raw[kind];
   if(isOwn(equipment[kind],id)&&unlocked(r,equipment[kind][id]))r[kind]=id;
  }
- r.gold=int(raw.gold,0,500,0);r.wounds=int(raw.wounds,0,120,0);
+ r.gold=int(raw.gold,0,500,0);r.wounds=int(raw.wounds,0,140,0);
  if(r.path.at(-1)==="rot-king"){r.outcome="won";r.best=Math.max(r.best,r.cycle);}
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
  if(!r.outcome&&raw.visit&&nextChoices(r).includes(raw.visit.id)){
@@ -284,6 +305,7 @@ function action(text,fn,{primary=false,detail="",disabled=false}={}){
 function status(){
  summary.replaceChildren();
  const add=(name,value)=>{const chip=document.createElement("span"), strong=document.createElement("strong");chip.className="stat";chip.textContent=name+" ";strong.textContent=value;chip.append(strong);summary.append(chip);};
+ if(run.fighter==="barbarian")add("Класс","Варвар");
  if(run.cycle>0||run.best>=0){add("Режим",cycleName(run.cycle));if(run.best>=0)add("Пройдено",cycleName(run.best));}
  add("Узлы",run.path.length+"/6");add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);
  if(storageBlocked)add("Сохранение","не доступно");
@@ -350,7 +372,7 @@ function map(){
 }
 function finish(){
  const won=run.outcome==="won", lost=run.outcome==="lost";
- const heading=won?"Глава пройдена":lost?"Самурай повержен":"Забег прекращён";
+ const heading=won?"Глава пройдена":lost?className(run.fighter)+" повержен":"Забег прекращён";
  const text=won
   ?(run.cycle<MAX_NG?"Король гнили повержен. Открыт "+cycleName(run.cycle+1)+". В следующем круге враги сильнее, экипировка переносится, здоровье восстанавливается.":"Король гнили повержен на максимальной сложности этой версии.")
   :lost?"Поражение завершило этот забег. Можно повторить текущую сложность с её стартовым снаряжением."
@@ -364,7 +386,7 @@ function finish(){
 }
 function reset(){
  if(!run.outcome)return;
- run=newCycle(run.cycle,run.best,run.inherited);save();map();focus();
+ run=newCycle(run.cycle,run.best,run.inherited,run.fighter);save();map();focus();
 }
 function advanceCycle(){
  if(run.outcome!=="won"||run.cycle>=MAX_NG||run.best<run.cycle)return;
@@ -425,7 +447,7 @@ function chooseAltar(choice){
  if(choice==="ash"&&(hp(run)<=15||owns("ash")))return;
  if(choice==="heal"&&run.wounds===0)return;
  let message;
- if(choice==="ash"){run.wounds=Math.min(120,run.wounds+15);grant("ash");message="Печать пепла получена · −15 HP";}
+ if(choice==="ash"){run.wounds=Math.min(140,run.wounds+15);grant("ash");message="Печать пепла получена · −15 HP";}
  else if(choice==="heal"){const before=hp(run);run.wounds=Math.max(0,run.wounds-25);message="Восстановлено "+(hp(run)-before)+" HP";}
  else{run.gold+=15;message="+15 монет";}
  clearVisit();save();reward(message);
@@ -469,7 +491,7 @@ function reward(name,duplicate="",fresh=true){
 function combat(){
  const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
  const hints=mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание взмахом E.":shield?"Щитоносец блокирует удары спереди. Сбей защиту взмахом E или обойди противника.":boss?"Три фазы: во второй и третьей радиус волны увеличивается. Уходи из круга или увернись в момент удара.":forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
- page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел — кувырок, Q — рывок, E — взмах. На телефоне веди левый джойстик и нажимай действия правой рукой. Перезапуск боя в забеге отключён.</p></details>',
+ page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол. На телефоне веди левый джойстик и нажимай действия правой рукой. Перезапуск боя в забеге отключён.</p></details>',
  []);
  const exitButton=action("Назад к карте",confirmAbandon);
  exitButton.id="combat-exit";view.append(exitButton);
@@ -477,7 +499,7 @@ function combat(){
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+
-  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!=="katana"?"&weapon="+run.weapon:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+(run.cycle?"&ng="+run.cycle:"");
+  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter==="barbarian"?"&class=barbarian":"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+(run.cycle?"&ng="+run.cycle:"");
  view.append(duelFrame);
 }
 function confirmAbandon(){
@@ -509,8 +531,12 @@ function equip(id){
  selectedSlot="talisman";run.equipped=run.equipped===id?null:id;
  save();status();renderLoadout("gear:"+id);
 }
+function chooseClass(fighter){
+ if(!canEquip()||!isOwn(classButtons,fighter)||run.path.length||run.visit||run.cycle!==0||run.fighter===fighter)return;
+ run.fighter=fighter;run.weapon=defaultWeapon(fighter);run.technique=null;run.armor="ronin";selectedSlot="weapon";save();status();renderLoadout();classButtons[fighter].focus();
+}
 function chooseTechnique(id){
- if(!canEquip()||!isOwn(techniques,id))return;
+ if(!canEquip()||!isOwn(techniques,id)||!allowedClass(run.fighter,techniques[id]))return;
  run.technique=run.technique===id?null:id;save();renderLoadout("tech:"+id);
 }
 function equipSlot(kind,id){
@@ -526,7 +552,11 @@ function renderLoadout(refocus=""){
  document.querySelector("#doll-armor").textContent=equipment.armor[run.armor].name;
  document.querySelector("#doll-talisman").textContent=current?.name||"Пусто";
  const figure=document.querySelector("#doll-figure");
- figure.dataset.weapon=run.weapon;figure.dataset.armor=run.armor;figure.dataset.charm=run.equipped||"";
+ figure.dataset.weapon=run.weapon;figure.dataset.armor=run.armor;figure.dataset.charm=run.equipped||"";figure.dataset.fighter=run.fighter;
+ for(const [id,b] of Object.entries(classButtons)){
+  b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=!!(run.path.length||run.visit||run.outcome||run.cycle!==0);
+ }
+ document.querySelector("#class-note").textContent=run.fighter==="barbarian"?"Варвар: 120 HP, тяжёлые удары, блок вместо парирования. Ярость усиливает E.":"Самурай: 100 HP, быстрые связки и точное парирование.";
  for(const [name,b] of Object.entries(slotButtons))b.setAttribute("aria-pressed",String(name===kind));
  document.querySelector("#equipment-choice-title").textContent={weapon:"Оружие · выбор",armor:"Броня · выбор",talisman:"Талисман · выбор"}[kind];
  document.querySelector("#talisman-choices").hidden=kind!=="talisman";
@@ -536,6 +566,7 @@ function renderLoadout(refocus=""){
   const choices=equipment[kind];
   const list=document.createElement("ul");list.className="gear-list";
   for(const [id,piece] of Object.entries(choices)){
+   if(!allowedClass(run.fighter,piece))continue;
    const card=document.createElement("li");card.className="gear-item";gearInfo(card,piece.name,piece.effect);
    const available=unlocked(run,piece), selected=run[kind]===id;
    if(!available){const label=document.createElement("p");label.textContent="Открывается после "+(piece.unlock===1?"первого узла":"второго узла");card.append(label);}
@@ -554,7 +585,7 @@ function renderLoadout(refocus=""){
   "wind-step":run.equipped==="amber"?"Связка «Ветер и янтарь»: меньший расход выносливости на уворот, точное уклонение ускоряет рывок.":run.weapon==="storm"?"Связка «Вихрь»: попадание E и точный уворот ускоряют рывок.":"",
   "crimson-mark":run.equipped==="ash"?"Связка «Пепельная метка»: круговой взмах откатывается за 6,5 с, проще сорвать метку.":run.weapon==="storm"?"Связка «Багровый вихрь»: взмах срывает метку в радиусе 3,8 м и ускоряет рывок.":"",
  };
- combo.textContent=synergies[run.technique]||"";combo.hidden=!combo.textContent;
+ combo.textContent=run.technique==="berserk"&&run.weapon==="maul"?"Связка «Громовой раскол»: попадание E ускоряет Q, усиленное E ускоряет Q ещё сильнее.":synergies[run.technique]||"";combo.hidden=!combo.textContent;
  if(current){
   gearInfo(slot,current.name,current.effect);
   if(canEquip()){
@@ -575,9 +606,10 @@ function renderLoadout(refocus=""){
  if(!run.inventory.length){
   const empty=document.createElement("li");empty.className="gear-item dim";empty.textContent="Пока пусто. Талисманы дают бои, торговцы и сундуки.";items.append(empty);
  }
- const heading=document.createElement("h3");heading.className="gear-section-title";heading.textContent="Техника самурая";techniquesPanel.append(heading);
+ const heading=document.createElement("h3");heading.className="gear-section-title";heading.textContent="Техника "+(run.fighter==="barbarian"?"варвара":"самурая");techniquesPanel.append(heading);
  const list=document.createElement("ul");list.className="gear-list";
  for(const [id,t] of Object.entries(techniques)){
+  if(!allowedClass(run.fighter,t))continue;
   const card=document.createElement("li");card.className="gear-item";gearInfo(card,t.name,t.effect);
   const selected=run.technique===id;
   if(canEquip()){
@@ -598,7 +630,7 @@ window.addEventListener("message",e=>{
  }
  if(screen!=="combat"||!run.visit)return;
  const s=stops[run.visit.id],d=e.data;
- if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.mage??false)!==(s.kind==="mage")||(d.ng??0)!==run.cycle)return;
+ if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.mage??false)!==(s.kind==="mage")||(d.fighter??"samurai")!==run.fighter||(d.ng??0)!==run.cycle)return;
  if(d.type==="ashes-samurai-ready"){
   if(!run.visit.started){run.visit.started=true;save();notice("Арена готова. Теперь выход из боя завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
   frame.contentWindow.postMessage({type:"ashes-samurai-start"},location.origin);
@@ -613,7 +645,7 @@ window.addEventListener("message",e=>{
  }
  if(d.type!=="ashes-samurai-win"||!Number.isInteger(d.hp)||d.hp<1||d.hp>run.visit.hp)return;
  // Removing this visit before rendering makes a duplicate/stale result harmless.
- run.wounds=Math.min(120,run.wounds+(run.visit.hp-d.hp));
+ run.wounds=Math.min(140,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
  if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);save();finish();focus();return;}
  if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);save();reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}

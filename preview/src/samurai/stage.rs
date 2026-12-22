@@ -609,6 +609,10 @@ fn cue_text(cue: Cue) -> (String, Color) {
             Color::srgb(0.74, 0.83, 0.96),
         ),
         Cue::ShieldBreak => ("Защита пробита · атакуй".to_owned(), GOLD),
+        Cue::Block(hit) => (
+            format!("Блок · −{hit} HP, ярость +"),
+            Color::srgb(1.0, 0.64, 0.30),
+        ),
         Cue::Parry => (
             "Парирование! Страж открыт".to_owned(),
             Color::srgb(0.57, 0.93, 1.0),
@@ -868,7 +872,12 @@ pub(super) fn update_view(
     };
     let (mut text, mut color) = cue_text(ongoing);
     if ongoing == Cue::Windup && (0.42..0.57).contains(&duel.target.elapsed) {
-        text = "Парируй сейчас".to_owned();
+        text = if duel.class == super::duel::FighterClass::Barbarian {
+            "Блокируй сейчас"
+        } else {
+            "Парируй сейчас"
+        }
+        .to_owned();
         color = Color::srgb(1.0, 0.53, 0.40);
     }
     if duel.shield && ongoing == Cue::Ready {
@@ -931,6 +940,7 @@ pub(super) fn update_view(
             ongoing,
             Cue::Parry
                 | Cue::DodgeAvoided
+                | Cue::Block(_)
                 | Cue::Hurt(_)
                 | Cue::ShieldBlock
                 | Cue::ShieldBreak
@@ -946,8 +956,20 @@ pub(super) fn update_view(
                 color = GOLD;
             }
             Move::Heavy if duel.player.elapsed < super::duel::HEAVY_CONTACT => {
-                text =
-                    format!("Круговой взмах · зона {:.1} м", duel.heavy_radius()).replace('.', ",");
+                text = format!(
+                    "{} · зона {:.1} м",
+                    if duel.class == super::duel::FighterClass::Barbarian {
+                        if duel.rage_surge {
+                            "Раскол ярости"
+                        } else {
+                            "Раскол"
+                        }
+                    } else {
+                        "Круговой взмах"
+                    },
+                    duel.heavy_radius()
+                )
+                .replace('.', ",");
                 color = GOLD;
             }
             Move::Dodge => {
@@ -992,7 +1014,12 @@ pub(super) fn update_view(
     };
     for (kind, mut label, mut tint) in &mut readouts {
         let value = match kind {
-            Readout::Player => format!("Самурай  {}/{}", duel.player_hp, duel.gear.max_hp()),
+            Readout::Player => format!(
+                "{}  {}/{}",
+                duel.class.name(),
+                duel.player_hp,
+                duel.max_hp()
+            ),
             Readout::Target => format!("{enemy_name}{phase}  {}/{}", duel.target_hp, enemy_hp_max),
             Readout::Cue => {
                 tint.0 = color;
@@ -1041,17 +1068,20 @@ pub(super) fn update_view(
         },
         available(duel.dash_left, 0.0),
         available(duel.heavy_left, 0.0),
+        duel.rage,
     );
     web::duel_status(
         &format!(
-            "{text} · Самурай {} · {enemy_name} {}{phase}",
-            duel.player_hp, duel.target_hp
+            "{text} · {} {} · {enemy_name} {}{phase}",
+            duel.class.name(),
+            duel.player_hp,
+            duel.target_hp
         ),
         &duel.technique_status(),
     );
     for (kind, mut node) in &mut bars {
         let (hp, max) = match kind {
-            HealthBar::Player => (duel.player_hp, duel.gear.max_hp()),
+            HealthBar::Player => (duel.player_hp, duel.max_hp()),
             HealthBar::Target => (duel.target_hp, enemy_hp_max),
         };
         let width = Val::Percent(f32::from(hp) * 100. / f32::from(max));

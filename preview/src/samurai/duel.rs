@@ -43,6 +43,7 @@ pub enum Cue {
     AreaBlast,
     NoStamina,
     Parry,
+    Block(u8),
     ShieldRaise,
     ShieldBlock,
     ShieldBreak,
@@ -239,6 +240,7 @@ pub enum Technique {
     FollowThrough,
     WindStep,
     CrimsonMark,
+    Berserk,
 }
 
 impl Technique {
@@ -248,6 +250,7 @@ impl Technique {
             "follow-through" => Self::FollowThrough,
             "wind-step" => Self::WindStep,
             "crimson-mark" => Self::CrimsonMark,
+            "berserk" => Self::Berserk,
             _ => Self::None,
         }
     }
@@ -259,6 +262,7 @@ impl Technique {
             Self::FollowThrough => "Цепь стали",
             Self::WindStep => "Шаг ветра",
             Self::CrimsonMark => "Багровая метка",
+            Self::Berserk => "Ярость стража",
         }
     }
 }
@@ -268,13 +272,16 @@ pub enum Weapon {
     #[default]
     Katana,
     Storm,
+    Axe,
+    Maul,
 }
 impl Weapon {
     pub fn from_query(id: &str) -> Self {
-        if id == "storm" {
-            Self::Storm
-        } else {
-            Self::Katana
+        match id {
+            "storm" => Self::Storm,
+            "axe" => Self::Axe,
+            "maul" => Self::Maul,
+            _ => Self::Katana,
         }
     }
 }
@@ -295,8 +302,34 @@ impl Armor {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FighterClass {
+    #[default]
+    Samurai,
+    Barbarian,
+}
+impl FighterClass {
+    pub fn from_query(id: &str) -> Self {
+        if id == "barbarian" {
+            Self::Barbarian
+        } else {
+            Self::Samurai
+        }
+    }
+    pub fn name(self) -> &'static str {
+        if self == Self::Barbarian {
+            "Варвар"
+        } else {
+            "Самурай"
+        }
+    }
+}
+
 pub struct Duel {
     pub gear: Gear,
+    pub class: FighterClass,
+    pub rage: u8,
+    pub rage_surge: bool,
     pub technique: Technique,
     pub weapon: Weapon,
     pub armor: Armor,
@@ -341,6 +374,9 @@ impl Default for Duel {
     fn default() -> Self {
         Self {
             gear: Gear::Standard,
+            class: FighterClass::Samurai,
+            rage: 0,
+            rage_surge: false,
             technique: Technique::None,
             weapon: Weapon::Katana,
             armor: Armor::Ronin,
@@ -445,7 +481,7 @@ impl Duel {
     }
 
     pub fn with_start_hp(mut self, query: &str) -> Self {
-        let max = self.gear.max_hp();
+        let max = self.max_hp();
         let digits = query.strip_prefix(['+', '-']).unwrap_or(query);
         // Accumulate with saturation, treating invalid/missing values as full HP.
         let hp = if !digits.is_empty() && digits.bytes().all(|d| d.is_ascii_digit()) {
@@ -530,13 +566,43 @@ impl Duel {
         })[self.elite_pattern % 3]
     }
 
+    pub fn with_class(mut self, class: FighterClass) -> Self {
+        self.class = class;
+        self.player_hp = self.max_hp();
+        self.start_hp = self.max_hp();
+        self.weapon = if class == FighterClass::Barbarian {
+            Weapon::Axe
+        } else {
+            Weapon::Katana
+        };
+        self
+    }
+
+    pub fn max_hp(&self) -> u8 {
+        self.gear.max_hp()
+            + if self.class == FighterClass::Barbarian {
+                20
+            } else {
+                0
+            }
+    }
+
     pub fn with_technique(mut self, technique: Technique) -> Self {
-        self.technique = technique;
+        self.technique = match (self.class, technique) {
+            (FighterClass::Barbarian, Technique::Riposte)
+            | (FighterClass::Samurai, Technique::Berserk) => Technique::None,
+            _ => technique,
+        };
         self
     }
 
     pub fn with_equipment(mut self, weapon: Weapon, armor: Armor) -> Self {
-        self.weapon = weapon;
+        self.weapon = match (self.class, weapon) {
+            (FighterClass::Barbarian, Weapon::Axe | Weapon::Maul)
+            | (FighterClass::Samurai, Weapon::Katana | Weapon::Storm) => weapon,
+            (FighterClass::Barbarian, _) => Weapon::Axe,
+            _ => Weapon::Katana,
+        };
         self.armor = armor;
         self
     }
@@ -546,18 +612,20 @@ impl Duel {
     }
 
     pub fn heavy_radius(&self) -> f32 {
-        if self.weapon == Weapon::Storm {
-            3.8
-        } else {
-            HEAVY_RADIUS
+        match self.weapon {
+            Weapon::Storm => 3.8,
+            Weapon::Axe => 3.5,
+            Weapon::Maul => 4.1,
+            _ => HEAVY_RADIUS,
         }
     }
 
     pub fn heavy_damage(&self) -> u8 {
-        if self.weapon == Weapon::Storm {
-            12
-        } else {
-            HEAVY_DAMAGE
+        match self.weapon {
+            Weapon::Storm => 12,
+            Weapon::Axe => 18,
+            Weapon::Maul => 16,
+            _ => HEAVY_DAMAGE,
         }
     }
 
@@ -590,6 +658,7 @@ impl Duel {
             .with_shield(self.shield)
             .with_mage(self.mage)
             .with_cycle(self.cycle)
+            .with_class(self.class)
             .with_technique(self.technique)
             .with_equipment(self.weapon, self.armor);
         self.start_hp = hp;
@@ -621,6 +690,10 @@ impl Duel {
         }
         if keys.heavy && self.heavy_left <= 0.0 {
             self.player = Action::new(Move::Heavy);
+            self.rage_surge = self.class == FighterClass::Barbarian && self.rage >= 60;
+            if self.rage_surge {
+                self.rage -= 60;
+            }
             self.heavy_left = if self.gear == Gear::Ash {
                 6.5
             } else {
@@ -669,17 +742,29 @@ impl Duel {
         self.target.elapsed += dt;
         let attack = match self.player.pose {
             Move::Light(i) => self.player.contact_at(LIGHT_CONTACT).then(|| {
-                let damage = [16, 20, 32][i.saturating_sub(1).min(2) as usize]
+                let base = if self.class == FighterClass::Barbarian {
+                    [22, 24, 38]
+                } else {
+                    [16, 20, 32]
+                };
+                let damage = base[i.saturating_sub(1).min(2) as usize]
                     + self.gear.light_bonus()
                     + if self.riposte_left > 0.0 { 12 } else { 0 };
                 (1.72, 0.37, damage, Cue::Light(i, damage))
             }),
             Move::Dash => self.player.contact_at(0.235).then(|| {
-                let damage = 31 + if self.wind_left > 0.0 { 10 } else { 0 };
+                let base = if self.class == FighterClass::Barbarian {
+                    27
+                } else {
+                    31
+                };
+                let damage = base + if self.wind_left > 0.0 { 10 } else { 0 };
                 (1.95, 0.12, damage, Cue::Dash(damage))
             }),
             Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then(|| {
-                let damage = self.heavy_damage() + if self.mark_left > 0.0 { 8 } else { 0 };
+                let damage = self.heavy_damage()
+                    + if self.mark_left > 0.0 { 8 } else { 0 }
+                    + if self.rage_surge { 10 } else { 0 };
                 (self.heavy_radius(), -1.01, damage, Cue::Heavy(damage))
             }),
             _ => None,
@@ -715,7 +800,18 @@ impl Duel {
                         (Technique::CrimsonMark, Cue::Heavy(_)) => self.mark_left = 0.0,
                         _ => {}
                     }
-                    if self.weapon == Weapon::Storm && matches!(cue, Cue::Heavy(_)) {
+                    if self.class == FighterClass::Barbarian && matches!(cue, Cue::Light(..)) {
+                        self.rage = (self.rage + 15).min(100);
+                    }
+                    if matches!(self.weapon, Weapon::Storm | Weapon::Maul)
+                        && matches!(cue, Cue::Heavy(_))
+                    {
+                        self.dash_left = (self.dash_left - 2.0).max(0.0);
+                    }
+                    if self.rage_surge
+                        && self.technique == Technique::Berserk
+                        && matches!(cue, Cue::Heavy(_))
+                    {
                         self.dash_left = (self.dash_left - 2.0).max(0.0);
                     }
                     self.target_hp = self.target_hp.saturating_sub(damage);
@@ -847,7 +943,45 @@ impl Duel {
                         self.dash_left = (self.dash_left - 2.0).max(0.0);
                     }
                     outcome = Some(Cue::DodgeAvoided);
-                } else if !area
+                } else if self.class == FighterClass::Barbarian
+                    && !area
+                    && !spell
+                    && self.player.pose == Move::Parry
+                    && (0.05..=0.40).contains(&self.player.elapsed)
+                    && facing > 0.05
+                {
+                    let direct = if lunge {
+                        21
+                    } else if close == 1 {
+                        10
+                    } else if close == 2 {
+                        13
+                    } else {
+                        24
+                    };
+                    let direct =
+                        direct + 2 * self.cycle - if self.armor == Armor::Guard { 3 } else { 0 };
+                    let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
+                    self.player_hp = self.player_hp.saturating_sub(damage);
+                    self.rage = (self.rage
+                        + if self.technique == Technique::Berserk {
+                            40
+                        } else {
+                            25
+                        })
+                    .min(100);
+                    if self.armor == Armor::Guard {
+                        self.stamina = (self.stamina + 16.0).min(100.0);
+                    }
+                    self.lost = self.player_hp == 0;
+                    outcome = Some(if self.lost {
+                        self.player = Action::new(Move::Down);
+                        Cue::Loss
+                    } else {
+                        Cue::Block(damage)
+                    });
+                } else if self.class == FighterClass::Samurai
+                    && !area
                     && !spell
                     && self.player.pose == Move::Parry
                     && (PARRY_BEGIN..=PARRY_END).contains(&self.player.elapsed)
@@ -887,6 +1021,9 @@ impl Duel {
                         damage
                     };
                     self.player_hp = self.player_hp.saturating_sub(damage);
+                    if self.class == FighterClass::Barbarian {
+                        self.rage = (self.rage + 10).min(100);
+                    }
                     self.player = Action::new(if self.player_hp == 0 {
                         Move::Down
                     } else {
@@ -1022,6 +1159,9 @@ impl Duel {
                     });
                 }
             }
+        }
+        if self.player.pose != Move::Heavy {
+            self.rage_surge = false;
         }
         if let Some(cue) = outcome {
             self.signal(cue);
@@ -2218,5 +2358,98 @@ mod mage_tests {
         ng.restart();
         assert!(ng.mage);
         assert_eq!(ng.target_hp, 130);
+    }
+}
+
+#[cfg(test)]
+mod barbarian_tests {
+    use super::*;
+    fn tick(d: &mut Duel, frames: usize, distance: f32) {
+        for _ in 0..frames {
+            d.tick(0.01, distance, 1.0);
+        }
+    }
+    #[test]
+    fn barbarian_is_a_distinct_class_with_sanitized_weapons_and_hp() {
+        let mut d = Duel::equipped(false, Gear::Seal)
+            .with_class(FighterClass::Barbarian)
+            .with_equipment(Weapon::Storm, Armor::Guard)
+            .with_technique(Technique::Riposte)
+            .with_start_hp("139");
+        assert_eq!(d.max_hp(), 140);
+        assert_eq!(d.player_hp, 139);
+        assert_eq!(d.weapon, Weapon::Axe);
+        assert_eq!(d.technique, Technique::None);
+        d.target_wait = 10.0;
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        tick(&mut d, 26, 1.3);
+        assert_eq!(d.cue, Cue::Light(1, 22));
+        assert_eq!(d.rage, 15);
+        d.restart();
+        assert_eq!(d.class, FighterClass::Barbarian);
+        assert_eq!(d.player_hp, 139);
+        assert_eq!(d.rage, 0);
+        let sam = Duel::new(false)
+            .with_class(FighterClass::Samurai)
+            .with_equipment(Weapon::Maul, Armor::Ronin)
+            .with_technique(Technique::Berserk);
+        assert_eq!(sam.weapon, Weapon::Katana);
+        assert_eq!(sam.technique, Technique::None);
+        assert_eq!(sam.max_hp(), 100);
+    }
+    #[test]
+    fn block_mitigates_but_does_not_parry_and_rage_surge_spends_on_use() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Barbarian)
+            .with_technique(Technique::Berserk);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.43;
+        d.target_wait = 10.0;
+        d.rage = 25;
+        d.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        tick(&mut d, 16, 1.3);
+        assert_eq!(d.cue, Cue::Block(8));
+        assert_eq!(d.player_hp, 112);
+        assert_eq!(d.rage, 65);
+        assert_eq!(d.target.pose, Move::Windup);
+        tick(&mut d, 40, 4.0);
+        d.target_wait = 10.0;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.rage, 5);
+        assert!(d.rage_surge);
+        tick(&mut d, 61, 3.0);
+        assert_eq!(d.cue, Cue::Heavy(28));
+        assert_eq!(d.target_hp, 68);
+        let mut miss = Duel::new(false).with_class(FighterClass::Barbarian);
+        miss.rage = 60;
+        miss.target_wait = 10.0;
+        miss.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        tick(&mut miss, 100, 6.0);
+        assert_eq!(miss.rage, 0);
+        assert!(!miss.rage_surge);
+        assert_eq!(miss.target_hp, 96);
+        assert!(miss.heavy_left > 6.9);
+        let mut area = Duel::new(false).with_class(FighterClass::Barbarian);
+        area.target = Action::new(Move::AreaWindup);
+        area.target.elapsed = ENEMY_AREA_CONTACT - 0.1;
+        area.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        tick(&mut area, 12, 1.3);
+        assert_eq!(area.cue, Cue::Hurt(19));
+        assert_eq!(area.rage, 10);
     }
 }

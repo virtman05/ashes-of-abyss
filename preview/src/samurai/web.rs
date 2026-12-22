@@ -13,6 +13,7 @@ const ACTIONS = [
     ['Заново','Начать заново',128,'R'],
 ];
 export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
+export function duel_class() { return new URLSearchParams(location.search).get("class")==="barbarian"?"barbarian":"samurai"; }
 export function duel_weapon() { return new URLSearchParams(location.search).get("weapon") || ""; }
 export function duel_armor() { return new URLSearchParams(location.search).get("armor") || ""; }
 export function duel_technique() { return new URLSearchParams(location.search).get("technique") || ""; }
@@ -39,14 +40,14 @@ export function duel_entry_ready() {
         });
         // Wait for the loaded actors and browser render, not just iframe load or WASM import.
         requestAnimationFrame(() => requestAnimationFrame(() =>
-            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), ng:duel_ng()},location.origin)
+            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), fighter:duel_class(), ng:duel_ng()},location.origin)
         ));
     }
     return entryAccepted;
 }
 export function duel_result(won, hp) {
     if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
-    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), ng:duel_ng()};
+    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), fighter:duel_class(), ng:duel_ng()};
     const result = won ? {type:'ashes-samurai-win', ...context, hp}
                        : {type:'ashes-samurai-loss', ...context};
     parent.postMessage(result, location.origin);
@@ -195,17 +196,18 @@ export function duel_status(text, technique) {
 }
 export function duel_controls(gearId, gearLabel) {
     if (ui) return ui.touch;
+    const barbarian=duel_class()==="barbarian";
     const touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
     const panel = document.createElement('div');
     panel.id = 'ashes-duel-overlay';
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.43</span>
+      <span class="duel-version">ALPHA 0.44</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
-        <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter></div>`;
+        <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter>${barbarian?'<label for="ashes-duel-rage">Ярость</label><meter id="ashes-duel-rage" min="0" max="100" value="0">0%</meter>':''}</div>`;
     const gear = panel.querySelector('#ashes-duel-gear');
     gear.textContent = gearLabel;
     gear.dataset.gear = gearId || 'standard';
@@ -236,6 +238,8 @@ export function duel_controls(gearId, gearLabel) {
       .is-touch .duel-vigor {bottom:calc(max(10px,env(safe-area-inset-bottom)) + 101px)}
       .duel-vigor meter {width:clamp(72px,18vw,138px);height:11px;accent-color:#e4b46c}
       .duel-vigor meter::-webkit-meter-optimum-value {background:#e4b46c}
+      .duel-vigor:has(#ashes-duel-rage){display:grid;grid-template-columns:auto 1fr;gap:3px 7px}
+      #ashes-duel-rage::-webkit-meter-optimum-value{background:#e76643}
       .ashes-duel-pad {position:absolute;bottom:max(10px,env(safe-area-inset-bottom));display:grid;gap:4px;
         user-select:none;-webkit-user-select:none;touch-action:none;pointer-events:auto}
       .ashes-duel-pad button {appearance:none;display:flex;flex-direction:column;justify-content:center;align-items:center;
@@ -346,14 +350,16 @@ export function duel_controls(gearId, gearLabel) {
         const release=e=>{if(e.pointerId!==stickFinger)return;active.delete(e.pointerId);resetStick();recalc();};
         for(const ev of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(ev,release);
     }
-    pad('ashes-duel-actions', is_campaign() ? ACTIONS.filter(action => action[2] !== 128) : ACTIONS, false);
+    const actions=barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
+    pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);
     ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina')};
     return touch;
 }
-export function duel_hud(stamina, dodge, skill1, skill2) {
+export function duel_hud(stamina, dodge, skill1, skill2, rage) {
     if (!ui) return;
     const pct = Math.round(Math.max(0, Math.min(1, stamina)) * 100);
     if (ui.meter.value !== pct) ui.meter.value = pct;
+    const rageMeter=document.getElementById("ashes-duel-rage"); if(rageMeter && rageMeter.value!==rage)rageMeter.value=rage;
     for (const [bit, seconds] of [[256,dodge],[64,skill1],[512,skill2]]) {
         const {b,hint,key,name} = ui.statuses.get(bit);
         const remaining = seconds > 0 ? (Math.ceil(seconds * 10) / 10).toFixed(1) : '';
@@ -385,6 +391,7 @@ extern "C" {
     pub fn duel_hp() -> String;
     pub fn duel_entry_ready() -> bool;
     pub fn duel_gear() -> String;
+    pub fn duel_class() -> String;
     pub fn duel_weapon() -> String;
     pub fn duel_armor() -> String;
     pub fn duel_technique() -> String;
@@ -392,7 +399,13 @@ extern "C" {
     pub fn duel_result(won: bool, hp: u8);
     pub fn duel_status(text: &str, technique: &str);
     pub fn duel_controls(gear_id: &str, gear_label: &str) -> bool;
-    pub fn duel_hud(stamina: f32, dodge_ready_s: f32, skill1_ready_s: f32, skill2_ready_s: f32);
+    pub fn duel_hud(
+        stamina: f32,
+        dodge_ready_s: f32,
+        skill1_ready_s: f32,
+        skill2_ready_s: f32,
+        rage: u8,
+    );
     pub fn duel_read_controls() -> u32;
     pub fn duel_move_x() -> f32;
     pub fn duel_move_y() -> f32;
@@ -435,7 +448,7 @@ pub fn duel_result(_: bool, _: u8) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_status(_: &str, _: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
-pub fn duel_hud(_: f32, _: f32, _: f32, _: f32) {}
+pub fn duel_hud(_: f32, _: f32, _: f32, _: f32, _: u8) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_controls(_: &str, _: &str) -> bool {
     false
@@ -503,4 +516,11 @@ pub fn is_mage() -> bool {
         && !is_elite()
         && !is_shield()
         && std::env::args().any(|arg| arg == "--mage")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_class() -> String {
+    std::env::args()
+        .find_map(|arg| arg.strip_prefix("--class=").map(str::to_owned))
+        .unwrap_or_default()
 }

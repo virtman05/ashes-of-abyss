@@ -335,6 +335,84 @@ fn scene_ready(
             });
             info!("Bulwark shield mounted to animated left forearm");
         }
+        if data.actor == Actor::Player && arena.duel.class == super::duel::FighterClass::Barbarian {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            if name.starts_with("Samurai_Blade")
+                || name.starts_with("SamuraiArmor_Head")
+                || name.starts_with("SamuraiArmor_spine")
+                || name.starts_with("SamuraiArmor_upperarm")
+            {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            if name.starts_with("Ranger_Body")
+                || name.starts_with("Ranger_Legs")
+                || name.starts_with("Ranger_Bracers")
+            {
+                if let Ok(mesh) = materials_on_mesh.get(entity) {
+                    if let Some(mut tint) = materials.get(&mesh.0).cloned() {
+                        tint.base_color = Color::srgb(0.58, 0.40, 0.24);
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(materials.add(tint)));
+                    }
+                }
+            }
+            if name == "hand_r" {
+                let grip = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.24, 0.13, 0.065),
+                    perceptual_roughness: 0.87,
+                    ..default()
+                });
+                let metal = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.38, 0.43, 0.46),
+                    metallic: 0.78,
+                    perceptual_roughness: 0.38,
+                    ..default()
+                });
+                let edge = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.78, 0.80, 0.81),
+                    metallic: 0.85,
+                    perceptual_roughness: 0.26,
+                    ..default()
+                });
+                let shaft = meshes.add(Cuboid::new(0.046, 0.046, 0.91));
+                let maul = arena.duel.weapon == Weapon::Maul;
+                let head = meshes.add(Cuboid::new(
+                    if maul { 0.19 } else { 0.085 },
+                    if maul { 0.27 } else { 0.33 },
+                    0.22,
+                ));
+                let bevel = meshes.add(Cuboid::new(
+                    if maul { 0.20 } else { 0.065 },
+                    if maul { 0.055 } else { 0.075 },
+                    0.24,
+                ));
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Barbarian haft"),
+                        Mesh3d(shaft),
+                        MeshMaterial3d(grip),
+                        Transform::from_xyz(0.0, 0.04, 0.30),
+                    ));
+                    c.spawn((
+                        Name::new("Barbarian weapon head"),
+                        Mesh3d(head),
+                        MeshMaterial3d(metal),
+                        Transform::from_xyz(0.0, if maul { 0.04 } else { 0.15 }, 0.67),
+                    ));
+                    c.spawn((
+                        Name::new("Barbarian weapon edge"),
+                        Mesh3d(bevel),
+                        MeshMaterial3d(edge),
+                        Transform::from_xyz(0.0, if maul { 0.18 } else { 0.32 }, 0.67),
+                    ));
+                });
+                info!(
+                    "Barbarian weapon mounted: {}",
+                    if maul { "maul" } else { "axe" }
+                );
+            }
+        }
         if data.actor == Actor::Player {
             let name = names.get(entity).map(|name| name.as_str()).unwrap_or("");
             let storm = arena.duel.weapon == Weapon::Storm

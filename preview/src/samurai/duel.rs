@@ -206,8 +206,36 @@ impl Gear {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Technique {
+    #[default]
+    None,
+    Riposte,
+    FollowThrough,
+}
+
+impl Technique {
+    pub fn from_query(value: &str) -> Self {
+        match value {
+            "riposte" => Self::Riposte,
+            "follow-through" => Self::FollowThrough,
+            _ => Self::None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Riposte => "Ответ клинка",
+            Self::FollowThrough => "Цепь стали",
+        }
+    }
+}
+
 pub struct Duel {
     pub gear: Gear,
+    pub technique: Technique,
+    riposte_left: f32,
     pub player_hp: u8,
     pub target_hp: u8,
     pub stalker: bool,
@@ -234,6 +262,8 @@ impl Default for Duel {
     fn default() -> Self {
         Self {
             gear: Gear::Standard,
+            technique: Technique::None,
+            riposte_left: 0.0,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
             stalker: false,
@@ -274,8 +304,21 @@ impl Duel {
         }
     }
 
+    pub fn with_technique(mut self, technique: Technique) -> Self {
+        self.technique = technique;
+        self
+    }
+
+    pub fn technique_status(&self) -> &'static str {
+        if self.riposte_left > 0.0 {
+            "Ответ клинка готов: попадите обычным ударом"
+        } else {
+            self.technique.name()
+        }
+    }
+
     pub fn restart(&mut self) {
-        *self = Self::equipped(self.stalker, self.gear);
+        *self = Self::equipped(self.stalker, self.gear).with_technique(self.technique);
     }
 
     pub fn input(&mut self, keys: Keys) {
@@ -326,6 +369,7 @@ impl Duel {
             return None;
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
+        self.riposte_left = (self.riposte_left - dt).max(0.0);
         self.dash_left = (self.dash_left - dt).max(0.0);
         self.dodge_left = (self.dodge_left - dt).max(0.0);
         self.heavy_left = (self.heavy_left - dt).max(0.0);
@@ -339,8 +383,9 @@ impl Duel {
         self.target.elapsed += dt;
         let attack = match self.player.pose {
             Move::Light(i) => self.player.contact_at(LIGHT_CONTACT).then(|| {
-                let damage =
-                    [16, 20, 32][i.saturating_sub(1).min(2) as usize] + self.gear.light_bonus();
+                let damage = [16, 20, 32][i.saturating_sub(1).min(2) as usize]
+                    + self.gear.light_bonus()
+                    + if self.riposte_left > 0.0 { 12 } else { 0 };
                 (1.72, 0.37, damage, Cue::Light(i, damage))
             }),
             Move::Dash => self
@@ -358,6 +403,13 @@ impl Duel {
         let mut outcome = None;
         if let Some((reach, arc, damage, cue)) = attack {
             if distance <= reach && facing >= arc {
+                match (self.technique, cue) {
+                    (Technique::Riposte, Cue::Light(..)) => self.riposte_left = 0.0,
+                    (Technique::FollowThrough, Cue::Dash(_)) => {
+                        self.heavy_left = (self.heavy_left - 3.0).max(0.0);
+                    }
+                    _ => {}
+                }
                 self.target_hp = self.target_hp.saturating_sub(damage);
                 if self.target_hp == 0 {
                     self.won = true;
@@ -436,6 +488,9 @@ impl Duel {
                 {
                     self.target = Action::new(Move::Countered);
                     self.target_wait = 0.30;
+                    if self.technique == Technique::Riposte {
+                        self.riposte_left = 3.0;
+                    }
                     outcome = Some(Cue::Parry);
                 } else {
                     let damage = if area {
@@ -589,6 +644,81 @@ mod tests {
         dodge: false,
         heavy: false,
     };
+
+    #[test]
+    fn riposte_requires_parry_and_boosts_only_one_landed_hit() {
+        let start = || {
+            let mut duel = Duel::equipped(false, Gear::Fang).with_technique(Technique::Riposte);
+            duel.target = Action::new(Move::Windup);
+            duel.target.elapsed = 0.43;
+            duel.input(PARRY);
+            run(&mut duel, 16, 1.3, 1.0);
+            assert_eq!(duel.cue, Cue::Parry);
+            assert!(duel.riposte_left > 2.9);
+            run(&mut duel, 36, 1.3, 1.0);
+            duel
+        };
+        let mut duel = start();
+        duel.input(LIGHT);
+        run(&mut duel, 63, 2.1, 1.0); // A miss must not spend the bonus.
+        assert!(duel.riposte_left > 0.0);
+        duel.input(LIGHT);
+        run(&mut duel, 27, 1.3, 1.0);
+        assert_eq!(duel.cue, Cue::Light(1, 32)); // 16 + 4 talisman + 12 technique.
+        assert_eq!(duel.riposte_left, 0.0);
+        duel.target = Action::default();
+        duel.target_wait = 5.0;
+        duel.input(LIGHT);
+        run(&mut duel, 63, 1.3, 1.0);
+        assert_eq!(duel.target_hp, MAX_TARGET_HP - 32 - 24);
+
+        let mut expired = start();
+        run(&mut expired, 300, 2.4, 1.0);
+        expired.input(LIGHT);
+        run(&mut expired, 27, 1.3, 1.0);
+        assert_eq!(expired.cue, Cue::Light(1, 20));
+
+        let mut restarted = start();
+        restarted.restart();
+        assert_eq!(restarted.technique, Technique::Riposte);
+        assert_eq!(restarted.gear, Gear::Fang);
+        assert_eq!(restarted.riposte_left, 0.0);
+    }
+
+    #[test]
+    fn chain_cuts_active_heavy_cooldown_only_when_dash_connects() {
+        let simulate = |technique, dash_distance| {
+            let mut duel = Duel::new(false).with_technique(technique);
+            duel.target_wait = 5.0;
+            duel.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            run(&mut duel, 100, 2.6, 1.0);
+            assert_eq!(duel.target_hp, MAX_TARGET_HP - HEAVY_DAMAGE);
+            duel.input(DASH);
+            run(&mut duel, 28, dash_distance, 1.0);
+            duel
+        };
+        let baseline = simulate(Technique::Riposte, 1.3);
+        let hit = simulate(Technique::FollowThrough, 1.3);
+        let miss = simulate(Technique::FollowThrough, 2.1);
+        assert_eq!(hit.target_hp, baseline.target_hp);
+        assert!((baseline.heavy_left - hit.heavy_left - 3.0).abs() < 0.01);
+        assert_eq!(miss.heavy_left, baseline.heavy_left);
+        assert_eq!(hit.dash_left, baseline.dash_left);
+
+        let mut ready = Duel::new(false).with_technique(Technique::FollowThrough);
+        ready.input(DASH);
+        run(&mut ready, 44, 1.3, 1.0);
+        assert_eq!(ready.heavy_left, 0.0);
+        ready.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(ready.heavy_left, HEAVY_RECHARGE);
+        assert_eq!(Technique::from_query("constructor"), Technique::None);
+    }
 
     #[test]
     fn one_press_lands_once_and_combo_needs_buffered_presses() {

@@ -830,10 +830,13 @@ pub(super) fn update_view(
         available(duel.dash_left, 0.0),
         available(duel.heavy_left, 0.0),
     );
-    web::duel_status(&format!(
-        "{text} · Самурай {} · {enemy_name} {}",
-        duel.player_hp, duel.target_hp
-    ));
+    web::duel_status(
+        &format!(
+            "{text} · Самурай {} · {enemy_name} {}",
+            duel.player_hp, duel.target_hp
+        ),
+        duel.technique_status(),
+    );
     for (kind, mut node) in &mut bars {
         let (hp, max) = match kind {
             HealthBar::Player => (duel.player_hp, duel.gear.max_hp()),

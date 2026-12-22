@@ -14,6 +14,7 @@ const ACTIONS = [
     ['Заново','Начать заново',128,'R'],
 ];
 export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
+export function duel_technique() { return new URLSearchParams(location.search).get("technique") || ""; }
 export function duel_gear() { return new URLSearchParams(location.search).get("gear") || ""; }
 export function is_stalker() { return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
 export function samurai_win() {
@@ -156,9 +157,11 @@ export function duel_sound(event) {
             tone(t+0.14,0.42,0.11,97.999,69.296,'sine',0.036);
     }
 }
-export function duel_status(text) {
+export function duel_status(text, technique) {
     const node = document.getElementById('ashes-duel-status');
     if (node && node.textContent !== text) node.textContent = text;
+    const hint = document.getElementById('ashes-duel-technique');
+    if (hint && hint.textContent !== technique) hint.textContent = technique;
 }
 export function duel_controls(gearId, gearLabel) {
     if (ui) return ui.touch;
@@ -168,8 +171,9 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.34.2</span>
+      <span class="duel-version">ALPHA 0.35</span>
       <span id="ashes-duel-gear"></span>
+      <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
         <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter></div>`;
     const gear = panel.querySelector('#ashes-duel-gear');
@@ -187,6 +191,9 @@ export function duel_controls(gearId, gearLabel) {
         max-width:90vw;background:#13111be8;border:1px solid #756254;border-radius:20px;padding:3px 9px}
       .duel-version {top:max(5px,env(safe-area-inset-top));color:#f4cc9d;letter-spacing:.07em;font-size:10px}
       #ashes-duel-gear:not(.duel-sr-only) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 27px);
+        left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
+        border:1px solid #827356;border-radius:20px;background:#13111be8;color:#ffe8ce;font-size:clamp(9px,2.4vw,11px);}
+      #ashes-duel-technique:not(:empty) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 53px);
         left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
         border:1px solid #827356;border-radius:20px;background:#13111be8;color:#ffe8ce;font-size:clamp(9px,2.4vw,11px);}
       #ashes-duel-sound {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 76px);left:max(12px,env(safe-area-inset-left));
@@ -292,9 +299,10 @@ extern "C" {
     pub fn is_samurai() -> bool;
     pub fn is_stalker() -> bool;
     pub fn duel_gear() -> String;
+    pub fn duel_technique() -> String;
     pub fn duel_sound(event: &str);
     pub fn samurai_win();
-    pub fn duel_status(text: &str);
+    pub fn duel_status(text: &str, technique: &str);
     pub fn duel_controls(gear_id: &str, gear_label: &str) -> bool;
     pub fn duel_hud(stamina: f32, dodge_ready_s: f32, skill1_ready_s: f32, skill2_ready_s: f32);
     pub fn duel_read_controls() -> u32;
@@ -313,7 +321,7 @@ pub fn duel_sound(_: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn samurai_win() {}
 #[cfg(not(target_arch = "wasm32"))]
-pub fn duel_status(_: &str) {}
+pub fn duel_status(_: &str, _: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_hud(_: f32, _: f32, _: f32, _: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
@@ -329,5 +337,12 @@ pub fn duel_read_controls() -> u32 {
 pub fn duel_gear() -> String {
     std::env::args()
         .find_map(|arg| arg.strip_prefix("--gear=").map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_technique() -> String {
+    std::env::args()
+        .find_map(|arg| arg.strip_prefix("--technique=").map(str::to_owned))
         .unwrap_or_default()
 }

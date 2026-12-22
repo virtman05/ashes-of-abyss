@@ -12,10 +12,11 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 #loadout-slot{background:#262d24;border-color:#716549}.gear-item strong{display:block;font-size:.94rem}.gear-item p{margin:.2rem 0;color:var(--dim);font-size:.83rem}.gear-item button{padding:.35rem .7rem;margin-top:.36rem}.equipped{color:var(--leaf);font-size:.8rem}
 @media(min-width:781px) and (hover:hover) and (pointer:fine){.has-loadout .play-grid{grid-template-columns:minmax(0,1fr) clamp(242px,27vw,315px)}#loadout{grid-column:2;grid-row:1;position:sticky;top:.8rem}#loadout summary{display:none}#loadout-heading{display:block}}
 @media(max-width:780px),(hover:none),(pointer:coarse){#loadout{grid-row:1;padding:.35rem .75rem}#loadout[open]{padding-bottom:.8rem}}
+#techniques:empty{display:none}#techniques .gear-item{border-color:#66583f}
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.34.2 · тест забега</div>
+<div class="chapter">Пепел Бездны · Alpha 0.35 · тест забега</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -24,6 +25,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
  <summary>Инвентарь и экипировка</summary>
  <div>
   <h2 id="loadout-heading">Инвентарь и экипировка</h2>
+  <section id="techniques" aria-label="Техника самурая"></section>
   <h3 class="gear-section-title">Надетый талисман</h3>
   <div id="loadout-slot" class="gear-item"></div>
   <h3 class="gear-section-title">Инвентарь</h3>
@@ -38,12 +40,17 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 "use strict";
 const view=document.querySelector("#view"), summary=document.querySelector("#summary"), title=document.querySelector("#screenTitle"), app=document.querySelector("#app"), notices=document.querySelector("#notices");
 const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items");
+const techniquesPanel=document.querySelector("#techniques");
 const wide=matchMedia("(min-width: 781px) and (hover: hover) and (pointer: fine)");
 let mobileOpen=false;
 wide.addEventListener("change",()=>{loadout.open=wide.matches||mobileOpen;});
 loadout.addEventListener("toggle",()=>{if(!wide.matches)mobileOpen=loadout.open;});
 loadout.open=wide.matches;
 const legacyKey="ashes-harness-run-v1", storageKey="ashes-harness-run-v2";
+const techniques={
+ riposte:{name:"Ответ клинка",effect:"После парирования: +12 урона первому обычному попаданию в течение 3 с."},
+ "follow-through":{name:"Цепь стали",effect:"Попадание рывком снимает 3 с с текущего отката кругового взмаха. Промах не сокращает откат."},
+};
 const rewards={
  fight:{id:"scout",name:"Знак следопыта",effect:"Выносливость восстанавливается на 40/с вместо 29/с."},
  samurai:{id:"seal",name:"Печать дуэлянта",effect:"+20 к максимальному и начальному здоровью."},
@@ -62,6 +69,7 @@ function ownedItems(completed){
 function normalize(saved){
  const out=emptyRun();
  if(!saved || !Array.isArray(saved.completed))return out;
+ if(typeof saved.technique==="string"&&Object.hasOwn(techniques,saved.technique))out.technique=saved.technique;
  const [first,second]=saved.completed;
  if(typeof first!=="string"||!Object.hasOwn(rewards,first))return out;
  out.completed.push(first);
@@ -98,6 +106,7 @@ function status(){
  summary.replaceChildren();
  const owned=ownedItems(run.completed), item=owned.find(item=>item.id===gear());
  summary.textContent="Пройдено: "+run.completed.length+"/2 · Талисманов: "+owned.length;
+ if(run.technique){const stance=document.createElement("strong");stance.textContent="Техника: "+techniques[run.technique].name;summary.append(stance);}
  if(item){const label=document.createElement("strong");label.textContent="Экипирован: "+item.name;summary.append(label);}
 }
 function page(next,label,html,cardActions=[]){
@@ -121,8 +130,8 @@ function map(){
  node=null;
  const count=run.completed.length;
  const detail=run.finished ? "Забег завершён. Можно посмотреть добычу или начать заново."
-  : count ? "Впереди ещё один бой. Выбери талисман перед входом или закончи забег сейчас."
-  : "Выбери первый узел. Полученный талисман поможет в следующем бою.";
+  : count ? "Впереди ещё один бой. Настрой технику и талисман перед входом или закончи забег сейчас."
+  : "Выбери первый узел. Для дуэли и засады можно сменить технику самурая до боя.";
  const choices=run.finished ? [] : Object.keys(routeButtons).filter(available).map(key=>routeButtons[key]());
  const extra=count?[run.finished?action("Новый забег",reset):action("К выходу из леса",finish)]:[];
  page("map","Карта забега",'<div class="chapter">Глава 01 · Проклятый лес</div><h2>Развилка у старого тракта</h2>'+trail+'<p>'+detail+'</p>',choices);
@@ -144,8 +153,34 @@ function gearInfo(target,name,effect){
  const heading=document.createElement("strong"), body=document.createElement("p");
  heading.textContent=name;body.textContent=effect;target.append(heading,body);
 }
+function chooseTechnique(id){
+ if(loadout.hidden||run.finished||!Object.hasOwn(techniques,id))return;
+ run.technique=run.technique===id ? undefined : id;
+ save();status();renderTechniques(id);
+}
+function renderTechniques(focusId){
+ techniquesPanel.replaceChildren();
+ const heading=document.createElement("h3");heading.className="gear-section-title";heading.textContent="Техника самурая";
+ techniquesPanel.append(heading);
+ const list=document.createElement("ul");list.className="gear-list";
+ let nextFocus;
+ for(const [id,technique] of Object.entries(techniques)){
+  const item=document.createElement("li");item.className="gear-item";
+  gearInfo(item,technique.name,technique.effect);
+  const selected=run.technique===id;
+  if(!run.finished){
+   const b=action(selected?"Выбрано":"Выбрать",()=>chooseTechnique(id),{primary:selected});
+   b.setAttribute("aria-label","Техника: "+technique.name);b.setAttribute("aria-pressed",String(selected));item.append(b);
+   if(id===focusId)nextFocus=b;
+  }else if(selected){const badge=document.createElement("p");badge.textContent="Выбрано в этом забеге";item.append(badge);}
+  list.append(item);
+ }
+ techniquesPanel.append(list);
+ nextFocus?.focus();
+}
 function renderLoadout(refocus=false,changed=null){
  slot.replaceChildren();items.replaceChildren();
+ renderTechniques();
  const current=gear(), owned=ownedItems(run.completed);
  const equipped=owned.find(item=>item.id===current);
  let nextFocus;
@@ -188,7 +223,9 @@ function samurai(kind="samurai"){
  const tips=forest
    ?"Вблизи преследователь может ударить дважды, издали — броситься вперёд. Не спеши отвечать между ударами. После промаха он открывается."
    :"Обычный замах можно парировать. Когда под стражем появляется красный круг, выйди за него или увернись в момент удара.";
- page(kind,forest?"Лесная засада":"Дуэль у каменных ворот",'<p>'+tips+' <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с откатом 5 с, E — круговой взмах с откатом 8 с, R — заново. Кувырок самурая: откат 1,8 с и 26 выносливости (19 с «Осколком янтаря»). Промах тоже запускает откат. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Настройка звука находится на арене.</p>',[action("На карту без награды",()=>{map();focus();})]);
+ const technique=techniques[run.technique];
+ page(kind,forest?"Лесная засада":"Дуэль у каменных ворот",'<p>'+tips+' <strong>ПК:</strong> WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел + направление — кувырок, Q — рывок с откатом 5 с, E — круговой взмах с откатом 8 с, R — заново. Кувырок самурая: откат 1,8 с и 26 выносливости (19 с «Осколком янтаря»). Промах тоже запускает откат. <strong>Телефон:</strong> удерживай направление слева и нажимай «Кувырок» справа. Настройка звука находится на арене.</p>'+(technique?'<p class="loot"></p>':''),[action("На карту без награды",()=>{map();focus();})]);
+ if(technique)view.querySelector(".loot").textContent=technique.name+" · "+technique.effect;
  focus();
  if(location.protocol==="file:"){notice("Для 3D-арены открой карту через Start-Map.cmd или локальный HTTP-сервер.");return;}
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title=forest?"3D-арена лесной засады":"3D-арена самурая";duelFrame.allow="fullscreen; autoplay";
@@ -196,7 +233,7 @@ function samurai(kind="samurai"){
    if(frame===duelFrame && screen===kind && document.activeElement===title)duelFrame.contentWindow?.focus();
  });
  const equipped=gear();
- duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(equipped?"&gear="+equipped:"");view.append(duelFrame);
+ duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(equipped?"&gear="+equipped:"")+(technique?"&technique="+run.technique:"");view.append(duelFrame);
 }
 function reward(kind){
  const item=rewards[kind];

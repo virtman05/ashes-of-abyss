@@ -4,7 +4,7 @@ mod visual;
 mod web;
 
 use bevy::{app::Animation, prelude::*};
-use duel::{roll_distance, Cue, Duel, Gear, Keys, Move, DODGE_MOVEMENT};
+use duel::{roll_distance, Cue, Duel, Gear, Keys, Move, Technique, DODGE_MOVEMENT};
 
 pub use web::is_samurai;
 
@@ -69,7 +69,8 @@ struct Arena {
 impl Default for Arena {
     fn default() -> Self {
         Self {
-            duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear())),
+            duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear()))
+                .with_technique(Technique::from_query(&web::duel_technique())),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,

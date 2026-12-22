@@ -4,7 +4,7 @@ mod visual;
 mod web;
 
 use bevy::{app::Animation, prelude::*};
-use duel::{Cue, Duel, Gear, Keys, Move, DODGE_MOVEMENT};
+use duel::{roll_distance, Cue, Duel, Gear, Keys, Move, DODGE_MOVEMENT};
 
 pub use web::is_samurai;
 
@@ -85,10 +85,6 @@ impl Default for Arena {
 
 fn inside(pos: Vec3) -> Vec3 {
     Vec3::new(pos.x.clamp(-5.65, 5.65), 0.0, pos.z.clamp(-6.3, 5.55))
-}
-fn roll_distance(seconds: f32) -> f32 {
-    let t = (seconds / DODGE_MOVEMENT).clamp(0.0, 1.0);
-    2.42 * t * t * (3.0 - 2.0 * t)
 }
 fn rotate(tr: &mut Transform, facing: Vec3) {
     tr.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));

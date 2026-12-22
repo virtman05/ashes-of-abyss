@@ -128,6 +128,13 @@ pub const ENEMY_AREA_RADIUS: f32 = 2.65;
 pub const DODGE_IFRAME_START: f32 = 0.15;
 pub const DODGE_IFRAME_END: f32 = 0.43;
 pub const DODGE_MOVEMENT: f32 = 0.62;
+pub const DODGE_DISTANCE: f32 = 3.2;
+
+pub fn roll_distance(seconds: f32) -> f32 {
+    let t = (seconds / DODGE_MOVEMENT).clamp(0.0, 1.0);
+    DODGE_DISTANCE * t * t * (3.0 - 2.0 * t)
+}
+
 const PARRY_RECHARGE: f32 = 0.66;
 const PARRY_BEGIN: f32 = 0.05;
 const PARRY_END: f32 = 0.25;
@@ -540,6 +547,21 @@ impl Duel {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn roll_covers_3_2_meters_with_the_same_eased_timing() {
+        assert_eq!(roll_distance(0.0), 0.0);
+        assert!((roll_distance(DODGE_MOVEMENT * 0.5) - 1.6).abs() < 0.00001);
+        assert!((roll_distance(DODGE_MOVEMENT) - 3.2).abs() < 0.00001);
+        assert_eq!(roll_distance(1.0), roll_distance(DODGE_MOVEMENT));
+        let times = [0.0, 0.013, 0.063, 0.20, 0.37, 0.619, 0.667, 0.72];
+        let steps: Vec<_> = times
+            .windows(2)
+            .map(|pair| roll_distance(pair[1]) - roll_distance(pair[0]))
+            .collect();
+        assert!(steps.iter().all(|step| *step >= 0.0));
+        assert!((steps.iter().sum::<f32>() - 3.2).abs() < 0.00001);
+    }
+
     use super::*;
     fn run(d: &mut Duel, frames: usize, range: f32, facing: f32) {
         for _ in 0..frames {

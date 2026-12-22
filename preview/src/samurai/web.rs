@@ -168,7 +168,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.34.1</span>
+      <span class="duel-version">ALPHA 0.34.2</span>
       <span id="ashes-duel-gear"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
         <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter></div>`;

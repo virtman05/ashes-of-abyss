@@ -201,6 +201,8 @@ fn scene_ready(
     };
     let mut count = 0;
     let mut enemy_materials = HashMap::new();
+    let mut storm_parts = 0;
+    let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
         if (arena.duel.stalker || arena.duel.elite) && data.actor == Actor::Target {
             // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
@@ -254,7 +256,7 @@ fn scene_ready(
         if data.actor == Actor::Player {
             let name = names.get(entity).map(|name| name.as_str()).unwrap_or("");
             let storm = arena.duel.weapon == Weapon::Storm
-                && matches!(name, "Samurai_Katana.0" | "Samurai_Katana.1");
+                && matches!(name, "Samurai_Blade.0" | "Samurai_Blade.1");
             let guard = arena.duel.armor == Armor::Guard
                 && name.starts_with("SamuraiArmor_")
                 && !name.starts_with("SamuraiArmor_Head");
@@ -275,6 +277,8 @@ fn scene_ready(
                         commands
                             .entity(entity)
                             .insert(MeshMaterial3d(materials.add(tint)));
+                        storm_parts += usize::from(storm);
+                        guard_parts += usize::from(guard);
                     }
                 }
             }
@@ -319,6 +323,9 @@ fn scene_ready(
             },
         ));
         count += 1;
+    }
+    if data.actor == Actor::Player && (storm_parts > 0 || guard_parts > 0) {
+        info!("Equipped visuals: {storm_parts} blade primitives, {guard_parts} armor primitives");
     }
     if count == 0 {
         error!("Samurai glTF has no animation player");

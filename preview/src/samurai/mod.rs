@@ -102,6 +102,7 @@ fn update_duel(
     mouse: Res<ButtonInput<MouseButton>>,
     mut arena: ResMut<Arena>,
     mut actors: Query<(&Actor, &mut Transform)>,
+    camera: Query<&Transform, (With<stage::RoomCamera>, Without<Actor>)>,
 ) {
     let touch = web::duel_read_controls();
     let has = |mask| touch & mask != 0u32;
@@ -113,7 +114,17 @@ fn update_duel(
         i32::from(input([KeyCode::KeyS, KeyCode::ArrowDown], 2)) as f32
             - i32::from(input([KeyCode::KeyW, KeyCode::ArrowUp], 1)) as f32,
     );
-    let stick = Vec3::new(web::duel_move_x(), 0.0, web::duel_move_y());
+    let mut stick = Vec3::new(web::duel_move_x(), 0.0, web::duel_move_y());
+    if stick != Vec3::ZERO {
+        // The touch joystick follows what the player sees, instead of fixed world axes.
+        if let Ok(camera) = camera.get_single() {
+            let right = camera.right();
+            let forward = camera.forward();
+            let right = Vec3::new(right.x, 0.0, right.z).normalize_or_zero();
+            let forward = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
+            stick = right * stick.x - forward * stick.z;
+        }
+    }
     let walk = if stick != Vec3::ZERO { stick } else { walk }.normalize_or_zero();
     let keys = Keys {
         light: mouse.just_pressed(MouseButton::Left)

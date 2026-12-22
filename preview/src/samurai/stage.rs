@@ -34,6 +34,8 @@ pub(super) enum HealthBar {
 
 #[derive(Component)]
 pub(super) struct LungeMark;
+#[derive(Component)]
+pub(super) struct BuildRing(Actor);
 
 pub(super) const STALKER_NAME: &str = "Лесной преследователь";
 
@@ -343,6 +345,7 @@ pub(super) fn setup(
             .id();
         commands.entity(root).with_children(|c| {
             c.spawn((
+                BuildRing(actor),
                 Mesh3d(ring.clone()),
                 MeshMaterial3d(marker),
                 Transform::from_xyz(0.0, 0.075, 0.0),
@@ -646,11 +649,30 @@ pub(super) fn update_view(
             Without<AreaRing>,
         ),
     >,
+    build_rings: Query<(&BuildRing, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut readouts: Query<(&Readout, &mut Text, &mut TextColor)>,
     mut bars: Query<(&HealthBar, &mut Node)>,
 ) {
     let duel = &arena.duel;
+    for (ring, material) in &build_rings {
+        let active = !duel.won && !duel.lost;
+        let color = match ring.0 {
+            Actor::Player if active && duel.wind_left > 0.0 => Color::srgb(0.40, 0.72, 1.0),
+            Actor::Target if active && duel.mark_left > 0.0 => Color::srgb(1.0, 0.22, 0.77),
+            Actor::Player => Color::srgb(0.40, 0.84, 0.74),
+            Actor::Target if duel.stalker => Color::srgb(0.66, 0.48, 0.97),
+            Actor::Target => Color::srgb(0.84, 0.23, 0.23),
+        };
+        if materials
+            .get(&material.0)
+            .is_some_and(|mat| mat.base_color != color)
+        {
+            if let Some(mat) = materials.get_mut(&material.0) {
+                mat.base_color = color;
+            }
+        }
+    }
     let player = actors
         .iter()
         .find(|(&a, _)| a == Actor::Player)
@@ -959,7 +981,7 @@ pub(super) fn update_view(
             "{text} · Самурай {} · {enemy_name} {}{phase}",
             duel.player_hp, duel.target_hp
         ),
-        duel.technique_status(),
+        &duel.technique_status(),
     );
     for (kind, mut node) in &mut bars {
         let (hp, max) = match kind {

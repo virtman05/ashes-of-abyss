@@ -56,7 +56,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.40 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.41 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -131,6 +131,8 @@ const v1="ashes-harness-run-v1",v2="ashes-harness-run-v2",v3="ashes-harness-run-
 const techniques={
  riposte:{name:"Ответ клинка",effect:"После парирования: +12 урона первому обычному попаданию в течение 3 с."},
  "follow-through":{name:"Цепь стали",effect:"Попадание рывком снимает 3 с с текущего отката кругового взмаха."},
+ "wind-step":{name:"Шаг ветра",effect:"Точный уворот в момент попадания врага снимает 2 с с отката рывка. Следующий попавший рывок за 4 с наносит +10 урона. Синий круг — заряд."},
+ "crimson-mark":{name:"Багровая метка",effect:"Попади всеми тремя ударами комбо: розовая метка на 6 с. Круговой взмах срывает метку и наносит +8 урона. Промах не снимает метку."},
 };
 const equipment={
  weapon:{
@@ -521,8 +523,12 @@ function renderLoadout(refocus=""){
   equipmentPanel.append(list);
  }
  const combo=document.querySelector("#build-note");
- combo.hidden=!(run.weapon==="storm"&&run.technique==="follow-through");
- combo.textContent=combo.hidden?"":"Связка «Шквал стали»: попадания E и Q ускоряют откат друг друга.";
+ const synergies={
+  "follow-through":run.weapon==="storm"?"Связка «Шквал стали»: попадания E и Q ускоряют откат друг друга.":"",
+  "wind-step":run.equipped==="amber"?"Связка «Ветер и янтарь»: меньший расход выносливости на уворот, точное уклонение ускоряет рывок.":run.weapon==="storm"?"Связка «Вихрь»: попадание E и точный уворот ускоряют рывок.":"",
+  "crimson-mark":run.weapon==="storm"?"Связка «Багровый вихрь»: взмах срывает метку в радиусе 3,8 м и ускоряет рывок.":"",
+ };
+ combo.textContent=synergies[run.technique]||"";combo.hidden=!combo.textContent;
  if(current){
   gearInfo(slot,current.name,current.effect);
   if(canEquip()){

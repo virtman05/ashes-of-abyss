@@ -219,6 +219,8 @@ pub enum Technique {
     None,
     Riposte,
     FollowThrough,
+    WindStep,
+    CrimsonMark,
 }
 
 impl Technique {
@@ -226,6 +228,8 @@ impl Technique {
         match value {
             "riposte" => Self::Riposte,
             "follow-through" => Self::FollowThrough,
+            "wind-step" => Self::WindStep,
+            "crimson-mark" => Self::CrimsonMark,
             _ => Self::None,
         }
     }
@@ -235,6 +239,8 @@ impl Technique {
             Self::None => "",
             Self::Riposte => "Ответ клинка",
             Self::FollowThrough => "Цепь стали",
+            Self::WindStep => "Шаг ветра",
+            Self::CrimsonMark => "Багровая метка",
         }
     }
 }
@@ -278,6 +284,9 @@ pub struct Duel {
     pub armor: Armor,
     pub cycle: u8,
     riposte_left: f32,
+    pub wind_left: f32,
+    pub mark_left: f32,
+    combo_hits: u8,
     pub player_hp: u8,
     pub target_hp: u8,
     pub stalker: bool,
@@ -315,6 +324,9 @@ impl Default for Duel {
             armor: Armor::Ronin,
             cycle: 0,
             riposte_left: 0.0,
+            wind_left: 0.0,
+            mark_left: 0.0,
+            combo_hits: 0,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
             stalker: false,
@@ -503,12 +515,25 @@ impl Duel {
         }
     }
 
-    pub fn technique_status(&self) -> &'static str {
-        if self.riposte_left > 0.0 {
-            "Ответ клинка готов: попадите обычным ударом"
-        } else {
-            self.technique.name()
+    pub fn technique_status(&self) -> String {
+        if !self.won && !self.lost {
+            if self.riposte_left > 0.0 {
+                return format!(
+                    "Ответ клинка готов: обычный удар · {:.0} с",
+                    self.riposte_left.ceil()
+                );
+            }
+            if self.wind_left > 0.0 {
+                return format!("Шаг ветра: Q +10 урона · {:.0} с", self.wind_left.ceil());
+            }
+            if self.mark_left > 0.0 {
+                return format!(
+                    "Багровая метка: E +8 урона · {:.0} с",
+                    self.mark_left.ceil()
+                );
+            }
         }
+        self.technique.name().to_owned()
     }
 
     pub fn restart(&mut self) {
@@ -557,6 +582,7 @@ impl Duel {
             self.dash_left = DASH_RECHARGE;
         } else if keys.light {
             self.player = Action::new(Move::Light(1));
+            self.combo_hits = 0;
             self.buffered = false;
         }
     }
@@ -572,6 +598,8 @@ impl Duel {
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
         self.riposte_left = (self.riposte_left - dt).max(0.0);
+        self.wind_left = (self.wind_left - dt).max(0.0);
+        self.mark_left = (self.mark_left - dt).max(0.0);
         self.dash_left = (self.dash_left - dt).max(0.0);
         self.dodge_left = (self.dodge_left - dt).max(0.0);
         self.heavy_left = (self.heavy_left - dt).max(0.0);
@@ -590,16 +618,14 @@ impl Duel {
                     + if self.riposte_left > 0.0 { 12 } else { 0 };
                 (1.72, 0.37, damage, Cue::Light(i, damage))
             }),
-            Move::Dash => self
-                .player
-                .contact_at(0.235)
-                .then_some((1.95, 0.12, 31, Cue::Dash(31))),
-            Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then_some((
-                self.heavy_radius(),
-                -1.01,
-                self.heavy_damage(),
-                Cue::Heavy(self.heavy_damage()),
-            )),
+            Move::Dash => self.player.contact_at(0.235).then(|| {
+                let damage = 31 + if self.wind_left > 0.0 { 10 } else { 0 };
+                (1.95, 0.12, damage, Cue::Dash(damage))
+            }),
+            Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then(|| {
+                let damage = self.heavy_damage() + if self.mark_left > 0.0 { 8 } else { 0 };
+                (self.heavy_radius(), -1.01, damage, Cue::Heavy(damage))
+            }),
             _ => None,
         };
         let mut outcome = None;
@@ -610,6 +636,18 @@ impl Duel {
                     (Technique::FollowThrough, Cue::Dash(_)) => {
                         self.heavy_left = (self.heavy_left - 3.0).max(0.0);
                     }
+                    (Technique::WindStep, Cue::Dash(_)) => self.wind_left = 0.0,
+                    (Technique::CrimsonMark, Cue::Light(n, _)) => {
+                        if self.combo_hits + 1 == n {
+                            self.combo_hits = n;
+                            if n == 3 {
+                                self.mark_left = 6.0;
+                            }
+                        } else {
+                            self.combo_hits = 0;
+                        }
+                    }
+                    (Technique::CrimsonMark, Cue::Heavy(_)) => self.mark_left = 0.0,
                     _ => {}
                 }
                 if self.weapon == Weapon::Storm && matches!(cue, Cue::Heavy(_)) {
@@ -660,6 +698,9 @@ impl Duel {
                     outcome = Some(cue);
                 }
             } else {
+                if matches!(cue, Cue::Light(..)) {
+                    self.combo_hits = 0;
+                }
                 outcome = Some(Cue::Miss);
             }
         }
@@ -709,6 +750,10 @@ impl Duel {
                     // Invulnerability defeats this hit, not the next swing.
                     // Geometric escapes and parries still end the close chain.
                     self.target_missed = (self.stalker || self.elite) && close != 1;
+                    if self.technique == Technique::WindStep {
+                        self.wind_left = 4.0;
+                        self.dash_left = (self.dash_left - 2.0).max(0.0);
+                    }
                     outcome = Some(Cue::DodgeAvoided);
                 } else if !area
                     && self.player.pose == Move::Parry
@@ -1782,5 +1827,114 @@ mod ng_tests {
         elite.player = Action::new(Move::Light(1));
         elite.tick(LIGHT_CONTACT + 0.01, 1.3, 1.0);
         assert_eq!(elite.elite_phase(), 2);
+    }
+}
+
+#[cfg(test)]
+mod new_technique_tests {
+    use super::*;
+    fn run(d: &mut Duel, frames: usize, distance: f32) {
+        for _ in 0..frames {
+            d.tick(0.01, distance, 1.0);
+        }
+    }
+    fn dodge_test(technique: Technique, distance: f32) -> Duel {
+        let mut d = Duel::new(false).with_technique(technique);
+        d.target_wait = 10.0;
+        d.dash_left = 4.0;
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.36;
+        d.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        run(&mut d, 23, distance);
+        d
+    }
+    #[test]
+    fn wind_step_needs_iframe_and_boosts_one_landed_dash() {
+        let mut hit = dodge_test(Technique::WindStep, 1.3);
+        let miss = dodge_test(Technique::WindStep, 3.0);
+        let plain = dodge_test(Technique::None, 1.3);
+        assert_eq!(hit.cue, Cue::DodgeAvoided);
+        assert!(hit.wind_left > 3.9);
+        assert!((plain.dash_left - hit.dash_left - 2.0).abs() < 0.01);
+        assert_eq!(miss.wind_left, 0.0);
+        assert_eq!(plain.wind_left, 0.0);
+        assert_eq!(hit.dodge_left, plain.dodge_left);
+        run(&mut hit, 190, 2.4);
+        hit.target_wait = 10.0;
+        assert!(hit.wind_left > 0.0 && hit.dash_left <= 0.0);
+        hit.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        run(&mut hit, 26, 1.3);
+        assert_eq!(hit.cue, Cue::Dash(41));
+        assert_eq!(hit.wind_left, 0.0);
+        let mut expiry = dodge_test(Technique::WindStep, 1.3);
+        run(&mut expiry, 420, 4.0);
+        assert_eq!(expiry.wind_left, 0.0);
+        expiry.restart();
+        assert_eq!(expiry.technique, Technique::WindStep);
+    }
+    #[test]
+    fn crimson_mark_requires_three_connected_hits_and_detonates_once() {
+        let combo = |middle_reach| {
+            let mut d = Duel::new(false)
+                .with_technique(Technique::CrimsonMark)
+                .with_equipment(Weapon::Storm, Armor::Ronin);
+            d.target_wait = 10.0;
+            d.target_hp = 200;
+            d.input(Keys {
+                light: true,
+                ..Default::default()
+            });
+            run(&mut d, 30, 1.3);
+            d.input(Keys {
+                light: true,
+                ..Default::default()
+            });
+            run(&mut d, 33, 1.3);
+            assert_eq!(d.player.pose, Move::Light(2));
+            run(&mut d, 30, middle_reach);
+            d.input(Keys {
+                light: true,
+                ..Default::default()
+            });
+            run(&mut d, 36, middle_reach);
+            assert_eq!(d.player.pose, Move::Light(3));
+            run(&mut d, 28, 1.3);
+            d
+        };
+        let mut d = combo(1.3);
+        assert!(d.mark_left > 5.9);
+        assert_eq!(d.target_hp, 132);
+        assert_eq!(combo(3.0).mark_left, 0.0);
+        run(&mut d, 50, 2.6);
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        run(&mut d, 61, 3.5);
+        assert_eq!(d.cue, Cue::Heavy(20));
+        assert_eq!(d.mark_left, 0.0);
+        assert_eq!(d.target_hp, 112);
+        assert!(d.heavy_left > 7.0);
+        let mut miss = combo(1.3);
+        run(&mut miss, 50, 4.5);
+        miss.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        run(&mut miss, 61, 4.5);
+        assert_eq!(miss.cue, Cue::Miss);
+        assert!(miss.mark_left > 0.0);
+        assert!(miss.heavy_left > 7.0);
+        run(&mut miss, 600, 4.5);
+        assert_eq!(miss.mark_left, 0.0);
+        miss.restart();
+        assert_eq!(miss.mark_left, 0.0);
+        assert_eq!(miss.combo_hits, 0);
     }
 }

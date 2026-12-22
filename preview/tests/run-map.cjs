@@ -265,3 +265,13 @@ call(cap,"advanceCycle");assert.equal(state(cap).cycle,4);assert.equal(state(cap
 const invalidNG=setup([[initialV4,JSON.stringify({cycle:4,best:-1,weapon:"storm",armor:"guard"})]]);
 assert.equal(state(invalidNG).cycle,0);assert.equal(state(invalidNG).weapon,"katana");
 console.log("PASS: NG+ advancement, inherited loadout, retries, wrong-cycle messages, migration, NG+3 eligibility and cap");
+
+const builds=setup([[initialV4,JSON.stringify({path:["forest-track","scout-cache"],inventory:["amber"],equipped:"amber",weapon:"storm",armor:"guard"})]]);
+call(builds,"chooseTechnique","wind-step");
+assert.equal(state(builds).technique,"wind-step");assert.match(builds.el["#build-note"].textContent,/Ветер и янтарь/);
+call(builds,"chooseTechnique","crimson-mark");assert.equal(state(builds).technique,"crimson-mark");
+assert.match(builds.el["#build-note"].textContent,/Багровый вихрь/);
+const buildsReload=reload(builds);assert.equal(state(buildsReload).technique,"crimson-mark");
+open(buildsReload,"old-bridge");assert.match(active(buildsReload).src,/&technique=crimson-mark&weapon=storm&armor=guard$/);
+call(buildsReload,"chooseTechnique","wind-step");assert.equal(state(buildsReload).technique,"crimson-mark");
+console.log("PASS: new techniques, visible synergies, persistence and combat lock.");

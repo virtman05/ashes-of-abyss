@@ -1241,7 +1241,7 @@ pub(super) fn update_view(
             Cue::AreaWindup => "Волна пепла · выйди или увернись".to_owned(),
             _ => text,
         };
-    } else if duel.chapter2 && ongoing == Cue::Ready {
+    } else if duel.chapter2 && !duel.mini && ongoing == Cue::Ready {
         text = "Цитадель пепла".to_owned();
     }
     if arena.campaign && ongoing == Cue::Loss {

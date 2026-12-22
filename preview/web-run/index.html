@@ -71,9 +71,10 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 @media(max-width:350px){.paper-doll{gap:4px;padding:5px}.doll-slot{min-height:70px}.doll-slot span{font-size:.64rem}}
 
 [hidden]{display:none!important}
+.card-offer{margin:1rem 0;padding:.85rem;border:1px solid #a68b57;border-radius:12px;background:#282c25}.card-offer h3{margin:.1rem 0 .45rem;color:var(--gold)}.card-offer-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.55rem}.card-offer-grid button{height:100%;text-align:left;border-color:#85704a}.card-offer-grid button strong{color:var(--gold)}.card-offer .dim{font-size:.8rem}#active-cards .gear-item{padding:.5rem}#active-cards h3{margin:.8rem 0 .3rem}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.46 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.47 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -127,7 +128,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
     <h3 class="gear-section-title">Талисманы в сумке</h3>
     <ul id="loadout-items" class="gear-list"></ul>
   </section>
-  <p id="set-note" class="build-note" hidden></p><p id="build-note" class="build-note" hidden></p>
+  <p id="set-note" class="build-note" hidden></p><p id="build-note" class="build-note" hidden></p><section id="active-cards" aria-label="Карты забега"></section>
   <section id="techniques" aria-label="Техника самурая"></section>
  </div>
 </details>
@@ -193,6 +194,14 @@ const equipment={
   wind:{name:"Сапоги ветра",effect:"Кувырок дешевле на 5 выносливости.",unlock:3,set:"wind"},
  },
 };
+const cardList={
+ edge:{name:"Острие",effect:"Q наносит +7 урона, но откат длиннее на 1,5 с."},
+ echo:{name:"Эхо стали",effect:"E наносит на 3 меньше урона. Попадание E снимает 1,5 с с Q."},
+ focus:{name:"Ритм",effect:"Обычный удар наносит на 2 меньше урона, но попадание снимает 0,65 с с E."},
+ aftershock:{name:"Последний импульс",effect:"Попадание Q снимает 1,5 с с текущего отката E."},
+ breath:{name:"Второе дыхание",effect:"Точный кувырок в момент попадания восстанавливает 14 выносливости."},
+ shell:{name:"Пепельная оболочка",effect:"Прямой урон −2, цена кувырка +4 выносливости."},
+};
 const gearList={
  seal:{name:"Печать дуэлянта",effect:"+20 к максимальному здоровью. Снять и надеть печать не лечит полученные раны."},
  fang:{name:"Клык следопыта",effect:"+4 урона за каждое попадание обычным ударом."},
@@ -244,7 +253,7 @@ const normalizeClass=id=>["samurai","barbarian","archer"].includes(id)?id:"samur
 const className=id=>id==="archer"?"Эйрин":id==="barbarian"?"Варвар":"Самурай";
 const defaultWeapon=id=>id==="archer"?"recurve":id==="barbarian"?"axe":"katana";
 const allowedClass=(fighter,piece)=>(!piece.fighter||piece.fighter===fighter)&&(!piece.melee||fighter!=="archer");
-const emptyRun=()=>({fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",wounds:0,visit:null,outcome:null});
+const emptyRun=()=>({fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
@@ -284,6 +293,9 @@ function normalize(raw){
   const id=raw[kind];
   if(isOwn(equipment[kind],id)&&unlocked(r,equipment[kind][id]))r[kind]=id;
  }
+ const combatWins=r.path.filter(id=>isCombat(stops[id])&&stops[id].kind!=="boss").length;
+ r.cards=Array.isArray(raw.cards)?[...new Set(raw.cards.filter(id=>isOwn(cardList,id)))].slice(0,Math.min(3,combatWins)):[];
+ if(raw.pendingCard===r.path.at(-1)&&combatWins>r.cards.length&&r.cards.length<3&&isCombat(stops[raw.pendingCard])&&stops[raw.pendingCard].kind!=="boss")r.pendingCard=raw.pendingCard;
  r.gold=int(raw.gold,0,500,0);r.wounds=int(raw.wounds,0,140,0);
  if(r.path.at(-1)==="rot-king"){r.outcome="won";r.best=Math.max(r.best,r.cycle);}
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
@@ -402,6 +414,7 @@ function map(){
  });
  page("map","Карта забега",'<div class="next-phase">Глава 01 · '+cycleName(run.cycle)+' · Этап '+(run.path.length+1)+' из 6</div><h2>Проклятый лес</h2>'+trail()+
  '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Щ · щитоносец</span><span>М · маг</span><span>? · событие</span><span>Э · элита</span><span>К · босс</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
+ renderCardOffer();
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
  aux.append(action("Учебная поляна Эйрин",training));view.append(aux);
 }
@@ -427,6 +440,30 @@ function advanceCycle(){
  if(run.outcome!=="won"||run.cycle>=MAX_NG||run.best<run.cycle)return;
  run=newCycle(run.cycle+1,run.best,run);save();map();focus();
 }
+function offeredCards(r=run){
+ if(!r.pendingCard||r.cards.length>=3)return [];
+ const pool=Object.keys(cardList).filter(id=>!r.cards.includes(id));
+ const n=([...r.pendingCard].reduce((sum,c)=>sum+c.charCodeAt(0),0)+r.cycle*3)%pool.length;
+ return [...pool.slice(n),...pool.slice(0,n)].slice(0,3);
+}
+function chooseCard(id){
+ if(!["map","reward"].includes(screen)||run.visit||run.outcome||!offeredCards().includes(id))return;
+ run.cards.push(id);run.pendingCard=null;save();renderLoadout();
+ view.querySelector("#card-offer")?.remove();notice("Карта получена: "+cardList[id].name+". Действует до конца текущего забега.");
+}
+function skipCard(){
+ if(!["map","reward"].includes(screen)||!run.pendingCard)return;
+ run.pendingCard=null;save();view.querySelector("#card-offer")?.remove();
+}
+function renderCardOffer(){
+ const offered=offeredCards();if(!offered.length)return;
+ const box=document.createElement("section");box.className="card-offer";box.id="card-offer";
+ const title=document.createElement("h3");title.textContent="Выбери одну карту · "+run.cards.length+"/3";
+ const hint=document.createElement("p");hint.className="dim";hint.textContent="Карты меняют боевые связки и действуют до конца забега. В новом NG+ можно собрать другой набор.";
+ const grid=document.createElement("div");grid.className="card-offer-grid";
+ for(const id of offered){const c=cardList[id];grid.append(action(c.name,()=>chooseCard(id),{detail:c.effect}));}
+ box.append(title,hint,grid,action("Пропустить карты",skipCard));view.append(box);
+}
 function focus(){title.focus();}
 function grant(id){
  if(!id||owns(id))return false;
@@ -444,6 +481,7 @@ function enter(id){
   notice("Для боя запусти Start-Map.cmd или локальный HTTP-сервер. Забег ещё не начат на этом узле.");
   return;
  }
+ run.pendingCard=null;
  run.visit=isCombat(s)?{id,hp:hp(run),started:false}:{id,healed:false,bought:false};
  save();resumeVisit();focus();
  if(isCombat(s))mobileFullscreen();
@@ -520,6 +558,7 @@ function reward(name,duplicate="",fresh=true){
  view.querySelector(".loot").textContent=name;
  const unlocked=run.path.length===1?" Открыт "+(run.fighter==="archer"?"Янтарный лук":run.fighter==="barbarian"?"Боевой молот":"Клинок шквала")+".":run.path.length===2?" Открыты доспехи и головные уборы комплектов.":run.path.length===3?" Открыты сапоги комплектов.":"";
  view.querySelector(".dim").textContent=(fresh?"":duplicate)+unlocked;
+ renderCardOffer();
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
@@ -535,7 +574,7 @@ function combat(){
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+
-  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cycle?"&ng="+run.cycle:"");
+  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");
  view.append(duelFrame);
 }
 function confirmAbandon(){
@@ -581,6 +620,11 @@ function equipSlot(kind,id){
 }
 function renderLoadout(refocus=""){
  slot.replaceChildren();items.replaceChildren();techniquesPanel.replaceChildren();equipmentPanel.replaceChildren();
+ const activeCards=document.querySelector("#active-cards");activeCards.replaceChildren();
+ const cardHeading=document.createElement("h3");cardHeading.className="gear-section-title";cardHeading.textContent="Карты забега "+run.cards.length+"/3";activeCards.append(cardHeading);
+ if(!run.cards.length){const empty=document.createElement("p");empty.className="dim";empty.textContent="После боя можно выбрать карту. В начале следующего NG+ карты сбрасываются.";activeCards.append(empty);}
+ for(const id of run.cards){const card=document.createElement("div");card.className="gear-item";gearInfo(card,cardList[id].name,cardList[id].effect);activeCards.append(card);}
+
  const current=gearList[run.equipped];
  document.querySelector("#active-build").textContent=equipment.weapon[run.weapon].name+" · "+equipment.armor[run.armor].name;
  const kind=selectedSlot;
@@ -689,6 +733,7 @@ window.addEventListener("message",e=>{
  // Removing this visit before rendering makes a duplicate/stale result harmless.
  run.wounds=Math.min(140,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
+ if(s.kind!=="boss"&&run.cards.length<3)run.pendingCard=run.path.at(-1);
  if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);save();finish();focus();return;}
  if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);save();reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
  const newItem=grant(s.reward);save();

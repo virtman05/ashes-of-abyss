@@ -409,8 +409,43 @@ impl FighterClass {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cards(u8);
+impl Cards {
+    const EDGE: u8 = 1;
+    const ECHO: u8 = 2;
+    const FOCUS: u8 = 4;
+    const AFTERSHOCK: u8 = 8;
+    const BREATH: u8 = 16;
+    const SHELL: u8 = 32;
+    pub fn from_query(query: &str) -> Self {
+        let mut bits = 0_u8;
+        for id in query.split(',') {
+            if bits.count_ones() >= 3 {
+                break;
+            }
+            bits |= match id {
+                "edge" => Self::EDGE,
+                "echo" => Self::ECHO,
+                "focus" => Self::FOCUS,
+                "aftershock" => Self::AFTERSHOCK,
+                "breath" => Self::BREATH,
+                "shell" => Self::SHELL,
+                _ => 0,
+            };
+        }
+        Self(bits)
+    }
+    fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+    pub fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+}
 pub struct Duel {
     pub gear: Gear,
+    pub cards: Cards,
     pub class: FighterClass,
     pub rage: u8,
     pub released_shot: Option<Shot>,
@@ -462,6 +497,7 @@ impl Default for Duel {
     fn default() -> Self {
         Self {
             gear: Gear::Standard,
+            cards: Cards::default(),
             class: FighterClass::Samurai,
             rage: 0,
             released_shot: None,
@@ -712,6 +748,10 @@ impl Duel {
         self
     }
 
+    pub fn with_cards(mut self, cards: Cards) -> Self {
+        self.cards = cards;
+        self
+    }
     pub fn with_kit(mut self, kit: Kit) -> Self {
         self.kit = kit;
         self
@@ -731,6 +771,7 @@ impl Duel {
             } else {
                 0
             })
+            + if self.cards.has(Cards::SHELL) { 2 } else { 0 }
     }
     fn normal_bonus(&self) -> u8 {
         self.gear.light_bonus()
@@ -765,8 +806,34 @@ impl Duel {
                 SetPiece::Wind => 5.0,
                 _ => 0.0,
             }
+            + if self.cards.has(Cards::SHELL) {
+                4.0
+            } else {
+                0.0
+            }
     }
 
+    fn basic_card_damage(&self, damage: u8) -> u8 {
+        damage
+            .saturating_sub(if self.cards.has(Cards::FOCUS) { 2 } else { 0 })
+            .max(1)
+    }
+    fn q_card_damage(&self, damage: u8) -> u8 {
+        damage + if self.cards.has(Cards::EDGE) { 7 } else { 0 }
+    }
+    fn e_card_damage(&self, damage: u8) -> u8 {
+        damage
+            .saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
+            .max(1)
+    }
+    fn q_card_cooldown(&self, seconds: f32) -> f32 {
+        seconds
+            + if self.cards.has(Cards::EDGE) {
+                1.5
+            } else {
+                0.0
+            }
+    }
     pub fn shot_range(&self) -> f32 {
         if self.weapon == Weapon::Longbow {
             9.0
@@ -776,21 +843,19 @@ impl Duel {
     }
     fn shot_damage(&self, shot: Shot) -> u8 {
         match shot {
-            Shot::Normal => {
+            Shot::Normal => self.basic_card_damage(
                 (if self.weapon == Weapon::Longbow {
                     19
                 } else {
                     16
-                }) + self.normal_bonus()
-            }
-            Shot::Pierce => {
-                if self.weapon == Weapon::Longbow {
-                    38
-                } else {
-                    33
-                }
-            }
-            Shot::Volley => 14,
+                }) + self.normal_bonus(),
+            ),
+            Shot::Pierce => self.q_card_damage(if self.weapon == Weapon::Longbow {
+                38
+            } else {
+                33
+            }),
+            Shot::Volley => self.e_card_damage(14),
         }
     }
     pub fn heavy_radius(&self) -> f32 {
@@ -858,7 +923,8 @@ impl Duel {
             .with_class(self.class)
             .with_technique(self.technique)
             .with_equipment(self.weapon, self.armor)
-            .with_kit(self.kit);
+            .with_kit(self.kit)
+            .with_cards(self.cards);
         self.start_hp = hp;
         self.player_hp = hp;
     }
@@ -895,7 +961,7 @@ impl Duel {
                 self.parry_left = 4.0;
             } else if keys.dash && self.dash_left <= 0.0 {
                 self.player = Action::new(Move::Shoot(Shot::Pierce));
-                self.dash_left = 6.5;
+                self.dash_left = self.q_card_cooldown(6.5);
             } else if keys.light {
                 self.player = Action::new(Move::Shoot(Shot::Normal));
             }
@@ -917,11 +983,11 @@ impl Duel {
             self.parry_left = PARRY_RECHARGE;
         } else if keys.dash && self.dash_left <= 0.0 {
             self.player = Action::new(Move::Dash);
-            self.dash_left = if self.gear == Gear::Ash {
+            self.dash_left = self.q_card_cooldown(if self.gear == Gear::Ash {
                 6.5
             } else {
                 DASH_RECHARGE
-            };
+            });
         } else if keys.light {
             self.player = Action::new(Move::Light(1));
             self.combo_hits = 0;
@@ -970,9 +1036,11 @@ impl Duel {
                     } else {
                         [16, 20, 32]
                     };
-                    let damage = base[i.saturating_sub(1).min(2) as usize]
-                        + self.normal_bonus()
-                        + if self.riposte_left > 0.0 { 12 } else { 0 };
+                    let damage = self.basic_card_damage(
+                        base[i.saturating_sub(1).min(2) as usize]
+                            + self.normal_bonus()
+                            + if self.riposte_left > 0.0 { 12 } else { 0 },
+                    );
                     (1.72, 0.37, damage, Cue::Light(i, damage))
                 }),
                 Move::Dash => self.player.contact_at(0.235).then(|| {
@@ -981,13 +1049,16 @@ impl Duel {
                     } else {
                         31
                     };
-                    let damage = base + if self.wind_left > 0.0 { 10 } else { 0 };
+                    let damage =
+                        self.q_card_damage(base + if self.wind_left > 0.0 { 10 } else { 0 });
                     (1.95, 0.12, damage, Cue::Dash(damage))
                 }),
                 Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then(|| {
-                    let damage = self.heavy_damage()
-                        + if self.mark_left > 0.0 { 8 } else { 0 }
-                        + if self.rage_surge { 10 } else { 0 };
+                    let damage = self.e_card_damage(
+                        self.heavy_damage()
+                            + if self.mark_left > 0.0 { 8 } else { 0 }
+                            + if self.rage_surge { 10 } else { 0 },
+                    );
                     (self.heavy_radius(), -1.01, damage, Cue::Heavy(damage))
                 }),
                 _ => None,
@@ -1031,6 +1102,18 @@ impl Duel {
                         }
                         (Technique::CrimsonMark, Cue::Heavy(_)) => self.mark_left = 0.0,
                         _ => {}
+                    }
+                    let normal = matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _));
+                    let q = matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
+                    let e = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _));
+                    if normal && self.cards.has(Cards::FOCUS) {
+                        self.heavy_left = (self.heavy_left - 0.65).max(0.0);
+                    }
+                    if q && self.cards.has(Cards::AFTERSHOCK) {
+                        self.heavy_left = (self.heavy_left - 1.5).max(0.0);
+                    }
+                    if e && self.cards.has(Cards::ECHO) {
+                        self.dash_left = (self.dash_left - 1.5).max(0.0);
                     }
                     if self.kit.hands == SetPiece::Wind
                         && matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _))
@@ -1179,6 +1262,9 @@ impl Duel {
                     if self.technique == Technique::WindStep {
                         self.wind_left = 4.0;
                         self.dash_left = (self.dash_left - 2.0).max(0.0);
+                    }
+                    if self.cards.has(Cards::BREATH) {
+                        self.stamina = (self.stamina + 14.0).min(100.0);
                     }
                     if self.set_count(SetPiece::Wind) == 4 {
                         self.heavy_left = (self.heavy_left - 2.5).max(0.0);
@@ -2874,5 +2960,73 @@ mod set_tests {
         });
         miss.tick(0.26, 4.0, 1.0);
         assert!((miss.heavy_left - 4.74).abs() < 0.001);
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+    #[test]
+    fn cards_validate_and_cap_selection() {
+        let c = Cards::from_query("unknown,edge,edge,echo,focus,breath");
+        assert_eq!(c.count(), 3);
+        assert!(c.has(Cards::EDGE) && c.has(Cards::ECHO) && c.has(Cards::FOCUS));
+        assert!(!c.has(Cards::BREATH));
+    }
+    #[test]
+    fn chained_cards_reward_hits_and_charge_edge_on_use() {
+        let mut d = Duel::new(false).with_cards(Cards::from_query("edge,echo,aftershock"));
+        d.target_wait = 10.0;
+        d.heavy_left = 6.0;
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        assert_eq!(d.dash_left, 6.5);
+        assert_eq!(d.tick(0.24, 1.4, 1.0), Some(Cue::Dash(38)));
+        assert!((d.heavy_left - 4.26).abs() < 0.001);
+        d.player = Action::new(Move::Idle);
+        d.heavy_left = 0.0;
+        let before = d.dash_left;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.tick(0.6, 2., 1.0), Some(Cue::Heavy(12)));
+        assert!((before - d.dash_left - 2.1).abs() < 0.001);
+        let mut miss = Duel::new(false).with_cards(Cards::from_query("edge,aftershock"));
+        miss.heavy_left = 6.0;
+        miss.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        assert_eq!(miss.tick(0.24, 5.0, 1.0), Some(Cue::Miss));
+        assert!((miss.heavy_left - 5.76).abs() < 0.001);
+        assert!((miss.dash_left - 6.26).abs() < 0.001);
+    }
+    #[test]
+    fn archer_cards_change_projectile_damage_and_defensive_tradeoffs() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_cards(Cards::from_query("focus,shell,breath"));
+        assert_eq!(d.shot_damage(Shot::Normal), 14);
+        assert_eq!(d.direct_reduction(), 2);
+        assert_eq!(d.dodge_cost(), 30.0);
+        d.heavy_left = 5.0;
+        d.ranged_hit = Some((Shot::Normal, 1.0));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Normal, 14)));
+        assert!((d.heavy_left - 4.34).abs() < 0.001);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.34;
+        d.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        assert_eq!(d.stamina, 70.0);
+        assert_eq!(d.tick(0.24, 1.4, 1.0), Some(Cue::DodgeAvoided));
+        assert_eq!(d.stamina, 84.0);
+        assert!((d.dodge_left - 1.56).abs() < 0.001);
+        d.restart();
+        assert_eq!(d.cards.count(), 3);
     }
 }

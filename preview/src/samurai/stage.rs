@@ -65,8 +65,13 @@ pub(super) fn setup(
     } else if duel.armor == super::duel::Armor::Wind {
         gear_label.push_str(" · Доспех ветра");
     }
+    if duel.cards.count() > 0 {
+        gear_label.push_str(&format!(" · Карты {}/3", duel.cards.count()));
+    }
     let gear_id = if duel.gear == super::duel::Gear::Standard
-        && (duel.weapon != super::duel::Weapon::Katana || duel.armor != super::duel::Armor::Ronin)
+        && (duel.weapon != super::duel::Weapon::Katana
+            || duel.armor != super::duel::Armor::Ronin
+            || duel.cards.count() > 0)
     {
         "equipment"
     } else {

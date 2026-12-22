@@ -5,7 +5,7 @@ mod web;
 
 use bevy::{app::Animation, prelude::*};
 use duel::{
-    roll_distance, Armor, Cue, Duel, FighterClass, Gear, Keys, Kit, Move, SetPiece, Shot,
+    roll_distance, Armor, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move, SetPiece, Shot,
     Technique, Weapon, DODGE_MOVEMENT,
 };
 
@@ -89,6 +89,7 @@ impl Default for Arena {
                     hands: SetPiece::from_query(&web::duel_piece("hands")),
                     feet: SetPiece::from_query(&web::duel_piece("feet")),
                 })
+                .with_cards(Cards::from_query(&web::duel_cards()))
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
                 .with_shield(web::is_shield())

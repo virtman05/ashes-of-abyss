@@ -237,9 +237,43 @@ impl Technique {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Weapon {
+    #[default]
+    Katana,
+    Storm,
+}
+impl Weapon {
+    pub fn from_query(id: &str) -> Self {
+        if id == "storm" {
+            Self::Storm
+        } else {
+            Self::Katana
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Armor {
+    #[default]
+    Ronin,
+    Guard,
+}
+impl Armor {
+    pub fn from_query(id: &str) -> Self {
+        if id == "guard" {
+            Self::Guard
+        } else {
+            Self::Ronin
+        }
+    }
+}
+
 pub struct Duel {
     pub gear: Gear,
     pub technique: Technique,
+    pub weapon: Weapon,
+    pub armor: Armor,
     riposte_left: f32,
     pub player_hp: u8,
     pub target_hp: u8,
@@ -274,6 +308,8 @@ impl Default for Duel {
         Self {
             gear: Gear::Standard,
             technique: Technique::None,
+            weapon: Weapon::Katana,
+            armor: Armor::Ronin,
             riposte_left: 0.0,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
@@ -430,6 +466,32 @@ impl Duel {
         self
     }
 
+    pub fn with_equipment(mut self, weapon: Weapon, armor: Armor) -> Self {
+        self.weapon = weapon;
+        self.armor = armor;
+        self
+    }
+
+    pub fn dodge_cost(&self) -> f32 {
+        self.gear.dodge_cost() + if self.armor == Armor::Guard { 6.0 } else { 0.0 }
+    }
+
+    pub fn heavy_radius(&self) -> f32 {
+        if self.weapon == Weapon::Storm {
+            3.8
+        } else {
+            HEAVY_RADIUS
+        }
+    }
+
+    pub fn heavy_damage(&self) -> u8 {
+        if self.weapon == Weapon::Storm {
+            12
+        } else {
+            HEAVY_DAMAGE
+        }
+    }
+
     pub fn technique_status(&self) -> &'static str {
         if self.riposte_left > 0.0 {
             "Ответ клинка готов: попадите обычным ударом"
@@ -443,7 +505,8 @@ impl Duel {
         *self = Self::equipped(self.stalker, self.gear)
             .with_elite_guard(self.elite)
             .with_boss(self.boss)
-            .with_technique(self.technique);
+            .with_technique(self.technique)
+            .with_equipment(self.weapon, self.armor);
         self.start_hp = hp;
         self.player_hp = hp;
     }
@@ -453,11 +516,11 @@ impl Duel {
             return;
         }
         if keys.dodge && self.dodge_left <= 0.0 && self.player.can_dodge() {
-            if self.stamina < self.gear.dodge_cost() {
+            if self.stamina < self.dodge_cost() {
                 self.signal(Cue::NoStamina);
                 return;
             }
-            self.stamina -= self.gear.dodge_cost();
+            self.stamina -= self.dodge_cost();
             self.dodge_left = DODGE_RECHARGE;
             self.stamina_delay = 0.72;
             self.player = Action::new(Move::Dodge);
@@ -520,10 +583,10 @@ impl Duel {
                 .contact_at(0.235)
                 .then_some((1.95, 0.12, 31, Cue::Dash(31))),
             Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then_some((
-                HEAVY_RADIUS,
+                self.heavy_radius(),
                 -1.01,
-                HEAVY_DAMAGE,
-                Cue::Heavy(HEAVY_DAMAGE),
+                self.heavy_damage(),
+                Cue::Heavy(self.heavy_damage()),
             )),
             _ => None,
         };
@@ -536,6 +599,9 @@ impl Duel {
                         self.heavy_left = (self.heavy_left - 3.0).max(0.0);
                     }
                     _ => {}
+                }
+                if self.weapon == Weapon::Storm && matches!(cue, Cue::Heavy(_)) {
+                    self.dash_left = (self.dash_left - 2.0).max(0.0);
                 }
                 self.target_hp = self.target_hp.saturating_sub(damage);
                 if self.target_hp == 0 {
@@ -641,6 +707,9 @@ impl Duel {
                     if self.technique == Technique::Riposte {
                         self.riposte_left = 3.0;
                     }
+                    if self.armor == Armor::Guard {
+                        self.stamina = (self.stamina + 16.0).min(100.0);
+                    }
                     outcome = Some(Cue::Parry);
                 } else {
                     let damage = if area {
@@ -657,6 +726,11 @@ impl Duel {
                         13
                     } else {
                         24
+                    };
+                    let damage = if self.armor == Armor::Guard && !area {
+                        damage - 3
+                    } else {
+                        damage
                     };
                     self.player_hp = self.player_hp.saturating_sub(damage);
                     self.player = Action::new(if self.player_hp == 0 {
@@ -1547,5 +1621,90 @@ mod tests {
         assert_eq!(loss.tick(1.0, 1.2, 1.0), Some(Cue::Loss));
         assert_eq!(loss.player_hp, 0);
         assert_eq!(loss.tick(1.0, 1.2, 1.0), None);
+    }
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    use super::*;
+    fn tick(d: &mut Duel, frames: usize, distance: f32) {
+        for _ in 0..frames {
+            d.tick(0.01, distance, 1.0);
+        }
+    }
+    #[test]
+    fn storm_sweep_extends_reach_and_rewards_connected_hits_only() {
+        let sweep = |weapon, distance| {
+            let mut d = Duel::new(false)
+                .with_technique(Technique::FollowThrough)
+                .with_equipment(weapon, Armor::Ronin);
+            d.target_wait = 10.0;
+            d.dash_left = 4.0;
+            d.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            tick(&mut d, 62, distance);
+            d
+        };
+        let plain = sweep(Weapon::Katana, 3.5);
+        let storm = sweep(Weapon::Storm, 3.5);
+        let miss = sweep(Weapon::Storm, 3.9);
+        assert_eq!(plain.target_hp, MAX_TARGET_HP);
+        assert_eq!(storm.target_hp, MAX_TARGET_HP - 12);
+        assert_eq!(miss.target_hp, MAX_TARGET_HP);
+        assert!((miss.dash_left - storm.dash_left - 2.0).abs() < 0.01);
+        assert_eq!(storm.heavy_left, miss.heavy_left);
+        let mut d = storm;
+        tick(&mut d, 150, 2.0);
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        let before = d.heavy_left;
+        tick(&mut d, 26, 1.6);
+        assert_eq!(d.cue, Cue::Dash(31));
+        assert!((before - d.heavy_left - 3.26).abs() < 0.02);
+        d.restart();
+        assert_eq!(d.weapon, Weapon::Storm);
+        assert_eq!(d.technique, Technique::FollowThrough);
+    }
+    #[test]
+    fn guard_armor_changes_direct_damage_stamina_and_parry_not_area() {
+        let mut d = Duel::equipped(false, Gear::Amber).with_equipment(Weapon::Katana, Armor::Guard);
+        d.target_wait = 10.0;
+        d.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        assert_eq!(d.stamina, 75.0);
+        assert_eq!(d.dodge_left, DODGE_RECHARGE);
+        tick(&mut d, 75, 4.0);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.43;
+        d.stamina = 50.0;
+        d.stamina_delay = 1.0;
+        d.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        tick(&mut d, 16, 1.3);
+        assert_eq!(d.cue, Cue::Parry);
+        assert_eq!(d.stamina, 66.0);
+        tick(&mut d, 100, 4.0);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.56;
+        tick(&mut d, 2, 1.3);
+        assert_eq!(d.cue, Cue::Hurt(21));
+        tick(&mut d, 50, 4.0);
+        d.target = Action::new(Move::AreaWindup);
+        d.target.elapsed = 0.92;
+        tick(&mut d, 2, 1.3);
+        assert_eq!(d.cue, Cue::Hurt(19));
+        assert_eq!(d.player_hp, 60);
+        d.restart();
+        assert_eq!(d.armor, Armor::Guard);
+        assert_eq!(Armor::from_query("constructor"), Armor::Ronin);
+        assert_eq!(Weapon::from_query("unknown"), Weapon::Katana);
     }
 }

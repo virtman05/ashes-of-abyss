@@ -208,3 +208,17 @@ assert.equal(severe.value("hp(run)"),1);
 open(severe,"north-gate");win(severe,1);call(severe,"map");call(severe,"equip","seal");
 assert.equal(severe.value("hp(run)"),1,"minimum 1 HP at unequip cannot turn into a heal on reequip");
 console.log("PASS: "+routes.length+" connected six-stage routes; locked paths, unique rewards, persistent merchants/HP/gear, forged combat events, mandatory elite and boss, loss/abandon, training and safe v2 migration");
+
+let build=setup();
+call(build,"equipSlot","weapon","storm");call(build,"equipSlot","armor","guard");
+assert.equal(state(build).weapon,"katana");assert.equal(state(build).armor,"ronin");
+open(build,"north-gate");win(build,83);call(build,"equipSlot","weapon","storm");
+assert.equal(state(build).weapon,"storm");call(build,"equipSlot","armor","guard");assert.equal(state(build).armor,"ronin");
+call(build,"chooseTechnique","follow-through");call(build,"map");open(build,"amber-cache");call(build,"collectChest");call(build,"equipSlot","armor","guard");
+call(build,"equip","amber");build=reload(build);assert.equal(state(build).armor,"guard");assert.equal(state(build).weapon,"storm");
+call(build,"map");open(build,"marsh-ambush");
+assert.match(active(build).src,/&gear=amber&technique=follow-through&weapon=storm&armor=guard$/);
+call(build,"equipSlot","weapon","katana");assert.equal(state(build).weapon,"storm");
+const forged=setup([[initialV4,JSON.stringify({path:[],weapon:"storm",armor:"guard"})]]);
+assert.equal(state(forged).weapon,"katana");assert.equal(state(forged).armor,"ronin");
+console.log("PASS: equipment unlocks from valid route, persists across reload, independent slots, no midfight changes");

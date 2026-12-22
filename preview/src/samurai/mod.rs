@@ -4,7 +4,7 @@ mod visual;
 mod web;
 
 use bevy::{app::Animation, prelude::*};
-use duel::{roll_distance, Cue, Duel, Gear, Keys, Move, Technique, DODGE_MOVEMENT};
+use duel::{roll_distance, Armor, Cue, Duel, Gear, Keys, Move, Technique, Weapon, DODGE_MOVEMENT};
 
 pub use web::is_samurai;
 
@@ -72,6 +72,10 @@ impl Default for Arena {
         Self {
             duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear()))
                 .with_technique(Technique::from_query(&web::duel_technique()))
+                .with_equipment(
+                    Weapon::from_query(&web::duel_weapon()),
+                    Armor::from_query(&web::duel_armor()),
+                )
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
                 .with_start_hp(&web::duel_hp()),
@@ -222,7 +226,7 @@ fn update_duel(
         && keys.dodge
         && arena.duel.dodge_left <= 0.0
         && arena.duel.player.can_dodge()
-        && arena.duel.stamina >= arena.duel.gear.dodge_cost()
+        && arena.duel.stamina >= arena.duel.dodge_cost()
         && walk != Vec3::ZERO
     {
         arena.facing = walk;

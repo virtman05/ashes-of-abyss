@@ -10,8 +10,8 @@ use bevy::{
 
 use super::{
     duel::{
-        Gear, Move, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT, HEAVY_CONTACT,
-        LIGHT_CONTACT, LUNGE_CONTACT,
+        Armor, Gear, Move, Weapon, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT,
+        HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT,
     },
     Actor, Arena, FLINCH_DURATION,
 };
@@ -247,6 +247,35 @@ fn scene_ready(
                     commands
                         .entity(entity)
                         .insert(MeshMaterial3d(replacement.clone()));
+                }
+            }
+        }
+
+        if data.actor == Actor::Player {
+            let name = names.get(entity).map(|name| name.as_str()).unwrap_or("");
+            let storm = arena.duel.weapon == Weapon::Storm
+                && matches!(name, "Samurai_Katana.0" | "Samurai_Katana.1");
+            let guard = arena.duel.armor == Armor::Guard
+                && name.starts_with("SamuraiArmor_")
+                && !name.starts_with("SamuraiArmor_Head");
+            if storm || guard {
+                if let Ok(mesh) = materials_on_mesh.get(entity) {
+                    if let Some(mut tint) = materials.get(&mesh.0).cloned() {
+                        let color = tint.base_color.to_linear();
+                        tint.base_color = if storm {
+                            Color::srgb(0.37, 0.78, 0.98)
+                        } else {
+                            Color::linear_rgba(
+                                color.red * 0.30 + 0.035,
+                                color.green * 0.55 + 0.09,
+                                color.blue * 0.70 + 0.13,
+                                color.alpha,
+                            )
+                        };
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(materials.add(tint)));
+                    }
                 }
             }
         }

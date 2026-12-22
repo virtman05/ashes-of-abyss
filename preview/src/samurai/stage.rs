@@ -3,7 +3,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 use super::{
-    duel::{Cue, Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT, HEAVY_RADIUS},
+    duel::{Cue, Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT},
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
 };
@@ -46,7 +46,22 @@ pub(super) fn setup(
     mut arena: ResMut<Arena>,
     assets: Res<AssetServer>,
 ) {
-    arena.mobile = web::duel_controls(arena.duel.gear.id(), arena.duel.gear.description());
+    let duel = &arena.duel;
+    let mut gear_label = duel.gear.description().to_owned();
+    if duel.weapon == super::duel::Weapon::Storm {
+        gear_label.push_str(" · Клинок шквала");
+    }
+    if duel.armor == super::duel::Armor::Guard {
+        gear_label.push_str(" · Доспех стража");
+    }
+    let gear_id = if duel.gear == super::duel::Gear::Standard
+        && (duel.weapon != super::duel::Weapon::Katana || duel.armor != super::duel::Armor::Ronin)
+    {
+        "equipment"
+    } else {
+        duel.gear.id()
+    };
+    arena.mobile = web::duel_controls(gear_id, &gear_label);
     commands.insert_resource(ClearColor(if arena.duel.boss {
         Color::srgb(0.055, 0.105, 0.07)
     } else if arena.duel.stalker {
@@ -707,7 +722,7 @@ pub(super) fn update_view(
                 duel.player,
                 Move::Heavy,
                 player,
-                HEAVY_RADIUS,
+                duel.heavy_radius(),
                 HEAVY_CONTACT,
             )
         };
@@ -920,7 +935,7 @@ pub(super) fn update_view(
         } else if !duel.won
             && !duel.lost
             && duel.player.can_dodge()
-            && duel.stamina >= duel.gear.dodge_cost()
+            && duel.stamina >= duel.dodge_cost()
         {
             0.0
         } else {

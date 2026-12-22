@@ -13,6 +13,8 @@ const ACTIONS = [
     ['Заново','Начать заново',128,'R'],
 ];
 export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
+export function duel_weapon() { return new URLSearchParams(location.search).get("weapon") || ""; }
+export function duel_armor() { return new URLSearchParams(location.search).get("armor") || ""; }
 export function duel_technique() { return new URLSearchParams(location.search).get("technique") || ""; }
 export function duel_gear() { return new URLSearchParams(location.search).get("gear") || ""; }
 export function is_stalker() { return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
@@ -193,7 +195,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.38</span>
+      <span class="duel-version">ALPHA 0.39</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -374,6 +376,8 @@ extern "C" {
     pub fn duel_hp() -> String;
     pub fn duel_entry_ready() -> bool;
     pub fn duel_gear() -> String;
+    pub fn duel_weapon() -> String;
+    pub fn duel_armor() -> String;
     pub fn duel_technique() -> String;
     pub fn duel_sound(event: &str);
     pub fn duel_result(won: bool, hp: u8);
@@ -451,5 +455,19 @@ pub fn duel_gear() -> String {
 pub fn duel_technique() -> String {
     std::env::args()
         .find_map(|arg| arg.strip_prefix("--technique=").map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_weapon() -> String {
+    std::env::args()
+        .find_map(|arg| arg.strip_prefix("--weapon=").map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_armor() -> String {
+    std::env::args()
+        .find_map(|arg| arg.strip_prefix("--armor=").map(str::to_owned))
         .unwrap_or_default()
 }

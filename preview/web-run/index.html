@@ -10,7 +10,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 #loadout-heading{display:none;margin:0 0 .85rem;font-size:1.27rem}.gear-section-title{margin:.8rem 0 .35rem;font-family:inherit;font-size:.73rem;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
 .gear-list{list-style:none;display:grid;gap:.48rem;padding:0;margin:0}.gear-item{overflow-wrap:anywhere;border:1px solid var(--line);border-radius:.68rem;padding:.65rem;background:#1a2220}
 #loadout-slot{background:#262d24;border-color:#716549}.gear-item strong{display:block;font-size:.94rem}.gear-item p{margin:.2rem 0;color:var(--dim);font-size:.83rem}.gear-item button{padding:.35rem .7rem;margin-top:.36rem}.equipped{color:var(--leaf);font-size:.8rem}
-@media(min-width:781px) and (hover:hover) and (pointer:fine){.has-loadout .play-grid{grid-template-columns:minmax(0,1fr) clamp(242px,27vw,315px)}#loadout{grid-column:2;grid-row:1;position:sticky;top:.8rem}#loadout summary{display:none}#loadout-heading{display:block}}
+@media(min-width:781px) and (hover:hover) and (pointer:fine){.has-loadout .play-grid{grid-template-columns:minmax(0,1fr) clamp(242px,27vw,315px)}#loadout{grid-column:2;grid-row:1;position:sticky;top:.8rem;max-height:calc(100dvh - 1.6rem);overflow:auto;overscroll-behavior:contain}#loadout summary{display:none}#loadout-heading{display:block}}
 @media(max-width:780px),(hover:none),(pointer:coarse){#loadout{grid-row:1;padding:.35rem .75rem}#loadout[open]{padding-bottom:.8rem}}
 #techniques:empty{display:none}#techniques .gear-item{border-color:#66583f}
 .map-trail{max-height:14rem;background:#141d1b;border:1px solid var(--line);border-radius:.7rem}.map-trail text{font:600 10px system-ui}.map-key{display:flex;flex-wrap:wrap;gap:.45rem .8rem;font-size:.74rem;color:var(--dim)}.merchant{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;margin-bottom:.75rem}.stats{display:flex;gap:.5rem;flex-wrap:wrap}.stat{display:inline-block;padding:.22rem .52rem;border-radius:.42rem;background:#28302a;font-size:.9rem}.stat strong{color:var(--gold)}.next-phase{color:var(--gold);font-size:.77rem;font-weight:650;letter-spacing:.11em;text-transform:uppercase}.arena-help{margin:.65rem 0}.arena-help summary{min-height:44px;display:flex;align-items:center;cursor:pointer}.danger{border-color:#a6655a!important}.warn{color:#fac7af}.route[data-kind=elite]{border-color:#a6655a}.summary-note{min-height:1.55em}
@@ -31,15 +31,16 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.38 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.39 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
 <section id="view" class="panel" aria-labelledby="screenTitle"></section>
 <details id="loadout" class="panel" hidden>
- <summary>Инвентарь и экипировка</summary>
+ <summary><span>Инвентарь и экипировка<br><small id="active-build"></small></span></summary>
  <div>
   <h2 id="loadout-heading">Инвентарь и экипировка</h2>
+  <section id="equipment" aria-label="Оружие и броня"></section>
   <section id="techniques" aria-label="Техника самурая"></section>
   <h3 class="gear-section-title">Надетый талисман</h3>
   <div id="loadout-slot" class="gear-item"></div>
@@ -49,12 +50,12 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 </details>
 </div>
 <p id="notices" class="dim summary-note" role="status" aria-live="polite"></p>
-<p class="dim foot">Талисманы действуют только в текущем забеге. Экипировать можно один. На телефоне удобнее играть горизонтально.</p>
+<p class="dim foot">Оружие, броня, техника и один талисман действуют в текущем забеге. На телефоне удобнее играть горизонтально.</p>
 </main>
 <script>
 "use strict";
 const view=document.querySelector("#view"), summary=document.querySelector("#summary"), title=document.querySelector("#screenTitle"), app=document.querySelector("#app"), notices=document.querySelector("#notices");
-const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items"), techniquesPanel=document.querySelector("#techniques");
+const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items"), techniquesPanel=document.querySelector("#techniques"), equipmentPanel=document.querySelector("#equipment");
 const wide=matchMedia("(min-width: 781px) and (hover: hover) and (pointer: fine)");
 let mobileOpen=false;
 wide.addEventListener("change",()=>{loadout.open=wide.matches||mobileOpen;});
@@ -64,6 +65,16 @@ const v1="ashes-harness-run-v1",v2="ashes-harness-run-v2",v3="ashes-harness-run-
 const techniques={
  riposte:{name:"Ответ клинка",effect:"После парирования: +12 урона первому обычному попаданию в течение 3 с."},
  "follow-through":{name:"Цепь стали",effect:"Попадание рывком снимает 3 с с текущего отката кругового взмаха."},
+};
+const equipment={
+ weapon:{
+  katana:{name:"Катана ронина",effect:"Обычная стойка: круговой взмах 15 урона, 3,2 м.",unlock:0},
+  storm:{name:"Клинок шквала",effect:"Взмах: 12 урона, радиус 3,8 м. Попадание сокращает откат рывка на 2 с.",unlock:1},
+ },
+ armor:{
+  ronin:{name:"Доспех ронина",effect:"Обычная защита и расход выносливости.",unlock:0},
+  guard:{name:"Доспех стража",effect:"Прямые удары наносят на 3 меньше урона; парирование возвращает 16 выносливости. Кувырок дороже на 6.",unlock:2},
+ },
 };
 const gearList={
  seal:{name:"Печать дуэлянта",effect:"+20 к максимальному здоровью. Снять и надеть печать не лечит полученные раны."},
@@ -103,7 +114,7 @@ const isCombat=s=>["guard","stalker","elite","boss"].includes(s?.kind);
 const isOwn=(o,k)=>typeof k==="string"&&Object.hasOwn(o,k);
 const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
 const nextChoices=r=>paths[r.path.at(-1)||"start"];
-const emptyRun=()=>({path:[],gold:0,inventory:[],equipped:null,technique:null,wounds:0,visit:null,outcome:null});
+const emptyRun=()=>({path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",wounds:0,visit:null,outcome:null});
 const maxHp=r=>r.equipped==="seal"?120:100;
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
 const returned=()=>{map();focus();};
@@ -118,6 +129,10 @@ function normalize(raw){
  if(Array.isArray(raw.inventory))r.inventory=[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))];
  r.equipped=r.inventory.includes(raw.equipped)?raw.equipped:null;
  r.technique=isOwn(techniques,raw.technique)?raw.technique:null;
+ for(const kind of ["weapon","armor"]){
+  const id=raw[kind];
+  if(isOwn(equipment[kind],id)&&r.path.length>=equipment[kind][id].unlock)r[kind]=id;
+ }
  r.gold=int(raw.gold,0,500,0);r.wounds=int(raw.wounds,0,120,0);
  if(r.path.at(-1)==="rot-king")r.outcome="won";
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
@@ -320,7 +335,8 @@ function shop(){
 function reward(name,duplicate="",fresh=true){
  page("reward","Награда",'<p class="loot"></p><p class="dim"></p>',[action("Вернуться на карту",returned,{primary:true})]);
  view.querySelector(".loot").textContent=name;
- view.querySelector(".dim").textContent=fresh?"":duplicate;
+ const unlocked=run.path.length===1?" Открыт Клинок шквала.":run.path.length===2?" Открыт Доспех стража.":"";
+ view.querySelector(".dim").textContent=(fresh?"":duplicate)+unlocked;
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
@@ -335,7 +351,7 @@ function combat(){
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+
-  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"");
+  "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!=="katana"?"&weapon="+run.weapon:"")+(run.armor!=="ronin"?"&armor="+run.armor:"");
  view.append(duelFrame);
 }
 function confirmAbandon(){
@@ -371,10 +387,34 @@ function chooseTechnique(id){
  if(!canEquip()||!isOwn(techniques,id))return;
  run.technique=run.technique===id?null:id;save();renderLoadout("tech:"+id);
 }
+function equipSlot(kind,id){
+ if(!canEquip()||!isOwn(equipment,kind)||!isOwn(equipment[kind],id)||run.path.length<equipment[kind][id].unlock)return;
+ run[kind]=id;save();renderLoadout("slot:"+kind+":"+id);
+}
 function renderLoadout(refocus=""){
- slot.replaceChildren();items.replaceChildren();techniquesPanel.replaceChildren();
+ slot.replaceChildren();items.replaceChildren();techniquesPanel.replaceChildren();equipmentPanel.replaceChildren();
  const current=gearList[run.equipped];
+ document.querySelector("#active-build").textContent=equipment.weapon[run.weapon].name+" · "+equipment.armor[run.armor].name;
  let nextFocus;
+ for(const [kind,choices] of Object.entries(equipment)){
+  const heading=document.createElement("h3");heading.className="gear-section-title";heading.textContent=kind==="weapon"?"Оружие":"Броня";equipmentPanel.append(heading);
+  const list=document.createElement("ul");list.className="gear-list";
+  for(const [id,piece] of Object.entries(choices)){
+   const card=document.createElement("li");card.className="gear-item";gearInfo(card,piece.name,piece.effect);
+   const unlocked=run.path.length>=piece.unlock, selected=run[kind]===id;
+   if(!unlocked){const label=document.createElement("p");label.textContent="Открывается после "+(piece.unlock===1?"первого узла":"второго узла");card.append(label);}
+   else if(canEquip()){
+    const b=action(selected?"Надето":"Надеть",()=>equipSlot(kind,id),{primary:selected,disabled:selected});
+    b.setAttribute("aria-label",kind==="weapon"?"Оружие: "+piece.name:"Броня: "+piece.name);b.setAttribute("aria-pressed",String(selected));card.append(b);
+    if(refocus==="slot:"+kind+":"+id)nextFocus=b;
+   }else if(selected){const label=document.createElement("span");label.className="equipped";label.textContent="Надето";card.append(label);}
+   list.append(card);
+  }
+  equipmentPanel.append(list);
+ }
+ if(run.weapon==="storm"&&run.technique==="follow-through"){
+  const combo=document.createElement("p");combo.className="equipped";combo.textContent="Связка «Шквал стали»: попадания E и Q ускоряют откат друг друга.";equipmentPanel.append(combo);
+ }
  if(current){
   gearInfo(slot,current.name,current.effect);
   if(canEquip()){

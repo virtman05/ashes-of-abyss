@@ -222,3 +222,21 @@ call(build,"equipSlot","weapon","katana");assert.equal(state(build).weapon,"stor
 const forged=setup([[initialV4,JSON.stringify({path:[],weapon:"storm",armor:"guard"})]]);
 assert.equal(state(forged).weapon,"katana");assert.equal(state(forged).armor,"ronin");
 console.log("PASS: equipment unlocks from valid route, persists across reload, independent slots, no midfight changes");
+
+const doll=setup([[initialV4,JSON.stringify({path:["forest-track","scout-cache"],inventory:["amber"],equipped:"amber",weapon:"storm",armor:"guard"})]]);
+assert.equal(doll.el["#doll-weapon"].textContent,"Клинок шквала");
+assert.equal(doll.el["#doll-armor"].textContent,"Доспех стража");
+assert.equal(doll.el["#doll-talisman"].textContent,"Осколок янтаря");
+assert.equal(doll.el["#doll-figure"].dataset.weapon,"storm");
+call(doll,"selectSlot","armor");
+assert.equal(doll.value("selectedSlot"),"armor");
+assert.equal(doll.el["#equipment-choice-title"].textContent,"Броня · выбор");
+assert.equal(doll.el["#talisman-choices"].hidden,true);
+call(doll,"selectSlot","talisman");
+assert.equal(doll.el["#equipment"].hidden,true);
+assert.equal(doll.el["#talisman-choices"].hidden,false);
+call(doll,"equip","amber");
+assert.equal(doll.el["#doll-talisman"].textContent,"Пусто");
+call(doll,"selectSlot","head");
+assert.equal(doll.value("selectedSlot"),"talisman");
+console.log("PASS: visual equipment slots filter choices, reflect equip/remove and saved loadout");

@@ -128,7 +128,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 @media(pointer:coarse),(max-width:780px){main.arena #combat-exit,main.arena #training-exit{top:calc(max(0px,env(safe-area-inset-top)) + 112px)}}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.52 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.53 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -183,13 +183,14 @@ button.primary:hover{color:#130e0b;background:#f2d394}
     <h3 class="gear-section-title">Талисманы в сумке</h3>
     <ul id="loadout-items" class="gear-list"></ul>
   </section>
+  <details id="boss-relics" aria-label="Реликвии великих боссов"></details>
   <p id="set-note" class="build-note" hidden></p><p id="build-note" class="build-note" hidden></p><section id="active-cards" aria-label="Карты забега"></section>
   <section id="techniques" aria-label="Техника самурая"></section>
  </div>
 </details>
 </div>
 <p id="notices" class="dim summary-note" role="status" aria-live="polite"></p>
-<p class="dim foot">Экипировка сохраняется на следующую сложность после победы. Монеты и раны не переносятся. На телефоне удобнее играть горизонтально.</p>
+<p class="dim foot">Экипировка и реликвии сохраняются на следующую сложность после победы. Монеты и раны не переносятся. На телефоне удобнее играть горизонтально.</p>
 </main>
 <script>
 "use strict";
@@ -260,6 +261,10 @@ const cardList={
  aftershock:{name:"Последний импульс",effect:"Попадание Q снимает 1,5 с с текущего отката E."},
  breath:{name:"Второе дыхание",effect:"Точный кувырок в момент попадания восстанавливает 14 выносливости."},
  shell:{name:"Пепельная оболочка",effect:"Прямой урон −2, цена кувырка +4 выносливости."},
+};
+const bossRelics={
+ crown:{name:"Корона гнили",effect:"Точный уворот от попадания либо парирование заряжает контрудар на 5 с. Следующее обычное попадание: +10 урона и −2 с к текущему откату Q и E."},
+ eclipse:{name:"Сердце затмения",effect:"Попадание Q или E открывает окно на 10 с. Попади другим умением: +14 урона и новое окно. Повтор того же умения не продлевает окно."},
 };
 const gearList={
  execution:{name:"Клеймо палача",relic:true,effect:"Реликвия · три обычных попадания заряжают Q: следующее попадание наносит +18 урона. Промах заряд не тратит."},
@@ -340,7 +345,7 @@ const normalizeClass=id=>["samurai","barbarian","archer","mage"].includes(id)?id
 const className=id=>id==="mage"?"Маг":id==="archer"?"Эйрин":id==="barbarian"?"Варвар":"Самурай";
 const defaultWeapon=id=>id==="mage"?"staff":id==="archer"?"recurve":id==="barbarian"?"axe":"katana";
 const allowedClass=(fighter,piece)=>(!piece.fighter||piece.fighter===fighter)&&(!piece.melee||!["archer","mage"].includes(fighter));
-const emptyRun=()=>({campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null});
+const emptyRun=()=>({campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:r.fighter==="mage"?-15:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
@@ -348,7 +353,9 @@ const returned=()=>{map();focus();};
 const unlocked=(r,piece)=>allowedClass(r.fighter,piece)&&(r.cycle>0||r.path.length>=piece.unlock);
 function loadoutSnapshot(raw,fighter=normalizeClass(raw?.fighter)){
  const inventory=Array.isArray(raw?.inventory)?[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))]:[];
+ const bossLoot=Array.isArray(raw?.bossLoot)?[...new Set(raw.bossLoot.filter(id=>isOwn(bossRelics,id)))]:[];
  return {fighter,inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
+  bossLoot,bossRelic:bossLoot.includes(raw?.bossRelic)?raw.bossRelic:null,
   technique:isOwn(techniques,raw?.technique)&&allowedClass(fighter,techniques[raw.technique])?raw.technique:null,
   weapon:isOwn(equipment.weapon,raw?.weapon)&&allowedClass(fighter,equipment.weapon[raw.weapon])?raw.weapon:defaultWeapon(fighter),
   armor:isOwn(equipment.armor,raw?.armor)?raw.armor:"ronin",
@@ -376,6 +383,9 @@ function normalize(raw){
  }
  if(Array.isArray(raw.inventory))r.inventory=[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))];
  r.equipped=r.inventory.includes(raw.equipped)?raw.equipped:null;
+ r.bossLoot=[...new Set([...(r.inherited?.bossLoot||[]),
+  ...(r.path.includes("rot-king")?["crown"]:[]),...(r.path.includes("ashen-queen")?["eclipse"]:[])])];
+ r.bossRelic=r.bossLoot.includes(raw.bossRelic)?raw.bossRelic:null;
  r.technique=isOwn(techniques,raw.technique)&&allowedClass(r.fighter,techniques[raw.technique])?raw.technique:null;
  for(const kind of ["weapon","armor","head","hands","feet"]){
   const id=raw[kind];
@@ -506,7 +516,7 @@ function difficulty(id){
  const tougher=run.cycle>0||region?" · "+enemyHp+" HP, +"+(run.cycle*2+(region?2:0))+" урона":"";
  if(s.mini)return "Мини-босс · "+(enemyHp+(s.kind==="elite"?12:20))+" HP · 2 фазы · реликвия: "+gearList[s.mini].name+(s.kind==="elite"?" · перевязка до 25 HP":"");
  if(s.kind==="elite")return "Элитный бой"+tougher+" · после победы перевязка до 25 HP";
- if(s.kind==="boss")return (s.queen?"Финальный босс · кольца и двойные печати":"Босс главы · тяжёлые замахи и связки")+tougher;
+ if(s.kind==="boss")return (s.queen?"Финальный босс · кольца и двойные печати":"Босс главы · тяжёлые замахи и связки")+tougher+" · реликвия: "+bossRelics[s.queen?"eclipse":"crown"].name;
  return (s.kind==="stalker"?"Преследователь":s.kind==="shield"?"Щитоносец":s.kind==="mage"?"Пепельный маг":"Страж")+tougher+" · 30 монет";
 }
 function map(){
@@ -537,7 +547,8 @@ function finish(){
  if(won&&run.cycle<MAX_NG)buttons.push(action("Начать "+cycleName(run.cycle+1),advanceCycle,{primary:true}));
  buttons.push(action(run.cycle>0?"Повторить "+cycleName(run.cycle):"Новый забег",reset,{primary:buttons.length===0}));
  const echoes=run.best>=3?"<p class='build-note'>NG+3 пройден: условие для будущих встреч с эхо игроков выполнено. Рейтинг и сетевые эхо ещё не подключены.</p>":"";
- page("finish",heading,trail()+"<p>"+text+"</p>"+echoes,buttons);
+ page("finish",heading,trail()+"<p>"+text+"</p>"+(won?"<p class='loot'>Реликвия: "+(chapter2(run)?"Сердце затмения":"Корона гнили")+". Можно надеть перед NG+.</p>":"")+echoes,buttons);
+ if(won&&!wide.matches){loadout.open=true;mobileOpen=true;}
  if(abandonBack){notice(abandonBack);abandonBack=null;}
 }
 function reset(){
@@ -670,7 +681,7 @@ function reward(name,duplicate="",fresh=true){
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
-function loadoutQuery(){return (run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
+function loadoutQuery(){return (run.bossRelic?"&bossrelic="+run.bossRelic:"")+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
 function combat(){
  const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
  const archer=run.fighter==="archer",magician=run.fighter==="mage";
@@ -729,7 +740,29 @@ function equipSlot(kind,id){
  if(!canEquip()||!isOwn(equipment,kind)||!isOwn(equipment[kind],id)||!unlocked(run,equipment[kind][id]))return;
  selectedSlot=kind;run[kind]=id;save();renderLoadout("slot:"+kind+":"+id);
 }
+function equipBossRelic(id){
+ if(!(canEquip()||screen==="finish"&&run.outcome==="won")||!run.bossLoot.includes(id))return;
+ run.bossRelic=run.bossRelic===id?null:id;
+ save();renderLoadout();
+ document.querySelector("#boss-relics summary").focus();
+}
+function renderBossRelics(){
+ const panel=document.querySelector("#boss-relics");panel.replaceChildren();
+ const heading=document.createElement("summary");heading.className="gear-section-title";heading.textContent="Реликвия босса · "+(bossRelics[run.bossRelic]?.name||"пусто")+" ("+run.bossLoot.length+"/2)";panel.append(heading);
+ if(screen==="reward"&&run.path.at(-1)==="rot-king"||screen==="finish"&&run.outcome==="won")panel.open=true;
+ const list=document.createElement("ul");list.className="gear-list";
+ for(const [id,relic] of Object.entries(bossRelics)){
+  const card=document.createElement("li");card.className="gear-item"+(run.bossLoot.includes(id)?" relic-item":"");
+  gearInfo(card,relic.name,relic.effect);
+  if(!run.bossLoot.includes(id)){const lock=document.createElement("p");lock.className="dim";lock.textContent=id==="crown"?"Получается за победу над Королём гнили.":"Получается за победу над Королевой пепла.";card.append(lock);}
+  else if(canEquip()||screen==="finish"&&run.outcome==="won"){const selected=run.bossRelic===id,b=action(selected?"Снять реликвию":"Надеть реликвию",()=>equipBossRelic(id),{primary:!selected});b.setAttribute("aria-label",(selected?"Снять реликвию: ":"Надеть реликвию: ")+relic.name);card.append(b);}
+  else if(run.bossRelic===id){const badge=document.createElement("span");badge.className="equipped";badge.textContent="Надета";card.append(badge);}
+  list.append(card);
+ }
+ panel.append(list);
+}
 function renderLoadout(refocus=""){
+ renderBossRelics();
  slot.replaceChildren();items.replaceChildren();techniquesPanel.replaceChildren();equipmentPanel.replaceChildren();
  const activeCards=document.querySelector("#active-cards");activeCards.replaceChildren();
  const cardHeading=document.createElement("h3");cardHeading.className="gear-section-title";cardHeading.textContent="Карты забега "+run.cards.length+"/3";activeCards.append(cardHeading);
@@ -847,8 +880,12 @@ window.addEventListener("message",e=>{
  run.wounds=Math.min(140,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
  if(s.kind!=="boss"&&run.cards.length<3)run.pendingCard=run.path.at(-1);
+ if(s.kind==="boss"){
+  const id=s.queen?"eclipse":"crown";
+  if(!run.bossLoot.includes(id))run.bossLoot.push(id);
+ }
  if(s.kind==="boss"&&run.campaign===2&&run.path.at(-1)==="rot-king"){
-  run.wounds=Math.max(0,run.wounds-30);save();reward("Король гнили повержен · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!");return;
+  run.wounds=Math.max(0,run.wounds-30);save();reward("Король гнили повержен · Корона гнили · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!");return;
  }
  if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);save();finish();focus();return;}
  if(s.mini){

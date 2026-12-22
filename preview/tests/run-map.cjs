@@ -41,7 +41,7 @@ const open=(a,id)=>{
  call(a,"enter",id);
  if(!active(a))return;
  const query=active(a).src;
- ready(a,{stalker:query.includes("&stalker"),elite:query.includes("&elite"),boss:query.includes("&boss"),chapter2:query.includes("&chapter2"),queen:query.includes("&queen")});
+ ready(a,{stalker:query.includes("&stalker"),elite:query.includes("&elite"),boss:new URL(query,origin+"/").searchParams.has("boss"),chapter2:query.includes("&chapter2"),queen:query.includes("&queen")});
 };
 const visibleChoices=a=>a.el["#view"].children[0].children.map(x=>x.dataset.node);
 
@@ -112,9 +112,14 @@ open(a,"rot-king");assert.match(active(a).src,/&elite&boss&run&hp=98/);
 win(a,66,{elite:true});assert.equal(state(a).outcome,null);
 win(a,66,{elite:true,boss:true});assert.equal(state(a).outcome,null);assert.equal(state(a).gold,65);
 assert.equal(state(a).path.length,6);assert.equal(a.value("screen"),"reward");
-a=reload(a);assert.deepEqual(visibleChoices(a),["glass-archive","ember-crossing","obsidian-gate"]);
+assert.deepEqual(state(a).bossLoot,["crown"]);
+assert.equal(state(a).equipped,"seal");
+call(a,"equipBossRelic","crown");
+assert.equal(state(a).bossRelic,"crown");
+assert.equal(state(a).equipped,"seal");
+a=reload(a);assert.equal(state(a).bossRelic,"crown");assert.deepEqual(visibleChoices(a),["glass-archive","ember-crossing","obsidian-gate"]);
 assert.match(a.el["#view"].html,/Цитадель пепла/);
-call(a,"enter","glass-archive");assert.match(active(a).src,/&mage&chapter2&run/);
+call(a,"enter","glass-archive");assert.match(active(a).src,/&mage&chapter2&run/);assert.match(active(a).src,/&bossrelic=crown/);call(a,"equipBossRelic","crown");assert.equal(state(a).bossRelic,"crown");
 ready(a,{mage:true});assert.equal(state(a).visit.started,false);ready(a,{mage:true,chapter2:true});
 win(a,70,{mage:true});assert.equal(state(a).gold,65);
 win(a,70,{mage:true,chapter2:true});assert.equal(state(a).gold,95);
@@ -126,6 +131,15 @@ win(a,50,{elite:true,boss:true,chapter2:true});assert.equal(state(a).outcome,nul
 win(a,50,{elite:true,boss:true,chapter2:true,queen:true});assert.equal(state(a).outcome,"won");
 assert.equal(state(a).path.length,11);assert.equal(a.value("screen"),"finish");
 assert.equal(reload(a).value("screen"),"finish");
+assert.deepEqual(state(a).bossLoot,["crown","eclipse"]);
+call(a,"equipBossRelic","eclipse");
+assert.equal(state(a).bossRelic,"eclipse");
+assert.equal(state(a).equipped,"seal");
+const advanced=reload(a);call(advanced,"advanceCycle");
+assert.equal(state(advanced).bossRelic,"eclipse");
+assert.deepEqual(state(advanced).bossLoot,["crown","eclipse"]);
+assert.equal(state(advanced).equipped,"seal");
+console.log("PASS: independent boss relics earned only on victory, combat lock, reload and NG+ inheritance");
 call(a,"reset");assert.deepEqual(state(a).path,[]);assert.equal(state(a).gold,0);assert.equal(a.value("hp(run)"),100);
 
 const chest=setup();

@@ -6,8 +6,8 @@ mod web;
 
 use bevy::{app::Animation, prelude::*, transform::TransformSystem};
 use duel::{
-    roll_distance, Armor, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move, SetPiece, Shot,
-    Technique, Weapon, DODGE_MOVEMENT,
+    roll_distance, Armor, BossRelic, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move,
+    SetPiece, Shot, Technique, Weapon, DODGE_MOVEMENT,
 };
 
 pub use web::is_samurai;
@@ -102,6 +102,7 @@ impl Default for Arena {
                     feet: SetPiece::from_query(&web::duel_piece("feet")),
                 })
                 .with_cards(Cards::from_query(&web::duel_cards()))
+                .with_boss_relic(BossRelic::from_query(&web::duel_piece("bossrelic")))
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
                 .with_shield(web::is_shield())

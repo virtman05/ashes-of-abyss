@@ -514,8 +514,28 @@ impl Cards {
         self.0.count_ones()
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BossRelic {
+    #[default]
+    None,
+    Crown,
+    Eclipse,
+}
+impl BossRelic {
+    pub fn from_query(id: &str) -> Self {
+        match id {
+            "crown" => Self::Crown,
+            "eclipse" => Self::Eclipse,
+            _ => Self::None,
+        }
+    }
+}
+
 pub struct Duel {
     pub gear: Gear,
+    pub boss_relic: BossRelic,
+    boss_relic_left: f32,
+    boss_last_skill: u8,
     pub cards: Cards,
     pub class: FighterClass,
     pub rage: u8,
@@ -576,6 +596,9 @@ impl Default for Duel {
     fn default() -> Self {
         Self {
             gear: Gear::Standard,
+            boss_relic: BossRelic::None,
+            boss_relic_left: 0.0,
+            boss_last_skill: 0,
             cards: Cards::default(),
             class: FighterClass::Samurai,
             rage: 0,
@@ -944,6 +967,68 @@ impl Duel {
         self
     }
 
+    pub fn with_boss_relic(mut self, relic: BossRelic) -> Self {
+        self.boss_relic = relic;
+        self
+    }
+
+    fn boss_defense(&mut self) {
+        if self.boss_relic == BossRelic::Crown {
+            self.boss_relic_left = 5.0;
+        }
+    }
+
+    // Only actual landed hits reach this method; misses and shield blocks cannot proc it.
+    fn boss_hit_bonus(&mut self, cue: Cue) -> u8 {
+        match self.boss_relic {
+            BossRelic::Crown
+                if self.boss_relic_left > 0.0
+                    && matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _)) =>
+            {
+                self.boss_relic_left = 0.0;
+                self.dash_left = (self.dash_left - 2.0).max(0.0);
+                self.heavy_left = (self.heavy_left - 2.0).max(0.0);
+                10
+            }
+            BossRelic::Eclipse => {
+                let skill = match cue {
+                    Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _) => 1,
+                    Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _) => 2,
+                    _ => return 0,
+                };
+                if self.boss_relic_left > 0.0 && self.boss_last_skill == skill {
+                    return 0; // Subsequent arrows in the same volley do not refresh this window.
+                }
+                let bonus = if self.boss_relic_left > 0.0 && self.boss_last_skill != skill {
+                    14
+                } else {
+                    0
+                };
+                self.boss_last_skill = skill;
+                self.boss_relic_left = 10.0;
+                bonus
+            }
+            _ => 0,
+        }
+    }
+
+    pub fn boss_status(&self) -> String {
+        match self.boss_relic {
+            BossRelic::None => String::new(),
+            BossRelic::Crown if self.boss_relic_left > 0.0 => format!(
+                "Корона · контрудар +10 · {:.0} с",
+                self.boss_relic_left.ceil()
+            ),
+            BossRelic::Crown => "Корона · точный уворот/парирование".into(),
+            BossRelic::Eclipse if self.boss_relic_left > 0.0 => format!(
+                "Затмение · {} +14 · {:.0} с",
+                if self.boss_last_skill == 1 { "E" } else { "Q" },
+                self.boss_relic_left.ceil()
+            ),
+            BossRelic::Eclipse => "Затмение · чередуй Q и E".into(),
+        }
+    }
+
     pub fn with_cards(mut self, cards: Cards) -> Self {
         self.cards = cards;
         self
@@ -1166,7 +1251,8 @@ impl Duel {
             .with_technique(self.technique)
             .with_equipment(self.weapon, self.armor)
             .with_kit(self.kit)
-            .with_cards(self.cards);
+            .with_cards(self.cards)
+            .with_boss_relic(self.boss_relic);
         self.start_hp = hp;
         self.player_hp = hp;
     }
@@ -1283,6 +1369,7 @@ impl Duel {
         }
         self.cue_left = (self.cue_left - dt).max(0.0);
         self.relic_barrier_left = (self.relic_barrier_left - dt).max(0.0);
+        self.boss_relic_left = (self.boss_relic_left - dt).max(0.0);
         if self.class == FighterClass::Mage {
             self.mana = (self.mana + 12.0 * dt).min(100.0);
         }
@@ -1374,6 +1461,7 @@ impl Duel {
                     } else {
                         damage
                     };
+                    let damage = damage.saturating_add(self.boss_hit_bonus(cue));
                     let cue = match cue {
                         Cue::Light(n, _) => Cue::Light(n, damage),
                         Cue::Dash(_) => Cue::Dash(damage),
@@ -1625,6 +1713,7 @@ impl Duel {
                     if self.set_count(SetPiece::Wind) == 4 {
                         self.heavy_left = (self.heavy_left - 2.5).max(0.0);
                     }
+                    self.boss_defense();
                     outcome = Some(Cue::DodgeAvoided);
                 } else if self.class == FighterClass::Barbarian
                     && !area
@@ -1687,6 +1776,7 @@ impl Duel {
                     if self.armor == Armor::Guard {
                         self.stamina = (self.stamina + 16.0).min(100.0);
                     }
+                    self.boss_defense();
                     outcome = Some(Cue::Parry);
                 } else {
                     let damage = if cleave {
@@ -3849,5 +3939,104 @@ mod relic_miniboss_tests {
         assert_eq!(executioner.target_hp, 116);
         assert!(executioner.mini);
         assert_eq!(executioner.elite_phase(), 1);
+    }
+}
+
+#[cfg(test)]
+mod boss_relic_tests {
+    use super::*;
+    fn hit(d: &mut Duel, action: Move, distance: f32, target: Move) -> Option<Cue> {
+        d.target_wait = 100.0;
+        d.target = Action::new(target);
+        d.player = Action::new(action);
+        let contact = match action {
+            Move::Dash => 0.235,
+            Move::Heavy => HEAVY_CONTACT,
+            _ => LIGHT_CONTACT,
+        };
+        d.tick(contact + 0.01, distance, 1.0)
+    }
+    #[test]
+    fn crown_real_evade_arms_once_and_stacks_with_talisman() {
+        let mut d = Duel::equipped(false, Gear::Fang).with_boss_relic(BossRelic::Crown);
+        d.target_hp = 240;
+        d.target = Action::new(Move::AreaWindup);
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        d.player = Action::new(Move::Dodge);
+        d.player.elapsed = 0.23;
+        assert_eq!(d.tick(0.02, 4.0, 1.0), Some(Cue::AreaBlast));
+        assert_eq!(d.boss_relic_left, 0.0);
+        d.target = Action::new(Move::AreaWindup);
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        d.player = Action::new(Move::Dodge);
+        d.player.elapsed = 0.23;
+        assert_eq!(d.tick(0.02, 2.0, 1.0), Some(Cue::DodgeAvoided));
+        d.dash_left = 5.0;
+        d.heavy_left = 8.0;
+        assert_eq!(
+            hit(&mut d, Move::Light(1), 5.0, Move::Idle),
+            Some(Cue::Miss)
+        );
+        assert!(d.boss_relic_left > 0.0);
+        let q = d.dash_left;
+        let e = d.heavy_left;
+        assert_eq!(
+            hit(&mut d, Move::Light(1), 1.3, Move::Idle),
+            Some(Cue::Light(1, 30))
+        );
+        assert!(d.dash_left < q - 2.0);
+        assert!(d.heavy_left < e - 2.0);
+        assert_eq!(d.boss_relic_left, 0.0);
+        assert_eq!(
+            hit(&mut d, Move::Light(1), 1.3, Move::Idle),
+            Some(Cue::Light(1, 20))
+        );
+    }
+    #[test]
+    fn eclipse_alternates_only_actual_skill_hits_and_expires() {
+        let mut d = Duel::equipped(false, Gear::Fang).with_boss_relic(BossRelic::Eclipse);
+        d.target_hp = 240;
+        assert_eq!(
+            hit(&mut d, Move::Dash, 1.3, Move::Idle),
+            Some(Cue::Dash(31))
+        );
+        let first = d.boss_relic_left;
+        assert_eq!(
+            hit(&mut d, Move::Dash, 1.3, Move::Idle),
+            Some(Cue::Dash(31))
+        );
+        assert!(d.boss_relic_left < first);
+        assert_eq!(hit(&mut d, Move::Heavy, 5.0, Move::Idle), Some(Cue::Miss));
+        assert_eq!(d.boss_last_skill, 1);
+        assert_eq!(
+            hit(&mut d, Move::Heavy, 1.3, Move::Idle),
+            Some(Cue::Heavy(29))
+        );
+        assert_eq!(
+            hit(&mut d, Move::Dash, 1.3, Move::Idle),
+            Some(Cue::Dash(45))
+        );
+        d.boss_relic_left = 0.01;
+        assert_eq!(
+            hit(&mut d, Move::Heavy, 1.3, Move::Idle),
+            Some(Cue::Heavy(15))
+        );
+        d.restart();
+        assert_eq!(d.boss_relic, BossRelic::Eclipse);
+        assert_eq!(d.boss_relic_left, 0.0);
+    }
+    #[test]
+    fn eclipse_ranged_volley_cannot_repeat_proc() {
+        let mut d = Duel::equipped(false, Gear::Standard)
+            .with_class(FighterClass::Archer)
+            .with_boss_relic(BossRelic::Eclipse);
+        d.target_hp = 240;
+        d.target_wait = 100.0;
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Pierce, 33)));
+        d.ranged_hit = Some((Shot::Volley, 1.0));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 28)));
+        d.ranged_hit = Some((Shot::Volley, 1.0));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 14)));
     }
 }

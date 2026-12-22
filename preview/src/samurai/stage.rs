@@ -1450,6 +1450,14 @@ pub(super) fn update_view(
         mana_available(duel.parry_left, 20.0),
         duel.mana,
     );
+    let mut build = duel.boss_status();
+    let technique = duel.technique_status();
+    if build.is_empty() {
+        build = technique;
+    } else if !technique.is_empty() {
+        build.push_str(" · ");
+        build.push_str(&technique);
+    }
     web::duel_status(
         &format!(
             "{text} · {} {} · {enemy_name} {}{phase}",
@@ -1457,7 +1465,7 @@ pub(super) fn update_view(
             duel.player_hp,
             duel.target_hp
         ),
-        &duel.technique_status(),
+        &build,
     );
     for (kind, mut node) in &mut bars {
         let (hp, max) = match kind {

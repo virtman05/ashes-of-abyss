@@ -329,9 +329,10 @@ fn update_duel(
             } else {
                 arena.duel.target.pose = Move::Idle;
             }
-        } else if back.length() > 1.53 {
+        } else if back.length() > (if arena.duel.queen { 1.95 } else { 1.53 }) {
+            let approach = if arena.duel.queen { 1.95 } else { 1.53 };
             target.translation =
-                inside(target.translation + pursuit * (1.8 * dt).min(back.length() - 1.53));
+                inside(target.translation + pursuit * (1.8 * dt).min(back.length() - approach));
             arena.duel.target.pose = Move::Walk;
         } else {
             arena.duel.target.pose = Move::Idle;
@@ -421,7 +422,7 @@ fn update_duel(
                 .any(|group| !arena.arrows.iter().any(|a| a.group == group));
         arena.duel.ranged_hit = hit;
     }
-    let was_casting = arena.duel.target.pose == Move::Cast;
+    let previous_target_pose = arena.duel.target.pose;
     arena.duel.hazard_distance = player.translation.distance(arena.cast_center);
     arena.duel.player_spell_distance = target.translation.distance(arena.player_cast_center);
     let cue = arena.duel.tick(dt, final_delta.length(), facing);
@@ -503,7 +504,7 @@ fn update_duel(
             Default::default()
         };
     }
-    if !was_casting && arena.duel.target.pose == Move::Cast {
+    if arena.duel.target.pose.is_cast() && previous_target_pose != arena.duel.target.pose {
         arena.cast_center = player.translation;
     }
     if arena.duel.player.pose != before_action {
@@ -540,10 +541,14 @@ fn update_duel(
             Cue::Parry | Cue::Block(_) | Cue::ShieldBlock | Cue::ShieldBreak => {
                 web::duel_sound("parry")
             }
-            Cue::ShieldRaise | Cue::CastWarning => web::duel_sound("warning"),
+            Cue::ShieldRaise | Cue::CastWarning | Cue::EchoWarning | Cue::NovaWarning => {
+                web::duel_sound("warning")
+            }
             Cue::CastInterrupted => web::duel_sound("parry"),
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
-            Cue::LungeWarning | Cue::ElitePhase => web::duel_sound("lunge-warning"),
+            Cue::LungeWarning | Cue::ElitePhase | Cue::CleaveWarning => {
+                web::duel_sound("lunge-warning")
+            }
             Cue::Win => web::duel_sound("victory"),
             Cue::Loss => web::duel_sound("defeat"),
             _ => {}

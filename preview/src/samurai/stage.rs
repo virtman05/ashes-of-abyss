@@ -17,6 +17,7 @@ pub(super) struct Feedback;
 pub(super) struct AreaRing {
     enemy: bool,
     wave: bool,
+    annulus: bool,
 }
 #[derive(Component)]
 pub(super) enum Readout {
@@ -495,13 +496,35 @@ pub(super) fn setup(
         let material = materials.add(ring_mat(color));
         for wave in [false, true] {
             commands.spawn((
-                AreaRing { enemy, wave },
+                AreaRing {
+                    enemy,
+                    wave,
+                    annulus: false,
+                },
                 Mesh3d(area_mesh.clone()),
                 MeshMaterial3d(material.clone()),
                 Transform::default(),
                 Visibility::Hidden,
             ));
         }
+    }
+    if arena.duel.queen {
+        commands.spawn((
+            AreaRing {
+                enemy: true,
+                wave: false,
+                annulus: true,
+            },
+            Mesh3d(meshes.add(Torus::new(0.35, 1.0))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::srgba(0.87, 0.27, 1.0, 0.55),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            })),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
     }
     add_ui(
         &mut commands,
@@ -631,6 +654,18 @@ fn cue_text(cue: Cue) -> (String, Color) {
         Cue::AreaWindup => (
             "Зона удара стража · выйди или кувырок".to_owned(),
             Color::srgb(1.0, 0.43, 0.28),
+        ),
+        Cue::CleaveWarning => (
+            "Тяжёлый замах · уходи вбок, не парируй".to_owned(),
+            Color::srgb(1.0, 0.35, 0.15),
+        ),
+        Cue::NovaWarning => (
+            "Кольцо пепла · в центр или за край".to_owned(),
+            Color::srgb(0.86, 0.42, 1.0),
+        ),
+        Cue::EchoWarning => (
+            "Вторая печать · снова смени позицию".to_owned(),
+            Color::srgb(0.86, 0.42, 1.0),
         ),
         Cue::LungeWarning => (
             "Преследователь готовит выпад".to_owned(),
@@ -867,14 +902,33 @@ pub(super) fn update_view(
 
     // Visible exact collision radii, with separate expanding pulse for each area skill.
     for (ring, mut tr, mut visible) in &mut area_rings {
-        let (action, active, pos, radius, contact) = if ring.enemy && duel.target.pose == Move::Cast
-        {
+        if ring.annulus {
+            let showing = duel.target.pose == Move::Nova
+                && !duel.won
+                && !duel.lost
+                && duel.target.elapsed < super::duel::NOVA_CONTACT + 0.10;
+            *visible = if showing {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if showing {
+                tr.translation = enemy + Vec3::Y * 0.092;
+                tr.scale = Vec3::new(super::duel::NOVA_OUTER, 0.08, super::duel::NOVA_OUTER);
+            }
+            continue;
+        }
+        let (action, active, pos, radius, contact) = if ring.enemy && duel.target.pose.is_cast() {
             (
                 duel.target,
-                Move::Cast,
+                duel.target.pose,
                 arena.cast_center,
                 CAST_RADIUS,
-                CAST_CONTACT,
+                if duel.target.pose == Move::EchoCast {
+                    super::duel::ECHO_CONTACT
+                } else {
+                    CAST_CONTACT
+                },
             )
         } else if ring.enemy {
             (
@@ -915,8 +969,9 @@ pub(super) fn update_view(
     }
 
     if let Ok((mut mark, mut visibility)) = lunge_mark.get_single_mut() {
-        let showing = duel.target.pose == Move::Lunge
-            && duel.target.elapsed < super::duel::LUNGE_CONTACT
+        let cleave = duel.target.pose == Move::Cleave;
+        let showing = (cleave && duel.target.elapsed < super::duel::CLEAVE_CONTACT
+            || duel.target.pose == Move::Lunge && duel.target.elapsed < super::duel::LUNGE_CONTACT)
             && !duel.won
             && !duel.lost;
         *visibility = if showing {
@@ -927,8 +982,17 @@ pub(super) fn update_view(
         if showing {
             if let Some((_, actor)) = actors.iter().find(|(&a, _)| a == Actor::Target) {
                 mark.rotation = actor.rotation;
-                mark.translation = enemy + actor.rotation * Vec3::Z * 1.32 + Vec3::Y * 0.021;
-                mark.scale = Vec3::new(1.08, 0.027, 2.72);
+                let (length, width) = if cleave {
+                    (
+                        super::duel::CLEAVE_REACH,
+                        super::duel::CLEAVE_HALF_WIDTH * 2.0,
+                    )
+                } else {
+                    (2.72, 1.08)
+                };
+                mark.translation =
+                    enemy + actor.rotation * Vec3::Z * (length / 2.0) + Vec3::Y * 0.021;
+                mark.scale = Vec3::new(width, 0.027, length);
             }
         }
     }
@@ -937,6 +1001,13 @@ pub(super) fn update_view(
         Cue::Win
     } else if duel.lost {
         Cue::Loss
+    } else if let Some((warning, _)) = duel
+        .target
+        .pose
+        .boss_warning()
+        .filter(|(_, t)| duel.target.elapsed < *t)
+    {
+        warning
     } else if duel.target.pose == Move::Open {
         if duel.shield {
             Cue::ShieldBreak
@@ -1052,6 +1123,9 @@ pub(super) fn update_view(
             Cue::LungeMiss => text = "Король гнили промахнулся".to_owned(),
             Cue::EliteOpen => text = "Король открыт · ответь ударом".to_owned(),
             Cue::ElitePhase => text = format!("Фаза {} · король меняет стойку", duel.elite_phase()),
+            Cue::CloseWarning(1) if duel.elite_phase() == 3 => {
+                text = "Ложная связка · следом тяжёлый замах".to_owned()
+            }
             Cue::AreaWindup if duel.elite_phase() >= 2 => {
                 text = "Волна гнили · покинь круг или увернись".to_owned()
             }
@@ -1066,6 +1140,9 @@ pub(super) fn update_view(
             Cue::LungeMiss => "Королева промахнулась".to_owned(),
             Cue::EliteOpen => "Королева открыта · контратакуй".to_owned(),
             Cue::ElitePhase => format!("Фаза {} · королева меняет стойку", duel.elite_phase()),
+            Cue::CastWarning if duel.elite_phase() >= 2 => {
+                "Двойная печать · не останавливайся после первой".to_owned()
+            }
             Cue::CastWarning => "Печать королевы · выйди из круга".to_owned(),
             Cue::CastMiss => "Печать рассеяна".to_owned(),
             Cue::AreaWindup => "Волна пепла · выйди или увернись".to_owned(),
@@ -1082,6 +1159,9 @@ pub(super) fn update_view(
         && !matches!(
             ongoing,
             Cue::AreaWindup
+                | Cue::CleaveWarning
+                | Cue::NovaWarning
+                | Cue::EchoWarning
                 | Cue::LungeWarning
                 | Cue::CloseWarning(_)
                 | Cue::StalkerOpen

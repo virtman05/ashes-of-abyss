@@ -56,12 +56,12 @@ impl Clips {
             Move::Walk => "Walk",
             Move::Run => "Run",
             Move::Dodge => "Dodge",
-            Move::Heavy | Move::AreaWindup => "HeavyCombo",
+            Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => "HeavyCombo",
             Move::Light(1) | Move::Windup => "Light1",
             Move::Light(2) => "Light2",
             Move::Light(_) => "Light3",
             Move::Parry | Move::Guard => "Parry",
-            Move::Cast => "HeavyCombo",
+            Move::Cast | Move::EchoCast => "HeavyCombo",
             Move::Dash | Move::Lunge => "Dash",
             Move::Shoot(_) => "Idle",
             Move::Backstep => "Walk",
@@ -771,13 +771,17 @@ pub(super) fn animate(
             Move::CloseSlash(_) => Some(CLOSE_CONTACT_2),
             Move::Windup => Some(0.57),
             Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
-            _ => None,
+            _ => action.pose.boss_warning().map(|(_, t)| t),
         };
         // Preserve the actual strike pose when contact is imminent; whole-body
         // skin displacement still shows any received hit (emphasize_pose).
         let knife_contact =
             guard_contact.is_some_and(|t| ((t - 0.19)..=(t + 0.09)).contains(&action.elapsed));
-        let flinch = arena.flinches[actor.actor.index()].filter(|_| !knife_contact);
+        let committed_boss = actor.actor == Actor::Target
+            && arena.duel.boss
+            && (guard_contact.is_some() || action.pose.is_cast());
+        let flinch =
+            arena.flinches[actor.actor.index()].filter(|_| !knife_contact && !committed_boss);
         let pose = if flinch.is_some() {
             Move::Hit
         } else {
@@ -846,6 +850,9 @@ pub(super) fn animate(
                     Move::Light(_) => strike_phase(LIGHT_CONTACT, 0.18, 0.34),
                     Move::Heavy => strike_phase(HEAVY_CONTACT, 0.24, 0.54),
                     Move::AreaWindup => strike_phase(ENEMY_AREA_CONTACT, 0.24, 0.54),
+                    Move::Cleave => strike_phase(super::duel::CLEAVE_CONTACT, 0.20, 0.54),
+                    Move::Nova => strike_phase(super::duel::NOVA_CONTACT, 0.32, 0.65),
+                    Move::EchoCast => strike_phase(super::duel::ECHO_CONTACT, 0.24, 0.54),
                     Move::Dodge => sample(
                         t,
                         &[
@@ -938,6 +945,8 @@ pub(super) fn emphasize_pose(
             Move::Light(_)
                 | Move::Heavy
                 | Move::AreaWindup
+                | Move::Cleave
+                | Move::Nova
                 | Move::Windup
                 | Move::Dash
                 | Move::Lunge
@@ -946,6 +955,8 @@ pub(super) fn emphasize_pose(
             let contact = match action.pose {
                 Move::Heavy => HEAVY_CONTACT,
                 Move::AreaWindup => ENEMY_AREA_CONTACT,
+                Move::Cleave => super::duel::CLEAVE_CONTACT,
+                Move::Nova => super::duel::NOVA_CONTACT,
                 Move::Windup => 0.57,
                 Move::Dash => 0.235,
                 Move::Lunge => LUNGE_CONTACT,

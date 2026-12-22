@@ -16,6 +16,9 @@ pub enum Move {
     Hit,
     Windup,
     AreaWindup,
+    Cleave,
+    Nova,
+    EchoCast,
     Lunge,
     CloseSlash(u8),
     Open,
@@ -30,6 +33,9 @@ pub enum Cue {
     Ready,
     Windup,
     AreaWindup,
+    CleaveWarning,
+    NovaWarning,
+    EchoWarning,
     LungeWarning,
     LungeMiss,
     CloseWarning(u8),
@@ -127,6 +133,9 @@ impl Action {
             Move::Hit => 0.31,
             Move::Windup => 0.67,
             Move::AreaWindup => 1.23,
+            Move::Cleave => 1.72,
+            Move::Nova => 1.67,
+            Move::EchoCast => 1.12,
             Move::Lunge => 0.81,
             Move::CloseSlash(1) => 0.56,
             Move::CloseSlash(_) => 0.77,
@@ -161,6 +170,26 @@ pub const STALKER_HP: u8 = 78;
 pub const SHIELD_HP: u8 = 112;
 pub const MAGE_HP: u8 = 82;
 pub const CAST_RADIUS: f32 = 1.65;
+pub const CLEAVE_CONTACT: f32 = 1.22;
+pub const CLEAVE_REACH: f32 = 3.65;
+pub const CLEAVE_HALF_WIDTH: f32 = 1.10;
+pub const NOVA_CONTACT: f32 = 1.32;
+pub const NOVA_OUTER: f32 = 4.8;
+pub const NOVA_INNER: f32 = NOVA_OUTER * 0.35;
+pub const ECHO_CONTACT: f32 = 0.78;
+impl Move {
+    pub fn is_cast(self) -> bool {
+        matches!(self, Self::Cast | Self::EchoCast)
+    }
+    pub fn boss_warning(self) -> Option<(Cue, f32)> {
+        match self {
+            Self::Cleave => Some((Cue::CleaveWarning, CLEAVE_CONTACT)),
+            Self::Nova => Some((Cue::NovaWarning, NOVA_CONTACT)),
+            Self::EchoCast => Some((Cue::EchoWarning, ECHO_CONTACT)),
+            _ => None,
+        }
+    }
+}
 pub const CAST_CONTACT: f32 = 0.96;
 pub const ELITE_HP: u8 = 144;
 pub const BOSS_HP: u8 = 210;
@@ -705,47 +734,56 @@ impl Duel {
             (Move::Lunge, Cue::LungeWarning, 2.85),
             (Move::AreaWindup, Cue::AreaWindup, 2.25),
         ];
-        const KING_TWO: [(Move, Cue, f32); 3] = [
+        // A different moveset for each boss, with phase-specific sequences.
+        // Lock the delayed cleave heading; the Queen instead threatens space with spells.
+        const KING_ONE: [(Move, Cue, f32); 4] = [
+            (Move::AreaWindup, Cue::AreaWindup, 2.25),
+            (Move::Cleave, Cue::CleaveWarning, 3.2),
+            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
+            (Move::Lunge, Cue::LungeWarning, 2.85),
+        ];
+        const KING_TWO: [(Move, Cue, f32); 4] = [
+            (Move::Cleave, Cue::CleaveWarning, 3.2),
+            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
             (Move::AreaWindup, Cue::AreaWindup, 3.65),
-            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
             (Move::Lunge, Cue::LungeWarning, 2.85),
         ];
-        const KING_THREE: [(Move, Cue, f32); 3] = [
-            (Move::Lunge, Cue::LungeWarning, 2.85),
+        const KING_THREE: [(Move, Cue, f32); 4] = [
+            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
+            (Move::Cleave, Cue::CleaveWarning, 3.2),
             (Move::AreaWindup, Cue::AreaWindup, 4.2),
-            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
+            (Move::Cleave, Cue::CleaveWarning, 3.2),
         ];
-        if self.queen {
-            const QUEEN_ONE: [(Move, Cue, f32); 3] = [
-                (Move::Cast, Cue::CastWarning, 6.0),
-                (Move::Lunge, Cue::LungeWarning, 3.8),
-                (Move::AreaWindup, Cue::AreaWindup, 3.0),
-            ];
-            const QUEEN_TWO: [(Move, Cue, f32); 3] = [
-                (Move::Cast, Cue::CastWarning, 6.0),
-                (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
-                (Move::Lunge, Cue::LungeWarning, 4.0),
-            ];
-            const QUEEN_THREE: [(Move, Cue, f32); 3] = [
-                (Move::AreaWindup, Cue::AreaWindup, 4.2),
-                (Move::Cast, Cue::CastWarning, 6.0),
-                (Move::Lunge, Cue::LungeWarning, 4.0),
-            ];
-            return (match self.boss_phase {
-                1 => QUEEN_ONE,
-                2 => QUEEN_TWO,
-                _ => QUEEN_THREE,
-            })[self.elite_pattern % 3];
+        const QUEEN_ONE: [(Move, Cue, f32); 4] = [
+            (Move::Cast, Cue::CastWarning, 6.0),
+            (Move::Nova, Cue::NovaWarning, 4.6),
+            (Move::Lunge, Cue::LungeWarning, 2.85),
+            (Move::AreaWindup, Cue::AreaWindup, 2.25),
+        ];
+        const QUEEN_TWO: [(Move, Cue, f32); 4] = [
+            (Move::Cast, Cue::CastWarning, 6.0),
+            (Move::Nova, Cue::NovaWarning, 4.6),
+            (Move::Lunge, Cue::LungeWarning, 2.85),
+            (Move::Cast, Cue::CastWarning, 6.0),
+        ];
+        const QUEEN_THREE: [(Move, Cue, f32); 4] = [
+            (Move::Nova, Cue::NovaWarning, 4.6),
+            (Move::Cast, Cue::CastWarning, 6.0),
+            (Move::AreaWindup, Cue::AreaWindup, 4.2),
+            (Move::Nova, Cue::NovaWarning, 4.6),
+        ];
+        if self.boss {
+            let pattern = match (self.queen, self.boss_phase) {
+                (true, 1) => QUEEN_ONE,
+                (true, 2) => QUEEN_TWO,
+                (true, _) => QUEEN_THREE,
+                (false, 1) => KING_ONE,
+                (false, 2) => KING_TWO,
+                (false, _) => KING_THREE,
+            };
+            return pattern[self.elite_pattern % pattern.len()];
         }
-        (if self.boss && self.boss_phase == 3 {
-            KING_THREE
-        } else if self.boss && self.boss_phase == 2 {
-            KING_TWO
-        } else if self.elite_phase_two {
-            LATE
-        } else {
-            EARLY
-        })[self.elite_pattern % 3]
+        (if self.elite_phase_two { LATE } else { EARLY })[self.elite_pattern % 3]
     }
 
     pub fn with_class(mut self, class: FighterClass) -> Self {
@@ -1178,7 +1216,7 @@ impl Duel {
                 distance
             };
             if reach_distance <= reach && facing >= arc {
-                let casting = (self.mage || self.queen) && self.target.pose == Move::Cast;
+                let casting = (self.mage || self.queen) && self.target.pose.is_cast();
                 let guarded = self.shield
                     && self.target.pose == Move::Guard
                     && incoming.map_or(self.target_bearing, |(_, bearing)| bearing) >= 0.25;
@@ -1288,6 +1326,9 @@ impl Duel {
                                 Move::Windup
                                     | Move::AreaWindup
                                     | Move::Cast
+                                    | Move::EchoCast
+                                    | Move::Cleave
+                                    | Move::Nova
                                     | Move::Lunge
                                     | Move::CloseSlash(_)
                             ))
@@ -1320,7 +1361,10 @@ impl Duel {
                 outcome = Some(Cue::Miss);
             }
         }
-        let spell = self.target.pose == Move::Cast;
+        let spell = self.target.pose.is_cast();
+        let cleave = self.target.pose == Move::Cleave;
+        let nova = self.target.pose == Move::Nova;
+        let echo = self.target.pose == Move::EchoCast;
         let area = self.target.pose == Move::AreaWindup;
         let lunge = self.target.pose == Move::Lunge;
         let close = if let Move::CloseSlash(n) = self.target.pose {
@@ -1328,7 +1372,13 @@ impl Duel {
         } else {
             0
         };
-        let attack_contact = if spell {
+        let attack_contact = if cleave {
+            CLEAVE_CONTACT
+        } else if nova {
+            NOVA_CONTACT
+        } else if echo {
+            ECHO_CONTACT
+        } else if spell {
             CAST_CONTACT
         } else if area {
             ENEMY_AREA_CONTACT
@@ -1344,11 +1394,22 @@ impl Duel {
         if !self.won
             && matches!(
                 self.target.pose,
-                Move::Windup | Move::AreaWindup | Move::Cast | Move::Lunge | Move::CloseSlash(_)
+                Move::Windup
+                    | Move::AreaWindup
+                    | Move::Cast
+                    | Move::EchoCast
+                    | Move::Cleave
+                    | Move::Nova
+                    | Move::Lunge
+                    | Move::CloseSlash(_)
             )
             && self.target.contact_at(attack_contact)
         {
-            let reach = if spell {
+            let reach = if cleave {
+                f32::INFINITY
+            } else if nova {
+                NOVA_OUTER
+            } else if spell {
                 CAST_RADIUS
             } else if area {
                 self.enemy_area_radius()
@@ -1367,6 +1428,11 @@ impl Duel {
                 distance
             };
             if hit_distance <= reach
+                && (!cleave
+                    || bearing > 0.0
+                        && distance * bearing <= CLEAVE_REACH
+                        && across <= CLEAVE_HALF_WIDTH)
+                && (!nova || distance >= NOVA_INNER)
                 && (!lunge || bearing > 0.0 && across <= 0.56)
                 && (close == 0 || bearing >= 0.35)
             {
@@ -1390,6 +1456,8 @@ impl Duel {
                 } else if self.class == FighterClass::Barbarian
                     && !area
                     && !spell
+                    && !nova
+                    && !cleave
                     && self.player.pose == Move::Parry
                     && (0.05..=0.40).contains(&self.player.elapsed)
                     && facing > 0.05
@@ -1431,6 +1499,8 @@ impl Duel {
                 } else if self.class == FighterClass::Samurai
                     && !area
                     && !spell
+                    && !nova
+                    && !cleave
                     && self.player.pose == Move::Parry
                     && (PARRY_BEGIN..=PARRY_END).contains(&self.player.elapsed)
                     && facing > 0.05
@@ -1445,7 +1515,13 @@ impl Duel {
                     }
                     outcome = Some(Cue::Parry);
                 } else {
-                    let damage = if spell {
+                    let damage = if cleave {
+                        32
+                    } else if nova {
+                        16
+                    } else if echo {
+                        13
+                    } else if spell {
                         18
                     } else if area {
                         if self.boss && self.boss_phase >= 2 {
@@ -1463,7 +1539,7 @@ impl Duel {
                         24
                     };
                     let damage = damage + 2 * self.cycle + if self.chapter2 { 2 } else { 0 };
-                    let damage = if !area && !spell {
+                    let damage = if !area && !spell && !nova && !cleave {
                         damage.saturating_sub(self.direct_reduction()).max(1)
                     } else {
                         damage
@@ -1472,7 +1548,7 @@ impl Duel {
                         && self.player.pose == Move::Parry
                         && (0.05..=0.40).contains(&self.player.elapsed);
                     let damage = if ward { (damage / 2).max(1) } else { damage };
-                    if !area && !spell && self.set_count(SetPiece::Guard) == 4 {
+                    if !area && !spell && !nova && !cleave && self.set_count(SetPiece::Guard) == 4 {
                         self.stamina = (self.stamina + 12.0).min(100.0);
                     }
                     self.player_hp = self.player_hp.saturating_sub(damage);
@@ -1501,7 +1577,7 @@ impl Duel {
                 outcome = Some(Cue::LungeMiss);
             } else if spell {
                 outcome = Some(Cue::CastMiss);
-            } else if area {
+            } else if area || nova || cleave {
                 outcome = Some(Cue::AreaBlast);
             }
         }
@@ -1520,7 +1596,11 @@ impl Duel {
                 }
                 let state = self.target.pose;
                 if state == Move::Retreat || state == Move::Open {
-                    self.target_wait = 0.40;
+                    self.target_wait = if self.boss && self.boss_phase == 3 {
+                        0.20
+                    } else {
+                        0.40
+                    };
                 }
                 if state == Move::Cast {
                     self.target_wait = 0.90;
@@ -1528,7 +1608,34 @@ impl Duel {
                 if state == Move::Guard {
                     self.target_wait = 0.26;
                 }
-                let next = if (self.stalker || self.elite)
+                let next = if self.queen && self.boss_phase >= 2 && state == Move::Cast {
+                    // The second seal anchors to the new player position, not the first circle.
+                    outcome.get_or_insert(Cue::EchoWarning);
+                    Move::EchoCast
+                } else if self.boss
+                    && matches!(
+                        state,
+                        Move::Cleave
+                            | Move::Nova
+                            | Move::EchoCast
+                            | Move::Cast
+                            | Move::AreaWindup
+                            | Move::Lunge
+                            | Move::CloseSlash(2)
+                    )
+                {
+                    // Guaranteed recovery after a committed attack, even if it landed.
+                    // Phase III has shorter recovery but never immediately attacks again.
+                    outcome.get_or_insert(Cue::EliteOpen);
+                    Move::Open
+                } else if self.boss
+                    && !self.queen
+                    && self.boss_phase == 3
+                    && state == Move::CloseSlash(1)
+                {
+                    outcome.get_or_insert(Cue::CleaveWarning);
+                    Move::Cleave
+                } else if (self.stalker || self.elite)
                     && matches!(state, Move::Lunge | Move::CloseSlash(_))
                 {
                     if self.target_missed
@@ -1573,7 +1680,7 @@ impl Duel {
             } else if self.target.free() && self.elite && self.target_wait <= 0.0 {
                 let (pose, cue, reach) = self.elite_next();
                 if distance <= reach {
-                    self.elite_pattern = (self.elite_pattern + 1) % 3;
+                    self.elite_pattern = (self.elite_pattern + 1) % if self.boss { 4 } else { 3 };
                     self.target_missed = false;
                     self.target = Action::new(pose);
                     outcome.get_or_insert(cue);
@@ -3297,5 +3404,108 @@ mod citadel_tests {
         });
         assert_eq!(queen.tick(0.60, 2., 1.0), Some(Cue::CastInterrupted));
         assert_eq!(queen.target.pose, Move::Open);
+    }
+}
+
+#[cfg(test)]
+mod boss_moveset_tests {
+    use super::*;
+    fn boss(queen: bool) -> Duel {
+        Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_chapter2(queen, queen)
+    }
+    #[test]
+    fn king_delayed_cleave_locks_a_lane_is_not_parryable_and_has_recovery() {
+        let strike = |distance: f32, bearing: f32, defense: Move, elapsed: f32| {
+            let mut d = boss(false);
+            d.target = Action::new(Move::Cleave);
+            d.target.elapsed = CLEAVE_CONTACT - 0.03;
+            d.target_bearing = bearing;
+            d.player = Action::new(defense);
+            d.player.elapsed = elapsed;
+            d.tick(0.01, distance, 1.0);
+            assert_eq!(d.player_hp, 100, "not yet at contact");
+            d.tick(0.03, distance, 1.0);
+            d
+        };
+        assert_eq!(strike(3.0, 1.0, Move::Idle, 0.).player_hp, 68);
+        assert_eq!(strike(3.0, 0.8, Move::Idle, 0.).player_hp, 100);
+        assert_eq!(strike(2.0, -1.0, Move::Idle, 0.).player_hp, 100);
+        assert_eq!(strike(3.8, 1.0, Move::Idle, 0.).player_hp, 100);
+        assert_eq!(strike(2.0, 1.0, Move::Parry, 0.12).player_hp, 68);
+        assert_eq!(strike(2.0, 1.0, Move::Dodge, 0.20).cue, Cue::DodgeAvoided);
+        let mut d = strike(2.0, 1.0, Move::Idle, 0.);
+        d.tick(0.55, 2.0, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+        assert_eq!(d.player_hp, 68, "no double contact");
+    }
+
+    #[test]
+    fn queen_ring_has_two_safe_zones_and_one_damaging_annulus() {
+        let nova = |distance: f32| {
+            let mut d = boss(true);
+            d.target = Action::new(Move::Nova);
+            d.target.elapsed = NOVA_CONTACT;
+            d.tick(0.01, distance, 1.0);
+            d.player_hp
+        };
+        assert_eq!(nova(NOVA_INNER - 0.01), 100);
+        assert_eq!(nova(NOVA_INNER + 0.01), 82);
+        assert_eq!(nova(NOVA_OUTER - 0.01), 82);
+        assert_eq!(nova(NOVA_OUTER + 0.01), 100);
+    }
+
+    #[test]
+    fn queen_double_seal_requires_new_escape_and_cast_can_be_interrupted() {
+        let mut d = boss(true);
+        d.boss_phase = 2;
+        d.target = Action::new(Move::Cast);
+        d.hazard_distance = 3.0;
+        d.tick(CAST_CONTACT + 0.01, 4.0, 1.0);
+        assert_eq!(d.player_hp, 100);
+        assert_eq!(d.tick(0.50, 4.0, 1.0), Some(Cue::EchoWarning));
+        assert_eq!(d.target.pose, Move::EchoCast);
+        d.hazard_distance = 0.1; // new anchor, standing still is dangerous
+        d.tick(ECHO_CONTACT + 0.01, 4.0, 1.0);
+        assert_eq!(d.player_hp, 85);
+        d.tick(0.35, 4.0, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+
+        d.player = Action::new(Move::Idle);
+        d.target = Action::new(Move::EchoCast);
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            d.tick(HEAVY_CONTACT + 0.01, 2.0, 1.0),
+            Some(Cue::CastInterrupted)
+        );
+        assert_eq!(d.target.pose, Move::Open);
+    }
+
+    #[test]
+    fn phase_three_king_followup_is_a_different_attack_and_queen_never_cleaves() {
+        let mut king = boss(false);
+        king.boss_phase = 3;
+        king.target = Action::new(Move::CloseSlash(1));
+        king.target.elapsed = 0.55;
+        king.target.contact_done = true;
+        king.tick(0.02, 2.0, 1.0);
+        assert_eq!(king.target.pose, Move::Cleave);
+        for phase in 1..=3 {
+            let mut q = boss(true);
+            q.boss_phase = phase;
+            let mut seen = Vec::new();
+            for i in 0..4 {
+                q.elite_pattern = i;
+                seen.push(q.elite_next().0);
+            }
+            assert!(seen.contains(&Move::Nova));
+            assert!(seen.contains(&Move::Cast));
+            assert!(!seen.contains(&Move::Cleave));
+        }
     }
 }

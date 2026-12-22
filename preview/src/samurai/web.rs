@@ -302,6 +302,22 @@ export function duel_controls(gearId, gearLabel) {
         .is-desktop #ashes-duel-actions {grid-template-columns:repeat(3,minmax(80px,1fr))}
         .is-desktop .duel-vigor {bottom:calc(max(10px,env(safe-area-inset-bottom)) + 101px)}
       }
+      /* Matte metal, engraved skill frames. All hit targets and coordinates remain unchanged. */
+      .duel-version,.duel-vigor{background:linear-gradient(180deg,#2c211cf2,#100d0cf5);border-color:#9c794b;border-radius:4px;box-shadow:0 3px 14px #0007}
+      .duel-vigor meter{accent-color:#83bd78}
+      .duel-vigor meter::-webkit-meter-optimum-value{background:linear-gradient(90deg,#46794b,#91ca80)}
+      #ashes-duel-rage::-webkit-meter-optimum-value{background:#e76643}
+      #ashes-duel-mana::-webkit-meter-optimum-value{background:#a78af6}
+      #ashes-duel-overlay #ashes-duel-actions button{background:radial-gradient(ellipse at 42% 25%,#4a3528,#171313 78%);border-color:#b08a55;color:#ffe8cc;box-shadow:0 4px 8px #0009,inset 0 0 0 2px #16110f}
+      #ashes-duel-overlay #ashes-duel-actions button[data-action="16"]{background:radial-gradient(ellipse at 42% 25%,#863c2b,#2a1413 78%);border-color:#d28f62}
+      #ashes-duel-overlay #ashes-duel-actions button[data-action="64"]{background:radial-gradient(ellipse at 42% 25%,#564027,#201810 78%);border-color:#d6ae6e}
+      #ashes-duel-overlay #ashes-duel-actions button[data-action="512"]{background:radial-gradient(ellipse at 42% 25%,#59416e,#22182d 78%);border-color:#bd98dd}
+      #ashes-duel-overlay #ashes-duel-actions button[data-action="256"]{background:radial-gradient(ellipse at 42% 25%,#37625b,#142622 78%);border-color:#a1c7ac}
+      #ashes-duel-overlay #ashes-duel-actions button[data-ready="false"]{background:#181515e9;color:#b5a69a;border-color:#785c48;box-shadow:inset 0 0 0 2px #100d0c}
+      #ashes-duel-overlay #ashes-duel-actions button[data-cooldown] small{color:#ebc184}
+      #ashes-duel-joystick{border:2px solid #977749;background:radial-gradient(circle,#382e25ab 35%,#141111b8);box-shadow:inset 0 0 0 7px #130e0daa,0 6px 20px #0006}
+      #ashes-duel-stick{background:radial-gradient(circle at 35% 30%,#e0c288cb,#715137cc);border-color:#e4c487}
+      #ashes-duel-sound{border-radius:4px;border-color:#9c794b;background:#211916ed}
     `;
     document.head.append(style);
     const active = new Map(), statuses = new Map();

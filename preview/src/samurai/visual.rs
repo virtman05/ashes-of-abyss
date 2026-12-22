@@ -484,7 +484,12 @@ fn scene_ready(
                     metallic: if d.stalker { 0.05 } else { 0.5 },
                     ..default()
                 });
-                let helm = meshes.add(Cuboid::new(if d.shield { 0.37 } else { 0.30 }, 0.22, 0.25));
+                let helm = meshes.add(Sphere::new(if d.shield { 0.18 } else { 0.15 }));
+                let visor = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.055, 0.052, 0.06),
+                    metallic: 0.2,
+                    ..default()
+                });
                 commands.entity(entity).with_children(|c| {
                     if d.mage {
                         c.spawn((
@@ -499,7 +504,18 @@ fn scene_ready(
                             Name::new("Miniboss helmet"),
                             Mesh3d(helm),
                             MeshMaterial3d(mat.clone()),
-                            Transform::from_xyz(0.0, 0.11, 0.0),
+                            Transform::from_xyz(0.0, 0.095, 0.0)
+                                .with_scale(Vec3::new(1.05, 0.85, 0.92)),
+                        ));
+                        c.spawn((
+                            Name::new("Miniboss dark visor"),
+                            Mesh3d(meshes.add(Cuboid::new(
+                                if d.shield { 0.25 } else { 0.21 },
+                                0.044,
+                                0.038,
+                            ))),
+                            MeshMaterial3d(visor),
+                            Transform::from_xyz(0.0, 0.088, 0.145),
                         ));
                         for side in [-1.0f32, 1.0] {
                             let (height, angle) = if d.stalker {

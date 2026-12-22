@@ -101,12 +101,12 @@ pub(super) fn setup(
     }));
     commands.insert_resource(AmbientLight {
         color: Color::srgb(0.79, 0.83, 1.0),
-        brightness: 230.0,
+        brightness: 158.0,
         ..default()
     });
     commands.spawn((
         DirectionalLight {
-            illuminance: 6_000.0,
+            illuminance: 5_000.0,
             shadows_enabled: false,
             ..default()
         },
@@ -118,7 +118,7 @@ pub(super) fn setup(
     {
         commands.spawn((
             PointLight {
-                intensity: 620_000.0,
+                intensity: 360_000.0,
                 range: 8.0,
                 color: if arena.duel.chapter2 {
                     Color::srgb(0.53, 0.38, 1.0)
@@ -138,19 +138,31 @@ pub(super) fn setup(
         Camera3d::default(),
         Msaa::Off,
         Tonemapping::None,
+        DistanceFog {
+            color: if arena.duel.chapter2 {
+                Color::srgb(0.105, 0.075, 0.16)
+            } else {
+                Color::srgb(0.075, 0.09, 0.085)
+            },
+            falloff: FogFalloff::Linear {
+                start: 13.0,
+                end: 29.0,
+            },
+            ..default()
+        },
         Transform::from_xyz(0.0, 5.25, 10.1).looking_at(Vec3::new(0.0, 0.65, 1.0), Vec3::Y),
     ));
 
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let stone = materials.add(if arena.duel.chapter2 {
-        Color::srgb(0.19, 0.14, 0.29)
+        Color::srgb(0.16, 0.13, 0.22)
     } else {
-        Color::srgb(0.205, 0.218, 0.25)
+        Color::srgb(0.16, 0.17, 0.18)
     });
     let pale = materials.add(if arena.duel.chapter2 {
-        Color::srgb(0.27, 0.22, 0.39)
+        Color::srgb(0.19, 0.16, 0.25)
     } else {
-        Color::srgb(0.28, 0.285, 0.31)
+        Color::srgb(0.185, 0.19, 0.20)
     });
     let pillar = materials.add(if arena.duel.chapter2 {
         Color::srgb(0.23, 0.16, 0.36)
@@ -193,10 +205,15 @@ pub(super) fn setup(
         ));
     };
     if !arena.duel.chapter2 && (arena.duel.stalker || arena.duel.mage) {
-        let turf = materials.add(if arena.duel.mage {
-            Color::srgb(0.27, 0.25, 0.30)
-        } else {
-            Color::srgb(0.25, 0.285, 0.215)
+        let turf = materials.add(StandardMaterial {
+            base_color: if arena.duel.mage {
+                Color::srgb(0.66, 0.57, 0.72)
+            } else {
+                Color::srgb(0.66, 0.72, 0.62)
+            },
+            base_color_texture: Some(assets.load("textures/terrain031/ground-0-0.jpg")),
+            perceptual_roughness: 0.98,
+            ..default()
         });
         block(
             &turf,
@@ -351,7 +368,48 @@ pub(super) fn setup(
         for x in [-5.0, 5.0] {
             block(&wood, Vec3::new(x, 0.23, -5.7), Vec3::new(1.0, 0.46, 0.67));
         }
+        // The faded inlay gives the duelling floor a readable centre without resembling a warning ring.
+        block(
+            &brass,
+            Vec3::new(0.0, 0.008, -5.95),
+            Vec3::new(11.9, 0.012, 0.075),
+        );
+        block(
+            &brass,
+            Vec3::new(0.0, 0.008, 5.25),
+            Vec3::new(11.9, 0.012, 0.075),
+        );
         drop(block);
+        let inlay = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.30, 0.25, 0.18),
+            perceptual_roughness: 0.85,
+            ..default()
+        });
+        commands.spawn((
+            Mesh3d(meshes.add(Torus::new(3.96, 4.0))),
+            MeshMaterial3d(inlay),
+            Transform::from_xyz(0.0, 0.025, -0.65).with_scale(Vec3::new(1.0, 0.26, 1.0)),
+        ));
+        // Reuse the game's textured ruin meshes. Decorative objects stay beyond the movement clamp.
+        for (file, x, z, sx, sy, sz, rotation) in [
+            ("arch.glb", 0.0, -7.65, 5.0, 5.5, 1.0, 0.0),
+            ("pillar.glb", -5.85, -7.15, 0.92, 4.10, 0.92, 0.15),
+            ("pillar.glb", 5.85, -7.15, 0.92, 4.10, 0.92, -0.12),
+            ("wall.glb", -4.1, -7.55, 3.0, 3.9, 0.82, 0.0),
+            ("wall.glb", 4.1, -7.55, 3.0, 3.5, 0.82, 0.0),
+            ("rock.glb", -6.45, -4.8, 1.00, 0.64, 1.0, 0.38),
+            ("rock.glb", 6.45, -3.3, 1.10, 0.68, 1.0, -0.4),
+        ] {
+            commands.spawn((
+                Name::new("Weathered arena architecture"),
+                SceneRoot(assets.load(
+                    GltfAssetLabel::Scene(0).from_asset(format!("models/environment/{file}")),
+                )),
+                Transform::from_xyz(x, 0.0, z)
+                    .with_scale(Vec3::new(sx, sy, sz))
+                    .with_rotation(Quat::from_rotation_y(rotation)),
+            ));
+        }
         if arena.duel.chapter2 {
             for (i, (x, z)) in [
                 (-6.05, -5.7),
@@ -555,13 +613,17 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
             for left in [true, false] {
                 row.spawn((
                     Node {
-                        min_width: Val::Px(if mobile { 112. } else { 150. }),
+                        min_width: Val::Px(if mobile { 112. } else { 200. }),
+                        max_width: Val::Percent(if mobile { 53.0 } else { 38.0 }),
+                        border: UiRect::all(Val::Px(1.0)),
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(4.),
                         padding: UiRect::all(Val::Px(8.)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.05, 0.04, 0.08, 0.84)),
+                    BackgroundColor(Color::srgba(0.07, 0.055, 0.05, 0.92)),
+                    BorderColor(Color::srgb(0.50, 0.36, 0.22)),
+                    BorderRadius::all(Val::Px(5.0)),
                 ))
                 .with_children(|col| {
                     col.spawn((
@@ -577,7 +639,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                     col.spawn((
                         Node {
                             width: Val::Percent(100.),
-                            height: Val::Px(5.),
+                            height: Val::Px(8.),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.21, 0.18, 0.21)),
@@ -591,13 +653,13 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                             },
                             Node {
                                 width: Val::Percent(100.),
-                                height: Val::Px(5.),
+                                height: Val::Px(8.),
                                 ..default()
                             },
                             BackgroundColor(if left {
-                                Color::srgb(0.32, 0.77, 0.66)
+                                Color::srgb(0.80, 0.23, 0.21)
                             } else {
-                                Color::srgb(0.83, 0.29, 0.30)
+                                Color::srgb(0.85, 0.46, 0.22)
                             }),
                         ));
                     });
@@ -608,7 +670,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
         .spawn((
             Node {
                 width: Val::Percent(100.),
-                top: Val::Px(if mobile { 47. } else { 58. }),
+                top: Val::Px(if mobile { 54. } else { 68. }),
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -623,9 +685,14 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                 Text::new(""),
                 font_at(if mobile { 17. } else { 24. }),
                 TextColor(GOLD),
-                BackgroundColor(Color::srgba(0.05, 0.04, 0.08, 0.82)),
+                BackgroundColor(Color::srgba(0.06, 0.045, 0.04, 0.92)),
+                BorderColor(Color::srgb(0.49, 0.37, 0.24)),
+                BorderRadius::all(Val::Px(4.0)),
+                TextLayout::new_with_justify(JustifyText::Center),
                 Node {
-                    padding: UiRect::axes(Val::Px(11.), Val::Px(6.)),
+                    max_width: Val::Percent(96.0),
+                    border: UiRect::all(Val::Px(1.0)),
+                    padding: UiRect::axes(Val::Px(11.), Val::Px(5.)),
                     ..default()
                 },
             ));

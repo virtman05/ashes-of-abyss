@@ -73,6 +73,7 @@ impl Default for Arena {
             duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear()))
                 .with_technique(Technique::from_query(&web::duel_technique()))
                 .with_elite_guard(web::is_elite())
+                .with_boss(web::is_boss())
                 .with_start_hp(&web::duel_hp()),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,

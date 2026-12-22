@@ -18,11 +18,12 @@ export function duel_technique() { return new URLSearchParams(location.search).g
 export function duel_gear() { return new URLSearchParams(location.search).get("gear") || ""; }
 export function is_stalker() { return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
 export function is_elite() { return is_samurai() && !is_stalker() && new URLSearchParams(location.search).has('elite'); }
+export function is_boss() { return is_elite() && new URLSearchParams(location.search).has("boss"); }
 export function is_campaign() { return is_samurai() && new URLSearchParams(location.search).has('run'); }
 export function duel_hp() { return new URLSearchParams(location.search).get('hp') || ''; }
 export function duel_result(won, hp) {
     if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
-    const context = {stalker:is_stalker(), elite:is_elite()};
+    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss()};
     const result = won ? {type:'ashes-samurai-win', ...context, hp}
                        : {type:'ashes-samurai-loss', ...context};
     parent.postMessage(result, location.origin);
@@ -177,7 +178,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.36</span>
+      <span class="duel-version">ALPHA 0.37</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -305,6 +306,7 @@ extern "C" {
     pub fn is_samurai() -> bool;
     pub fn is_stalker() -> bool;
     pub fn is_elite() -> bool;
+    pub fn is_boss() -> bool;
     pub fn is_campaign() -> bool;
     pub fn duel_hp() -> String;
     pub fn duel_gear() -> String;
@@ -330,6 +332,10 @@ pub fn duel_sound(_: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_elite() -> bool {
     is_samurai() && !is_stalker() && std::env::args().any(|arg| arg == "--elite")
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_boss() -> bool {
+    is_elite() && std::env::args().any(|arg| arg == "--boss")
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_campaign() -> bool {

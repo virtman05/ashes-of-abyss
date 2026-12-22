@@ -30,7 +30,7 @@ const state=a=>json(a.value("run"));
 const call=(a,name,...args)=>a.value(name+"("+args.map(JSON.stringify).join(",")+")");
 const active=a=>a.value("frame");
 const send=(a,data,options={})=>a.publish({origin,source:active(a)?.contentWindow,data,...options});
-const win=(a,hp,attrs={})=>send(a,{type:"ashes-samurai-win",stalker:false,elite:false,hp,...attrs});
+const win=(a,hp,attrs={})=>send(a,{type:"ashes-samurai-win",stalker:false,elite:false,boss:false,hp,...attrs});
 const button=(root,text)=>{
  if(root.textContent===text)return root;
  for(const child of root.children??[]){const result=button(child,text);if(result)return result;}
@@ -42,7 +42,7 @@ const visibleChoices=a=>a.el["#view"].children[0].children.map(x=>x.dataset.node
 const fresh=setup();
 assert.deepEqual(visibleChoices(fresh),["north-gate","forest-track"]);
 const graph=json(fresh.value("paths")),layers=json(fresh.value("layers")),stops=json(fresh.value("stops"));
-const visit=(ids,current)=>current==="ruin-elite"?(assert.equal(ids.length,5),[ids]):graph[current].flatMap(next=>visit([...ids,next],next));
+const visit=(ids,current)=>current==="rot-king"?(assert.equal(ids.length,6),[ids]):graph[current].flatMap(next=>visit([...ids,next],next));
 const routes=visit([],"start");
 assert(routes.length>=6);
 assert.equal(new Set(routes.map(r=>r.join(","))).size,routes.length);
@@ -99,8 +99,13 @@ call(a,"leaveShop");assert.deepEqual(visibleChoices(a),["ruin-elite"]);
 open(a,"ruin-elite");assert.match(active(a).src,/&samurai&elite&run&hp=115&gear=seal&technique=riposte$/);
 win(a,73);
 assert.equal(state(a).outcome,null);
-win(a,73,{elite:true});assert.equal(state(a).outcome,"won");assert.equal(state(a).gold,35);
-assert.equal(state(a).path.length,5);assert.equal(a.value("screen"),"finish");
+win(a,73,{elite:true});assert.equal(state(a).outcome,null);assert.equal(state(a).gold,35);
+assert.equal(state(a).path.length,5);assert.equal(a.value("hp(run)"),98);
+call(a,"map");assert.deepEqual(visibleChoices(a),["rot-king"]);
+open(a,"rot-king");assert.match(active(a).src,/&elite&boss&run&hp=98/);
+win(a,66,{elite:true});assert.equal(state(a).outcome,null);
+win(a,66,{elite:true,boss:true});assert.equal(state(a).outcome,"won");assert.equal(state(a).gold,65);
+assert.equal(state(a).path.length,6);assert.equal(a.value("screen"),"finish");
 assert.equal(reload(a).value("screen"),"finish");
 call(a,"reset");assert.deepEqual(state(a).path,[]);assert.equal(state(a).gold,0);assert.equal(a.value("hp(run)"),100);
 
@@ -119,9 +124,9 @@ call(chest,"map");assert.deepEqual(visibleChoices(chest),["ruin-elite"]);
 
 const lost=setup();
 open(lost,"forest-track");
-send(lost,{type:"ashes-samurai-loss",stalker:true,elite:true});
+send(lost,{type:"ashes-samurai-loss",stalker:true,elite:true,boss:false});
 assert.equal(state(lost).outcome,null);
-send(lost,{type:"ashes-samurai-loss",stalker:true,elite:false});
+send(lost,{type:"ashes-samurai-loss",stalker:true,elite:false,boss:false});
 assert.equal(state(lost).outcome,"lost");assert.equal(lost.value("hp(run)"),0);assert.equal(state(lost).gold,0);
 assert.equal(reload(lost).value("screen"),"finish");
 
@@ -152,6 +157,11 @@ const v3wins=setup([[V1,"chest"],[V2,prior],[V3,'{"path":["north-gate","final-ca
 assert.deepEqual(state(v3wins).path,["north-gate"]);
 assert.deepEqual(state(v3wins).inventory,["fang"]);
 assert.equal(state(v3wins).gold,0);assert.equal(state(v3wins).equipped,null);assert.equal(state(v3wins).technique,null);
+const oldComplete=JSON.stringify({path:["north-gate","amber-cache","marsh-ambush","final-cache","ruin-elite"],outcome:"won",gold:30,wounds:12});
+const continued=setup([[V3,oldComplete]]);
+assert.equal(continued.store.get(V3),oldComplete);
+assert.equal(state(continued).outcome,null);
+assert.deepEqual(visibleChoices(continued),["rot-king"]);
 const importedTechnique=setup([[V2,'{"completed":[],"technique":"riposte"}']]);
 assert.equal(state(importedTechnique).technique,"riposte");
 
@@ -159,4 +169,4 @@ const severe=setup([[V3,'{"path":[],"wounds":119,"inventory":["seal"],"equipped"
 assert.equal(severe.value("hp(run)"),1);
 open(severe,"north-gate");win(severe,1);call(severe,"map");call(severe,"equip","seal");
 assert.equal(severe.value("hp(run)"),1,"minimum 1 HP at unequip cannot turn into a heal on reequip");
-console.log("PASS: "+routes.length+" connected five-stage routes; locked paths, unique rewards, persistent merchants/HP/gear, forged combat events, mandatory elite, loss/abandon, training and safe v2 migration");
+console.log("PASS: "+routes.length+" connected six-stage routes; locked paths, unique rewards, persistent merchants/HP/gear, forged combat events, mandatory elite and boss, loss/abandon, training and safe v2 migration");

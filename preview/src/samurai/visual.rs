@@ -220,7 +220,14 @@ fn scene_ready(
                 if let Some(mut tint) = materials.get(&mesh.0).cloned() {
                     let replacement = enemy_materials.entry(mesh.0.id()).or_insert_with(|| {
                         let color = tint.base_color.to_linear();
-                        tint.base_color = if arena.duel.elite {
+                        tint.base_color = if arena.duel.boss {
+                            Color::linear_rgba(
+                                color.red * 0.22 + 0.02,
+                                color.green * 0.75 + 0.12,
+                                color.blue * 0.31,
+                                color.alpha,
+                            )
+                        } else if arena.duel.elite {
                             Color::linear_rgba(
                                 color.red * 0.76 + 0.055,
                                 color.green * 0.49 + 0.02,

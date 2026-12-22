@@ -17,7 +17,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.36 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.37 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -46,7 +46,7 @@ let mobileOpen=false;
 wide.addEventListener("change",()=>{loadout.open=wide.matches||mobileOpen;});
 loadout.addEventListener("toggle",()=>{if(!wide.matches)mobileOpen=loadout.open;});
 loadout.open=wide.matches;
-const v1="ashes-harness-run-v1",v2="ashes-harness-run-v2",v3="ashes-harness-run-v3";
+const v1="ashes-harness-run-v1",v2="ashes-harness-run-v2",v3="ashes-harness-run-v3",v4="ashes-harness-run-v4";
 const techniques={
  riposte:{name:"Ответ клинка",effect:"После парирования: +12 урона первому обычному попаданию в течение 3 с."},
  "follow-through":{name:"Цепь стали",effect:"Попадание рывком снимает 3 с с текущего отката кругового взмаха."},
@@ -68,7 +68,8 @@ const paths={
  "old-bridge":["final-cache"],
  "wood-market":["ruin-elite"],
  "final-cache":["ruin-elite"],
- "ruin-elite":[],
+ "ruin-elite":["rot-king"],
+ "rot-king":[],
 };
 const stops={
  "north-gate":{name:"Дуэль у каменных ворот",kind:"guard",reward:"seal",lane:0},
@@ -81,9 +82,10 @@ const stops={
  "wood-market":{name:"Лесная лавка",kind:"shop",stock:["fang","scout"],lane:0},
  "final-cache":{name:"Сундук в развалинах",kind:"chest",reward:"scout",lane:2},
  "ruin-elite":{name:"Элитный Страж руин",kind:"elite",lane:1},
+ "rot-king":{name:"Король гнили",kind:"boss",lane:1},
 };
-const layers=[paths.start,["amber-cache","road-market","scout-cache"],["marsh-ambush","old-bridge"],["wood-market","final-cache"],["ruin-elite"]];
-const isCombat=s=>["guard","stalker","elite"].includes(s?.kind);
+const layers=[paths.start,["amber-cache","road-market","scout-cache"],["marsh-ambush","old-bridge"],["wood-market","final-cache"],["ruin-elite"],["rot-king"]];
+const isCombat=s=>["guard","stalker","elite","boss"].includes(s?.kind);
 const isOwn=(o,k)=>typeof k==="string"&&Object.hasOwn(o,k);
 const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
 const nextChoices=r=>paths[r.path.at(-1)||"start"];
@@ -103,7 +105,7 @@ function normalize(raw){
  r.equipped=r.inventory.includes(raw.equipped)?raw.equipped:null;
  r.technique=isOwn(techniques,raw.technique)?raw.technique:null;
  r.gold=int(raw.gold,0,500,0);r.wounds=int(raw.wounds,0,120,0);
- if(r.path.at(-1)==="ruin-elite")r.outcome="won";
+ if(r.path.at(-1)==="rot-king")r.outcome="won";
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
  if(!r.outcome&&raw.visit&&nextChoices(r).includes(raw.visit.id)){
   const id=raw.visit.id;
@@ -127,15 +129,16 @@ function migrateLegacy(raw){
 }
 let run=emptyRun(),screen="map",frame=null,abandonBack=null,storageBlocked=false;
 function save(){
- try{localStorage.setItem(v3,JSON.stringify(run));}
+ try{localStorage.setItem(v4,JSON.stringify(run));}
  catch{storageBlocked=true;}
 }
 try{
- const latest=localStorage.getItem(v3);
+ const latest=localStorage.getItem(v4);
  if(latest!==null){try{run=normalize(JSON.parse(latest));}catch{}}
  else{
-  const old=localStorage.getItem(v2);
-  if(old!==null){try{run=migrateLegacy(JSON.parse(old));}catch{}}
+  const previous=localStorage.getItem(v3), old=localStorage.getItem(v2);
+  if(previous!==null){try{run=normalize(JSON.parse(previous));}catch{}}
+  else if(old!==null){try{run=migrateLegacy(JSON.parse(old));}catch{}}
   else {const first=localStorage.getItem(v1);if(first!==null)run=migrateLegacy({completed:[first]});}
   save();
  }
@@ -155,7 +158,7 @@ function action(text,fn,{primary=false,detail="",disabled=false}={}){
 function status(){
  summary.replaceChildren();
  const add=(name,value)=>{const chip=document.createElement("span"), strong=document.createElement("strong");chip.className="stat";chip.textContent=name+" ";strong.textContent=value;chip.append(strong);summary.append(chip);};
- add("Узлы",run.path.length+"/5");add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);
+ add("Узлы",run.path.length+"/6");add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);
  if(storageBlocked)add("Сохранение","не доступно");
 }
 function page(next,label,html,cardActions=[]){
@@ -167,7 +170,7 @@ function page(next,label,html,cardActions=[]){
  if(showLoadout)renderLoadout();
  if(cardActions.length){const row=document.createElement("div");row.className="cards";row.append(...cardActions);view.append(row);}
 }
-const symbols={guard:"Д",stalker:"З",chest:"С",shop:"Т",elite:"Э"};
+const symbols={guard:"Д",stalker:"З",chest:"С",shop:"Т",elite:"Э",boss:"К"};
 const point=id=>{
  if(id==="start")return [26,76];
  const col=layers.findIndex(layer=>layer.includes(id))+1;
@@ -179,7 +182,7 @@ function trail(){
   const a=done.indexOf(from);
   return a>=0&&done[a+1]===to;
  };
- let svg='<svg class="map-trail" viewBox="0 0 412 148" role="img" aria-label="Пять этапов: подсвечены пройденные пути и доступные переходы">';
+ let svg='<svg class="map-trail" viewBox="0 0 484 148" role="img" aria-label="Шесть этапов: подсвечены пройденные пути и доступные переходы">';
  for(const [from,targets] of Object.entries(paths)){
   const [x,y]=point(from);
   for(const to of targets){
@@ -191,14 +194,15 @@ function trail(){
   const [x,y]=point(id), visited=done.includes(id), now=reachable.has(id);
   svg+='<g><title>'+(stops[id]?.name||"Старт")+'</title><circle cx="'+x+'" cy="'+y+'" r="13" fill="'+(visited?"#395542":now?"#6b5334":"#222b28")+'" stroke="'+(visited?"#a5cf91":now?"#f3c389":"#697368")+'"/><text x="'+x+'" y="'+(y+3.7)+'" text-anchor="middle" fill="#f3e5c7">'+(id==="start"?"●":symbols[stops[id].kind])+'</text></g>';
  }
- for(let i=1;i<=5;i++)svg+='<text x="'+(26+i*72)+'" y="136" text-anchor="middle" fill="#c6bdab">'+i+'</text>';
+ for(let i=1;i<=6;i++)svg+='<text x="'+(26+i*72)+'" y="136" text-anchor="middle" fill="#c6bdab">'+i+'</text>';
  return svg+'</svg>';
 }
 function difficulty(id){
  const s=stops[id];
  if(s.kind==="shop")return "Покупки · лечит до 35 HP за 15 монет";
  if(s.kind==="chest")return "Без боя · "+gearList[s.reward].name+" и 10 монет";
- if(s.kind==="elite")return "Обязательный финальный бой главы";
+ if(s.kind==="elite")return "Элитный бой · после победы перевязка до 25 HP";
+ if(s.kind==="boss")return "Финальный босс · три фазы";
  return (s.kind==="stalker"?"Преследователь":"Страж")+" · 30 монет";
 }
 function map(){
@@ -207,15 +211,15 @@ function map(){
  const choices=nextChoices(run).map(id=>{
   const b=action(stops[id].name,()=>enter(id),{detail:difficulty(id)});b.dataset.kind=stops[id].kind;b.dataset.node=id;return b;
  });
- page("map","Карта забега",'<div class="next-phase">Глава 01 · Этап '+(run.path.length+1)+' из 5</div><h2>Проклятый лес</h2>'+trail()+
- '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Э · элита</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
+ page("map","Карта забега",'<div class="next-phase">Глава 01 · Этап '+(run.path.length+1)+' из 6</div><h2>Проклятый лес</h2>'+trail()+
+ '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Э · элита</span><span>К · босс</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
  aux.append(action("Учебная поляна Эйрин",training));view.append(aux);
 }
 function finish(){
  const won=run.outcome==="won", lost=run.outcome==="lost";
  const heading=won?"Глава пройдена":lost?"Самурай повержен":"Забег прекращён";
- const text=won?"Элитный Страж повержен. Это конец главы: можешь начать новый маршрут."
+ const text=won?"Король гнили повержен. Это конец главы: можешь начать новый маршрут."
   :lost?"Поражение завершило этот забег. Монеты и талисманы останутся в его итогах до нового старта."
   :"Ты вышел из боя. Узел не пройден, награда не получена.";
  page("finish",heading,trail()+"<p>"+text+"</p>",[action("Новый забег",reset,{primary:true})]);
@@ -297,13 +301,13 @@ function reward(name,duplicate="",fresh=true){
  focus();
 }
 function combat(){
- const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",elite=s.kind==="elite";
- const hints=forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Последний бой главы. Следи за предупреждениями противника.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
+ const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss;
+ const hints=boss?"Три фазы: во второй и третьей радиус волны увеличивается. Уходи из круга или увернись в момент удара.":forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
  page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел — кувырок, Q — рывок, E — взмах. На телефоне удерживай направление и нажимай действие. Перезапуск боя в забеге отключён.</p></details>',
  [action("Выйти из боя…",confirmAbandon)]);
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
- duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+
+ duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+
   "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"");
  view.append(duelFrame);
 }
@@ -385,7 +389,7 @@ window.addEventListener("message",e=>{
  }
  if(screen!=="combat"||!run.visit)return;
  const s=stops[run.visit.id],d=e.data;
- if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"))return;
+ if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss"))return;
  if(d.type==="ashes-samurai-loss"){
   run.visit=null;run.outcome="lost";save();finish();focus();return;
  }
@@ -393,7 +397,8 @@ window.addEventListener("message",e=>{
  // Removing this visit before rendering makes a duplicate/stale result harmless.
  run.wounds=Math.min(120,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
- if(s.kind==="elite"){run.outcome="won";save();finish();focus();return;}
+ if(s.kind==="boss"){run.outcome="won";save();finish();focus();return;}
+ if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);save();reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
  const newItem=grant(s.reward);save();
  reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет","Талисман уже в инвентаре.",newItem);
 });

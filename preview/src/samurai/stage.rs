@@ -3,7 +3,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 use super::{
-    duel::{Cue, Move, ENEMY_AREA_CONTACT, ENEMY_AREA_RADIUS, HEAVY_CONTACT, HEAVY_RADIUS},
+    duel::{Cue, Move, ENEMY_AREA_CONTACT, HEAVY_CONTACT, HEAVY_RADIUS},
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
 };
@@ -47,7 +47,9 @@ pub(super) fn setup(
     assets: Res<AssetServer>,
 ) {
     arena.mobile = web::duel_controls(arena.duel.gear.id(), arena.duel.gear.description());
-    commands.insert_resource(ClearColor(if arena.duel.stalker {
+    commands.insert_resource(ClearColor(if arena.duel.boss {
+        Color::srgb(0.055, 0.105, 0.07)
+    } else if arena.duel.stalker {
         Color::srgb(0.086, 0.145, 0.156)
     } else {
         Color::srgb(0.095, 0.10, 0.125)
@@ -70,7 +72,11 @@ pub(super) fn setup(
             PointLight {
                 intensity: 620_000.0,
                 range: 8.0,
-                color: Color::srgb(1.0, 0.57, 0.25),
+                color: if arena.duel.boss {
+                    Color::srgb(0.60, 0.95, 0.38)
+                } else {
+                    Color::srgb(1.0, 0.57, 0.25)
+                },
                 shadows_enabled: false,
                 ..default()
             },
@@ -90,12 +96,24 @@ pub(super) fn setup(
     let pale = materials.add(Color::srgb(0.28, 0.285, 0.31));
     let pillar = materials.add(Color::srgb(0.29, 0.25, 0.25));
     let wood = materials.add(Color::srgb(0.22, 0.123, 0.105));
-    let red = materials.add(Color::srgb(0.53, 0.12, 0.15));
+    let red = materials.add(if arena.duel.boss {
+        Color::srgb(0.22, 0.38, 0.14)
+    } else {
+        Color::srgb(0.53, 0.12, 0.15)
+    });
     let dark = materials.add(Color::srgb(0.127, 0.138, 0.17));
     let brass = materials.add(Color::srgb(0.49, 0.32, 0.18));
     let glow = materials.add(StandardMaterial {
-        base_color: Color::srgb(1., 0.59, 0.27),
-        emissive: LinearRgba::rgb(3.0, 0.65, 0.19),
+        base_color: if arena.duel.boss {
+            Color::srgb(0.49, 0.9, 0.3)
+        } else {
+            Color::srgb(1., 0.59, 0.27)
+        },
+        emissive: if arena.duel.boss {
+            LinearRgba::rgb(0.4, 2.2, 0.12)
+        } else {
+            LinearRgba::rgb(3.0, 0.65, 0.19)
+        },
         unlit: true,
         ..default()
     });
@@ -238,6 +256,26 @@ pub(super) fn setup(
             Vec3::new(0., 2.43, -6.55),
             Vec3::new(0.69, 0.69, 0.082),
         );
+        if arena.duel.boss {
+            // Ruined throne, beyond the player movement clamp.
+            block(
+                &pillar,
+                Vec3::new(0., 0.55, -6.7),
+                Vec3::new(1.85, 1.05, 0.55),
+            );
+            block(
+                &red,
+                Vec3::new(0., 1.67, -6.89),
+                Vec3::new(1.58, 1.45, 0.32),
+            );
+            for x in [-0.9, 0.9] {
+                block(
+                    &brass,
+                    Vec3::new(x, 1.08, -6.65),
+                    Vec3::new(0.22, 0.25, 0.55),
+                );
+            }
+        }
         for x in [-5.0, 5.0] {
             block(&wood, Vec3::new(x, 0.23, -5.7), Vec3::new(1.0, 0.46, 0.67));
         }
@@ -661,7 +699,7 @@ pub(super) fn update_view(
                 duel.target,
                 Move::AreaWindup,
                 enemy,
-                ENEMY_AREA_RADIUS,
+                duel.enemy_area_radius(),
                 ENEMY_AREA_CONTACT,
             )
         } else {
@@ -764,6 +802,20 @@ pub(super) fn update_view(
             _ => {}
         }
     }
+    if duel.boss {
+        match ongoing {
+            Cue::Ready => text = "Король гнили · тронный зал".to_owned(),
+            Cue::Win => text = "Победа · Король гнили повержен".to_owned(),
+            Cue::LungeWarning => text = "Король гнили готовит выпад".to_owned(),
+            Cue::LungeMiss => text = "Король гнили промахнулся".to_owned(),
+            Cue::EliteOpen => text = "Король открыт · ответь ударом".to_owned(),
+            Cue::ElitePhase => text = format!("Фаза {} · король меняет стойку", duel.elite_phase()),
+            Cue::AreaWindup if duel.elite_phase() >= 2 => {
+                text = "Волна гнили · покинь круг или увернись".to_owned()
+            }
+            _ => {}
+        }
+    }
     if arena.campaign && ongoing == Cue::Loss {
         text = "Поражение · забег окончен".to_owned();
     }
@@ -806,7 +858,9 @@ pub(super) fn update_view(
             text = "Учебный силуэт · модель недоступна".to_owned();
         }
     }
-    let enemy_name = if duel.elite {
+    let enemy_name = if duel.boss {
+        "Король гнили"
+    } else if duel.elite {
         "Элитный страж"
     } else if duel.stalker {
         STALKER_NAME
@@ -815,10 +869,10 @@ pub(super) fn update_view(
     };
     let enemy_hp_max = duel.enemy_hp_max();
     let phase = if duel.elite {
-        if duel.elite_phase() == 2 {
-            " · II"
-        } else {
-            " · I"
+        match duel.elite_phase() {
+            3 => " · III",
+            2 => " · II",
+            _ => " · I",
         }
     } else {
         ""

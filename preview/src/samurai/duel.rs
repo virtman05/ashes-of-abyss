@@ -113,6 +113,7 @@ pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
 pub const STALKER_HP: u8 = 78;
 pub const ELITE_HP: u8 = 144;
+pub const BOSS_HP: u8 = 210;
 const ELITE_PHASE_TWO_HP: u8 = ELITE_HP / 2;
 pub const LUNGE_BEGIN: f32 = 0.40;
 pub const LUNGE_CONTACT: f32 = 0.68;
@@ -244,6 +245,8 @@ pub struct Duel {
     pub target_hp: u8,
     pub stalker: bool,
     pub elite: bool,
+    pub boss: bool,
+    boss_phase: u8,
     start_hp: u8,
     elite_phase_two: bool,
     elite_pattern: usize,
@@ -276,6 +279,8 @@ impl Default for Duel {
             target_hp: MAX_TARGET_HP,
             stalker: false,
             elite: false,
+            boss: false,
+            boss_phase: 1,
             start_hp: MAX_PLAYER_HP,
             elite_phase_two: false,
             elite_pattern: 0,
@@ -325,6 +330,26 @@ impl Duel {
         self
     }
 
+    pub fn with_boss(mut self, boss: bool) -> Self {
+        self.boss = boss && self.elite;
+        if self.boss {
+            self.target_hp = BOSS_HP;
+        }
+        self
+    }
+
+    pub fn enemy_area_radius(&self) -> f32 {
+        if self.boss && self.boss_phase >= 2 {
+            if self.boss_phase == 3 {
+                4.6
+            } else {
+                4.0
+            }
+        } else {
+            ENEMY_AREA_RADIUS
+        }
+    }
+
     pub fn with_start_hp(mut self, query: &str) -> Self {
         let max = self.gear.max_hp();
         let digits = query.strip_prefix(['+', '-']).unwrap_or(query);
@@ -347,7 +372,9 @@ impl Duel {
     }
 
     pub fn elite_phase(&self) -> u8 {
-        if self.elite_phase_two {
+        if self.boss {
+            self.boss_phase
+        } else if self.elite_phase_two {
             2
         } else {
             1
@@ -355,7 +382,9 @@ impl Duel {
     }
 
     pub fn enemy_hp_max(&self) -> u8 {
-        if self.elite {
+        if self.boss {
+            BOSS_HP
+        } else if self.elite {
             ELITE_HP
         } else if self.stalker {
             STALKER_HP
@@ -375,7 +404,25 @@ impl Duel {
             (Move::Lunge, Cue::LungeWarning, 2.85),
             (Move::AreaWindup, Cue::AreaWindup, 2.25),
         ];
-        (if self.elite_phase_two { LATE } else { EARLY })[self.elite_pattern % 3]
+        const KING_TWO: [(Move, Cue, f32); 3] = [
+            (Move::AreaWindup, Cue::AreaWindup, 3.65),
+            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
+            (Move::Lunge, Cue::LungeWarning, 2.85),
+        ];
+        const KING_THREE: [(Move, Cue, f32); 3] = [
+            (Move::Lunge, Cue::LungeWarning, 2.85),
+            (Move::AreaWindup, Cue::AreaWindup, 4.2),
+            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
+        ];
+        (if self.boss && self.boss_phase == 3 {
+            KING_THREE
+        } else if self.boss && self.boss_phase == 2 {
+            KING_TWO
+        } else if self.elite_phase_two {
+            LATE
+        } else {
+            EARLY
+        })[self.elite_pattern % 3]
     }
 
     pub fn with_technique(mut self, technique: Technique) -> Self {
@@ -395,6 +442,7 @@ impl Duel {
         let hp = self.start_hp;
         *self = Self::equipped(self.stalker, self.gear)
             .with_elite_guard(self.elite)
+            .with_boss(self.boss)
             .with_technique(self.technique);
         self.start_hp = hp;
         self.player_hp = hp;
@@ -495,11 +543,18 @@ impl Duel {
                     self.target = Action::new(Move::Down);
                     outcome = Some(Cue::Win);
                 } else if self.elite
-                    && !self.elite_phase_two
-                    && self.target_hp <= ELITE_PHASE_TWO_HP
+                    && (self.boss
+                        && (self.boss_phase == 1 && self.target_hp <= 140
+                            || self.boss_phase == 2 && self.target_hp <= 70)
+                        || !self.boss
+                            && !self.elite_phase_two
+                            && self.target_hp <= ELITE_PHASE_TWO_HP)
                 {
                     // A distinct visible breath between phases: cancel any current strike,
                     // then allow the player to reposition before the faster pattern.
+                    if self.boss {
+                        self.boss_phase += 1;
+                    }
                     self.elite_phase_two = true;
                     self.elite_pattern = 0;
                     self.target = Action::new(Move::Open);
@@ -507,10 +562,14 @@ impl Duel {
                     self.target_missed = false;
                     outcome = Some(Cue::ElitePhase);
                 } else {
-                    if !matches!(
-                        self.target.pose,
-                        Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
-                    ) || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
+                    // King's stance absorbs ordinary stagger; the player must respect attacks.
+                    // Phase transitions, parries, and a timed heavy interrupt remain real openings.
+                    if (!self.boss
+                        && !matches!(
+                            self.target.pose,
+                            Move::Windup | Move::AreaWindup | Move::Lunge | Move::CloseSlash(_)
+                        ))
+                        || self.target.pose == Move::Windup && matches!(cue, Cue::Heavy(_))
                     {
                         self.target = Action::new(Move::Hit);
                         self.target_wait = if matches!(cue, Cue::Light(1 | 2, _)) {
@@ -551,7 +610,7 @@ impl Duel {
             && self.target.contact_at(attack_contact)
         {
             let reach = if area {
-                ENEMY_AREA_RADIUS
+                self.enemy_area_radius()
             } else if lunge {
                 1.72
             } else if close != 0 {
@@ -585,7 +644,11 @@ impl Duel {
                     outcome = Some(Cue::Parry);
                 } else {
                     let damage = if area {
-                        19
+                        if self.boss && self.boss_phase >= 2 {
+                            12
+                        } else {
+                            19
+                        }
                     } else if lunge {
                         21
                     } else if close == 1 {
@@ -1317,6 +1380,58 @@ mod tests {
         run(&mut loss, 65, 1.2, 1.0);
         assert!(loss.lost);
         assert_eq!(loss.cue, Cue::Loss);
+    }
+
+    #[test]
+    fn king_cannot_be_stunlocked_by_ordinary_hits() {
+        let mut king = Duel::new(false).with_elite_guard(true).with_boss(true);
+        king.target_wait = 0.3;
+        king.input(LIGHT);
+        run(&mut king, 40, 1.4, 1.0);
+        assert!(king.target_hp < BOSS_HP);
+        assert_eq!(king.target.pose, Move::AreaWindup);
+        run(&mut king, 100, 1.4, 1.0);
+        assert!(king.player_hp < MAX_PLAYER_HP);
+    }
+
+    #[test]
+    fn king_has_three_phases_and_wide_but_low_damage_avoidable_waves() {
+        let start = || Duel::new(false).with_elite_guard(true).with_boss(true);
+        let mut king = start();
+        assert_eq!(king.enemy_hp_max(), BOSS_HP);
+        assert_eq!(king.elite_phase(), 1);
+        assert_eq!(king.enemy_area_radius(), ENEMY_AREA_RADIUS);
+        for (hp, phase, radius) in [(150, 2, 4.0), (80, 3, 4.6)] {
+            king.target_hp = hp;
+            king.target = Action::new(Move::AreaWindup);
+            king.target.elapsed = ENEMY_AREA_CONTACT - LIGHT_CONTACT;
+            king.player = Action::new(Move::Light(1));
+            king.tick(LIGHT_CONTACT + 0.015, 1.4, 1.0);
+            assert_eq!(king.cue, Cue::ElitePhase);
+            assert_eq!(king.elite_phase(), phase);
+            assert_eq!(king.enemy_area_radius(), radius);
+            assert_eq!(king.player_hp, 100, "transition cancels an incoming strike");
+        }
+        let wave = |distance: f32, dodging: bool| {
+            let mut duel = start();
+            duel.boss_phase = 3;
+            duel.elite_phase_two = true;
+            duel.target = Action::new(Move::AreaWindup);
+            duel.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+            if dodging {
+                duel.player = Action::new(Move::Dodge);
+                duel.player.elapsed = 0.2;
+            }
+            duel.tick(0.02, distance, 1.0);
+            duel
+        };
+        assert_eq!(wave(4.4, false).player_hp, 88);
+        assert_eq!(wave(4.7, false).player_hp, 100);
+        assert_eq!(wave(4.4, true).cue, Cue::DodgeAvoided);
+        king.restart();
+        assert!(king.boss);
+        assert_eq!(king.elite_phase(), 1);
+        assert_eq!(king.target_hp, BOSS_HP);
     }
 
     #[test]

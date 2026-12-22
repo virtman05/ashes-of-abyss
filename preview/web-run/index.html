@@ -127,9 +127,27 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 .doll-figure[data-charm="execution"] .charm{fill:#ff6339}.doll-figure[data-charm="mirror"] .charm{fill:#b5edff}.doll-figure[data-charm="bastion"] .charm{fill:#f4c968}.doll-figure[data-charm="oath"] .charm{fill:#b683ed}
 
 @media(pointer:coarse),(max-width:780px){main.arena #combat-exit,main.arena #training-exit{top:calc(max(0px,env(safe-area-inset-top)) + 112px)}}
+
+#talent-tree{margin:0 0 .9rem;padding:.65rem;background:linear-gradient(140deg,#242b26,#181d1b);border:1px solid #625744;border-radius:12px}
+.talent-summary{font-weight:800;color:#f0c983;cursor:pointer;font-size:.95rem}
+.talent-info{font-size:.76rem;line-height:1.45;color:#c4c1ad;margin:.6rem 0}
+.talent-grid{display:grid;gap:.55rem;margin:.5rem 0}
+.talent-branch{--branch:#eac085;border:1px solid #493f31;border-radius:9px;padding:.45rem;background:#1a211e}
+.talent-branch[data-branch="1"]{--branch:#f0a27c}.talent-branch[data-branch="2"]{--branch:#95c7ce}
+.talent-branch h4{font-size:.86rem;color:var(--branch);margin:.1rem .25rem .4rem}
+.talent-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;position:relative}
+.talent-pair:before{content:"";position:absolute;left:45%;right:45%;top:50%;height:2px;background:var(--branch);opacity:.7}
+.talent-node{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;text-align:left;gap:.3rem;min-width:0;min-height:110px;padding:.45rem;border:1px solid #736146;border-radius:8px;background:#292f27;color:#efe9d8;white-space:normal;overflow-wrap:anywhere}
+.talent-node strong{color:var(--branch);font-size:.78rem;line-height:1.25}
+.talent-node span{font-size:.72rem;line-height:1.35;font-weight:400}
+.talent-node small{font-size:.65rem;color:#c4b998;margin-top:auto}
+.talent-node[data-state="learned"]{opacity:1;border:1px solid var(--branch);box-shadow:inset 0 0 0 1px var(--branch);background:#33382d}
+.talent-node[data-state="ready"]{border:1px solid var(--branch)}
+.talent-node[data-state="locked"],.talent-node[data-state="empty"]{opacity:.63;cursor:not-allowed}
+@media(max-width:350px){.talent-pair{grid-template-columns:1fr}.talent-pair:before{left:50%;right:auto;top:45%;height:10%;width:2px}}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.56.2 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.57 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -144,6 +162,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
   <button type="button" id="class-archer" aria-pressed="false">Эйрин</button>
   <button type="button" id="class-mage" aria-pressed="false">Маг</button>
   </div><p id="class-note"></p>
+  <details id="talent-tree" open aria-label="Древо талантов"></details>
   <div class="paper-doll" aria-label="Расположение экипировки персонажа">
     <button class="doll-slot head" type="button" data-slot="head" aria-controls="equipment"><strong>Голова</strong><span id="doll-head"></span></button>
     <button class="doll-slot weapon" type="button" data-slot="weapon" aria-controls="equipment"><strong>Оружие</strong><span id="doll-weapon"></span></button>
@@ -353,7 +372,78 @@ const normalizeClass=id=>["samurai","barbarian","archer","mage"].includes(id)?id
 const className=id=>id==="mage"?"Маг":id==="archer"?"Эйрин":id==="barbarian"?"Варвар":"Самурай";
 const defaultWeapon=id=>id==="mage"?"staff":id==="archer"?"recurve":id==="barbarian"?"axe":"katana";
 const allowedClass=(fighter,piece)=>(!piece.fighter||piece.fighter===fighter)&&(!piece.melee||!["archer","mage"].includes(fighter));
-const emptyRun=()=>({campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null});
+// Three two-tier paths per class. Four points force one capstone to be left out.
+const TALENT_CAP=4;
+const talentTrees={
+ samurai:[
+  {name:"Ответ клинка",icon:"◆",nodes:[["Мгновенный ответ","Точное парирование позволяет связать X, Q или E сразу после отражённого удара."],["Клинок отклика","Попадание Q в течение 3 с после парирования снимает 2,5 с с текущего отката E. Один раз."]]},
+  {name:"Танец стали",icon:"✦",nodes:[["Раскрытая дуга","Успешное Q на 4 с раскрывает область E ещё на 0,8 м; попадание E расходует заряд."],["Обратный разрез","Попадание расширенным E дополнительно снимает 2,5 с с текущего отката Q."]]},
+  {name:"Путь тени",icon:"◇",nodes:[["Выход из тени","Можно подготовить X, Q или E в конце кувырка: после полного перемещения сразу начнётся связка."],["Скользящий клинок","Точный уворот заряжает Q на 3 с: его зона досягаемости +0,6 м. Попадание расходует заряд."]]}
+ ],
+ barbarian:[
+  {name:"Несокрушимый",icon:"◆",nodes:[["Ответная стойка","Успешный блок позволяет сразу связать X, Q или E после отражённого удара."],["Кровь камня","Следующий E в течение 3 с после блока требует 45 ярости вместо 60 для усиленного раскола."]]},
+  {name:"Громовая ярость",icon:"✦",nodes:[["Землетрясение","Усиленный яростью раскол E создаёт область на 0,8 м шире."],["Пробой бастиона","Попадание усиленным E на 4 с заряжает Q: следующее попадание Q может пробить фронтальный щит."]]},
+  {name:"Дикий ритм",icon:"◇",nodes:[["Рывок зверя","Можно подготовить X, Q или E в конце кувырка; после полного перемещения сразу начнётся связка."],["Боевая ярость","Точный уворот от настоящего попадания даёт 25 ярости."]]}
+ ],
+ archer:[
+  {name:"Снайпер",icon:"◆",nodes:[["Верный глаз","Два обычных попадания заряжают +8 к следующему попавшему Q даже без связки. Такое попадание Q ставит метку."],["Разрыв метки","Попавший E снимает метку даже без связки; кроме +10 урона снимает 2 с с текущего отката Q."]]},
+  {name:"Танец стрел",icon:"✦",nodes:[["Ответная тройка","Связка C → X выпускает три стрелы веером. Один враг получает урон только один раз."],["Стальной веер","Связка C → E выпускает пять стрел по широкой дуге вместо трёх. Урон по одному врагу не суммируется."]]},
+  {name:"След ветра",icon:"◇",nodes:[["Выстрел из переката","Можно подготовить X, Q или E в конце кувырка; после полного перемещения сразу начнётся связка."],["Молниеносная тетива","Точный уворот заряжает следующий X, Q или E на 3 с: натяжение лука на 0,10 с быстрее."]]}
+ ],
+ mage:[
+  {name:"Зеркало маны",icon:"◆",nodes:[["Ответный барьер","Успешный барьер позволяет сразу связать X, Q или E после поглощённого удара."],["Печать щита","Следующее Q в течение 3 с после успешного барьера стоит 10 маны вместо 30."]]},
+  {name:"Рунная буря",icon:"✦",nodes:[["Круг резонанса","Попавшее Q на 4 с расширяет область E на 0,8 м; попадание E расходует заряд."],["Возврат эфира","Попадание расширенным E возвращает 20 маны. Один раз за заряд."]]},
+  {name:"Астральный шаг",icon:"◇",nodes:[["Заклинание на выходе","Можно подготовить X, Q или E в конце кувырка; после полного перемещения сразу начнётся связка."],["Искра в пустоте","Точный уворот от настоящего попадания возвращает 18 маны."]]}
+ ],
+};
+const talentCount=mask=>[0,1,2,3,4,5].filter(i=>mask&(1<<i)).length;
+function talentBudget(r){
+ return Math.min(TALENT_CAP,int(r.inherited?.talentEarned,0,TALENT_CAP,0)+
+  (Array.isArray(r.path)?r.path.filter(id=>isCombat(stops[id])).length:0));
+}
+function normalizeTalents(raw,budget){
+ const mask=int(raw,0,63,0);let chosen=0;
+ for(let i=0;i<6;i++)if(mask&(1<<i)&&talentCount(chosen)<budget&&(i%2===0||chosen&(1<<(i-1))))chosen|=1<<i;
+ return chosen;
+}
+function learnTalent(index){
+ if(!canEquip()||!Number.isInteger(index)||index<0||index>=6||run.talents&(1<<index)||
+  talentCount(run.talents)>=talentBudget(run)||(index%2===1&&!(run.talents&(1<<(index-1)))))return;
+ run.talents|=1<<index;save();renderTalents(index);notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
+}
+function resetTalents(){
+ if(!canEquip()||run.path.length||run.visit||run.cycle===0||!run.talents)return;
+ run.talents=0;save();renderTalents();notice("Таланты перераспределены перед началом NG+.");
+}
+function renderTalents(refocus=-1){
+ const panel=document.querySelector("#talent-tree");panel.replaceChildren();
+ const earned=talentBudget(run),spent=talentCount(run.talents),free=earned-spent;
+ const heading=document.createElement("summary");heading.className="talent-summary";
+ heading.textContent="Древо талантов · "+className(run.fighter)+" · "+free+" очк.";panel.append(heading);
+ const meter=document.createElement("p");meter.className="talent-info";meter.textContent="Изучено "+spent+"/"+TALENT_CAP+" · Победа в сюжетном бою даёт 1 очко, максимум "+TALENT_CAP+". Прогресс переходит в NG+. Тренировки очков не дают.";
+ panel.append(meter);
+ const grid=document.createElement("div");grid.className="talent-grid";
+ for(const [branch,data] of talentTrees[run.fighter].entries()){
+  const line=document.createElement("section");line.className="talent-branch";line.dataset.branch=String(branch);
+  const title=document.createElement("h4");title.textContent=data.icon+" "+data.name;line.append(title);
+  const pair=document.createElement("div");pair.className="talent-pair";
+  for(const [tier,node] of data.nodes.entries()){
+   const i=branch*2+tier,learned=!!(run.talents&(1<<i)),available=tier===0||!!(run.talents&(1<<(i-1)));
+   const b=action("",()=>learnTalent(i),{disabled:learned||!available||free<1||!canEquip()});
+   b.className="talent-node";b.dataset.talent=String(i);b.dataset.state=learned?"learned":!available?"locked":free>0?"ready":"empty";
+   b.setAttribute("aria-label","Талант: "+node[0]);b.setAttribute("aria-pressed",String(learned));
+   const name=document.createElement("strong"),effect=document.createElement("span"),tag=document.createElement("small");
+   name.textContent=node[0];effect.textContent=node[1];tag.textContent=learned?"✓ Изучено":!available?"Нужна предыдущая ступень":free>0?"1 очко":"Нет очков";b.append(name,effect,tag);pair.append(b);
+  }
+  line.append(pair);grid.append(line);
+ }
+ panel.append(grid);
+ if(run.cycle>0&&!run.path.length&&!run.visit&&canEquip()&&spent){
+  panel.append(action("Перераспределить до первого боя",resetTalents));
+ }
+ if(refocus>=0){heading.focus();}
+}
+const emptyRun=()=>({campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:r.fighter==="mage"?-15:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
@@ -362,7 +452,8 @@ const unlocked=(r,piece)=>allowedClass(r.fighter,piece)&&(r.cycle>0||r.path.leng
 function loadoutSnapshot(raw,fighter=normalizeClass(raw?.fighter)){
  const inventory=Array.isArray(raw?.inventory)?[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))]:[];
  const bossLoot=Array.isArray(raw?.bossLoot)?[...new Set(raw.bossLoot.filter(id=>isOwn(bossRelics,id)))]:[];
- return {fighter,inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
+ const talentEarned=Array.isArray(raw?.path)?talentBudget(raw):int(raw?.talentEarned,0,TALENT_CAP,0);
+ return {fighter,talentEarned,talents:normalizeTalents(raw?.talents,talentEarned),inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
   bossLoot,bossRelic:bossLoot.includes(raw?.bossRelic)?raw.bossRelic:null,rune:isOwn(runes,raw?.rune)?raw.rune:null,
   technique:isOwn(techniques,raw?.technique)&&allowedClass(fighter,techniques[raw.technique])?raw.technique:null,
   weapon:isOwn(equipment.weapon,raw?.weapon)&&allowedClass(fighter,equipment.weapon[raw.weapon])?raw.weapon:defaultWeapon(fighter),
@@ -372,7 +463,7 @@ function loadoutSnapshot(raw,fighter=normalizeClass(raw?.fighter)){
 function newCycle(cycle,best,inherited,fighter=normalizeClass(inherited?.fighter)){
  const baseline=cycle>0?loadoutSnapshot(inherited,fighter):null;
  const r={...emptyRun(),fighter,weapon:defaultWeapon(fighter),cycle,best,inherited:baseline};
- if(baseline)Object.assign(r,loadoutSnapshot(baseline));
+ if(baseline){Object.assign(r,loadoutSnapshot(baseline));delete r.talentEarned;}
  return r;
 }
 
@@ -400,6 +491,7 @@ function normalize(raw){
   const id=raw[kind];
   if(isOwn(equipment[kind],id)&&unlocked(r,equipment[kind][id]))r[kind]=id;
  }
+ r.talents=normalizeTalents(raw.talents,talentBudget(r));
  const combatWins=r.path.filter(id=>isCombat(stops[id])&&stops[id].kind!=="boss").length;
  r.cards=Array.isArray(raw.cards)?[...new Set(raw.cards.filter(id=>isOwn(cardList,id)))].slice(0,Math.min(3,combatWins)):[];
  if(raw.pendingCard===r.path.at(-1)&&combatWins>r.cards.length&&r.cards.length<3&&isCombat(stops[raw.pendingCard])&&stops[raw.pendingCard].kind!=="boss")r.pendingCard=raw.pendingCard;
@@ -690,7 +782,7 @@ function reward(name,duplicate="",fresh=true){
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
-function loadoutQuery(){return (run.rune?"&rune="+run.rune:"")+(run.bossRelic?"&bossrelic="+run.bossRelic:"")+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
+function loadoutQuery(){return (run.talents?"&talents="+run.talents:"")+(run.rune?"&rune="+run.rune:"")+(run.bossRelic?"&bossrelic="+run.bossRelic:"")+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
 function combat(){
  const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
  const archer=run.fighter==="archer",magician=run.fighter==="mage";
@@ -739,7 +831,7 @@ function equip(id){
 }
 function chooseClass(fighter){
  if(!canEquip()||!isOwn(classButtons,fighter)||run.path.length||run.visit||run.cycle!==0||run.fighter===fighter)return;
- run.fighter=fighter;run.weapon=defaultWeapon(fighter);run.technique=null;run.armor="ronin";run.head=run.hands=run.feet="plain";selectedSlot="weapon";save();status();renderLoadout();classButtons[fighter].focus();
+ run.fighter=fighter;run.weapon=defaultWeapon(fighter);run.technique=null;run.talents=0;run.armor="ronin";run.head=run.hands=run.feet="plain";selectedSlot="weapon";save();status();renderLoadout();classButtons[fighter].focus();
 }
 function chooseTechnique(id){
  if(!canEquip()||!isOwn(techniques,id)||!allowedClass(run.fighter,techniques[id]))return;
@@ -789,7 +881,7 @@ function renderRunes(){
  panel.append(list);
 }
 function renderLoadout(refocus=""){
- renderRunes();renderBossRelics();
+ renderRunes();renderBossRelics();renderTalents();
  slot.replaceChildren();items.replaceChildren();techniquesPanel.replaceChildren();equipmentPanel.replaceChildren();
  const activeCards=document.querySelector("#active-cards");activeCards.replaceChildren();
  const cardHeading=document.createElement("h3");cardHeading.className="gear-section-title";cardHeading.textContent="Карты забега "+run.cards.length+"/3";activeCards.append(cardHeading);

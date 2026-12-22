@@ -1137,6 +1137,15 @@ pub(super) fn update_view(
         Cue::Ready
     };
     let (mut text, mut color) = cue_text(ongoing);
+    if duel.class == super::duel::FighterClass::Archer && ongoing == Cue::ShieldRaise {
+        text = if duel.mini {
+            "Отражающий щит · пробой Q или обход"
+        } else {
+            "Щит поднят · пробой Q или обход"
+        }
+        .to_owned();
+    }
+
     if duel.class == super::duel::FighterClass::Barbarian {
         if ongoing == Cue::Windup {
             text = "Замах! Блокируй у вспышки".to_owned();
@@ -1449,7 +1458,11 @@ pub(super) fn update_view(
         } else {
             -1.0
         },
-        mana_available(duel.dash_left, 30.0, Some(super::duel::Link::Q)),
+        mana_available(
+            duel.dash_left,
+            duel.mana_cost_q(),
+            Some(super::duel::Link::Q),
+        ),
         mana_available(duel.heavy_left, 42.0, Some(super::duel::Link::E)),
         duel.rage,
         mana_available(
@@ -1481,6 +1494,13 @@ pub(super) fn update_view(
             build.push_str(" · ");
         }
         build.push_str(&archer);
+    }
+    let talent = duel.talent_status();
+    if !talent.is_empty() {
+        if !build.is_empty() {
+            build.push_str(" · ");
+        }
+        build.push_str(talent);
     }
     let flow = duel.flow_status();
     if !flow.is_empty() {

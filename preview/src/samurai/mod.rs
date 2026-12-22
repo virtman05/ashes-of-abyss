@@ -7,7 +7,7 @@ mod web;
 use bevy::{app::Animation, prelude::*, transform::TransformSystem};
 use duel::{
     roll_distance, Armor, BossRelic, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move, Rune,
-    SetPiece, Shot, Technique, Weapon, DODGE_MOVEMENT,
+    SetPiece, Shot, Talents, Technique, Weapon, DODGE_MOVEMENT,
 };
 
 pub use web::is_samurai;
@@ -106,6 +106,7 @@ impl Default for Arena {
                 .with_cards(Cards::from_query(&web::duel_cards()))
                 .with_boss_relic(BossRelic::from_query(&web::duel_piece("bossrelic")))
                 .with_rune(Rune::from_query(&web::duel_piece("rune")))
+                .with_talents(Talents::from_query(&web::duel_piece("talents")))
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
                 .with_shield(web::is_shield())
@@ -689,11 +690,7 @@ fn update_duel(
                 arena.shot_group = arena.shot_group.wrapping_add(1);
                 let group = arena.shot_group;
                 let range = arena.duel.shot_range();
-                let angles: &[f32] = if shot == Shot::Volley {
-                    &[-0.28, 0.0, 0.28]
-                } else {
-                    &[0.0]
-                };
+                let angles = action.projectile_angles(shot);
                 for &angle in angles {
                     let dir = Quat::from_rotation_y(angle) * direction;
                     let rotation = Quat::from_rotation_arc(Vec3::Z, dir);

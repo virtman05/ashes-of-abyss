@@ -714,6 +714,13 @@ pub(super) fn update_ultimates(
     } else {
         player.translation
     };
+    let impact_index = class
+        .ultimate_times()
+        .iter()
+        .position(|(at, _)| *at + 0.20 >= t)
+        .unwrap_or(class.ultimate_times().len() - 1);
+    let impact_radius = d.ultimate_radius(impact_index);
+    let radius_scale = impact_radius / class.ultimate_range();
     let last_hit = class
         .ultimate_times()
         .iter()
@@ -734,7 +741,7 @@ pub(super) fn update_ultimates(
             FighterClass::Samurai => {
                 // Materialize a blue crescent and three differently angled cuts.
                 if *i < 2 {
-                    let r = 0.8 + phase * 1.35;
+                    let r = (0.8 + phase * 1.35) * radius_scale;
                     tr.translation =
                         center + facing * (0.6 + phase * 0.4) + Vec3::Y * (0.85 + *i as f32 * 0.24);
                     tr.rotation = Quat::from_rotation_z(if *i == 0 { 0.9 } else { -0.76 })
@@ -742,10 +749,11 @@ pub(super) fn update_ultimates(
                     tr.scale = ring(r);
                 } else if *i > 2 && age >= 0.0 && age < 0.24 {
                     let n = (*i - 3) as f32;
-                    let angle = n * 0.44 - 2.0;
+                    let angle = (n * 0.44 - 2.0) * if d.talents.has(13) { 1.35 } else { 1.0 };
                     let dir = Quat::from_rotation_y(angle) * facing;
-                    tr.translation =
-                        center + dir * (1.0 + age * 7.0) + Vec3::Y * (0.7 + n % 3.0 * 0.21);
+                    tr.translation = center
+                        + dir * (1.0 + age * 7.0) * radius_scale
+                        + Vec3::Y * (0.7 + n % 3.0 * 0.21);
                     tr.rotation = Quat::from_rotation_arc(Vec3::Z, dir)
                         * Quat::from_rotation_z((n % 3.0 - 1.0) * 0.6);
                     tr.scale = Vec3::new(0.055, 0.08, 1.5 * (1.0 - age / 0.24).max(0.02));
@@ -761,13 +769,13 @@ pub(super) fn update_ultimates(
                         0.9 + (age * 7.4).min(3.35)
                     };
                     tr.translation = center + Vec3::Y * (0.07 + *i as f32 * 0.08);
-                    tr.scale = ring(r * if *i == 0 { 1.0 } else { 0.8 });
+                    tr.scale = ring(r * radius_scale * if *i == 0 { 1.0 } else { 0.8 });
                 } else if *i > 2 && age >= 0.0 && age < 0.56 {
                     let n = (*i - 3) as f32;
                     let a = n * 0.571;
                     let dir = Vec3::new(a.sin(), 0.0, a.cos());
                     tr.translation = center
-                        + dir * (0.6 + age * 5.6)
+                        + dir * (0.6 + age * 5.6) * radius_scale
                         + Vec3::Y * (0.08 + (age * 14.0).sin().max(0.0) * 0.45);
                     tr.rotation = Quat::from_rotation_y(a) * Quat::from_rotation_z(age * 3.0);
                     tr.scale = Vec3::new(0.15, 0.25, 0.6) * (1.0 - age / 0.56).max(0.03);
@@ -778,7 +786,7 @@ pub(super) fn update_ultimates(
             FighterClass::Archer => {
                 if *i < 2 {
                     tr.translation = center + Vec3::Y * (0.04 + *i as f32 * 0.10);
-                    tr.scale = ring(class.ultimate_range() * if *i == 0 { 1.0 } else { 0.55 });
+                    tr.scale = ring(impact_radius * if *i == 0 { 1.0 } else { 0.55 });
                     tr.rotation = Quat::from_rotation_y(t);
                 } else if *i == 2 {
                     tr.translation = center + Vec3::Y * (3.6 + 0.35 * (t * 6.0).sin());
@@ -786,7 +794,7 @@ pub(super) fn update_ultimates(
                 } else {
                     let n = (*i - 3) as f32;
                     let a = n * 2.39996;
-                    let radius = 0.3 + (n % 4.0) * 0.5;
+                    let radius = (0.3 + (n % 4.0) * 0.5) * radius_scale;
                     // Fall in repeated volleys aligned with the four independent damage checks.
                     let wave = class
                         .ultimate_times()
@@ -806,9 +814,9 @@ pub(super) fn update_ultimates(
             FighterClass::Mage => {
                 if *i < 2 {
                     let r = if t < 1.34 {
-                        class.ultimate_range() * if *i == 0 { 1.0 } else { 0.52 }
+                        impact_radius * if *i == 0 { 1.0 } else { 0.52 }
                     } else {
-                        0.7 + ((t - 1.34) * 8.0).min(3.5)
+                        (0.7 + ((t - 1.34) * 8.0).min(3.5)) * radius_scale
                     };
                     tr.translation = center
                         + Vec3::Y

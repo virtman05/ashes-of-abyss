@@ -133,10 +133,11 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 .talent-info{font-size:.76rem;line-height:1.45;color:#c4c1ad;margin:.6rem 0}
 .talent-grid{display:grid;gap:.55rem;margin:.5rem 0}
 .talent-branch{--branch:#eac085;border:1px solid #493f31;border-radius:9px;padding:.45rem;background:#1a211e}
+.talent-branch[data-branch="3"]{--branch:#e4ac8d}.talent-branch[data-branch="4"]{--branch:#b4a1ed}.talent-branch[data-branch="5"]{--branch:#f0d77f}.talent-branch[data-branch="6"]{--branch:#f1aeee}
 .talent-branch[data-branch="1"]{--branch:#f0a27c}.talent-branch[data-branch="2"]{--branch:#95c7ce}
 .talent-branch h4{font-size:.86rem;color:var(--branch);margin:.1rem .25rem .4rem}
 .talent-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;position:relative}
-.talent-pair:before{content:"";position:absolute;left:45%;right:45%;top:50%;height:2px;background:var(--branch);opacity:.7}
+.talent-node:first-child:after{content:"";position:absolute;left:calc(100% + 1px);top:50%;width:.5rem;height:2px;background:var(--branch);opacity:.7;pointer-events:none}
 .talent-node{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;text-align:left;gap:.3rem;min-width:0;min-height:110px;padding:.45rem;border:1px solid #736146;border-radius:8px;background:#292f27;color:#efe9d8;white-space:normal;overflow-wrap:anywhere}
 .talent-node strong{color:var(--branch);font-size:.78rem;line-height:1.25}
 .talent-node span{font-size:.72rem;line-height:1.35;font-weight:400}
@@ -144,10 +145,10 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 .talent-node[data-state="learned"]{opacity:1;border:1px solid var(--branch);box-shadow:inset 0 0 0 1px var(--branch);background:#33382d}
 .talent-node[data-state="ready"]{border:1px solid var(--branch)}
 .talent-node[data-state="locked"],.talent-node[data-state="empty"]{opacity:.63;cursor:not-allowed}
-@media(max-width:350px){.talent-pair{grid-template-columns:1fr}.talent-pair:before{left:50%;right:auto;top:45%;height:10%;width:2px}}
+@media(max-width:350px){.talent-pair{grid-template-columns:1fr}.talent-node:first-child:after{left:50%;top:calc(100% + 1px);height:.5rem;width:2px}}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.58 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.60 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -372,8 +373,8 @@ const normalizeClass=id=>["samurai","barbarian","archer","mage"].includes(id)?id
 const className=id=>id==="mage"?"Маг":id==="archer"?"Эйрин":id==="barbarian"?"Варвар":"Самурай";
 const defaultWeapon=id=>id==="mage"?"staff":id==="archer"?"recurve":id==="barbarian"?"axe":"katana";
 const allowedClass=(fighter,piece)=>(!piece.fighter||piece.fighter===fighter)&&(!piece.melee||!["archer","mage"].includes(fighter));
-// Three two-tier paths per class. Four points force one capstone to be left out.
-const TALENT_CAP=4;
+// Fourteen nodes per class, with mutually exclusive defensive stances.
+const TALENT_CAP=10;
 const talentTrees={
  samurai:[
   {name:"Ответ клинка",icon:"◆",nodes:[["Мгновенный ответ","Точное парирование позволяет связать X, Q или E сразу после отражённого удара."],["Клинок отклика","Попадание Q в течение 3 с после парирования снимает 2,5 с с текущего отката E. Один раз."]]},
@@ -396,18 +397,31 @@ const talentTrees={
   {name:"Астральный шаг",icon:"◇",nodes:[["Заклинание на выходе","Можно подготовить X, Q или E в конце кувырка; после полного перемещения сразу начнётся связка."],["Искра в пустоте","Точный уворот от настоящего попадания возвращает 18 маны."]]}
  ],
 };
-const talentCount=mask=>[0,1,2,3,4,5].filter(i=>mask&(1<<i)).length;
+const defenses=[
+ {name:"Стальная плоть",icon:"⬡",nodes:[["Стальной договор","Физический урон −20%, магия и огонь +25%. Исключает Печать стихий."],["Каменная броня","Физический урон −35%, магия и огонь +45% (заменяет предыдущую ступень)."]]},
+ {name:"Печать стихий",icon:"✺",nodes:[["Стихийный договор","Магия и огонь −20%, физический урон +25%. Исключает Стальную плоть."],["Чародейская кожа","Магия и огонь −35%, физический урон +45% (заменяет предыдущую ступень)."]]},
+ {name:"Роковой удар",icon:"✧",nodes:[["Отмеренная судьба","Каждое 4-е попавшее X/Q/E: 175% урона. Остальные: 90%. Периодический урон и ульта не учитываются."],["На грани","Каждое 3-е попадание: 175%, для Q/E — 200%. Остальные: только 80%."]]}
+];
+const ultBranches={
+ samurai:{name:"Лунный разлом",icon:"☾",nodes:[["Широкая луна","Ульта F: досягаемость +0,65 м, урон каждой волны −20%."],["Разлом тени","Три разреза задевают боковую и заднебоковую дугу, пробивают щит. Урон каждой волны −30% вместо −20%."]]},
+ barbarian:{name:"Гнев земли",icon:"✺",nodes:[["Трещина земли","Ульта F: радиус +1 м, урон −20%."],["Раскол материка","Радиус ещё +1,25 м (6,1 м всего). Урон −30% вместо −20%."]]},
+ archer:{name:"Небесный ливень",icon:"✦",nodes:[["Широкое небо","Ульта F: радиус всех волн +0,85 м, урон каждой −20%."],["Град над лесом","Последняя волна ещё на 1,4 м шире. Урон всех волн −30% вместо −20%."]]},
+ mage:{name:"Падение солнца",icon:"✷",nodes:[["Раскрытая звезда","Ульта F: радиус обеих волн +0,9 м, урон каждой −20%."],["Корона затмения","Первая ударная волна ещё на 1,4 м шире. Урон обеих волн −30% вместо −20%."]]}
+};
+for(const [id,tree] of Object.entries(talentTrees))tree.push(...defenses,ultBranches[id]);
+const talentCount=mask=>Array.from({length:14},(_,i)=>i).filter(i=>mask&(1<<i)).length;
+const talentAllowed=(mask,i)=>!(i===6&&mask&(1<<8)||i===8&&mask&(1<<6));
 function talentBudget(r){
  return Math.min(TALENT_CAP,int(r.inherited?.talentEarned,0,TALENT_CAP,0)+
   (Array.isArray(r.path)?r.path.filter(id=>isCombat(stops[id])).length:0));
 }
 function normalizeTalents(raw,budget){
- const mask=int(raw,0,63,0);let chosen=0;
- for(let i=0;i<6;i++)if(mask&(1<<i)&&talentCount(chosen)<budget&&(i%2===0||chosen&(1<<(i-1))))chosen|=1<<i;
+ const mask=int(raw,0,16383,0);let chosen=0;
+ for(let i=0;i<14;i++)if(mask&(1<<i)&&talentAllowed(chosen,i)&&talentCount(chosen)<budget&&(i%2===0||chosen&(1<<(i-1))))chosen|=1<<i;
  return chosen;
 }
 function learnTalent(index){
- if(!canEquip()||!Number.isInteger(index)||index<0||index>=6||run.talents&(1<<index)||
+ if(!canEquip()||!Number.isInteger(index)||index<0||index>=14||!talentAllowed(run.talents,index)||run.talents&(1<<index)||
   talentCount(run.talents)>=talentBudget(run)||(index%2===1&&!(run.talents&(1<<(index-1)))))return;
  run.talents|=1<<index;save();renderTalents(index);notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
 }
@@ -428,12 +442,12 @@ function renderTalents(refocus=-1){
   const title=document.createElement("h4");title.textContent=data.icon+" "+data.name;line.append(title);
   const pair=document.createElement("div");pair.className="talent-pair";
   for(const [tier,node] of data.nodes.entries()){
-   const i=branch*2+tier,learned=!!(run.talents&(1<<i)),available=tier===0||!!(run.talents&(1<<(i-1)));
+   const i=branch*2+tier,learned=!!(run.talents&(1<<i)),available=talentAllowed(run.talents,i)&&(tier===0||!!(run.talents&(1<<(i-1))));
    const b=action("",()=>learnTalent(i),{disabled:learned||!available||free<1||!canEquip()});
    b.className="talent-node";b.dataset.talent=String(i);b.dataset.state=learned?"learned":!available?"locked":free>0?"ready":"empty";
    b.setAttribute("aria-label","Талант: "+node[0]);b.setAttribute("aria-pressed",String(learned));
    const name=document.createElement("strong"),effect=document.createElement("span"),tag=document.createElement("small");
-   name.textContent=node[0];effect.textContent=node[1];tag.textContent=learned?"✓ Изучено":!available?"Нужна предыдущая ступень":free>0?"1 очко":"Нет очков";b.append(name,effect,tag);pair.append(b);
+   name.textContent=node[0];effect.textContent=node[1];tag.textContent=learned?"✓ Изучено":!talentAllowed(run.talents,i)?"Несовместимый путь":!available?"Нужна предыдущая ступень":free>0?"1 очко":"Нет очков";b.append(name,effect,tag);pair.append(b);
   }
   line.append(pair);grid.append(line);
  }

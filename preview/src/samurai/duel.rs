@@ -257,6 +257,37 @@ impl Action {
     }
 }
 
+/// Playable combat arena bounds in world metres. Keep these shared by
+/// actor collision, projectile expiry and stage geometry (not the run map).
+pub const ARENA_HALF_WIDTH: f32 = 6.95;
+pub const ARENA_Z_MIN: f32 = -7.75;
+pub const ARENA_Z_MAX: f32 = 6.85;
+pub const ARENA_EDGE_PAD: f32 = 0.12;
+
+pub fn clamp_arena(x: f32, z: f32) -> [f32; 2] {
+    [
+        x.clamp(-ARENA_HALF_WIDTH, ARENA_HALF_WIDTH),
+        z.clamp(ARENA_Z_MIN, ARENA_Z_MAX),
+    ]
+}
+
+pub fn projectile_in_arena(x: f32, z: f32) -> bool {
+    x.abs() <= ARENA_HALF_WIDTH + ARENA_EDGE_PAD
+        && z >= ARENA_Z_MIN - ARENA_EDGE_PAD
+        && z <= ARENA_Z_MAX + ARENA_EDGE_PAD
+}
+
+/// Slight far-range catch-up prevents the wider room from turning into
+/// an endless kite loop. Near attack range, the original walking speed
+/// and all attack/recovery timings remain identical.
+pub fn pursuit_speed(distance: f32, caster: bool) -> f32 {
+    if caster {
+        1.65 + (distance - 5.2).clamp(0.0, 3.0) * 0.12
+    } else {
+        1.8 + (distance - 4.5).clamp(0.0, 3.0) * 0.18
+    }
+}
+
 pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
 pub const STALKER_HP: u8 = 78;
@@ -688,16 +719,21 @@ impl Rune {
     }
 }
 
-/// Six class-local nodes, pairwise prerequisites and a four-point budget.
+/// Fourteen class-local nodes, paired prerequisites, two exclusive stances.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Talents(u8);
+pub struct Talents(u16);
 impl Talents {
     pub fn from_query(query: &str) -> Self {
-        let mask = query.parse::<u8>().ok().filter(|n| *n <= 63).unwrap_or(0);
-        let mut valid = 0u8;
-        for i in 0..6 {
+        let mask = query
+            .parse::<u16>()
+            .ok()
+            .filter(|n| *n <= 16383)
+            .unwrap_or(0);
+        let mut valid = 0u16;
+        for i in 0..14 {
             if mask & (1 << i) != 0
-                && valid.count_ones() < 4
+                && valid.count_ones() < 10
+                && !(i == 8 && valid & (1 << 6) != 0)
                 && (i % 2 == 0 || valid & (1 << (i - 1)) != 0)
             {
                 valid |= 1 << i;
@@ -710,12 +746,21 @@ impl Talents {
     }
 }
 
+#[derive(Clone, Copy)]
+enum DamageKind {
+    Physical,
+    Magic,
+    Fire,
+}
+
 pub struct Duel {
     pub gear: Gear,
     pub boss_relic: BossRelic,
     pub rune: Rune,
     pub talents: Talents,
     talent_guard_left: f32,
+    pub crit_flash: f32,
+    crit_hits: u8,
     talent_combo_left: f32,
     talent_evade_left: f32,
     rune_stacks: u8,
@@ -808,6 +853,8 @@ impl Default for Duel {
             rune: Rune::None,
             talents: Talents::default(),
             talent_guard_left: 0.0,
+            crit_flash: 0.0,
+            crit_hits: 0,
             talent_combo_left: 0.0,
             talent_evade_left: 0.0,
             rune_stacks: 0,
@@ -1625,6 +1672,84 @@ impl Duel {
         self.player_hp = hp;
     }
 
+    fn typed_damage(&self, damage: u8, kind: DamageKind) -> u8 {
+        let physical = matches!(kind, DamageKind::Physical);
+        let factor = if self.talents.has(6) {
+            match (physical, self.talents.has(7)) {
+                (true, false) => 80,
+                (true, true) => 65,
+                (false, false) => 125,
+                (false, true) => 145,
+            }
+        } else if self.talents.has(8) {
+            match (physical, self.talents.has(9)) {
+                (false, false) => 80,
+                (false, true) => 65,
+                (true, false) => 125,
+                (true, true) => 145,
+            }
+        } else {
+            100
+        };
+        ((u16::from(damage) * factor / 100).clamp(1, 255)) as u8
+    }
+
+    fn talent_critical(&mut self, damage: u8, cue: Cue) -> u8 {
+        if !self.talents.has(10) {
+            return damage;
+        }
+        let upgraded = self.talents.has(11);
+        let period = if upgraded { 3 } else { 4 };
+        self.crit_hits += 1;
+        let multiplier = if self.crit_hits >= period {
+            self.crit_hits = 0;
+            self.crit_flash = 0.85;
+            if upgraded
+                && matches!(
+                    cue,
+                    Cue::Dash(_) | Cue::Heavy(_) | Cue::Arrow(Shot::Pierce | Shot::Volley, _)
+                )
+            {
+                200
+            } else {
+                175
+            }
+        } else if upgraded {
+            80
+        } else {
+            90
+        };
+        ((u16::from(damage) * multiplier / 100).clamp(1, 255)) as u8
+    }
+
+    pub fn ultimate_radius(&self, index: usize) -> f32 {
+        let base = if self.class == FighterClass::Mage && index == 0 {
+            1.55
+        } else {
+            self.class.ultimate_range()
+        };
+        if !self.talents.has(12) {
+            return base;
+        }
+        let first = match self.class {
+            FighterClass::Samurai => 0.65,
+            FighterClass::Barbarian => 1.0,
+            FighterClass::Archer => 0.85,
+            FighterClass::Mage => 0.9,
+        };
+        let second = if self.talents.has(13) {
+            match self.class {
+                FighterClass::Barbarian => 1.25,
+                FighterClass::Archer if index == 3 => 1.4,
+                FighterClass::Mage if index == 0 => 1.4,
+                _ => 0.0,
+            }
+        } else {
+            0.0
+        };
+        base + first + second
+    }
+
     fn talent_guard(&mut self) {
         if self.talents.has(0) && self.class != FighterClass::Archer {
             self.player.talent_recover = true;
@@ -1699,6 +1824,9 @@ impl Duel {
         }
     }
     pub fn talent_status(&self) -> &'static str {
+        if self.crit_flash > 0.0 {
+            return "КРИТИЧЕСКИЙ УДАР";
+        }
         if self.talent_evade_left > 0.0 {
             return if self.class == FighterClass::Archer {
                 "Тетива заряжена"
@@ -1803,11 +1931,13 @@ impl Duel {
             self.talent_dodge();
             Cue::DodgeAvoided
         } else {
-            let damage = self.absorb_relic(
+            let damage = self.typed_damage(
                 (12 + 2 * self.cycle)
                     .saturating_sub(self.direct_reduction())
                     .max(1),
+                DamageKind::Physical,
             );
+            let damage = self.absorb_relic(damage);
             self.player_hp = self.player_hp.saturating_sub(damage);
             self.lost = self.player_hp == 0;
             self.player = Action::new(if self.lost { Move::Down } else { Move::Hit });
@@ -2086,16 +2216,15 @@ impl Duel {
             self.ultimate_landed |= bit;
             self.ultimate_impacts |= bit;
             let in_range = match class {
-                FighterClass::Samurai => distance <= class.ultimate_range() && facing >= 0.18,
-                FighterClass::Barbarian => distance <= class.ultimate_range(),
+                FighterClass::Samurai => {
+                    distance <= self.ultimate_radius(i)
+                        && facing >= if self.talents.has(13) { -0.5 } else { 0.18 }
+                }
+                FighterClass::Barbarian => distance <= self.ultimate_radius(i),
                 FighterClass::Archer | FighterClass::Mage => {
                     let dx = self.target_location[0] - self.ultimate_center[0];
                     let dz = self.target_location[1] - self.ultimate_center[1];
-                    let radius = if class == FighterClass::Mage && i == 0 {
-                        1.55
-                    } else {
-                        class.ultimate_range()
-                    };
+                    let radius = self.ultimate_radius(i);
                     dx * dx + dz * dz <= radius * radius
                 }
             };
@@ -2103,12 +2232,20 @@ impl Duel {
             if !in_range
                 || (class == FighterClass::Samurai
                     && self.shield
+                    && !self.talents.has(13)
                     && self.target.pose == Move::Guard
                     && self.target_bearing >= 0.25)
             {
                 outcome = Some(Cue::UltimateImpact(class, 0));
                 continue;
             }
+            let damage = if self.talents.has(13) {
+                (u16::from(damage) * 7 / 10) as u8
+            } else if self.talents.has(12) {
+                (u16::from(damage) * 8 / 10) as u8
+            } else {
+                damage
+            };
             outcome = Some(Cue::UltimateImpact(class, damage));
             if let Some(result) = self.damage_target(damage) {
                 outcome = Some(result);
@@ -2216,7 +2353,11 @@ impl Duel {
                 && self.player.pose == Move::Parry
                 && (0.05..=0.40).contains(&self.player.elapsed);
             let damage = 13 + 2 * self.cycle + if self.chapter2 { 2 } else { 0 };
-            let damage = self.absorb_relic(if ward { (damage / 2).max(1) } else { damage });
+            let damage = self.typed_damage(
+                if ward { (damage / 2).max(1) } else { damage },
+                DamageKind::Fire,
+            );
+            let damage = self.absorb_relic(damage);
             if ward {
                 self.talent_guard();
             }
@@ -2248,6 +2389,7 @@ impl Duel {
     pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
         self.meteor_impacts = 0;
         self.ultimate_impacts = 0;
+        self.crit_flash = (self.crit_flash - dt).max(0.0);
         if self.target.pose != Move::MeteorRain {
             self.clear_meteors();
         }
@@ -2384,6 +2526,7 @@ impl Duel {
                         .saturating_add(self.boss_hit_bonus(cue))
                         .saturating_add(self.rune_hit(cue))
                         .saturating_add(self.archer_combo_hit(cue, ranged_linked));
+                    let damage = self.talent_critical(damage, cue);
                     let cue = match cue {
                         Cue::Light(n, _) => Cue::Light(n, damage),
                         Cue::Dash(_) => Cue::Dash(damage),
@@ -2644,7 +2787,7 @@ impl Duel {
                         .saturating_sub(self.direct_reduction())
                         .max(1);
                     let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
-                    let damage = self.absorb_relic(damage);
+                    let damage = self.absorb_relic(self.typed_damage(damage, DamageKind::Physical));
                     self.talent_guard();
                     self.player_hp = self.player_hp.saturating_sub(damage);
                     self.rage = (self.rage
@@ -2728,7 +2871,14 @@ impl Duel {
                     if ward {
                         self.talent_guard();
                     }
-                    let damage = self.absorb_relic(damage);
+                    let kind = if spell || nova || (area && self.boss) {
+                        DamageKind::Magic
+                    } else if area && self.queen {
+                        DamageKind::Fire
+                    } else {
+                        DamageKind::Physical
+                    };
+                    let damage = self.absorb_relic(self.typed_damage(damage, kind));
                     if !area && !spell && !nova && !cleave && self.set_count(SetPiece::Guard) == 4 {
                         self.stamina = (self.stamina + 12.0).min(100.0);
                     }
@@ -5492,9 +5642,9 @@ mod talent_tree_tests {
         assert_eq!(Talents::from_query("2"), Talents::default());
         assert_eq!(Talents::from_query("8"), Talents::default());
         assert_eq!(Talents::from_query("32"), Talents::default());
-        assert_eq!(Talents::from_query("64"), Talents::default());
+        assert_eq!(Talents::from_query("16384"), Talents::default());
         assert_eq!(Talents::from_query("bad"), Talents::default());
-        assert_eq!(Talents::from_query("63").0, 15);
+        assert_eq!(Talents::from_query("63").0, 63);
         assert_eq!(Talents::from_query("51").0, 51);
     }
     #[test]
@@ -5760,5 +5910,206 @@ mod ultimate_tests {
         assert!(s.activate_ultimate([0.0, 0.0]));
         s.tick(1.05, 1.0, 1.0);
         assert_eq!(s.target_hp, 180);
+    }
+}
+
+#[cfg(test)]
+mod expanded_tree_tests {
+    use super::*;
+    fn ready(class: FighterClass, mask: &str) -> Duel {
+        let mut d = Duel::new(false)
+            .with_class(class)
+            .with_talents(Talents::from_query(mask));
+        d.target_wait = 100.0;
+        d.target_hp = 240;
+        d
+    }
+    #[test]
+    fn exclusive_defences_and_ten_point_budget() {
+        let t = Talents::from_query("16383");
+        assert_eq!(t.0.count_ones(), 10);
+        assert!(t.has(7));
+        assert!(!t.has(8) && !t.has(9));
+        assert_eq!(Talents::from_query("8192"), Talents::default());
+        assert_eq!(Talents::from_query("12288").0, 12288);
+    }
+    #[test]
+    fn physical_and_magic_stances_trade_resistance_for_weakness() {
+        for (mask, physical, magic) in [
+            ("64", 80, 125),
+            ("192", 65, 145),
+            ("256", 125, 80),
+            ("768", 145, 65),
+        ] {
+            let d = ready(FighterClass::Samurai, mask);
+            assert_eq!(d.typed_damage(100, DamageKind::Physical), physical);
+            assert_eq!(d.typed_damage(100, DamageKind::Magic), magic);
+            assert_eq!(d.typed_damage(100, DamageKind::Fire), magic);
+        }
+    }
+    #[test]
+    fn resistance_hits_actual_reflections_and_meteors() {
+        for (mask, arrow, meteor) in [("192", 7, 18), ("768", 17, 8)] {
+            let mut d = ready(FighterClass::Archer, mask);
+            d.reflected_impact();
+            assert_eq!(d.player_hp, d.max_hp() - arrow);
+            let mut d = ready(FighterClass::Samurai, mask);
+            d.target = Action::new(Move::MeteorRain);
+            d.target.elapsed = METEOR_FALL - 0.01;
+            d.meteor_centers[0] = Some([0., 0.]);
+            d.tick(0.02, 4., 1.);
+            assert_eq!(d.player_hp, d.max_hp() - meteor);
+        }
+    }
+    #[test]
+    fn actual_magic_and_melee_have_distinct_incoming_types() {
+        for (mask, physical, magic) in [("192", 15, 26), ("768", 34, 11)] {
+            let mut d = ready(FighterClass::Samurai, mask);
+            d.target = Action::new(Move::Windup);
+            d.target.elapsed = 0.57 - 0.01;
+            d.tick(0.02, 1.0, 1.0);
+            assert_eq!(d.player_hp, d.max_hp() - physical);
+            let mut d = ready(FighterClass::Samurai, mask);
+            d.target = Action::new(Move::Cast);
+            d.target.elapsed = CAST_CONTACT - 0.01;
+            d.hazard_distance = 0.;
+            d.tick(0.02, 1.0, 1.0);
+            assert_eq!(d.player_hp, d.max_hp() - magic);
+        }
+    }
+    #[test]
+    fn critical_hits_count_actual_landed_attacks_and_reduce_other_hits() {
+        let mut d = ready(FighterClass::Archer, "1024");
+        for (i, damage) in [14, 14, 14, 28].iter().copied().enumerate() {
+            let hp = d.target_hp;
+            d.ranged_hit = Some((Shot::Normal, 1.0));
+            d.tick(0.01, 4., 1.);
+            assert_eq!(hp - d.target_hp, damage, "hit {i}");
+        }
+        let mut d = ready(FighterClass::Samurai, "3072");
+        assert_eq!(d.talent_critical(20, Cue::Light(1, 20)), 16);
+        assert_eq!(d.talent_critical(20, Cue::Light(2, 20)), 16);
+        assert_eq!(d.talent_critical(20, Cue::Heavy(20)), 40);
+        assert!(d.crit_flash > 0.);
+        assert_eq!(d.talent_status(), "КРИТИЧЕСКИЙ УДАР");
+    }
+    #[test]
+    fn ultimate_capstones_change_distinct_real_spatial_checks() {
+        for (class, distance, facing, target_hp) in [
+            (FighterClass::Samurai, 3.0, -0.25, 199),
+            (FighterClass::Barbarian, 5.7, 1.0, 201),
+            (FighterClass::Archer, 4.0, 1.0, 226),
+            (FighterClass::Mage, 3.8, 1.0, 232),
+        ] {
+            let mut d = ready(class, "12288");
+            d.target_location = [distance, 0.];
+            assert!(d.activate_ultimate([0., 0.]));
+            for _ in 0..50 {
+                d.tick(0.05, distance, facing);
+            }
+            assert_eq!(d.target_hp, target_hp);
+            assert!(d.ultimate_used);
+            let mut tier1 = ready(class, "4096");
+            tier1.target_location = [distance, 0.];
+            tier1.activate_ultimate([0., 0.]);
+            for _ in 0..50 {
+                tier1.tick(0.05, distance, facing);
+            }
+            assert_eq!(tier1.target_hp, 240);
+        }
+    }
+
+    #[test]
+    fn critical_never_counts_a_miss_or_blocked_arrow() {
+        let mut d = ready(FighterClass::Archer, "1024");
+        d.ranged_missed = true;
+        d.tick(0.01, 5., 1.);
+        assert_eq!(d.crit_hits, 0);
+        d.shield = true;
+        d.target.pose = Move::Guard;
+        d.target.elapsed = 0.1;
+        d.ranged_hit = Some((Shot::Normal, 1.0));
+        d.tick(0.01, 4., 1.);
+        assert_eq!(d.crit_hits, 0);
+    }
+
+    #[test]
+    fn ultimate_evolutions_expand_actual_hit_geometry_at_lower_damage() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let mut d = ready(class, "12288");
+            let distance = class.ultimate_range() + 0.5;
+            d.target_location = [distance, 0.];
+            assert!(d.activate_ultimate([0., 0.]));
+            for _ in 0..50 {
+                d.tick(0.05, distance, 1.0);
+            }
+            assert!(d.target_hp < 240);
+            assert!(!d.activate_ultimate([0., 0.]));
+            let mut close = ready(class, "12288");
+            close.activate_ultimate([0., 0.]);
+            for _ in 0..50 {
+                close.tick(0.05, 1., 1.);
+            }
+            let mut base = ready(class, "0");
+            base.activate_ultimate([0., 0.]);
+            for _ in 0..50 {
+                base.tick(0.05, 1., 1.);
+            }
+            assert!(close.target_hp > base.target_hp);
+        }
+    }
+}
+
+#[cfg(test)]
+mod roomier_arena_tests {
+    use super::*;
+
+    #[test]
+    fn expanded_bounds_add_space_without_scaling_combat_distances() {
+        let width_ratio = ARENA_HALF_WIDTH * 2.0 / 11.30;
+        let length_ratio = (ARENA_Z_MAX - ARENA_Z_MIN) / 11.85;
+        assert!((1.20..=1.25).contains(&width_ratio));
+        assert!((1.20..=1.25).contains(&length_ratio));
+        assert_eq!(clamp_arena(6.6, 6.4), [6.6, 6.4]);
+        assert_eq!(clamp_arena(-6.6, -7.3), [-6.6, -7.3]);
+        assert_eq!(clamp_arena(99.0, -99.0), [ARENA_HALF_WIDTH, ARENA_Z_MIN]);
+        assert_eq!(clamp_arena(-99.0, 99.0), [-ARENA_HALF_WIDTH, ARENA_Z_MAX]);
+        assert_eq!(clamp_arena(0.0, 3.8), [0.0, 3.8]);
+        assert_eq!(clamp_arena(0.0, -0.5), [0.0, -0.5]);
+        assert_eq!(DODGE_DISTANCE, 3.2);
+        assert_eq!(METEOR_RADIUS, 1.25);
+        assert_eq!(HEAVY_RADIUS, 3.20);
+    }
+
+    #[test]
+    fn projectiles_are_not_discarded_at_old_edges() {
+        for [x, z] in [[6.7, 0.0], [-6.7, 0.0], [0.0, 6.6], [0.0, -7.5]] {
+            assert!(projectile_in_arena(x, z));
+        }
+        let pad = ARENA_EDGE_PAD;
+        assert!(projectile_in_arena(
+            ARENA_HALF_WIDTH + pad * 0.5,
+            ARENA_Z_MIN - pad * 0.5
+        ));
+        assert!(!projectile_in_arena(ARENA_HALF_WIDTH + pad + 0.01, 0.0));
+        assert!(!projectile_in_arena(0.0, ARENA_Z_MAX + pad + 0.01));
+        assert!(!projectile_in_arena(0.0, ARENA_Z_MIN - pad - 0.01));
+    }
+
+    #[test]
+    fn distant_pursuit_catchup_is_bounded_and_close_combat_unchanged() {
+        assert_eq!(pursuit_speed(2.0, false), 1.8);
+        assert_eq!(pursuit_speed(4.5, false), 1.8);
+        assert_eq!(pursuit_speed(5.2, true), 1.65);
+        assert!(pursuit_speed(6.0, false) > 1.8);
+        assert!(pursuit_speed(7.0, true) > 1.65);
+        assert!((pursuit_speed(20.0, false) - 2.34).abs() < 0.001);
+        assert!((pursuit_speed(20.0, true) - 2.01).abs() < 0.001);
+        assert!(pursuit_speed(20.0, false) < 4.65);
     }
 }

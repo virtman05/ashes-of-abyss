@@ -87,6 +87,7 @@ struct Arena {
     footstep_distance: f32,
     roll_start: Option<Vec3>,
     archer_strafe: bool,
+    reached_edges: u8,
 }
 
 impl Default for Arena {
@@ -134,6 +135,7 @@ impl Default for Arena {
             footstep_distance: 0.0,
             roll_start: None,
             archer_strafe: false,
+            reached_edges: 0,
         }
     }
 }
@@ -155,7 +157,8 @@ struct Flight {
     delay: f32,
 }
 fn inside(pos: Vec3) -> Vec3 {
-    Vec3::new(pos.x.clamp(-5.65, 5.65), 0.0, pos.z.clamp(-6.3, 5.55))
+    let [x, z] = duel::clamp_arena(pos.x, pos.z);
+    Vec3::new(x, 0.0, z)
 }
 fn rotate(tr: &mut Transform, facing: Vec3) {
     tr.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));
@@ -232,6 +235,7 @@ fn update_duel(
         arena.footstep_distance = 0.0;
         arena.roll_start = None;
         arena.archer_strafe = false;
+        arena.reached_edges = 0;
         arena.flinches = [None; 2];
         arena.started = false;
         arena.facing = Vec3::NEG_Z;
@@ -429,6 +433,21 @@ fn update_duel(
             }
         }
         player.translation = next;
+        let edge = if next.x <= -duel::ARENA_HALF_WIDTH {
+            1
+        } else if next.x >= duel::ARENA_HALF_WIDTH {
+            2
+        } else if next.z <= duel::ARENA_Z_MIN {
+            4
+        } else if next.z >= duel::ARENA_Z_MAX {
+            8
+        } else {
+            0
+        };
+        if edge != 0 && arena.reached_edges & edge == 0 {
+            arena.reached_edges |= edge;
+            info!("Arena edge reached at ({:.2}, {:.2}) m", next.x, next.z);
+        }
     }
     if action.pose == Move::Dodge
         && action.elapsed < DODGE_MOVEMENT
@@ -455,8 +474,11 @@ fn update_duel(
                     inside(target.translation - pursuit * (1.45 * walk_dt).min(3.1 - distance));
                 arena.duel.target.pose = Move::Walk;
             } else if distance > 5.2 {
-                target.translation =
-                    inside(target.translation + pursuit * (1.65 * walk_dt).min(distance - 5.2));
+                target.translation = inside(
+                    target.translation
+                        + pursuit
+                            * (duel::pursuit_speed(distance, true) * walk_dt).min(distance - 5.2),
+                );
                 arena.duel.target.pose = Move::Walk;
             } else {
                 arena.duel.target.pose = Move::Idle;
@@ -464,7 +486,10 @@ fn update_duel(
         } else if back.length() > (if arena.duel.queen { 1.95 } else { 1.53 }) {
             let approach = if arena.duel.queen { 1.95 } else { 1.53 };
             target.translation = inside(
-                target.translation + pursuit * (1.8 * walk_dt).min(back.length() - approach),
+                target.translation
+                    + pursuit
+                        * (duel::pursuit_speed(back.length(), false) * walk_dt)
+                            .min(back.length() - approach),
             );
             arena.duel.target.pose = Move::Walk;
         } else {
@@ -569,7 +594,7 @@ fn update_duel(
                 return false;
             }
             a.remaining -= travel;
-            if a.remaining <= 0.0 || next.x.abs() > 5.7 || next.z < -6.4 || next.z > 5.6 {
+            if a.remaining <= 0.0 || !duel::projectile_in_arena(next.x, next.z) {
                 if !a.reflected {
                     expired.push(a.group);
                 }
@@ -660,13 +685,17 @@ fn update_duel(
         } else {
             player.translation
         };
-        effects::area_burst(
-            &mut commands,
-            &effects,
-            center,
-            class.ultimate_range(),
-            class == FighterClass::Mage,
-        );
+        for i in 0..class.ultimate_times().len() {
+            if arena.duel.ultimate_impacts & (1 << i) != 0 {
+                effects::area_burst(
+                    &mut commands,
+                    &effects,
+                    center,
+                    arena.duel.ultimate_radius(i),
+                    class == FighterClass::Mage,
+                );
+            }
+        }
         info!(
             "Ultimate {:?} impact bits {}, enemy HP {}",
             class, arena.duel.ultimate_impacts, arena.duel.target_hp

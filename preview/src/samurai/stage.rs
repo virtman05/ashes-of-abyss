@@ -3,7 +3,10 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 use super::{
-    duel::{Cue, Move, CAST_CONTACT, CAST_RADIUS, ENEMY_AREA_CONTACT, HEAVY_CONTACT},
+    duel::{
+        Cue, Move, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN, CAST_CONTACT, CAST_RADIUS,
+        ENEMY_AREA_CONTACT, HEAVY_CONTACT,
+    },
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
 };
@@ -41,6 +44,14 @@ pub(super) struct BuildRing(Actor);
 pub(super) const STALKER_NAME: &str = "Лесной преследователь";
 
 const GOLD: Color = Color::srgb(0.94, 0.77, 0.57);
+// The geometry follows the playable bounds. Keep tiles, furniture and the
+// characters at their original metre scale rather than scaling the room.
+const FLOOR_CENTER_Z: f32 = -0.65;
+const SIDE_WALL_X: f32 = ARENA_HALF_WIDTH + 0.83;
+const BACK_WALL_Z: f32 = ARENA_Z_MIN - 0.75;
+const ROOM_WIDTH: f32 = 2.0 * SIDE_WALL_X + 0.46;
+const ROOM_LENGTH: f32 = ARENA_Z_MAX - ARENA_Z_MIN + 1.45;
+const LAMP_Z: f32 = -5.15;
 
 pub(super) fn setup(
     mut commands: Commands,
@@ -112,14 +123,14 @@ pub(super) fn setup(
         },
         Transform::from_xyz(-4., 8., 4.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    for x in [-4.6, 4.6]
+    for x in [-SIDE_WALL_X, SIDE_WALL_X]
         .into_iter()
         .filter(|_| arena.duel.chapter2 || !arena.duel.stalker && !arena.duel.mage)
     {
         commands.spawn((
             PointLight {
                 intensity: 360_000.0,
-                range: 8.0,
+                range: 10.0,
                 color: if arena.duel.chapter2 {
                     Color::srgb(0.53, 0.38, 1.0)
                 } else if arena.duel.boss {
@@ -130,7 +141,7 @@ pub(super) fn setup(
                 shadows_enabled: false,
                 ..default()
             },
-            Transform::from_xyz(x, 2.45, -4.1),
+            Transform::from_xyz(x, 2.45, LAMP_Z),
         ));
     }
     commands.spawn((
@@ -145,12 +156,12 @@ pub(super) fn setup(
                 Color::srgb(0.075, 0.09, 0.085)
             },
             falloff: FogFalloff::Linear {
-                start: 13.0,
-                end: 29.0,
+                start: 16.0,
+                end: 34.0,
             },
             ..default()
         },
-        Transform::from_xyz(0.0, 5.25, 10.1).looking_at(Vec3::new(0.0, 0.65, 1.0), Vec3::Y),
+        Transform::from_xyz(0.0, 5.8, 10.9).looking_at(Vec3::new(0.0, 0.65, 1.0), Vec3::Y),
     ));
 
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
@@ -218,22 +229,24 @@ pub(super) fn setup(
         block(
             &turf,
             Vec3::new(0.0, -0.22, -0.65),
-            Vec3::new(26.0, 0.44, 27.0),
+            Vec3::new(30.0, 0.44, 31.0),
         );
         drop(block);
         for (i, (file, x, z, scale)) in [
-            ("oak_broad.glb", -6.9, -6.5, 6.7),
-            ("pine_wild.glb", 6.7, -7.4, 6.4),
-            ("spruce.glb", 1.1, -8.1, 7.5),
-            ("snag.glb", -3.2, -8.0, 5.2),
-            ("pine_swept.glb", 7.0, -2.0, 6.1),
-            ("spruce.glb", -7.0, -2.4, 5.5),
-            ("shrub.glb", -6.5, -4.1, 1.9),
-            ("fern.glb", -6.5, 2.2, 1.2),
-            ("log.glb", 7.3, 2.6, 2.2),
-            ("fern.glb", 6.6, -4.9, 1.8),
-            ("stump.glb", 2.6, -7.3, 1.4),
-            ("shrub.glb", -0.1, -7.8, 2.4),
+            ("oak_broad.glb", -9.0, -8.7, 6.7),
+            ("pine_wild.glb", 8.9, -9.1, 6.4),
+            ("spruce.glb", 1.1, -10.0, 7.5),
+            ("snag.glb", -4.2, -9.8, 5.2),
+            ("pine_swept.glb", 9.1, -2.5, 6.1),
+            ("spruce.glb", -9.2, -3.1, 5.5),
+            ("shrub.glb", -8.3, -5.2, 1.9),
+            ("fern.glb", -8.1, 2.9, 1.2),
+            ("log.glb", 9.0, 3.4, 2.2),
+            ("fern.glb", 8.3, -6.0, 1.8),
+            ("stump.glb", 3.2, -9.2, 1.4),
+            ("shrub.glb", -0.1, -9.7, 2.4),
+            ("fern.glb", -8.1, 7.0, 1.1),
+            ("stump.glb", 8.1, 7.1, 1.1),
         ]
         .into_iter()
         .enumerate()
@@ -264,11 +277,11 @@ pub(super) fn setup(
     } else {
         block(
             &dark,
-            Vec3::new(0., -0.22, -0.65),
-            Vec3::new(13.2, 0.40, 13.2),
+            Vec3::new(0., -0.22, FLOOR_CENTER_Z),
+            Vec3::new(ROOM_WIDTH, 0.40, ROOM_LENGTH),
         );
-        for x in -4i32..=4 {
-            for z in -4i32..=4 {
+        for x in -5i32..=5 {
+            for z in -5i32..=5 {
                 block(
                     if (x * 7 + z * 3).rem_euclid(5) < 2 {
                         &pale
@@ -280,105 +293,120 @@ pub(super) fn setup(
                 );
             }
         }
-        for x in [-6.25, 6.25] {
-            block(&dark, Vec3::new(x, 0.54, -0.7), Vec3::new(0.46, 1.1, 13.2));
+        for x in [-SIDE_WALL_X, SIDE_WALL_X] {
+            block(
+                &dark,
+                Vec3::new(x, 0.54, FLOOR_CENTER_Z),
+                Vec3::new(0.46, 1.1, ROOM_LENGTH),
+            );
             block(
                 &pillar,
-                Vec3::new(x, 1.12, -0.7),
-                Vec3::new(0.56, 0.13, 13.2),
+                Vec3::new(x, 1.12, FLOOR_CENTER_Z),
+                Vec3::new(0.56, 0.13, ROOM_LENGTH),
             );
-            for z in [-6.65, -3.4, 0., 3.75] {
+            for z in [BACK_WALL_Z + 0.40, -4.25, -0.1, 4.65] {
                 block(&pillar, Vec3::new(x, 1.24, z), Vec3::new(0.76, 2.55, 0.76));
                 block(&wood, Vec3::new(x, 2.53, z), Vec3::new(0.94, 0.20, 0.94));
             }
-            let lamp_x = x.signum() * 4.6;
+            let lamp_x = x;
             block(
                 &wood,
-                Vec3::new(lamp_x, 0.64, -4.1),
+                Vec3::new(lamp_x, 0.64, LAMP_Z),
                 Vec3::new(0.34, 1.28, 0.34),
             );
             block(
                 &brass,
-                Vec3::new(lamp_x, 1.37, -4.1),
+                Vec3::new(lamp_x, 1.37, LAMP_Z),
                 Vec3::new(0.72, 0.18, 0.72),
             );
             block(
                 &glow,
-                Vec3::new(lamp_x, 1.66, -4.1),
+                Vec3::new(lamp_x, 1.66, LAMP_Z),
                 Vec3::new(0.49, 0.54, 0.49),
             );
             block(
                 &wood,
-                Vec3::new(lamp_x, 2.0, -4.1),
+                Vec3::new(lamp_x, 2.0, LAMP_Z),
                 Vec3::new(0.69, 0.17, 0.69),
             );
         }
         block(
             &dark,
-            Vec3::new(0., 1.54, -7.05),
-            Vec3::new(12.8, 3.24, 0.48),
+            Vec3::new(0., 1.54, BACK_WALL_Z),
+            Vec3::new(ROOM_WIDTH, 3.24, 0.48),
         );
         block(
             &wood,
-            Vec3::new(0., 2.99, -6.68),
-            Vec3::new(12.7, 0.22, 0.79),
+            Vec3::new(0., 2.99, BACK_WALL_Z + 0.37),
+            Vec3::new(ROOM_WIDTH - 0.1, 0.22, 0.79),
         );
-        for x in [-4.03, -1.65, 1.65, 4.03] {
+        for x in [-5.0, -2.05, 2.05, 5.0] {
             block(
                 &red,
-                Vec3::new(x, 2.08, -6.71),
+                Vec3::new(x, 2.08, BACK_WALL_Z + 0.34),
                 Vec3::new(1.36, 1.91, 0.035),
             );
             block(
                 &brass,
-                Vec3::new(x, 2.99, -6.63),
+                Vec3::new(x, 2.99, BACK_WALL_Z + 0.42),
                 Vec3::new(1.52, 0.052, 0.09),
             );
         }
         block(
             &brass,
-            Vec3::new(0., 2.43, -6.64),
+            Vec3::new(0., 2.43, BACK_WALL_Z + 0.41),
             Vec3::new(0.87, 0.87, 0.125),
         );
         block(
             &dark,
-            Vec3::new(0., 2.43, -6.55),
+            Vec3::new(0., 2.43, BACK_WALL_Z + 0.50),
             Vec3::new(0.69, 0.69, 0.082),
         );
         if arena.duel.boss {
             // Ruined throne, beyond the player movement clamp.
             block(
                 &pillar,
-                Vec3::new(0., 0.55, -6.7),
+                Vec3::new(0., 0.55, BACK_WALL_Z + 0.03),
                 Vec3::new(1.85, 1.05, 0.55),
             );
             block(
                 &red,
-                Vec3::new(0., 1.67, -6.89),
+                Vec3::new(0., 1.67, BACK_WALL_Z - 0.03),
                 Vec3::new(1.58, 1.45, 0.32),
             );
             for x in [-0.9, 0.9] {
                 block(
                     &brass,
-                    Vec3::new(x, 1.08, -6.65),
+                    Vec3::new(x, 1.08, BACK_WALL_Z + 0.03),
                     Vec3::new(0.22, 0.25, 0.55),
                 );
             }
         }
-        for x in [-5.0, 5.0] {
-            block(&wood, Vec3::new(x, 0.23, -5.7), Vec3::new(1.0, 0.46, 0.67));
+        for x in [-6.2, 6.2] {
+            block(
+                &wood,
+                Vec3::new(x, 0.23, BACK_WALL_Z),
+                Vec3::new(1.0, 0.46, 0.67),
+            );
         }
         // The faded inlay gives the duelling floor a readable centre without resembling a warning ring.
         block(
             &brass,
-            Vec3::new(0.0, 0.008, -5.95),
-            Vec3::new(11.9, 0.012, 0.075),
+            Vec3::new(0.0, 0.008, ARENA_Z_MIN + 0.35),
+            Vec3::new(2.0 * ARENA_HALF_WIDTH + 0.55, 0.012, 0.075),
         );
         block(
             &brass,
-            Vec3::new(0.0, 0.008, 5.25),
-            Vec3::new(11.9, 0.012, 0.075),
+            Vec3::new(0.0, 0.008, ARENA_Z_MAX - 0.30),
+            Vec3::new(2.0 * ARENA_HALF_WIDTH + 0.55, 0.012, 0.075),
         );
+        for x in [-ARENA_HALF_WIDTH, ARENA_HALF_WIDTH] {
+            block(
+                &brass,
+                Vec3::new(x, 0.008, (ARENA_Z_MAX + ARENA_Z_MIN) * 0.5),
+                Vec3::new(0.055, 0.012, ARENA_Z_MAX - ARENA_Z_MIN),
+            );
+        }
         drop(block);
         let inlay = materials.add(StandardMaterial {
             base_color: Color::srgb(0.30, 0.25, 0.18),
@@ -392,13 +420,29 @@ pub(super) fn setup(
         ));
         // Reuse the game's textured ruin meshes. Decorative objects stay beyond the movement clamp.
         for (file, x, z, sx, sy, sz, rotation) in [
-            ("arch.glb", 0.0, -7.65, 5.0, 5.5, 1.0, 0.0),
-            ("pillar.glb", -5.85, -7.15, 0.92, 4.10, 0.92, 0.15),
-            ("pillar.glb", 5.85, -7.15, 0.92, 4.10, 0.92, -0.12),
-            ("wall.glb", -4.1, -7.55, 3.0, 3.9, 0.82, 0.0),
-            ("wall.glb", 4.1, -7.55, 3.0, 3.5, 0.82, 0.0),
-            ("rock.glb", -6.45, -4.8, 1.00, 0.64, 1.0, 0.38),
-            ("rock.glb", 6.45, -3.3, 1.10, 0.68, 1.0, -0.4),
+            ("arch.glb", 0.0, BACK_WALL_Z - 0.65, 5.0, 5.5, 1.0, 0.0),
+            (
+                "pillar.glb",
+                -7.1,
+                BACK_WALL_Z - 0.12,
+                0.92,
+                4.10,
+                0.92,
+                0.15,
+            ),
+            (
+                "pillar.glb",
+                7.1,
+                BACK_WALL_Z - 0.12,
+                0.92,
+                4.10,
+                0.92,
+                -0.12,
+            ),
+            ("wall.glb", -5.1, BACK_WALL_Z - 0.5, 3.0, 3.9, 0.82, 0.0),
+            ("wall.glb", 5.1, BACK_WALL_Z - 0.5, 3.0, 3.5, 0.82, 0.0),
+            ("rock.glb", -SIDE_WALL_X - 0.45, -6.0, 1.00, 0.64, 1.0, 0.38),
+            ("rock.glb", SIDE_WALL_X + 0.45, -4.1, 1.10, 0.68, 1.0, -0.4),
         ] {
             commands.spawn((
                 Name::new("Weathered arena architecture"),
@@ -412,12 +456,12 @@ pub(super) fn setup(
         }
         if arena.duel.chapter2 {
             for (i, (x, z)) in [
-                (-6.05, -5.7),
-                (6.05, -5.7),
-                (-6.05, -0.5),
-                (6.05, -0.5),
-                (-3.3, -6.8),
-                (3.3, -6.8),
+                (-SIDE_WALL_X, -7.0),
+                (SIDE_WALL_X, -7.0),
+                (-SIDE_WALL_X, -0.7),
+                (SIDE_WALL_X, -0.7),
+                (-4.2, BACK_WALL_Z + 0.08),
+                (4.2, BACK_WALL_Z + 0.08),
             ]
             .into_iter()
             .enumerate()
@@ -789,7 +833,7 @@ fn cue_text(cue: Cue) -> (String, Color) {
             GOLD,
         ),
         Cue::UltimateWindup(class) => (
-            format!("✦ {} · подготовка", class.ultimate_name()),
+            format!("{} · подготовка", class.ultimate_name()),
             Color::srgb(0.94, 0.82, 1.0),
         ),
         Cue::UltimateImpact(class, hit) => (
@@ -947,16 +991,29 @@ pub(super) fn update_view(
             let amplitude = if arena.mobile { 0.045 } else { 0.09 };
             Vec3::new((t * 45.0).sin(), (t * 32.0).cos() * 0.35, 0.0) * amplitude * fade
         });
+        // Preserve the arena's readable close view; only lift and pull the
+        // camera a little wider when fighters separate. On portrait screens
+        // prioritize the player's warning circles without showing tiny actors.
+        let separation = player.distance(enemy);
+        let spread = ((separation - 4.3) / 8.0).clamp(0.0, 1.0);
+        let shift = (enemy - player).clamp_length_max(6.0) * (spread * 0.22);
+        let side = if arena.mobile { 2.35 } else { 2.85 };
+        let height = if arena.mobile { 4.85 } else { 4.55 };
+        let depth = if arena.mobile { 7.10 } else { 6.70 };
         let position = Vec3::new(
-            (player.x * 0.68 + 3.05).clamp(-5.65, 5.65),
-            3.98,
-            player.z * 0.65 + 6.10,
+            (player.x * 0.68 + side + shift.x).clamp(-ARENA_HALF_WIDTH, ARENA_HALF_WIDTH),
+            height + spread * 1.2,
+            player.z * 0.65 + depth + shift.z + spread * 1.25,
         ) + shake;
         cam.translation = cam
             .translation
             .lerp(position, 1.0 - (-time.delta_secs() * 6.0).exp());
         cam.look_at(
-            Vec3::new(player.x * 0.67, 0.68, player.z * 0.69 - 0.55),
+            Vec3::new(
+                player.x * 0.67 + shift.x,
+                0.68,
+                player.z * 0.69 - 0.55 + shift.z,
+            ),
             Vec3::Y,
         );
     }

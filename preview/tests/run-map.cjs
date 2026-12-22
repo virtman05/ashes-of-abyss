@@ -459,3 +459,15 @@ for(const id of ["marsh-ambush","old-bridge","shield-watch","glass-archive","rui
  call(miniLab,"returned");
 }
 console.log("PASS: six isolated miniboss training encounters, no relic farming");
+
+const runeRun=setup();
+call(runeRun,"equipRune","unavailable");assert.equal(state(runeRun).rune,null);
+call(runeRun,"equipRune","blood");assert.equal(state(runeRun).rune,"blood");
+let runeReload=reload(runeRun);assert.equal(state(runeReload).rune,"blood");
+open(runeReload,"north-gate");assert.match(active(runeReload).src,/&rune=blood/);
+call(runeReload,"equipRune","ember");assert.equal(state(runeReload).rune,"blood");
+win(runeReload,85);call(runeReload,"equipRune","frost");assert.equal(state(runeReload).rune,"frost");
+assert.equal(state(reload(runeReload)).rune,"frost");
+assert.equal(runeReload.value('newCycle(1,0,run).rune'),"frost");
+call(runeReload,"equipRune","frost");assert.equal(state(runeReload).rune,null);
+console.log("PASS: runes selected independently, saved, locked during combat and inherited in NG+");

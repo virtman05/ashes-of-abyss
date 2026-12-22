@@ -6,7 +6,7 @@ mod web;
 
 use bevy::{app::Animation, prelude::*, transform::TransformSystem};
 use duel::{
-    roll_distance, Armor, BossRelic, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move,
+    roll_distance, Armor, BossRelic, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move, Rune,
     SetPiece, Shot, Technique, Weapon, DODGE_MOVEMENT,
 };
 
@@ -103,6 +103,7 @@ impl Default for Arena {
                 })
                 .with_cards(Cards::from_query(&web::duel_cards()))
                 .with_boss_relic(BossRelic::from_query(&web::duel_piece("bossrelic")))
+                .with_rune(Rune::from_query(&web::duel_piece("rune")))
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
                 .with_shield(web::is_shield())
@@ -362,6 +363,7 @@ fn update_duel(
     }
     let back = player.translation - target.translation;
     let pursuit = back.normalize_or_zero();
+    let walk_dt = dt * arena.duel.frost_walk_scale();
     if arena.duel.target.free() {
         if pursuit != Vec3::ZERO {
             rotate(&mut target, pursuit);
@@ -370,19 +372,20 @@ fn update_duel(
             let distance = back.length();
             if distance < 3.1 {
                 target.translation =
-                    inside(target.translation - pursuit * (1.45 * dt).min(3.1 - distance));
+                    inside(target.translation - pursuit * (1.45 * walk_dt).min(3.1 - distance));
                 arena.duel.target.pose = Move::Walk;
             } else if distance > 5.2 {
                 target.translation =
-                    inside(target.translation + pursuit * (1.65 * dt).min(distance - 5.2));
+                    inside(target.translation + pursuit * (1.65 * walk_dt).min(distance - 5.2));
                 arena.duel.target.pose = Move::Walk;
             } else {
                 arena.duel.target.pose = Move::Idle;
             }
         } else if back.length() > (if arena.duel.queen { 1.95 } else { 1.53 }) {
             let approach = if arena.duel.queen { 1.95 } else { 1.53 };
-            target.translation =
-                inside(target.translation + pursuit * (1.8 * dt).min(back.length() - approach));
+            target.translation = inside(
+                target.translation + pursuit * (1.8 * walk_dt).min(back.length() - approach),
+            );
             arena.duel.target.pose = Move::Walk;
         } else {
             arena.duel.target.pose = Move::Idle;
@@ -616,7 +619,7 @@ fn update_duel(
             false,
         );
     }
-    if hp[1] > arena.duel.target_hp {
+    if hp[1].saturating_sub(arena.duel.target_hp) > arena.duel.periodic_damage {
         let (power, magic) = effects::impact_class(action, arena.duel.class);
         web::duel_sound(if magic {
             "spell-impact"
@@ -633,6 +636,14 @@ fn update_duel(
             magic,
         );
     }
+    if arena.duel.rune_flash {
+        effects::rune_burst(
+            &mut commands,
+            &effects,
+            target.translation + Vec3::Y * 0.98,
+            arena.duel.rune,
+        );
+    }
     if matches!(cue, Some(Cue::Parry | Cue::ShieldBlock | Cue::Block(_))) {
         effects::burst(
             &mut commands,
@@ -645,7 +656,11 @@ fn update_duel(
     let hp_after = [arena.duel.player_hp, arena.duel.target_hp];
     let away_from_player = final_delta.normalize_or_zero();
     for index in 0..hp.len() {
-        if hp_after[index] < hp[index] && !(index == 0 && matches!(cue, Some(Cue::Block(_)))) {
+        if hp_after[index] < hp[index]
+            && !(index == 0 && matches!(cue, Some(Cue::Block(_))))
+            && !(index == 1
+                && hp[index].saturating_sub(hp_after[index]) <= arena.duel.periodic_damage)
+        {
             arena.flinches[index] = Some(Flinch {
                 elapsed: 0.0,
                 away: if index == 0 {

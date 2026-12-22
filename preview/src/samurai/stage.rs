@@ -1450,7 +1450,14 @@ pub(super) fn update_view(
         mana_available(duel.parry_left, 20.0),
         duel.mana,
     );
-    let mut build = duel.boss_status();
+    let mut build = duel.rune_status();
+    let boss = duel.boss_status();
+    if build.is_empty() {
+        build = boss;
+    } else if !boss.is_empty() {
+        build.push_str(" · ");
+        build.push_str(&boss);
+    }
     let technique = duel.technique_status();
     if build.is_empty() {
         build = technique;

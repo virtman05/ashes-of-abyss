@@ -33,6 +33,7 @@ pub(super) struct Effects {
     dust_mesh: Handle<Mesh>,
     gold: Handle<StandardMaterial>,
     violet: Handle<StandardMaterial>,
+    rune_colors: [Handle<StandardMaterial>; 3],
     dust: Handle<StandardMaterial>,
     trail_reported: [bool; 2],
     ribbon_visible: [bool; 2],
@@ -84,6 +85,18 @@ pub(super) fn setup(
         unlit: true,
         ..default()
     });
+    let rune_colors = [
+        Color::srgb(0.95, 0.12, 0.2),
+        Color::srgb(1.0, 0.36, 0.05),
+        Color::srgb(0.3, 0.82, 1.0),
+    ]
+    .map(|color| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            ..default()
+        })
+    });
     let dust = materials.add(StandardMaterial {
         base_color: Color::srgba(0.62, 0.54, 0.40, 0.30),
         unlit: true,
@@ -105,6 +118,7 @@ pub(super) fn setup(
         dust_mesh,
         gold,
         violet,
+        rune_colors,
         dust,
         trail_reported: [false; 2],
         ribbon_visible: [false; 2],
@@ -287,6 +301,40 @@ pub(super) fn weapon_ribbons(
         }
     }
 }
+pub(super) fn rune_burst(
+    commands: &mut Commands,
+    effects: &Effects,
+    center: Vec3,
+    rune: super::duel::Rune,
+) {
+    use super::duel::Rune;
+    let color = match rune {
+        Rune::Blood => 0,
+        Rune::Ember => 1,
+        Rune::Frost => 2,
+        _ => return,
+    };
+    for i in 0..8 {
+        let angle = i as f32 * 2.399963;
+        let dir = Vec3::new(angle.cos(), 0.35 + (i % 3) as f32 * 0.25, angle.sin()).normalize();
+        let size = Vec3::new(0.045, 0.045, 0.15);
+        commands.spawn((
+            Name::new("Rune effect"),
+            Particle {
+                age: 0.0,
+                duration: 0.42,
+                speed: dir * 2.0,
+                size,
+            },
+            Mesh3d(effects.spark_mesh.clone()),
+            MeshMaterial3d(effects.rune_colors[color].clone()),
+            Transform::from_translation(center)
+                .with_rotation(Quat::from_rotation_arc(Vec3::Z, dir))
+                .with_scale(size),
+        ));
+    }
+}
+
 pub(super) fn burst(
     commands: &mut Commands,
     effects: &Effects,

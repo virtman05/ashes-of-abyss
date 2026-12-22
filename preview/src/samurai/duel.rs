@@ -531,9 +531,34 @@ impl BossRelic {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rune {
+    #[default]
+    None,
+    Blood,
+    Ember,
+    Frost,
+}
+impl Rune {
+    pub fn from_query(id: &str) -> Self {
+        match id {
+            "blood" => Self::Blood,
+            "ember" => Self::Ember,
+            "frost" => Self::Frost,
+            _ => Self::None,
+        }
+    }
+}
+
 pub struct Duel {
     pub gear: Gear,
     pub boss_relic: BossRelic,
+    pub rune: Rune,
+    rune_stacks: u8,
+    rune_left: f32,
+    rune_ticks: u8,
+    pub rune_flash: bool,
+    pub periodic_damage: u8,
     boss_relic_left: f32,
     boss_last_skill: u8,
     pub cards: Cards,
@@ -597,6 +622,12 @@ impl Default for Duel {
         Self {
             gear: Gear::Standard,
             boss_relic: BossRelic::None,
+            rune: Rune::None,
+            rune_stacks: 0,
+            rune_left: 0.0,
+            rune_ticks: 0,
+            rune_flash: false,
+            periodic_damage: 0,
             boss_relic_left: 0.0,
             boss_last_skill: 0,
             cards: Cards::default(),
@@ -967,6 +998,108 @@ impl Duel {
         self
     }
 
+    pub fn with_rune(mut self, rune: Rune) -> Self {
+        self.rune = rune;
+        self
+    }
+
+    pub fn frost_walk_scale(&self) -> f32 {
+        if self.rune == Rune::Frost && self.rune_left > 0.0 {
+            0.65
+        } else {
+            1.0
+        }
+    }
+
+    fn rune_hit(&mut self, cue: Cue) -> u8 {
+        let normal = matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _));
+        let q = matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
+        let e = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _));
+        match self.rune {
+            Rune::Blood if normal && self.rune_ticks == 0 => {
+                if self.rune_left <= 0.0 {
+                    self.rune_stacks = 0;
+                }
+                self.rune_stacks += 1;
+                self.rune_left = 5.0;
+                if self.rune_stacks == 3 {
+                    self.rune_stacks = 0;
+                    self.rune_ticks = 3;
+                    self.rune_left = 1.0;
+                    self.rune_flash = true;
+                }
+                0
+            }
+            Rune::Ember if q && self.rune_ticks == 0 => {
+                self.rune_ticks = 3;
+                self.rune_left = 1.0;
+                self.rune_flash = true;
+                0
+            }
+            Rune::Ember if e && self.rune_ticks > 0 => {
+                self.rune_flash = true;
+                let bonus = self.rune_ticks * 5 + 3;
+                self.rune_ticks = 0;
+                self.rune_left = 0.0;
+                bonus
+            }
+            Rune::Frost if e && self.rune_left <= 0.0 => {
+                self.rune_left = 5.0;
+                self.rune_flash = true;
+                0
+            }
+            Rune::Frost
+                if normal
+                    && self.rune_left > 0.0
+                    && matches!(self.target.pose, Move::Open | Move::Countered) =>
+            {
+                self.rune_left = 0.0;
+                self.rune_flash = true;
+                18
+            }
+            _ => 0,
+        }
+    }
+
+    fn rune_tick_damage(&mut self, dt: f32) -> u8 {
+        self.rune_left -= dt;
+        if self.rune_ticks == 0 {
+            if self.rune_left <= 0.0 {
+                self.rune_left = 0.0;
+                self.rune_stacks = 0;
+            }
+            return 0;
+        }
+        let mut damage = 0;
+        while self.rune_ticks > 0 && self.rune_left <= 0.0 {
+            self.rune_ticks -= 1;
+            self.rune_left += 1.0;
+            damage += if self.rune == Rune::Blood { 4 } else { 5 };
+        }
+        if self.rune_ticks == 0 {
+            self.rune_left = 0.0;
+        }
+        damage
+    }
+
+    pub fn rune_status(&self) -> String {
+        match self.rune {
+            Rune::None => String::new(),
+            Rune::Blood if self.rune_ticks > 0 => {
+                format!("Кровотечение · {}×4 HP", self.rune_ticks)
+            }
+            Rune::Blood => format!("Кровь · {}/3 попаданий", self.rune_stacks),
+            Rune::Ember if self.rune_ticks > 0 => {
+                format!("Горение · {}×5 HP · E взрыв", self.rune_ticks)
+            }
+            Rune::Ember => "Пламя · попадание Q".into(),
+            Rune::Frost if self.rune_left > 0.0 => {
+                format!("Холод · {:.0} с · контрудар +18", self.rune_left.ceil())
+            }
+            Rune::Frost => "Иней · попадание E".into(),
+        }
+    }
+
     pub fn with_boss_relic(mut self, relic: BossRelic) -> Self {
         self.boss_relic = relic;
         self
@@ -1252,7 +1385,8 @@ impl Duel {
             .with_equipment(self.weapon, self.armor)
             .with_kit(self.kit)
             .with_cards(self.cards)
-            .with_boss_relic(self.boss_relic);
+            .with_boss_relic(self.boss_relic)
+            .with_rune(self.rune);
         self.start_hp = hp;
         self.player_hp = hp;
     }
@@ -1349,6 +1483,33 @@ impl Duel {
         }
     }
 
+    fn damage_target(&mut self, damage: u8) -> Option<Cue> {
+        self.target_hp = self.target_hp.saturating_sub(damage);
+        if self.target_hp == 0 {
+            self.won = true;
+            self.target = Action::new(Move::Down);
+            return Some(Cue::Win);
+        }
+        if (self.elite || self.mini)
+            && (self.boss
+                && (self.boss_phase == 1
+                    && u16::from(self.target_hp) <= u16::from(self.enemy_hp_max()) * 2 / 3
+                    || self.boss_phase == 2 && self.target_hp <= self.enemy_hp_max() / 3)
+                || !self.boss && !self.elite_phase_two && self.target_hp <= self.enemy_hp_max() / 2)
+        {
+            if self.boss {
+                self.boss_phase += 1;
+            }
+            self.elite_phase_two = true;
+            self.elite_pattern = 0;
+            self.target = Action::new(Move::Open);
+            self.target_wait = 0.50;
+            self.target_missed = false;
+            return Some(Cue::ElitePhase);
+        }
+        None
+    }
+
     fn absorb_relic(&mut self, damage: u8) -> u8 {
         if self.gear == Gear::Bastion && self.relic_barrier_left > 0.0 {
             self.relic_barrier_left = 0.0;
@@ -1364,6 +1525,8 @@ impl Duel {
     }
 
     pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
+        self.rune_flash = false;
+        self.periodic_damage = 0;
         if self.won || self.lost {
             return None;
         }
@@ -1385,6 +1548,7 @@ impl Duel {
         }
         self.parry_left = (self.parry_left - dt).max(0.0);
         self.target_wait = (self.target_wait - dt).max(0.0);
+        let periodic_damage = self.rune_tick_damage(dt);
         self.player.elapsed += dt;
         self.target.elapsed += dt;
         if let Move::Shoot(shot) = self.player.pose {
@@ -1461,7 +1625,9 @@ impl Duel {
                     } else {
                         damage
                     };
-                    let damage = damage.saturating_add(self.boss_hit_bonus(cue));
+                    let damage = damage
+                        .saturating_add(self.boss_hit_bonus(cue))
+                        .saturating_add(self.rune_hit(cue));
                     let cue = match cue {
                         Cue::Light(n, _) => Cue::Light(n, damage),
                         Cue::Dash(_) => Cue::Dash(damage),
@@ -1547,33 +1713,8 @@ impl Duel {
                     {
                         self.dash_left = (self.dash_left - 2.0).max(0.0);
                     }
-                    self.target_hp = self.target_hp.saturating_sub(damage);
-                    if self.target_hp == 0 {
-                        self.won = true;
-                        self.target = Action::new(Move::Down);
-                        outcome = Some(Cue::Win);
-                    } else if (self.elite || self.mini)
-                        && (self.boss
-                            && (self.boss_phase == 1
-                                && u16::from(self.target_hp)
-                                    <= u16::from(self.enemy_hp_max()) * 2 / 3
-                                || self.boss_phase == 2
-                                    && self.target_hp <= self.enemy_hp_max() / 3)
-                            || !self.boss
-                                && !self.elite_phase_two
-                                && self.target_hp <= self.enemy_hp_max() / 2)
-                    {
-                        // A distinct visible breath between phases: cancel any current strike,
-                        // then allow the player to reposition before the faster pattern.
-                        if self.boss {
-                            self.boss_phase += 1;
-                        }
-                        self.elite_phase_two = true;
-                        self.elite_pattern = 0;
-                        self.target = Action::new(Move::Open);
-                        self.target_wait = 0.50;
-                        self.target_missed = false;
-                        outcome = Some(Cue::ElitePhase);
+                    if let Some(result) = self.damage_target(damage) {
+                        outcome = Some(result);
                     } else {
                         // King's stance absorbs ordinary stagger; the player must respect attacks.
                         // Phase transitions, parries, and a timed heavy interrupt remain real openings.
@@ -1617,6 +1758,14 @@ impl Duel {
                     self.combo_hits = 0;
                 }
                 outcome = Some(Cue::Miss);
+            }
+        }
+        // A periodic tick must not discard a projectile that landed in the same frame.
+        if periodic_damage > 0 && !self.won {
+            self.rune_flash = true;
+            self.periodic_damage = periodic_damage.min(self.target_hp);
+            if let Some(result) = self.damage_target(periodic_damage) {
+                outcome = Some(result);
             }
         }
         let spell = self.target.pose.is_cast();
@@ -4038,5 +4187,132 @@ mod boss_relic_tests {
         assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 28)));
         d.ranged_hit = Some((Shot::Volley, 1.0));
         assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 14)));
+    }
+}
+
+#[cfg(test)]
+mod rune_tests {
+    use super::*;
+    fn hit(d: &mut Duel, action: Move, distance: f32, target: Move) -> Option<Cue> {
+        d.target_wait = 100.0;
+        d.target = Action::new(target);
+        d.player = Action::new(action);
+        let contact = match action {
+            Move::Dash => 0.235,
+            Move::Heavy => HEAVY_CONTACT,
+            _ => LIGHT_CONTACT,
+        };
+        d.tick(contact + 0.01, distance, 1.0)
+    }
+    #[test]
+    fn blood_requires_hits_and_expires_then_ticks_exactly_three_times() {
+        let mut d = Duel::new(false).with_rune(Rune::Blood);
+        d.target_hp = 240;
+        hit(&mut d, Move::Light(1), 6.0, Move::Idle);
+        assert_eq!(d.rune_stacks, 0);
+        hit(&mut d, Move::Light(1), 1.3, Move::Idle);
+        assert_eq!(d.rune_stacks, 1);
+        d.target = Action::new(Move::Idle);
+        d.player = Action::new(Move::Idle);
+        d.tick(5.1, 5.0, 1.0);
+        assert_eq!(d.rune_stacks, 0);
+        for _ in 0..3 {
+            hit(&mut d, Move::Light(1), 1.3, Move::Idle);
+        }
+        assert_eq!(d.rune_ticks, 3);
+        assert!(d.rune_flash);
+        d.target = Action::new(Move::Idle);
+        d.player = Action::new(Move::Idle);
+        let hp = d.target_hp;
+        for i in 1..=3 {
+            d.tick(1.0, 6.0, 1.0);
+            assert_eq!(d.target_hp, hp - i * 4);
+        }
+        d.tick(2.0, 6.0, 1.0);
+        assert_eq!(d.target_hp, hp - 12);
+    }
+    #[test]
+    fn burn_detonation_uses_remaining_ticks_and_combines_with_boss_relic() {
+        let mut d = Duel::new(false)
+            .with_rune(Rune::Ember)
+            .with_boss_relic(BossRelic::Eclipse);
+        d.target_hp = 240;
+        hit(&mut d, Move::Dash, 6.0, Move::Idle);
+        assert_eq!(d.rune_ticks, 0);
+        assert_eq!(
+            hit(&mut d, Move::Dash, 1.3, Move::Idle),
+            Some(Cue::Dash(31))
+        );
+        assert_eq!(d.rune_ticks, 3);
+        assert_eq!(
+            hit(&mut d, Move::Heavy, 1.3, Move::Idle),
+            Some(Cue::Heavy(47))
+        );
+        assert_eq!(d.rune_ticks, 0);
+        assert_eq!(
+            hit(&mut d, Move::Heavy, 1.3, Move::Idle),
+            Some(Cue::Heavy(15))
+        );
+        d.restart();
+        assert_eq!(d.rune, Rune::Ember);
+        assert_eq!(d.rune_ticks, 0);
+    }
+    #[test]
+    fn frost_slow_is_limited_and_shatters_only_in_recovery() {
+        let mut d = Duel::new(false).with_rune(Rune::Frost);
+        d.target_hp = 240;
+        assert_eq!(d.frost_walk_scale(), 1.0);
+        hit(&mut d, Move::Heavy, 5.0, Move::Idle);
+        assert_eq!(d.frost_walk_scale(), 1.0);
+        hit(&mut d, Move::Heavy, 1.3, Move::Idle);
+        assert_eq!(d.frost_walk_scale(), 0.65);
+        let time = d.rune_left;
+        hit(&mut d, Move::Heavy, 1.3, Move::Idle);
+        assert!(d.rune_left < time);
+        assert_eq!(
+            hit(&mut d, Move::Light(1), 1.3, Move::Idle),
+            Some(Cue::Light(1, 16))
+        );
+        assert_eq!(
+            hit(&mut d, Move::Light(1), 1.3, Move::Countered),
+            Some(Cue::Light(1, 34))
+        );
+        assert_eq!(d.frost_walk_scale(), 1.0);
+    }
+    #[test]
+    fn periodic_damage_obeys_boss_phases_and_can_win_without_staggering() {
+        let mut d = Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_rune(Rune::Ember);
+        d.target_hp = 142;
+        d.rune_ticks = 3;
+        d.rune_left = 0.1;
+        d.target = Action::new(Move::Cleave);
+        assert_eq!(d.tick(0.2, 6.0, 1.0), Some(Cue::ElitePhase));
+        assert_eq!(d.boss_phase, 2);
+        assert_eq!(d.target.pose, Move::Open);
+        d.target_hp = 4;
+        assert_eq!(d.tick(1.0, 6.0, 1.0), Some(Cue::Win));
+        assert!(d.won);
+        assert_eq!(d.target.pose, Move::Down);
+        assert_eq!(d.tick(1.0, 6.0, 1.0), None);
+    }
+    #[test]
+    fn ranged_runes_respect_actual_projectile_and_shield_contact() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_rune(Rune::Blood)
+            .with_shield(true);
+        d.target_hp = 240;
+        d.target_wait = 100.0;
+        d.target = Action::new(Move::Guard);
+        d.ranged_hit = Some((Shot::Normal, 1.0));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::ShieldBlock));
+        assert_eq!(d.rune_stacks, 0);
+        d.target = Action::new(Move::Idle);
+        d.ranged_hit = Some((Shot::Normal, 1.0));
+        d.tick(0.01, 4.0, 1.0);
+        assert_eq!(d.rune_stacks, 1);
     }
 }

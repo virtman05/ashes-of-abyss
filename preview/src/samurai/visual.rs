@@ -35,7 +35,7 @@ const NAMES: [&str; 14] = [
 ];
 
 #[derive(Resource)]
-pub(super) struct SamuraiModel(Handle<Gltf>);
+pub(super) struct SamuraiModel(Handle<Gltf>, Option<Handle<Gltf>>);
 
 #[derive(Component)]
 pub(super) struct Fallback;
@@ -63,6 +63,8 @@ impl Clips {
             Move::Parry | Move::Guard => "Parry",
             Move::Cast => "HeavyCombo",
             Move::Dash | Move::Lunge => "Dash",
+            Move::Shoot(_) => "Idle",
+            Move::Backstep => "Walk",
             Move::Retreat => "Walk",
             Move::CloseSlash(1) => "Light1",
             Move::CloseSlash(_) => "Light2",
@@ -104,8 +106,12 @@ pub(super) struct FighterAnimation {
     current: Move,
 }
 
-pub(super) fn load_model(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.insert_resource(SamuraiModel(assets.load(MODEL)));
+pub(super) fn load_model(mut commands: Commands, assets: Res<AssetServer>, arena: Res<Arena>) {
+    commands.insert_resource(SamuraiModel(
+        assets.load(MODEL),
+        (arena.duel.class == super::duel::FighterClass::Archer)
+            .then(|| assets.load("models/characters/archer/eirin.glb")),
+    ));
 }
 
 pub(super) fn resolve_model(
@@ -120,51 +126,60 @@ pub(super) fn resolve_model(
     let Some(pending) = pending else {
         return;
     };
-    match assets.get_load_states(pending.0.id()) {
-        Some((LoadState::Failed(problem), _, _))
-        | Some((_, _, RecursiveDependencyLoadState::Failed(problem))) => {
-            error!("Samurai model unavailable: {problem}");
+    for handle in std::iter::once(&pending.0).chain(pending.1.iter()) {
+        match assets.get_load_states(handle.id()) {
+            Some((LoadState::Failed(problem), _, _))
+            | Some((_, _, RecursiveDependencyLoadState::Failed(problem))) => {
+                error!("Samurai model unavailable: {problem}");
+                arena.model_problem = true;
+                commands.remove_resource::<SamuraiModel>();
+                return;
+            }
+            _ if !assets.is_loaded_with_dependencies(handle.id()) => return,
+            _ => {}
+        }
+    }
+    for (root, &actor) in &roots {
+        let handle = if actor == Actor::Player {
+            pending.1.as_ref().unwrap_or(&pending.0)
+        } else {
+            &pending.0
+        };
+        let Some(gltf) = gltfs.get(handle) else {
+            return;
+        };
+        let Some(scene) = gltf.default_scene.as_ref().or_else(|| gltf.scenes.first()) else {
+            arena.model_problem = true;
+            commands.remove_resource::<SamuraiModel>();
+            return;
+        };
+        if !gltf.named_animations.contains_key("Idle")
+            || !gltf.named_animations.contains_key("Walk")
+        {
+            error!("Samurai glTF requires named Idle and Walk clips");
             arena.model_problem = true;
             commands.remove_resource::<SamuraiModel>();
             return;
         }
-        _ if !assets.is_loaded_with_dependencies(pending.0.id()) => return,
-        _ => {}
-    }
-    let Some(gltf) = gltfs.get(&pending.0) else {
-        return;
-    };
-    let Some(scene) = gltf.default_scene.as_ref().or_else(|| gltf.scenes.first()) else {
-        arena.model_problem = true;
-        commands.remove_resource::<SamuraiModel>();
-        return;
-    };
-    if !gltf.named_animations.contains_key("Idle") || !gltf.named_animations.contains_key("Walk") {
-        error!("Samurai glTF requires named Idle and Walk clips");
-        arena.model_problem = true;
-        commands.remove_resource::<SamuraiModel>();
-        return;
-    }
-    let named: Vec<_> = NAMES
-        .into_iter()
-        .filter_map(|name| gltf.named_animations.get(name).map(|h| (name, h.clone())))
-        .collect();
-    let (graph, nodes) = AnimationGraph::from_clips(named.iter().map(|(_, clip)| clip.clone()));
-    let indices = named
-        .into_iter()
-        .zip(nodes)
-        .map(|((name, clip), node)| (name, (node, clip)))
-        .collect();
-    let binding = Clips {
-        graph: graphs.add(graph),
-        indices,
-    };
-    info!(
-        "Samurai animation clips: {:?}",
-        binding.indices.keys().collect::<Vec<_>>()
-    );
+        let named: Vec<_> = NAMES
+            .into_iter()
+            .filter_map(|name| gltf.named_animations.get(name).map(|h| (name, h.clone())))
+            .collect();
+        let (graph, nodes) = AnimationGraph::from_clips(named.iter().map(|(_, clip)| clip.clone()));
+        let indices = named
+            .into_iter()
+            .zip(nodes)
+            .map(|((name, clip), node)| (name, (node, clip)))
+            .collect();
+        let binding = Clips {
+            graph: graphs.add(graph),
+            indices,
+        };
+        info!(
+            "Samurai animation clips: {:?}",
+            binding.indices.keys().collect::<Vec<_>>()
+        );
 
-    for (root, &actor) in &roots {
         let child = commands
             .spawn((
                 PendingScene {
@@ -417,14 +432,24 @@ fn scene_ready(
             let name = names.get(entity).map(|name| name.as_str()).unwrap_or("");
             let storm = arena.duel.weapon == Weapon::Storm
                 && matches!(name, "Samurai_Blade.0" | "Samurai_Blade.1");
+            let archer = arena.duel.class == super::duel::FighterClass::Archer;
+            let longbow = archer
+                && arena.duel.weapon == Weapon::Longbow
+                && name.starts_with("Eirin_Recurve_Bow.")
+                && !name.ends_with(".2");
             let guard = arena.duel.armor == Armor::Guard
-                && name.starts_with("SamuraiArmor_")
-                && !name.starts_with("SamuraiArmor_Head");
-            if storm || guard {
+                && (name.starts_with("SamuraiArmor_") && !name.starts_with("SamuraiArmor_Head")
+                    || archer
+                        && (name.starts_with("Ranger_Body")
+                            || name.starts_with("Ranger_Pauldron")));
+
+            if storm || guard || longbow {
                 if let Ok(mesh) = materials_on_mesh.get(entity) {
                     if let Some(mut tint) = materials.get(&mesh.0).cloned() {
                         let color = tint.base_color.to_linear();
-                        tint.base_color = if storm {
+                        tint.base_color = if longbow {
+                            Color::srgb(0.82, 0.65, 0.32)
+                        } else if storm {
                             Color::srgb(0.37, 0.78, 0.98)
                         } else {
                             Color::linear_rgba(
@@ -617,8 +642,10 @@ pub(super) fn animate(
         };
         let (name, node, asset) = actor.clips.choose(pose);
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
-        let looping =
-            matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat) || name == "Idle";
+        let looping = matches!(
+            pose,
+            Move::Idle | Move::Walk | Move::Run | Move::Retreat | Move::Backstep
+        ) || name == "Idle";
         if actor.current != pose {
             // Strike and hit clips are the sole drivers of the real skeleton.
             let next = animation.stop_all().start(node).set_weight(1.0);

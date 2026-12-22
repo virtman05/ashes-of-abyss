@@ -325,3 +325,17 @@ call(barbWin,"advanceCycle");assert.equal(state(barbWin).fighter,"barbarian");as
 const malformed=setup([[initialV4,JSON.stringify({fighter:"barbarian",weapon:"storm",technique:"riposte"})]]);
 assert.equal(state(malformed).weapon,"axe");assert.equal(state(malformed).technique,null);
 console.log("PASS: class selection, compatibility, class-specific combat handshake, persistence and NG+ inheritance.");
+let archer=setup();
+call(archer,"chooseClass","archer");assert.equal(state(archer).weapon,"recurve");assert.equal(archer.value("hp(run)"),90);
+call(archer,"chooseTechnique","crimson-mark");assert.equal(state(archer).technique,null);
+call(archer,"chooseTechnique","eagle-eye");assert.equal(state(archer).technique,"eagle-eye");
+archer=reload(archer);assert.equal(state(archer).fighter,"archer");
+call(archer,"enter","north-gate");assert.match(active(archer).src,/&class=archer/);
+ready(archer);assert.equal(state(archer).visit.started,false);
+ready(archer,{fighter:"archer"});assert.equal(state(archer).visit.started,true);
+win(archer,80,{fighter:"archer"});assert.equal(state(archer).gold,30);
+call(archer,"equipSlot","weapon","longbow");assert.equal(state(archer).weapon,"longbow");
+call(archer,"chooseTechnique","arrow-chain");assert.equal(state(archer).technique,"arrow-chain");
+const archerWin=setup([[initialV4,JSON.stringify({...baseWin,fighter:"archer",weapon:"longbow",technique:"eagle-eye"})]]);
+call(archerWin,"advanceCycle");assert.equal(state(archerWin).fighter,"archer");assert.equal(state(archerWin).weapon,"longbow");assert.equal(archerWin.value("hp(run)"),110);
+console.log("PASS: archer loadout, health, compatibility, correct class handshake and NG+ inheritance.");

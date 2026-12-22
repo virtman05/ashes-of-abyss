@@ -352,6 +352,11 @@ pub(super) fn setup(
                 Visibility::Inherited,
             ))
             .id();
+        if actor == Actor::Player && arena.duel.class == super::duel::FighterClass::Archer {
+            commands
+                .entity(root)
+                .insert(crate::character::PlayerCharacter);
+        }
         commands.entity(root).with_children(|c| {
             c.spawn((
                 BuildRing(actor),
@@ -584,6 +589,17 @@ fn cue_text(cue: Cue) -> (String, Color) {
         Cue::Heavy(hit) => (
             format!("Круговой взмах · −{hit}"),
             Color::srgb(0.99, 0.79, 0.32),
+        ),
+        Cue::Arrow(shot, hit) => (
+            format!(
+                "{} · -{hit} HP",
+                match shot {
+                    super::duel::Shot::Normal => "Стрела",
+                    super::duel::Shot::Pierce => "Пробивная стрела",
+                    super::duel::Shot::Volley => "Веер стрел",
+                }
+            ),
+            GOLD,
         ),
         Cue::Dodge => ("Уворот".to_owned(), Color::srgb(0.46, 0.95, 0.8)),
         Cue::DodgeAvoided => (
@@ -962,6 +978,19 @@ pub(super) fn update_view(
         )
     {
         match duel.player.pose {
+            Move::Shoot(shot) if duel.player.elapsed < shot.contact() => {
+                text = match shot {
+                    super::duel::Shot::Normal => "Натяжение",
+                    super::duel::Shot::Pierce => "Пробивная стрела · натяжение",
+                    super::duel::Shot::Volley => "Веер стрел · натяжение",
+                }
+                .to_owned();
+                color = GOLD;
+            }
+            Move::Backstep => {
+                text = "Отскок".to_owned();
+                color = GOLD;
+            }
             Move::Light(n)
                 if duel.player.elapsed < super::duel::LIGHT_CONTACT + 0.075
                     && !matches!(duel.cue, Cue::Light(hit, _) if hit == n) =>
@@ -1083,6 +1112,7 @@ pub(super) fn update_view(
         available(duel.dash_left, 0.0),
         available(duel.heavy_left, 0.0),
         duel.rage,
+        available(duel.parry_left, 0.0),
     );
     web::duel_status(
         &format!(

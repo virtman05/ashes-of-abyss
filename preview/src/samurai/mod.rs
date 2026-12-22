@@ -541,14 +541,13 @@ fn update_duel(
             Cue::Parry | Cue::Block(_) | Cue::ShieldBlock | Cue::ShieldBreak => {
                 web::duel_sound("parry")
             }
-            Cue::ShieldRaise | Cue::CastWarning | Cue::EchoWarning | Cue::NovaWarning => {
-                web::duel_sound("warning")
-            }
+            Cue::ShieldRaise | Cue::CastWarning => web::duel_sound("warning"),
+            Cue::EchoWarning => web::duel_sound("queen-echo"),
+            Cue::NovaWarning => web::duel_sound("queen-nova"),
+            Cue::CleaveWarning => web::duel_sound("king-cleave"),
             Cue::CastInterrupted => web::duel_sound("parry"),
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
-            Cue::LungeWarning | Cue::ElitePhase | Cue::CleaveWarning => {
-                web::duel_sound("lunge-warning")
-            }
+            Cue::LungeWarning | Cue::ElitePhase => web::duel_sound("lunge-warning"),
             Cue::Win => web::duel_sound("victory"),
             Cue::Loss => web::duel_sound("defeat"),
             _ => {}

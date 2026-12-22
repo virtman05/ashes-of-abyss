@@ -225,7 +225,7 @@ fn scene_ready(
         {
             // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
             // Leave charcoal mask, black linen and plate on the same animated rig.
-            if (arena.duel.stalker || arena.duel.shield || arena.duel.mage)
+            if (arena.duel.stalker || arena.duel.shield || arena.duel.mage || arena.duel.boss)
                 && names.get(entity).is_ok_and(|name| {
                     matches!(
                         name.as_str(),
@@ -249,9 +249,9 @@ fn scene_ready(
                             )
                         } else if arena.duel.boss {
                             Color::linear_rgba(
-                                color.red * 0.22 + 0.02,
-                                color.green * 0.75 + 0.12,
-                                color.blue * 0.31,
+                                color.red * 0.18 + 0.035,
+                                color.green * 0.32 + 0.045,
+                                color.blue * 0.22 + 0.018,
                                 color.alpha,
                             )
                         } else if arena.duel.mage {
@@ -315,40 +315,145 @@ fn scene_ready(
                 info!("Ash mage focus mounted");
             }
         }
-        if data.actor == Actor::Target
-            && arena.duel.queen
-            && names.get(entity).is_ok_and(|n| n.as_str() == "Socket_Head")
-        {
-            let gold = materials.add(StandardMaterial {
-                base_color: Color::srgb(0.82, 0.59, 0.23),
-                metallic: 0.72,
-                ..default()
-            });
-            let jewel = materials.add(StandardMaterial {
-                base_color: Color::srgb(0.70, 0.33, 1.0),
-                emissive: Color::srgb(0.70, 0.33, 1.0).to_linear(),
-                ..default()
-            });
-            let band = meshes.add(Torus::new(0.16, 0.19));
-            let crystal = meshes.add(Cuboid::new(0.06, 0.13, 0.06));
-            commands.entity(entity).with_children(|c| {
-                c.spawn((
-                    Name::new("Queen crown band"),
-                    Mesh3d(band),
-                    MeshMaterial3d(gold),
-                    Transform::from_xyz(0.0, 0.10, 0.0),
-                ));
-                for i in 0..5 {
-                    let a = i as f32 * std::f32::consts::TAU / 5.0;
+        if data.actor == Actor::Target && arena.duel.boss {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            let queen = arena.duel.queen;
+            if name.starts_with("Samurai_Blade") {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            if name == "Socket_Head" {
+                let gold = materials.add(StandardMaterial {
+                    base_color: if queen {
+                        Color::srgb(0.82, 0.59, 0.23)
+                    } else {
+                        Color::srgb(0.36, 0.32, 0.18)
+                    },
+                    metallic: 0.72,
+                    ..default()
+                });
+                let color = if queen {
+                    Color::srgb(0.70, 0.33, 1.0)
+                } else {
+                    Color::srgb(0.52, 0.9, 0.28)
+                };
+                let jewel = materials.add(StandardMaterial {
+                    base_color: color,
+                    emissive: color.to_linear(),
+                    ..default()
+                });
+                let band = meshes.add(Torus::new(0.16, 0.20));
+                let crystal =
+                    meshes.add(Cuboid::new(0.075, if queen { 0.20 } else { 0.25 }, 0.075));
+                commands.entity(entity).with_children(|c| {
                     c.spawn((
-                        Name::new("Queen crown shard"),
-                        Mesh3d(crystal.clone()),
-                        MeshMaterial3d(jewel.clone()),
-                        Transform::from_xyz(a.sin() * 0.16, 0.19, a.cos() * 0.16),
+                        Name::new("Boss crown band"),
+                        Mesh3d(band),
+                        MeshMaterial3d(gold.clone()),
+                        Transform::from_xyz(0.0, 0.10, 0.0),
                     ));
-                }
-            });
-            info!("Queen crown mounted");
+                    for i in 0..5 {
+                        let a = i as f32 * std::f32::consts::TAU / 5.0;
+                        c.spawn((
+                            Name::new("Boss crown shard"),
+                            Mesh3d(crystal.clone()),
+                            MeshMaterial3d(if i % 2 == 0 {
+                                jewel.clone()
+                            } else {
+                                gold.clone()
+                            }),
+                            Transform::from_xyz(a.sin() * 0.17, 0.22, a.cos() * 0.17)
+                                .with_rotation(
+                                    Quat::from_rotation_y(a) * Quat::from_rotation_x(0.20),
+                                ),
+                        ));
+                    }
+                });
+                info!(
+                    "{}",
+                    if queen {
+                        "Queen crown mounted"
+                    } else {
+                        "King iron crown mounted"
+                    }
+                );
+            }
+            if name == "hand_r" {
+                let iron = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.30, 0.32, 0.30),
+                    metallic: 0.72,
+                    ..default()
+                });
+                let grip = materials.add(Color::srgb(0.23, 0.15, 0.09));
+                let color = if queen {
+                    Color::srgb(0.74, 0.38, 1.0)
+                } else {
+                    Color::srgb(0.53, 0.89, 0.25)
+                };
+                let gem = materials.add(StandardMaterial {
+                    base_color: color,
+                    emissive: color.to_linear(),
+                    ..default()
+                });
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Boss weapon grip"),
+                        Mesh3d(meshes.add(Cuboid::new(
+                            0.06,
+                            0.06,
+                            if queen { 1.12 } else { 0.34 },
+                        ))),
+                        MeshMaterial3d(grip),
+                        Transform::from_xyz(0.0, 0.04, if queen { 0.45 } else { 0.06 }),
+                    ));
+                    if queen {
+                        c.spawn((
+                            Name::new("Ash queen scepter crystal"),
+                            Mesh3d(meshes.add(Cuboid::new(0.19, 0.19, 0.19))),
+                            MeshMaterial3d(gem),
+                            Transform::from_xyz(0.0, 0.04, 1.02).with_rotation(Quat::from_euler(
+                                EulerRot::XYZ,
+                                0.55,
+                                0.55,
+                                0.75,
+                            )),
+                        ));
+                        c.spawn((
+                            Name::new("Ash queen scepter cage"),
+                            Mesh3d(meshes.add(Torus::new(0.15, 0.19))),
+                            MeshMaterial3d(iron),
+                            Transform::from_xyz(0.0, 0.04, 1.02)
+                                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                        ));
+                    } else {
+                        c.spawn((
+                            Name::new("Rot king greatblade"),
+                            Mesh3d(meshes.add(Cuboid::new(0.09, 0.23, 1.03))),
+                            MeshMaterial3d(iron.clone()),
+                            Transform::from_xyz(0.0, 0.04, 0.77),
+                        ));
+                        c.spawn((
+                            Name::new("Rot king venom vein"),
+                            Mesh3d(meshes.add(Cuboid::new(0.096, 0.042, 0.94))),
+                            MeshMaterial3d(gem),
+                            Transform::from_xyz(0.0, 0.04, 0.75),
+                        ));
+                        c.spawn((
+                            Name::new("Rot king blade crossguard"),
+                            Mesh3d(meshes.add(Cuboid::new(0.12, 0.40, 0.10))),
+                            MeshMaterial3d(iron),
+                            Transform::from_xyz(0.0, 0.04, 0.23),
+                        ));
+                    }
+                });
+                info!(
+                    "{}",
+                    if queen {
+                        "Queen scepter mounted"
+                    } else {
+                        "King greatblade mounted"
+                    }
+                );
+            }
         }
         if data.actor == Actor::Target
             && arena.duel.shield
@@ -999,6 +1104,9 @@ pub(super) fn emphasize_pose(
         } else if action.pose == Move::Down {
             pose.translation.y = -0.12;
             pose.rotation = Quat::from_rotation_z(0.75);
+        }
+        if scene.actor == Actor::Target && arena.duel.boss {
+            pose.scale = Vec3::splat(if arena.duel.queen { 1.10 } else { 1.23 });
         }
         *tr = pose;
     }

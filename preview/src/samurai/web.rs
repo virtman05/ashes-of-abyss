@@ -165,6 +165,12 @@ export function duel_sound(event) {
     lastSound.set(event,now);
     const t = now + 0.009;
     switch (event) {
+        case 'king-cleave':
+            tone(t,0.72,0.20,70,102,'triangle',0.10);grit(t+0.12,0.52,0.18,320,1230,1.8,0.16);break;
+        case 'queen-nova':
+            tone(t,0.70,0.13,340,510,'sine',0.13);tone(t+0.10,0.59,0.10,510,765,'sine',0.09);break;
+        case 'queen-echo':
+            tone(t,0.23,0.13,620,410,'triangle',0.025);tone(t+0.14,0.30,0.10,830,550,'sine',0.035);break;
         case 'magic': tone(t,0.22,0.16,550,170,'sine',0.02);grit(t+0.035,0.18,0.19,1800,680,1.3,0.035);break;
         case 'arrow': grit(t,0.12,0.28,2700,620,0.95,0.004); tone(t,0.09,0.12,290,140,'triangle'); break;
         case 'slash':

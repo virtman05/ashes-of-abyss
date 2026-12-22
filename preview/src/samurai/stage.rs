@@ -1122,6 +1122,9 @@ pub(super) fn update_view(
             Cue::LungeWarning => text = "Король гнили готовит выпад".to_owned(),
             Cue::LungeMiss => text = "Король гнили промахнулся".to_owned(),
             Cue::EliteOpen => text = "Король открыт · ответь ударом".to_owned(),
+            Cue::AreaBlast if duel.target.pose == Move::Cleave => {
+                text = "Тяжёлый клинок прошёл мимо".to_owned()
+            }
             Cue::ElitePhase => text = format!("Фаза {} · король меняет стойку", duel.elite_phase()),
             Cue::CloseWarning(1) if duel.elite_phase() == 3 => {
                 text = "Ложная связка · следом тяжёлый замах".to_owned()
@@ -1145,6 +1148,9 @@ pub(super) fn update_view(
             }
             Cue::CastWarning => "Печать королевы · выйди из круга".to_owned(),
             Cue::CastMiss => "Печать рассеяна".to_owned(),
+            Cue::AreaBlast if duel.target.pose == Move::Nova => {
+                "Кольцо рассеялось · безопасная зона".to_owned()
+            }
             Cue::AreaWindup => "Волна пепла · выйди или увернись".to_owned(),
             _ => text,
         };

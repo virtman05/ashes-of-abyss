@@ -1008,14 +1008,20 @@ pub(super) fn update_view(
         cam.translation = cam
             .translation
             .lerp(position, 1.0 - (-time.delta_secs() * 6.0).exp());
-        cam.look_at(
+        let look = if arena.mobile {
+            Vec3::new(
+                player.x + shift.x * 0.15,
+                0.68,
+                player.z - 0.35 + shift.z * 0.20,
+            )
+        } else {
             Vec3::new(
                 player.x * 0.67 + shift.x,
                 0.68,
                 player.z * 0.69 - 0.55 + shift.z,
-            ),
-            Vec3::Y,
-        );
+            )
+        };
+        cam.look_at(look, Vec3::Y);
     }
     if let Ok((mut tr, mut visible, material)) = feedback.get_single_mut() {
         let flash = arena.flash.filter(|(_, _, timer)| *timer > 0.0);

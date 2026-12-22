@@ -262,6 +262,51 @@ fn scene_ready(
                                 color.blue * 0.22 + 0.018,
                                 color.alpha,
                             )
+                        } else if arena.duel.mini {
+                            let d = &arena.duel;
+                            if d.stalker {
+                                Color::linear_rgba(
+                                    color.red * 0.20 + 0.025,
+                                    color.green * 0.55 + 0.05,
+                                    color.blue * 0.24 + 0.03,
+                                    color.alpha,
+                                )
+                            } else if d.mage {
+                                Color::linear_rgba(
+                                    color.red * 0.44 + 0.13,
+                                    color.green * 0.15 + 0.025,
+                                    color.blue * 0.72 + 0.20,
+                                    color.alpha,
+                                )
+                            } else if d.shield {
+                                Color::linear_rgba(
+                                    color.red * 0.64 + 0.21,
+                                    color.green * 0.46 + 0.10,
+                                    color.blue * 0.18 + 0.02,
+                                    color.alpha,
+                                )
+                            } else if d.elite && d.chapter2 {
+                                Color::linear_rgba(
+                                    color.red * 0.15 + 0.025,
+                                    color.green * 0.22 + 0.04,
+                                    color.blue * 0.48 + 0.15,
+                                    color.alpha,
+                                )
+                            } else if d.elite {
+                                Color::linear_rgba(
+                                    color.red * 0.44 + 0.14,
+                                    color.green * 0.19 + 0.025,
+                                    color.blue * 0.15 + 0.025,
+                                    color.alpha,
+                                )
+                            } else {
+                                Color::linear_rgba(
+                                    color.red * 0.36 + 0.33,
+                                    color.green * 0.35 + 0.29,
+                                    color.blue * 0.28 + 0.22,
+                                    color.alpha,
+                                )
+                            }
                         } else if arena.duel.mage {
                             Color::linear_rgba(
                                 color.red * 0.42 + 0.09,
@@ -466,7 +511,11 @@ fn scene_ready(
         if data.actor == Actor::Target && arena.duel.mini {
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
             let d = &arena.duel;
-            if name.starts_with("Samurai_Blade") {
+            if name.starts_with("Samurai_Blade")
+                || ((d.stalker || d.mage)
+                    && (name.starts_with("SamuraiArmor_spine")
+                        || name.starts_with("SamuraiArmor_upperarm")))
+            {
                 commands.entity(entity).insert(Visibility::Hidden);
             }
             if name == "Socket_Head" {
@@ -475,9 +524,13 @@ fn scene_ready(
                 } else if d.mage {
                     Color::srgb(0.69, 0.32, 1.0)
                 } else if d.shield {
-                    Color::srgb(0.67, 0.53, 0.24)
+                    Color::srgb(0.67, 0.48, 0.22)
+                } else if d.elite && d.chapter2 {
+                    Color::srgb(0.24, 0.35, 0.59)
+                } else if d.elite {
+                    Color::srgb(0.59, 0.23, 0.17)
                 } else {
-                    Color::srgb(0.74, 0.71, 0.57)
+                    Color::srgb(0.80, 0.77, 0.65)
                 };
                 let mat = materials.add(StandardMaterial {
                     base_color: tint,

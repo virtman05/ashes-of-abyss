@@ -414,7 +414,7 @@ fn read_input(
             match web::input_mode() {
                 1 => (true, false, true),
                 2 => (true, false, web::dragging()),
-                3 if window.width() >= window.height() => (true, true, true),
+                3 => (true, true, true),
                 _ => (false, false, false),
             }
         }
@@ -854,10 +854,9 @@ function cancel_bow() {
 function paint_bow() {
     if (!bowButton) return;
     const mobile = touched || (mobilePreferred && !fallback && !document.pointerLockElement);
-    const landscape = window.innerWidth >= window.innerHeight;
-    bowButton.hidden = !mobile || !landscape;
+    bowButton.hidden = !mobile;
     cancelButton.hidden = bowButton.hidden || bowFinger === null;
-    rollButton.hidden = !mobile || !landscape;
+    rollButton.hidden = !mobile;
     bowButton.setAttribute('aria-pressed', bowFinger !== null ? 'true' : 'false');
     bowButton.style.background = bowFinger === null ? '#1b202bd6' : '#574532e8';
     cancelButton.style.background = bowOutside ? '#7a312be8' : '#211c24d9';
@@ -869,18 +868,18 @@ function create_bow() {
     bowButton.tabIndex = -1;
     bowButton.setAttribute('aria-label', 'Удерживайте для натяжения лука');
     bowButton.textContent = 'Лук';
-    bowButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 20px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 23px);width:64px;height:64px;border:1px solid #e6cca088;border-radius:50%;color:#fff7e2;font:600 14px system-ui;padding:0;box-shadow:0 3px 12px #0008';
+    bowButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 20px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 23px);width:76px;height:76px;border:1px solid #e6cca088;border-radius:50%;color:#fff7e2;font:600 14px system-ui;padding:0;box-shadow:0 3px 12px #0008';
     cancelButton = document.createElement('button');
     cancelButton.type = 'button';
     cancelButton.tabIndex = -1;
     cancelButton.setAttribute('aria-label', 'Отменить натяжение лука');
     cancelButton.textContent = '×';
-    cancelButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 98px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 32px);width:46px;height:46px;border:1px solid #e0b4a1a0;border-radius:50%;color:#ffe8dd;font:24px system-ui;padding:0';
+    cancelButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 106px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 32px);width:46px;height:46px;border:1px solid #e0b4a1a0;border-radius:50%;color:#ffe8dd;font:24px system-ui;padding:0';
     rollButton = document.createElement('button');
     rollButton.type = 'button';
     rollButton.tabIndex = -1;
     rollButton.textContent = 'Кувырок';
-    rollButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 20px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 98px);width:64px;height:53px;border:1px solid #e6cca088;border-radius:20px;background:#1b202bd6;color:#fff7e2;font:600 12px system-ui;padding:0';
+    rollButton.style.cssText = 'position:fixed;z-index:6;touch-action:none;user-select:none;right:calc(max(0px,env(safe-area-inset-right)) + 20px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 112px);width:70px;height:62px;border:1px solid #e6cca088;border-radius:20px;background:#1b202bd6;color:#fff7e2;font:600 12px system-ui;padding:0';
     rollButton.addEventListener('pointerdown', event => {
         if (event.pointerType !== 'touch' || document.hidden) return;
         event.preventDefault();
@@ -963,9 +962,7 @@ function label() {
     if (!hint) return;
     paint_bow();
     if (touched || (mobilePreferred && !fallback && !document.pointerLockElement)) {
-        const portrait = window.innerHeight > window.innerWidth;
-        hint.hidden = !portrait;
-        hint.textContent = portrait ? 'Поверните экран горизонтально' : '';
+        hint.hidden = true;
     } else {
         hint.hidden = !!document.pointerLockElement;
         hint.textContent = fallback
@@ -1071,10 +1068,8 @@ export function install_controls() {
     document.addEventListener('contextmenu', event => {
         if (event.target === canvas || event.target === bowButton || event.target === cancelButton) event.preventDefault();
     });
-    window.addEventListener('resize', () => {
-        if (window.innerHeight > window.innerWidth) cancel_bow();
-        label();
-    });
+    window.addEventListener('resize', label);
+    window.addEventListener('orientationchange', cancel_bow);
 }
 
 export function input_mode() {

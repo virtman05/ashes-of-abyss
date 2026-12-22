@@ -10,7 +10,7 @@ function setup(initial=[],protocol="https:"){
    style:{},dataset:{},children:[],events:{},attributes:{},classList:{add(){},toggle(){}},
    append(...args){this.children.push(...args);},replaceChildren(){this.children=[];},
    focus(){},setAttribute(k,v){this.attributes[k]=v;},remove(){this.removed=true;},
-   contentWindow:{focus(){}},addEventListener(k,f){this.events[k]=f;},
+   contentWindow:{focus(){},postMessage(){}},addEventListener(k,f){this.events[k]=f;},
    querySelector(k){return selectors[k]??=el();},
    set innerHTML(v){this.html=v;this.children=[];}
   };
@@ -36,7 +36,13 @@ const button=(root,text)=>{
  for(const child of root.children??[]){const result=button(child,text);if(result)return result;}
 };
 const reload=a=>setup(a.store);
-const open=(a,id)=>call(a,"enter",id);
+const ready=(a,attrs={},opts={})=>send(a,{type:"ashes-samurai-ready",stalker:false,elite:false,boss:false,...attrs},opts);
+const open=(a,id)=>{
+ call(a,"enter",id);
+ if(!active(a))return;
+ const query=active(a).src;
+ ready(a,{stalker:query.includes("&stalker"),elite:query.includes("&elite"),boss:query.includes("&boss")});
+};
 const visibleChoices=a=>a.el["#view"].children[0].children.map(x=>x.dataset.node);
 
 const fresh=setup();
@@ -130,6 +136,38 @@ send(lost,{type:"ashes-samurai-loss",stalker:true,elite:false,boss:false});
 assert.equal(state(lost).outcome,"lost");assert.equal(lost.value("hp(run)"),0);assert.equal(state(lost).gold,0);
 assert.equal(reload(lost).value("screen"),"finish");
 
+const initialV4="ashes-harness-run-v4";
+const kingCheckpoint=JSON.stringify({path:["north-gate","road-market","old-bridge","final-cache","ruin-elite"],gold:75,inventory:["seal","amber","scout"],equipped:"seal",technique:"riposte",wounds:34});
+const pendingKing=setup([[initialV4,kingCheckpoint]]);
+call(pendingKing,"enter","rot-king");
+assert.equal(state(pendingKing).visit.started,false);
+assert.equal(state(pendingKing).visit.hp,86);
+win(pendingKing,70,{elite:true,boss:true});assert.equal(state(pendingKing).path.length,5,"result before ready must be ignored");
+ready(pendingKing,{elite:true,boss:true},{source:{}});
+assert.equal(state(pendingKing).visit.started,false);
+const recovered=reload(pendingKing);
+assert.equal(state(recovered).outcome,null);assert.equal(state(recovered).visit,null);
+assert.equal(state(recovered).gold,75);assert.equal(recovered.value("hp(run)"),86);
+assert.deepEqual(visibleChoices(recovered),["rot-king"]);
+call(recovered,"enter","rot-king");
+const stale=active(recovered).contentWindow;
+send(recovered,{type:"ashes-samurai-startup-error",stalker:false,elite:true,boss:true});
+assert.equal(state(recovered).visit,null);assert.equal(state(recovered).outcome,null);
+assert.equal(state(recovered).gold,75);assert.equal(recovered.value("hp(run)"),86);
+call(recovered,"enter","rot-king");
+ready(recovered,{elite:true,boss:true},{source:stale});assert.equal(state(recovered).visit.started,false);
+ready(recovered,{elite:true,boss:true});assert.equal(state(recovered).visit.started,true);
+send(recovered,{type:"ashes-samurai-startup-error",stalker:false,elite:true,boss:true});
+assert.equal(state(recovered).visit.started,true,"failure after ready cannot reroll");
+assert.equal(state(reload(recovered)).outcome,"abandoned");
+win(recovered,60,{elite:true,boss:true});win(recovered,60,{elite:true,boss:true});
+assert.equal(state(recovered).outcome,"won");assert.equal(state(recovered).gold,105);
+const beforeReady=setup();
+call(beforeReady,"enter","north-gate");call(beforeReady,"confirmAbandon");
+assert.equal(state(beforeReady).outcome,null);assert.equal(state(beforeReady).visit,null);
+const oldRunning=setup([[initialV4,JSON.stringify({...JSON.parse(kingCheckpoint),visit:{id:"rot-king",hp:86}})]]);
+assert.equal(state(oldRunning).outcome,"abandoned","legacy in-flight saves stay conservative");
+console.log("PASS: readiness handshake blocks premature results; loading failure/reload preserves 5/6; stale ready ignored, post-ready reload abandons, victory once.");
 const interrupted=setup();
 open(interrupted,"forest-track");
 assert.equal(state(reload(interrupted)).outcome,"abandoned");

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Пепел Бездны · Карта забега</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Пепел Бездны · Карта забега</title>
 <style>
 :root{color-scheme:dark;--ink:#f4ead5;--dim:#b7bda9;--gold:#e4bd7e;--line:#4f5244;--panel:#1b2221;--leaf:#b8cba3}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 42% 0%,#353b32 0,transparent 58%),#111716;color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100dvh}main{max-width:740px;margin:auto;padding:2.5rem 1rem 2rem}h1,h2,h3{font-family:Georgia,serif;letter-spacing:.015em}h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;margin:.4rem 0 1rem}h2{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:.35rem 0 .6rem}p{margin:.4rem 0 .8rem}small,.dim{color:var(--dim)}.chapter{color:var(--gold);font-size:.77rem;letter-spacing:.19em;text-transform:uppercase}.panel{border:1px solid var(--line);border-radius:1rem;background:var(--panel);padding:clamp(1rem,4vw,1.8rem);margin-top:1.1rem}.legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;font-size:.9rem}.legend strong{color:var(--leaf)}svg{display:block;width:100%;height:auto;max-height:13rem;margin:.5rem auto}button{color:var(--ink);border:1px solid var(--line);background:#262e2a;padding:.7rem .95rem;border-radius:.65rem;min-height:44px;font:inherit;cursor:pointer}button:not(:disabled):hover{border-color:var(--gold);background:#333a30}button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}button.primary{color:#151811;background:var(--gold);border-color:var(--gold);font-weight:680}button.primary:hover{color:var(--ink)}button:disabled{opacity:.55;cursor:default}.row,.cards{display:flex;gap:.75rem;flex-wrap:wrap}.cards:has(>.route){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:420px){.cards:has(>.route){grid-template-columns:1fr}}.route{flex:1 1 11rem;text-align:left}.route strong,.route span{display:block}.route strong{font-family:Georgia,serif;font-size:1.3rem}.route span{font-size:.87rem;color:var(--dim)}.arena{max-width:1080px;padding-top:.85rem}.arena iframe{display:block;width:100%;height:clamp(260px,68dvh,720px);border:1px solid var(--line);border-radius:.7rem;margin-top:.7rem;background:#090b0b}.foot{margin-top:1.2rem;font-size:.85rem}.loot{color:var(--gold);font-size:1.3rem}
 main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;margin-top:1.1rem;align-items:start}.play-grid>.panel{margin-top:0;min-width:0}
@@ -14,10 +14,24 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 @media(max-width:780px),(hover:none),(pointer:coarse){#loadout{grid-row:1;padding:.35rem .75rem}#loadout[open]{padding-bottom:.8rem}}
 #techniques:empty{display:none}#techniques .gear-item{border-color:#66583f}
 .map-trail{max-height:14rem;background:#141d1b;border:1px solid var(--line);border-radius:.7rem}.map-trail text{font:600 10px system-ui}.map-key{display:flex;flex-wrap:wrap;gap:.45rem .8rem;font-size:.74rem;color:var(--dim)}.merchant{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;margin-bottom:.75rem}.stats{display:flex;gap:.5rem;flex-wrap:wrap}.stat{display:inline-block;padding:.22rem .52rem;border-radius:.42rem;background:#28302a;font-size:.9rem}.stat strong{color:var(--gold)}.next-phase{color:var(--gold);font-size:.77rem;font-weight:650;letter-spacing:.11em;text-transform:uppercase}.arena-help{margin:.65rem 0}.arena-help summary{min-height:44px;display:flex;align-items:center;cursor:pointer}.danger{border-color:#a6655a!important}.warn{color:#fac7af}.route[data-kind=elite]{border-color:#a6655a}.summary-note{min-height:1.55em}
+/* The map stays a normal document; touch battles take the entire viewport. */
+@media (pointer:coarse),(max-width:780px){
+ body:has(main.arena){overflow:hidden;overscroll-behavior:none}
+ main.arena{position:fixed;inset:0;max-width:none;width:100%;height:100%;height:100dvh;padding:0;margin:0;background:#080912;overflow:hidden}
+ main.arena>.chapter,main.arena>#screenTitle,main.arena>#summary,main.arena>.foot{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
+ main.arena>.play-grid{position:absolute;inset:0;display:block;margin:0}
+ main.arena #view{position:absolute;inset:0;border:0;border-radius:0;padding:0;margin:0;overflow:hidden;background:#080912}
+ main.arena #view>p,main.arena #view>.arena-help{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+ main.arena iframe{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;margin:0;display:block}
+ main.arena #combat-exit,main.arena #training-exit{position:absolute;z-index:5;right:calc(max(0px,env(safe-area-inset-right)) + 9px);top:calc(max(0px,env(safe-area-inset-top)) + 72px);min-height:44px;padding:.4rem .65rem;background:#15191dde;border:1px solid #978568;color:#f4ead5;font:600 12px system-ui}
+ main.arena #abort-panel{position:absolute;z-index:9;left:50%;top:50%;transform:translate(-50%,-50%);width:min(90vw,340px);box-shadow:0 12px 50px #000b;padding:1rem}
+ main.arena #abort-panel button{display:block;width:100%;margin-top:.7rem}
+ main.arena #notices{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+}
 [hidden]{display:none!important}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.37 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.38 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -109,7 +123,7 @@ function normalize(raw){
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
  if(!r.outcome&&raw.visit&&nextChoices(r).includes(raw.visit.id)){
   const id=raw.visit.id;
-  r.visit=isCombat(stops[id])?{id,hp:int(raw.visit.hp,1,maxHp(r),hp(r))}
+  r.visit=isCombat(stops[id])?{id,hp:int(raw.visit.hp,1,maxHp(r),hp(r)),started:raw.visit.started!==false}
    :{id,healed:!!raw.visit.healed,bought:!!raw.visit.bought};
  }
  return r;
@@ -127,7 +141,7 @@ function migrateLegacy(raw){
  r.equipped=r.inventory.includes(raw.equipped)?raw.equipped:null;
  return r;
 }
-let run=emptyRun(),screen="map",frame=null,abandonBack=null,storageBlocked=false;
+let run=emptyRun(),screen="map",frame=null,abandonBack=null,storageBlocked=false,loadingRecovery=false;
 function save(){
  try{localStorage.setItem(v4,JSON.stringify(run));}
  catch{storageBlocked=true;}
@@ -144,7 +158,9 @@ try{
  }
 }catch{storageBlocked=true;}
 if(run.visit&&isCombat(stops[run.visit.id])){
- run.visit=null;run.outcome="abandoned";abandonBack="Загрузка страницы во время боя завершила забег. Награда не получена.";save();
+ if(run.visit.started){run.outcome="abandoned";abandonBack="Загрузка страницы во время боя завершила забег. Награда не получена.";}
+ else loadingRecovery=true;
+ run.visit=null;save();
 }
 const owns=id=>run.inventory.includes(id);
 const available=id=>!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id);
@@ -163,7 +179,9 @@ function status(){
 }
 function page(next,label,html,cardActions=[]){
  if(frame){frame.remove();frame=null;}
- screen=next;title.textContent=label;app.classList.toggle("arena",next==="combat"||next==="training");
+ const arenaPage=next==="combat"||next==="training";
+ if(!arenaPage&&document.fullscreenElement===app&&document.exitFullscreen)document.exitFullscreen().catch(()=>{});
+ screen=next;title.textContent=label;app.classList.toggle("arena",arenaPage);
  const showLoadout=["map","reward","finish","chest","shop"].includes(next);
  loadout.hidden=!showLoadout;app.classList.toggle("has-loadout",showLoadout);
  view.innerHTML=html;notice("");status();
@@ -234,6 +252,11 @@ function grant(id){
  if(!id||owns(id))return false;
  run.inventory.push(id);return true;
 }
+function mobileFullscreen(){
+ if(!wide.matches&&app.requestFullscreen&&!document.fullscreenElement){
+  try{const p=app.requestFullscreen({navigationUI:"hide"});p?.catch(()=>{});}catch{}
+ }
+}
 function enter(id){
  if(!available(id))return;
  const s=stops[id];
@@ -241,8 +264,9 @@ function enter(id){
   notice("Для боя запусти Start-Map.cmd или локальный HTTP-сервер. Забег ещё не начат на этом узле.");
   return;
  }
- run.visit=isCombat(s)?{id,hp:hp(run)}:{id,healed:false,bought:false};
+ run.visit=isCombat(s)?{id,hp:hp(run),started:false}:{id,healed:false,bought:false};
  save();resumeVisit();focus();
+ if(isCombat(s))mobileFullscreen();
 }
 function resumeVisit(){
  const s=stops[run.visit?.id];if(!s)return;
@@ -303,8 +327,11 @@ function reward(name,duplicate="",fresh=true){
 function combat(){
  const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss;
  const hints=boss?"Три фазы: во второй и третьей радиус волны увеличивается. Уходи из круга или увернись в момент удара.":forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
- page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел — кувырок, Q — рывок, E — взмах. На телефоне удерживай направление и нажимай действие. Перезапуск боя в забеге отключён.</p></details>',
- [action("Выйти из боя…",confirmAbandon)]);
+ page("combat",s.name,'<p>'+hints+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, ЛКМ/X — удар, ПКМ/C — парирование, Пробел — кувырок, Q — рывок, E — взмах. На телефоне веди левый джойстик и нажимай действия правой рукой. Перезапуск боя в забеге отключён.</p></details>',
+ []);
+ const exitButton=action("Назад к карте",confirmAbandon);
+ exitButton.id="combat-exit";view.append(exitButton);
+ notice("Загрузка арены… До её готовности можно спокойно вернуться на карту.");
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+
@@ -313,6 +340,7 @@ function combat(){
 }
 function confirmAbandon(){
  if(screen!=="combat"||!frame||document.querySelector("#abort-panel"))return;
+ if(!run.visit?.started){run.visit=null;save();returned();return;}
  const panel=document.createElement("div");panel.id="abort-panel";panel.className="gear-item danger";
  const warning=document.createElement("p");warning.className="warn";warning.textContent="Выход сейчас завершит забег. Этот бой нельзя начать заново.";
  panel.append(warning,action("Завершить забег без награды",()=>{
@@ -323,10 +351,11 @@ function confirmAbandon(){
 }
 function training(){
  if(screen!=="map"||run.visit||run.outcome)return;
- page("training","Учебная поляна Эйрин","<p>Попрактикуйся в стрельбе. Тренировка не даёт монет, талисманов или шагов маршрута.</p>",[action("Вернуться на карту",returned)]);
+ page("training","Учебная поляна Эйрин","<p>Попрактикуйся в стрельбе. Тренировка не даёт монет, талисманов или шагов маршрута.</p>");
+ const exit=action("Вернуться на карту",returned);exit.id="training-exit";view.append(exit);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-тренировки нужен локальный HTTP-сервер.");return;}
- frame=document.createElement("iframe");frame.title="Тренировка Эйрин";frame.allow="fullscreen";frame.src="arena/index.html?quality=low";view.append(frame);
+ frame=document.createElement("iframe");frame.title="Тренировка Эйрин";frame.allow="fullscreen";frame.src="arena/index.html?quality=low";view.append(frame);mobileFullscreen();
 }
 function gearInfo(target,name,effect){
  const heading=document.createElement("strong"),body=document.createElement("p");
@@ -390,6 +419,15 @@ window.addEventListener("message",e=>{
  if(screen!=="combat"||!run.visit)return;
  const s=stops[run.visit.id],d=e.data;
  if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss"))return;
+ if(d.type==="ashes-samurai-ready"){
+  if(!run.visit.started){run.visit.started=true;save();notice("Арена готова. Теперь выход из боя завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
+  frame.contentWindow.postMessage({type:"ashes-samurai-start"},location.origin);
+  return;
+ }
+ if(d.type==="ashes-samurai-startup-error"&&!run.visit.started){
+  run.visit=null;save();returned();notice("Арена не загрузилась. Можно повторить вход в этот узел; здоровье и монеты сохранены.");return;
+ }
+ if(!run.visit.started)return;
  if(d.type==="ashes-samurai-loss"){
   run.visit=null;run.outcome="lost";save();finish();focus();return;
  }
@@ -403,4 +441,5 @@ window.addEventListener("message",e=>{
  reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет","Талисман уже в инвентаре.",newItem);
 });
 map();
+if(loadingRecovery)notice("Загрузка арены прервана. Можно выбрать тот же узел, прогресс сохранён.");
 </script></body></html>

@@ -112,8 +112,9 @@ fn update_duel(
         0.0,
         i32::from(input([KeyCode::KeyS, KeyCode::ArrowDown], 2)) as f32
             - i32::from(input([KeyCode::KeyW, KeyCode::ArrowUp], 1)) as f32,
-    )
-    .normalize_or_zero();
+    );
+    let stick = Vec3::new(web::duel_move_x(), 0.0, web::duel_move_y());
+    let walk = if stick != Vec3::ZERO { stick } else { walk }.normalize_or_zero();
     let keys = Keys {
         light: mouse.just_pressed(MouseButton::Left)
             || keyboard.just_pressed(KeyCode::KeyX)
@@ -149,6 +150,9 @@ fn update_duel(
         return;
     }
     if !arena.model_ready.iter().all(|&ready| ready) && !arena.model_problem {
+        return;
+    }
+    if !web::duel_entry_ready() {
         return;
     }
     arena.started |=

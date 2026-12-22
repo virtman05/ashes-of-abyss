@@ -3,8 +3,7 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(inline_js = r#"
-let down = 0, presses = 0, ui;
-const TOUCH_DIRS = [['↑','Вперёд',1,'1 / 2'],['↓','Назад',2,'2 / 2'],['←','Влево',4,'2 / 1'],['→','Вправо',8,'2 / 3']];
+let down = 0, presses = 0, ui, stickX = 0, stickY = 0;
 const ACTIONS = [
     ['Удар','Удар',16,'ЛКМ / X'],
     ['Парир.','Парировать',32,'ПКМ / C'],
@@ -21,6 +20,22 @@ export function is_elite() { return is_samurai() && !is_stalker() && new URLSear
 export function is_boss() { return is_elite() && new URLSearchParams(location.search).has("boss"); }
 export function is_campaign() { return is_samurai() && new URLSearchParams(location.search).has('run'); }
 export function duel_hp() { return new URLSearchParams(location.search).get('hp') || ''; }
+let entryOffered = false, entryAccepted = false;
+export function duel_entry_ready() {
+    if (!is_campaign() || parent === window || location.origin === 'null') return true;
+    if (!entryOffered && ui && document.querySelector('canvas')) {
+        entryOffered = true;
+        window.addEventListener('message', event => {
+            if (event.origin === location.origin && event.source === parent && event.data?.type === 'ashes-samurai-start')
+                entryAccepted = true;
+        });
+        // Wait for the loaded actors and browser render, not just iframe load or WASM import.
+        requestAnimationFrame(() => requestAnimationFrame(() =>
+            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss()},location.origin)
+        ));
+    }
+    return entryAccepted;
+}
 export function duel_result(won, hp) {
     if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
     const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss()};
@@ -178,7 +193,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.37</span>
+      <span class="duel-version">ALPHA 0.38</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -225,14 +240,37 @@ export function duel_controls(gearId, gearLabel) {
       .ashes-duel-pad button[data-cooldown] small {color:#ffd39e;font-variant-numeric:tabular-nums}
       .ashes-duel-pad button:active {background:#795745}
       .ashes-duel-pad button:focus-visible {outline:2px solid #f4cb92;outline-offset:1px}
-      #ashes-duel-move {left:max(5px,env(safe-area-inset-left));grid-template-columns:repeat(3,44px)}
-      #ashes-duel-move button {font-size:18px}
-      .is-touch #ashes-duel-actions {right:max(5px,env(safe-area-inset-right));grid-template-columns:repeat(3,minmax(46px,1fr))}
-      .is-touch #ashes-duel-actions button {padding:2px 3px;font-size:11px}
+      #ashes-duel-joystick {position:absolute;left:calc(max(0px,env(safe-area-inset-left)) + 16px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 24px);
+        width:clamp(104px,31vw,148px);aspect-ratio:1;border:2px solid #e6cca088;border-radius:50%;
+        background:radial-gradient(circle,#242b32a8 40%,#131720b8);box-shadow:inset 0 0 0 8px #11192260,0 6px 20px #0006;
+        pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+      #ashes-duel-joystick::before{content:'✦';position:absolute;inset:0;display:grid;place-items:center;color:#e7cda17a;font-size:34px}
+      #ashes-duel-stick{position:absolute;left:50%;top:50%;translate:-50% -50%;width:43%;aspect-ratio:1;border-radius:50%;border:1px solid #ead3a6;
+        background:radial-gradient(circle at 35% 30%,#e0c995cb,#715d4ccc);box-shadow:0 2px 10px #0006;pointer-events:none}
+      .is-touch #ashes-duel-actions {right:calc(max(0px,env(safe-area-inset-right)) + 11px);bottom:calc(max(0px,env(safe-area-inset-bottom)) + 18px);
+        grid-template-columns:repeat(2,clamp(50px,14vw,64px)) clamp(64px,17vw,80px);grid-template-rows:clamp(50px,14vw,64px) clamp(64px,17vw,80px);gap:7px;align-items:end}
+      .is-touch #ashes-duel-actions button {width:100%;height:100%;min-width:0;min-height:0;padding:2px;font-size:12px;border-radius:50%;background:#15131bce}
+      .is-touch #ashes-duel-actions button[data-action="16"]{grid-area:2/3;background:#735034da;font-size:15px;border-color:#e8c898;font-weight:800}
+      .is-touch #ashes-duel-actions button[data-action="256"]{grid-area:2/2;background:#24444ad9;border-color:#a6d4cd}
+      .is-touch #ashes-duel-actions button[data-action="32"]{grid-area:1/3}
+      .is-touch #ashes-duel-actions button[data-action="64"]{grid-area:1/1}
+      .is-touch #ashes-duel-actions button[data-action="512"]{grid-area:1/2}
+      .is-touch #ashes-duel-actions button[data-action="128"]{grid-area:2/1}
+      .is-touch #ashes-duel-actions button[data-ready="false"]{background:#211b24d9}
+      .is-touch .duel-version{display:none}
+      .is-touch #ashes-duel-gear{display:none}
+      .is-touch #ashes-duel-technique:not(:empty){top:calc(max(0px,env(safe-area-inset-top)) + 102px);font-size:10px}
+      .is-touch #ashes-duel-sound{top:calc(max(0px,env(safe-area-inset-top)) + 72px);min-width:60px;font-size:10px}
+      .is-touch .duel-vigor{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 162px)}
+      @media(min-width:560px) and (max-height:500px){
+        .is-touch .duel-vigor{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 12px)}
+        .is-touch #ashes-duel-technique:not(:empty){top:77px}
+      }
       .is-desktop #ashes-duel-actions {left:50%;transform:translateX(-50%);grid-template-columns:repeat(6,minmax(63px,1fr))}
       @media(max-width:350px) {
-        .is-touch #ashes-duel-actions {grid-template-columns:repeat(3,49px)}
-        .is-touch #ashes-duel-actions button {padding:2px 1px;font-size:10px}
+        #ashes-duel-joystick{left:8px;width:96px}
+        .is-touch #ashes-duel-actions{gap:4px;right:7px}
+        .is-touch #ashes-duel-actions button{font-size:10px}
       }
       @media(max-width:425px) {
         .is-desktop #ashes-duel-actions {grid-template-columns:repeat(3,minmax(80px,1fr))}
@@ -242,7 +280,9 @@ export function duel_controls(gearId, gearLabel) {
     document.head.append(style);
     const active = new Map(), statuses = new Map();
     const recalc = () => { down = Array.from(active.values()).reduce((a,b)=>a|b,0); };
-    const clear = () => { active.clear(); down = presses = 0; };
+    let stickFinger = null, stickThumb = null;
+    const resetStick = () => { if(stickThumb)stickThumb.style.transform='';stickFinger=null;stickX=stickY=0; };
+    const clear = () => { active.clear(); down = presses = 0; resetStick(); };
     window.addEventListener('blur', clear);
     document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
     function pad(id, specs, movement) {
@@ -251,7 +291,7 @@ export function duel_controls(gearId, gearLabel) {
         node.setAttribute('aria-label',movement ? 'Движение самурая' : 'Приёмы самурая');
         for (const [label, name, bit, detail] of specs) {
             const b = document.createElement('button'); b.type='button'; b.textContent=label;
-            b.setAttribute('aria-label',name);
+            b.setAttribute('aria-label',name); b.dataset.action=String(bit);
             if (movement) b.style.gridArea=detail;
             else {
                 const hint = document.createElement('small');
@@ -276,7 +316,28 @@ export function duel_controls(gearId, gearLabel) {
         }
         panel.append(node);
     }
-    if (touch) pad('ashes-duel-move', TOUCH_DIRS, true);
+    if (touch) {
+        const stick = document.createElement('div');stick.id='ashes-duel-joystick';
+        stick.setAttribute('role','group');stick.setAttribute('aria-label','Джойстик движения');
+        stickThumb=document.createElement('span');stickThumb.id='ashes-duel-stick';stick.append(stickThumb);panel.append(stick);
+        const update = e => {
+            const rect=stick.getBoundingClientRect(), radius=rect.width*0.35;
+            let x=e.clientX-rect.left-rect.width/2, y=e.clientY-rect.top-rect.height/2;
+            const length=Math.hypot(x,y);
+            const scale=Math.min(1,radius/Math.max(1,length));
+            stickThumb.style.transform='translate('+x*scale+'px,'+y*scale+'px)';
+            // Dead zone prevents a centered thumb from drifting; movement stays full-speed.
+            stickX=length>rect.width*0.09?x/length:0;
+            stickY=length>rect.width*0.09?y/length:0;
+        };
+        stick.addEventListener('pointerdown',e=>{
+            if(stickFinger!==null||(e.pointerType==='mouse'&&e.button!==0))return;
+            e.preventDefault();e.stopPropagation();stickFinger=e.pointerId;stick.setPointerCapture(e.pointerId);update(e);
+        });
+        stick.addEventListener('pointermove',e=>{if(e.pointerId===stickFinger){e.preventDefault();update(e);}});
+        const release=e=>{if(e.pointerId!==stickFinger)return;active.delete(e.pointerId);resetStick();recalc();};
+        for(const ev of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(ev,release);
+    }
     pad('ashes-duel-actions', is_campaign() ? ACTIONS.filter(action => action[2] !== 128) : ACTIONS, false);
     ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina')};
     return touch;
@@ -300,6 +361,8 @@ export function duel_hud(stamina, dodge, skill1, skill2) {
         }
     }
 }
+export function duel_move_x() { return stickX; }
+export function duel_move_y() { return stickY; }
 export function duel_read_controls() { const bits = down | presses; presses = 0; return bits; }
 "#)]
 extern "C" {
@@ -309,6 +372,7 @@ extern "C" {
     pub fn is_boss() -> bool;
     pub fn is_campaign() -> bool;
     pub fn duel_hp() -> String;
+    pub fn duel_entry_ready() -> bool;
     pub fn duel_gear() -> String;
     pub fn duel_technique() -> String;
     pub fn duel_sound(event: &str);
@@ -317,6 +381,8 @@ extern "C" {
     pub fn duel_controls(gear_id: &str, gear_label: &str) -> bool;
     pub fn duel_hud(stamina: f32, dodge_ready_s: f32, skill1_ready_s: f32, skill2_ready_s: f32);
     pub fn duel_read_controls() -> u32;
+    pub fn duel_move_x() -> f32;
+    pub fn duel_move_y() -> f32;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -348,6 +414,10 @@ pub fn duel_hp() -> String {
         .unwrap_or_default()
 }
 #[cfg(not(target_arch = "wasm32"))]
+pub fn duel_entry_ready() -> bool {
+    true
+}
+#[cfg(not(target_arch = "wasm32"))]
 pub fn duel_result(_: bool, _: u8) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_status(_: &str, _: &str) {}
@@ -356,6 +426,14 @@ pub fn duel_hud(_: f32, _: f32, _: f32, _: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_controls(_: &str, _: &str) -> bool {
     false
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_move_x() -> f32 {
+    0.0
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_move_y() -> f32 {
+    0.0
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_read_controls() -> u32 {

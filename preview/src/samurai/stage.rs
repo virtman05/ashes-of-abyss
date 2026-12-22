@@ -832,7 +832,11 @@ pub(super) fn update_view(
     } else if duel.lost {
         Cue::Loss
     } else if duel.target.pose == Move::Open {
-        if duel.elite && duel.cue == Cue::ElitePhase {
+        if duel.shield {
+            Cue::ShieldBreak
+        } else if duel.mage {
+            Cue::CastInterrupted
+        } else if duel.elite && duel.cue == Cue::ElitePhase {
             Cue::ElitePhase
         } else if duel.elite {
             Cue::EliteOpen

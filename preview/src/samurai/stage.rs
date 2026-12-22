@@ -885,7 +885,8 @@ pub(super) fn update_view(
                 color = GOLD;
             }
             Move::Heavy if duel.player.elapsed < super::duel::HEAVY_CONTACT => {
-                text = "Круговой взмах · зона 3,2 м".to_owned();
+                text =
+                    format!("Круговой взмах · зона {:.1} м", duel.heavy_radius()).replace('.', ",");
                 color = GOLD;
             }
             Move::Dodge => {

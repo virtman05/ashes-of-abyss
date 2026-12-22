@@ -265,7 +265,7 @@ export function duel_controls(gearId, gearLabel) {
       .is-touch #ashes-duel-actions button[data-ready="false"]{background:#211b24d9}
       .is-touch .duel-version{display:none}
       .is-touch #ashes-duel-gear{display:none}
-      .is-touch #ashes-duel-technique:not(:empty){top:calc(max(0px,env(safe-area-inset-top)) + 102px);font-size:10px}
+      .is-touch #ashes-duel-technique:not(:empty){top:calc(max(0px,env(safe-area-inset-top)) + 122px);font-size:10px}
       .is-touch #ashes-duel-sound{top:calc(max(0px,env(safe-area-inset-top)) + 72px);min-width:60px;font-size:10px}
       .is-touch .duel-vigor{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 162px)}
       @media(min-width:560px) and (max-height:500px){

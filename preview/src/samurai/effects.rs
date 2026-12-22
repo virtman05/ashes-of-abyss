@@ -35,6 +35,7 @@ pub(super) struct Effects {
     violet: Handle<StandardMaterial>,
     dust: Handle<StandardMaterial>,
     trail_reported: [bool; 2],
+    ribbon_visible: [bool; 2],
     pub mage_tip: Option<Vec3>,
 }
 
@@ -106,6 +107,7 @@ pub(super) fn setup(
         violet,
         dust,
         trail_reported: [false; 2],
+        ribbon_visible: [false; 2],
         mage_tip: None,
     });
 }
@@ -268,6 +270,11 @@ pub(super) fn weapon_ribbons(
                 if index == 0 { "player" } else { "enemy" }
             );
         }
+        let visible = !positions.is_empty();
+        if !visible && !effects.ribbon_visible[index] {
+            continue;
+        }
+        effects.ribbon_visible[index] = visible;
         if let Some(mesh) = meshes.get_mut(&effects.ribbons[index]) {
             if positions.is_empty() {
                 positions.extend([[0.0, 0.0, 0.0]; 3]);

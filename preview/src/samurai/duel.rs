@@ -216,6 +216,18 @@ pub const DODGE_IFRAME_END: f32 = 0.43;
 pub const DODGE_MOVEMENT: f32 = 0.62;
 pub const DODGE_DISTANCE: f32 = 3.2;
 
+/// Directional input always wins. A neutral dodge retreats away from the
+/// opponent instead of rolling into their collision capsule.
+pub fn dodge_heading(walk: [f32; 2], enemy: [f32; 2], facing: [f32; 2]) -> [f32; 2] {
+    if walk != [0.0, 0.0] {
+        walk
+    } else if enemy != [0.0, 0.0] {
+        [-enemy[0], -enemy[1]]
+    } else {
+        [-facing[0], -facing[1]]
+    }
+}
+
 pub fn roll_distance(seconds: f32) -> f32 {
     let t = (seconds / DODGE_MOVEMENT).clamp(0.0, 1.0);
     DODGE_DISTANCE * t * t * (3.0 - 2.0 * t)
@@ -1930,6 +1942,13 @@ impl Duel {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn neutral_roll_retreats_directional_roll_keeps_input() {
+        assert_eq!(dodge_heading([0., 0.], [0., -1.], [0., -1.]), [-0., 1.]);
+        assert_eq!(dodge_heading([1., 0.], [0., -1.], [0., -1.]), [1., 0.]);
+        assert_eq!(dodge_heading([0., 0.], [0., 0.], [1., 0.]), [-1., -0.]);
+    }
+
     #[test]
     fn roll_covers_3_2_meters_with_the_same_eased_timing() {
         assert_eq!(roll_distance(0.0), 0.0);

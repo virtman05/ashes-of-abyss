@@ -83,6 +83,7 @@ struct Arena {
     arrows: Vec<Flight>,
     shot_group: u32,
     footstep_distance: f32,
+    roll_start: Option<Vec3>,
 }
 
 impl Default for Arena {
@@ -124,6 +125,7 @@ impl Default for Arena {
             arrows: Vec::new(),
             shot_group: 0,
             footstep_distance: 0.0,
+            roll_start: None,
         }
     }
 }
@@ -214,6 +216,7 @@ fn update_duel(
         arena.result_posted = false;
         arena.flash = None;
         arena.footstep_distance = 0.0;
+        arena.roll_start = None;
         arena.flinches = [None; 2];
         arena.started = false;
         arena.facing = Vec3::NEG_Z;
@@ -260,13 +263,15 @@ fn update_duel(
     let ranged = archer || magician;
     let delta = target.translation - player.translation;
     let enemy_dir = delta.normalize_or_zero();
+    let dodge = duel::dodge_heading(
+        [walk.x, walk.z],
+        [enemy_dir.x, enemy_dir.z],
+        [arena.facing.x, arena.facing.z],
+    );
+    let dodge_dir = Vec3::new(dodge[0], 0.0, dodge[1]);
     if arena.duel.player.free() {
         let d = if keys.dodge && arena.duel.dodge_left <= 0.0 {
-            if walk == Vec3::ZERO {
-                arena.facing
-            } else {
-                walk
-            }
+            dodge_dir
         } else if keys.light || keys.parry || keys.dash || ranged && keys.heavy {
             if walk != Vec3::ZERO {
                 walk
@@ -294,11 +299,10 @@ fn update_duel(
         && arena.duel.dodge_left <= 0.0
         && arena.duel.player.can_dodge()
         && arena.duel.stamina >= arena.duel.dodge_cost()
-        && walk != Vec3::ZERO
     {
-        arena.facing = walk;
-        arena.direction = walk;
-        rotate(&mut player, walk);
+        arena.facing = dodge_dir;
+        arena.direction = dodge_dir;
+        rotate(&mut player, dodge_dir);
     }
     let before_action = arena.duel.player.pose;
     arena.duel.input(keys);
@@ -306,6 +310,9 @@ fn update_duel(
         arena.player_cast_center = target.translation;
     }
     let action = arena.duel.player;
+    if action.pose != before_action && action.pose == Move::Dodge {
+        arena.roll_start = Some(player.translation);
+    }
     if action.pose != before_action
         && matches!(action.pose, Move::Dodge | Move::Dash | Move::Backstep)
     {
@@ -340,6 +347,17 @@ fn update_duel(
             }
         }
         player.translation = next;
+    }
+    if action.pose == Move::Dodge
+        && action.elapsed < DODGE_MOVEMENT
+        && action.elapsed + dt >= DODGE_MOVEMENT
+    {
+        if let Some(start) = arena.roll_start.take() {
+            info!(
+                "Actual combat roll displacement: {:.2} m",
+                player.translation.distance(start)
+            );
+        }
     }
     let back = player.translation - target.translation;
     let pursuit = back.normalize_or_zero();

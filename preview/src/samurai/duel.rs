@@ -486,6 +486,8 @@ pub struct Duel {
     shield_pattern: u8,
     pub elite: bool,
     pub boss: bool,
+    pub chapter2: bool,
+    pub queen: bool,
     boss_phase: u8,
     start_hp: u8,
     elite_phase_two: bool,
@@ -540,6 +542,8 @@ impl Default for Duel {
             shield_pattern: 0,
             elite: false,
             boss: false,
+            chapter2: false,
+            queen: false,
             boss_phase: 1,
             start_hp: MAX_PLAYER_HP,
             elite_phase_two: false,
@@ -614,6 +618,12 @@ impl Duel {
         self
     }
 
+    pub fn with_chapter2(mut self, flag: bool, queen: bool) -> Self {
+        self.chapter2 = flag;
+        self.queen = flag && queen && self.boss;
+        self.target_hp = self.enemy_hp_max();
+        self
+    }
     pub fn enemy_area_radius(&self) -> f32 {
         if self.boss && self.boss_phase >= 2 {
             if self.boss_phase == 3 {
@@ -665,7 +675,7 @@ impl Duel {
 
     pub fn enemy_hp_max(&self) -> u8 {
         let (base, step) = if self.boss {
-            (BOSS_HP, 10)
+            (if self.queen { 212 } else { BOSS_HP }, 10)
         } else if self.elite {
             (ELITE_HP, 16)
         } else if self.mage {
@@ -677,7 +687,11 @@ impl Duel {
         } else {
             (MAX_TARGET_HP, 12)
         };
-        base + step * self.cycle
+        (base + step * self.cycle).saturating_add(if self.chapter2 && !self.queen && !self.boss {
+            8
+        } else {
+            0
+        })
     }
 
     fn elite_next(&self) -> (Move, Cue, f32) {
@@ -701,6 +715,28 @@ impl Duel {
             (Move::AreaWindup, Cue::AreaWindup, 4.2),
             (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
         ];
+        if self.queen {
+            const QUEEN_ONE: [(Move, Cue, f32); 3] = [
+                (Move::Cast, Cue::CastWarning, 6.0),
+                (Move::Lunge, Cue::LungeWarning, 3.8),
+                (Move::AreaWindup, Cue::AreaWindup, 3.0),
+            ];
+            const QUEEN_TWO: [(Move, Cue, f32); 3] = [
+                (Move::Cast, Cue::CastWarning, 6.0),
+                (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
+                (Move::Lunge, Cue::LungeWarning, 4.0),
+            ];
+            const QUEEN_THREE: [(Move, Cue, f32); 3] = [
+                (Move::AreaWindup, Cue::AreaWindup, 4.2),
+                (Move::Cast, Cue::CastWarning, 6.0),
+                (Move::Lunge, Cue::LungeWarning, 4.0),
+            ];
+            return (match self.boss_phase {
+                1 => QUEEN_ONE,
+                2 => QUEEN_TWO,
+                _ => QUEEN_THREE,
+            })[self.elite_pattern % 3];
+        }
         (if self.boss && self.boss_phase == 3 {
             KING_THREE
         } else if self.boss && self.boss_phase == 2 {
@@ -958,6 +994,7 @@ impl Duel {
             .with_boss(self.boss)
             .with_shield(self.shield)
             .with_mage(self.mage)
+            .with_chapter2(self.chapter2, self.queen)
             .with_cycle(self.cycle)
             .with_class(self.class)
             .with_technique(self.technique)
@@ -1141,7 +1178,7 @@ impl Duel {
                 distance
             };
             if reach_distance <= reach && facing >= arc {
-                let casting = self.mage && self.target.pose == Move::Cast;
+                let casting = (self.mage || self.queen) && self.target.pose == Move::Cast;
                 let guarded = self.shield
                     && self.target.pose == Move::Guard
                     && incoming.map_or(self.target_bearing, |(_, bearing)| bearing) >= 0.25;
@@ -1366,7 +1403,7 @@ impl Duel {
                     } else {
                         24
                     };
-                    let direct = (direct + 2 * self.cycle)
+                    let direct = (direct + 2 * self.cycle + if self.chapter2 { 2 } else { 0 })
                         .saturating_sub(self.direct_reduction())
                         .max(1);
                     let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
@@ -1425,7 +1462,7 @@ impl Duel {
                     } else {
                         24
                     };
-                    let damage = damage + 2 * self.cycle;
+                    let damage = damage + 2 * self.cycle + if self.chapter2 { 2 } else { 0 };
                     let damage = if !area && !spell {
                         damage.saturating_sub(self.direct_reduction()).max(1)
                     } else {
@@ -3200,5 +3237,65 @@ mod playable_mage_tests {
         d.restart();
         assert_eq!(d.mana, 100.0);
         assert_eq!(d.class, FighterClass::Mage);
+    }
+}
+
+#[cfg(test)]
+mod citadel_tests {
+    use super::*;
+    #[test]
+    fn queen_uses_anchored_casts_and_three_scaled_phases() {
+        let mut d = Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_chapter2(true, true)
+            .with_cycle(4);
+        assert!(d.queen);
+        assert_eq!(d.target_hp, 252);
+        d.target_wait = 0.;
+        assert_eq!(d.tick(0.01, 5.0, 1.0), Some(Cue::CastWarning));
+        assert_eq!(d.target.pose, Move::Cast);
+        d.hazard_distance = 0.5;
+        assert_eq!(d.tick(0.97, 5.0, 1.0), Some(Cue::Hurt(28)));
+        d.player = Action::new(Move::Idle);
+        d.target_hp = 170;
+        d.target = Action::new(Move::Idle);
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        assert_eq!(d.tick(0.24, 1.4, 1.0), Some(Cue::ElitePhase));
+        assert_eq!(d.elite_phase(), 2);
+        d.player = Action::new(Move::Idle);
+        d.target_hp = 85;
+        d.target = Action::new(Move::Idle);
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        assert_eq!(d.tick(0.26, 1.4, 1.0), Some(Cue::ElitePhase));
+        assert_eq!(d.elite_phase(), 3);
+        d.restart();
+        assert_eq!(d.elite_phase(), 1);
+        assert!(d.queen && d.chapter2);
+        assert_eq!(d.target_hp, 252);
+    }
+    #[test]
+    fn citadel_enemies_tougher_and_queen_cast_interruptible() {
+        let mut guard = Duel::new(false).with_chapter2(true, false).with_cycle(0);
+        assert_eq!(guard.target_hp, 104);
+        guard.target = Action::new(Move::Windup);
+        assert_eq!(guard.tick(0.58, 1.4, 1.0), Some(Cue::Hurt(26)));
+        let mut queen = Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_chapter2(true, true);
+        queen.target = Action::new(Move::Cast);
+        queen.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(queen.tick(0.60, 2., 1.0), Some(Cue::CastInterrupted));
+        assert_eq!(queen.target.pose, Move::Open);
     }
 }

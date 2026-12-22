@@ -78,7 +78,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 .card-offer{margin:1rem 0;padding:.85rem;border:1px solid #a68b57;border-radius:12px;background:#282c25}.card-offer h3{margin:.1rem 0 .45rem;color:var(--gold)}.card-offer-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.55rem}.card-offer-grid button{height:100%;text-align:left;border-color:#85704a}.card-offer-grid button strong{color:var(--gold)}.card-offer .dim{font-size:.8rem}#active-cards .gear-item{padding:.5rem}#active-cards h3{margin:.8rem 0 .3rem}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.48 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.49 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -235,6 +235,18 @@ const paths={
  "ruin-elite":["rot-king"],
  "rot-king":[],
 };
+const paths2={
+ start:["glass-archive","ember-crossing","obsidian-gate"],
+ "glass-archive":["reliquary","black-market"],
+ "ember-crossing":["black-market","reliquary"],
+ "obsidian-gate":["reliquary","black-market"],
+ "reliquary":["obsidian-warden","glass-duel"],
+ "black-market":["obsidian-warden","glass-duel"],
+ "obsidian-warden":["blood-altar","rest-cache"],
+ "glass-duel":["blood-altar","rest-cache"],
+ "blood-altar":["ashen-queen"],"rest-cache":["ashen-queen"],
+ "ashen-queen":[],
+};
 const stops={
  "north-gate":{name:"Дуэль у каменных ворот",kind:"guard",reward:"seal",lane:0},
  "forest-track":{name:"Лесная засада",kind:"stalker",reward:"fang",lane:2},
@@ -250,19 +262,31 @@ const stops={
  "ash-altar":{name:"Алтарь пепла",kind:"event",lane:1},
  "ruin-elite":{name:"Элитный Страж руин",kind:"elite",lane:1},
  "rot-king":{name:"Король гнили",kind:"boss",lane:1},
+ "glass-archive":{name:"Архив павших",kind:"mage",reward:"ash",lane:0,region:2},
+ "ember-crossing":{name:"Переправа углей",kind:"stalker",reward:"fang",lane:1,region:2},
+ "obsidian-gate":{name:"Обсидиановый дозор",kind:"shield",reward:"amber",lane:2,region:2},
+ "reliquary":{name:"Реликварий",kind:"chest",reward:"ash",lane:0,region:2},
+ "black-market":{name:"Чёрный рынок",kind:"shop",stock:["ash","seal","amber"],lane:2,region:2},
+ "obsidian-warden":{name:"Обсидиановый страж",kind:"elite",lane:0,region:2},
+ "glass-duel":{name:"Стеклянная дуэль",kind:"guard",reward:"seal",lane:2,region:2},
+ "blood-altar":{name:"Алтарь углей",kind:"event",lane:0,region:2},
+ "rest-cache":{name:"Тайник в крипте",kind:"chest",reward:"scout",lane:2,region:2},
+ "ashen-queen":{name:"Королева пепла",kind:"boss",lane:1,region:2,queen:true},
 };
 const layers=[paths.start,["amber-cache","road-market","scout-cache"],["marsh-ambush","shield-watch","old-bridge"],["wood-market","ash-altar","final-cache"],["ruin-elite"],["rot-king"]];
 const isCombat=s=>["guard","stalker","shield","mage","elite","boss"].includes(s?.kind);
 const isOwn=(o,k)=>typeof k==="string"&&Object.hasOwn(o,k);
 const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
-const nextChoices=r=>paths[r.path.at(-1)||"start"];
+const layers2=[paths2.start,["reliquary","black-market"],["obsidian-warden","glass-duel"],["blood-altar","rest-cache"],["ashen-queen"]];
+const chapter2=r=>r.campaign===2&&r.path.includes("rot-king");
+const nextChoices=r=>chapter2(r)?paths2[r.path.at(-1)==="rot-king"?"start":r.path.at(-1)]:paths[r.path.at(-1)||"start"];
 const MAX_NG=4;
 const cycleName=n=>n===0?"NG":"NG+"+n;
 const normalizeClass=id=>["samurai","barbarian","archer","mage"].includes(id)?id:"samurai";
 const className=id=>id==="mage"?"Маг":id==="archer"?"Эйрин":id==="barbarian"?"Варвар":"Самурай";
 const defaultWeapon=id=>id==="mage"?"staff":id==="archer"?"recurve":id==="barbarian"?"axe":"katana";
 const allowedClass=(fighter,piece)=>(!piece.fighter||piece.fighter===fighter)&&(!piece.melee||!["archer","mage"].includes(fighter));
-const emptyRun=()=>({fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null});
+const emptyRun=()=>({campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:r.fighter==="mage"?-15:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
@@ -287,6 +311,7 @@ function newCycle(cycle,best,inherited,fighter=normalizeClass(inherited?.fighter
 function normalize(raw){
  const r=emptyRun();
  if(!raw||typeof raw!=="object")return r;
+ r.campaign=raw.campaign===2||raw.campaign===undefined&&!raw.visit&&!raw.outcome&&(!raw.path||!raw.path.length)?2:1;
  r.fighter=normalizeClass(raw.fighter);r.weapon=defaultWeapon(r.fighter);
  r.best=int(raw.best,-1,MAX_NG,-1);
  r.cycle=int(raw.cycle,0,Math.min(MAX_NG,r.best+1),0);
@@ -306,7 +331,7 @@ function normalize(raw){
  r.cards=Array.isArray(raw.cards)?[...new Set(raw.cards.filter(id=>isOwn(cardList,id)))].slice(0,Math.min(3,combatWins)):[];
  if(raw.pendingCard===r.path.at(-1)&&combatWins>r.cards.length&&r.cards.length<3&&isCombat(stops[raw.pendingCard])&&stops[raw.pendingCard].kind!=="boss")r.pendingCard=raw.pendingCard;
  r.gold=int(raw.gold,0,500,0);r.wounds=int(raw.wounds,0,140,0);
- if(r.path.at(-1)==="rot-king"){r.outcome="won";r.best=Math.max(r.best,r.cycle);}
+ if(r.path.at(-1)==="ashen-queen"||r.campaign===1&&r.path.at(-1)==="rot-king"){r.outcome="won";r.best=Math.max(r.best,r.cycle);}
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
  if(!r.outcome&&raw.visit&&nextChoices(r).includes(raw.visit.id)){
   const id=raw.visit.id;
@@ -363,7 +388,7 @@ function status(){
  const add=(name,value)=>{const chip=document.createElement("span"), strong=document.createElement("strong");chip.className="stat";chip.textContent=name+" ";strong.textContent=value;chip.append(strong);summary.append(chip);};
  if(run.fighter!=="samurai")add("Класс",className(run.fighter));
  if(run.cycle>0||run.best>=0){add("Режим",cycleName(run.cycle));if(run.best>=0)add("Пройдено",cycleName(run.best));}
- add("Узлы",run.path.length+"/6");add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);
+ add("Узлы",run.path.length+"/"+(run.campaign===2?11:6));add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);
  if(storageBlocked)add("Сохранение","не доступно");
 }
 function page(next,label,html,cardActions=[]){
@@ -378,30 +403,31 @@ function page(next,label,html,cardActions=[]){
  if(cardActions.length){const row=document.createElement("div");row.className="cards";row.append(...cardActions);view.append(row);}
 }
 const symbols={guard:"Д",stalker:"З",shield:"Щ",mage:"М",chest:"С",shop:"Т",event:"?",elite:"Э",boss:"К"};
-const point=id=>{
+const point=(id,ls=chapter2(run)?layers2:layers)=>{
  if(id==="start")return [26,76];
- const col=layers.findIndex(layer=>layer.includes(id))+1;
+ const col=ls.findIndex(layer=>layer.includes(id))+1;
  return [26+col*72,33+stops[id].lane*43];
 };
 function trail(){
- const done=["start",...run.path], reachable=new Set(run.outcome?[]:nextChoices(run));
+ const second=chapter2(run), graph=second?paths2:paths, ls=second?layers2:layers;
+ const done=["start",...run.path.slice(second?6:0)], reachable=new Set(run.outcome?[]:nextChoices(run));
  const routeEdge=(from,to)=>{
   const a=done.indexOf(from);
   return a>=0&&done[a+1]===to;
  };
- let svg='<svg class="map-trail" viewBox="0 0 484 148" role="img" aria-label="Шесть этапов: подсвечены пройденные пути и доступные переходы">';
- for(const [from,targets] of Object.entries(paths)){
+ let svg='<svg class="map-trail" viewBox="0 0 '+(52+ls.length*72)+' 148" role="img" aria-label="Карта главы: пройденные пути и доступные переходы">';
+ for(const [from,targets] of Object.entries(graph)){
   const [x,y]=point(from);
   for(const to of targets){
    const [u,v]=point(to), visited=routeEdge(from,to), now=from===done.at(-1)&&reachable.has(to);
    svg+='<path d="M'+x+' '+y+' L'+u+' '+v+'" stroke="'+(visited?"#9cc18d":now?"#eac085":"#46524a")+'" stroke-width="'+(visited||now?3:1.5)+'" '+(visited||now?"":'stroke-dasharray="4 4"')+' />';
   }
  }
- for(const id of Object.keys(paths)){
+ for(const id of Object.keys(graph)){
   const [x,y]=point(id), visited=done.includes(id), now=reachable.has(id);
   svg+='<g><title>'+(stops[id]?.name||"Старт")+'</title><circle cx="'+x+'" cy="'+y+'" r="13" fill="'+(visited?"#395542":now?"#6b5334":"#222b28")+'" stroke="'+(visited?"#a5cf91":now?"#f3c389":"#697368")+'"/><text x="'+x+'" y="'+(y+3.7)+'" text-anchor="middle" fill="#f3e5c7">'+(id==="start"?"●":symbols[stops[id].kind])+'</text></g>';
  }
- for(let i=1;i<=6;i++)svg+='<text x="'+(26+i*72)+'" y="136" text-anchor="middle" fill="#c6bdab">'+i+'</text>';
+ for(let i=1;i<=ls.length;i++)svg+='<text x="'+(26+i*72)+'" y="136" text-anchor="middle" fill="#c6bdab">'+i+'</text>';
  return svg+'</svg>';
 }
 function difficulty(id){
@@ -409,10 +435,11 @@ function difficulty(id){
  if(s.kind==="shop")return "Покупки · лечит до 35 HP за 15 монет";
  if(s.kind==="event")return "Выбор · лечение, монеты или редкий талисман";
  if(s.kind==="chest")return "Без боя · "+gearList[s.reward].name+" и 10 монет";
- const enemyHp=({guard:96,stalker:78,shield:112,mage:82,elite:144,boss:210})[s.kind]+({guard:12,stalker:12,shield:14,mage:12,elite:16,boss:10})[s.kind]*run.cycle;
- const tougher=run.cycle>0?" · "+enemyHp+" HP, +"+(run.cycle*2)+" урона":"";
+ const region=s.region===2;
+ const enemyHp=(s.queen?212:({guard:96,stalker:78,shield:112,mage:82,elite:144,boss:210})[s.kind])+(region&&!s.queen?8:0)+({guard:12,stalker:12,shield:14,mage:12,elite:16,boss:10})[s.kind]*run.cycle;
+ const tougher=run.cycle>0||region?" · "+enemyHp+" HP, +"+(run.cycle*2+(region?2:0))+" урона":"";
  if(s.kind==="elite")return "Элитный бой"+tougher+" · после победы перевязка до 25 HP";
- if(s.kind==="boss")return "Финальный босс · три фазы"+tougher;
+ if(s.kind==="boss")return (s.queen?"Финальный босс · заклинания и три фазы":"Босс главы · три фазы")+tougher;
  return (s.kind==="stalker"?"Преследователь":s.kind==="shield"?"Щитоносец":s.kind==="mage"?"Пепельный маг":"Страж")+tougher+" · 30 монет";
 }
 function map(){
@@ -421,7 +448,8 @@ function map(){
  const choices=nextChoices(run).map(id=>{
   const b=action(stops[id].name,()=>enter(id),{detail:difficulty(id)});b.dataset.kind=stops[id].kind;b.dataset.node=id;return b;
  });
- page("map","Карта забега",'<div class="next-phase">Глава 01 · '+cycleName(run.cycle)+' · Этап '+(run.path.length+1)+' из 6</div><h2>Проклятый лес</h2>'+trail()+
+ const second=chapter2(run);
+ page("map","Карта забега",'<div class="next-phase">Глава '+(second?"02":"01")+' · '+cycleName(run.cycle)+' · Этап '+(run.path.length-(second?6:0)+1)+' из '+(second?5:6)+'</div><h2>'+(second?"Цитадель пепла":"Проклятый лес")+'</h2>'+trail()+
  '<div class="map-key"><span>Д · дуэль</span><span>З · засада</span><span>С · сундук</span><span>Т · торговец</span><span>Щ · щитоносец</span><span>М · маг</span><span>? · событие</span><span>Э · элита</span><span>К · босс</span></div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
  renderCardOffer();
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
@@ -429,9 +457,9 @@ function map(){
 }
 function finish(){
  const won=run.outcome==="won", lost=run.outcome==="lost";
- const heading=won?"Глава пройдена":lost?className(run.fighter)+" повержен":"Забег прекращён";
+ const heading=won?"Забег пройден":lost?className(run.fighter)+" повержен":"Забег прекращён";
  const text=won
-  ?(run.cycle<MAX_NG?"Король гнили повержен. Открыт "+cycleName(run.cycle+1)+". В следующем круге враги сильнее, экипировка переносится, здоровье восстанавливается.":"Король гнили повержен на максимальной сложности этой версии.")
+  ?(run.cycle<MAX_NG?(chapter2(run)?"Королева пепла повержена. ":"Король гнили повержен. ")+"Открыт "+cycleName(run.cycle+1)+". В следующем круге враги сильнее, экипировка переносится, здоровье восстанавливается.":(chapter2(run)?"Королева пепла повержена":"Король гнили повержен")+" на максимальной сложности этой версии.")
   :lost?"Поражение завершило этот забег. Можно повторить текущую сложность с её стартовым снаряжением."
   :"Ты вышел из боя. Узел не пройден, награда не получена.";
  const buttons=[];
@@ -582,7 +610,7 @@ function combat(){
  notice("Загрузка арены… До её готовности можно спокойно вернуться на карту.");
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
- duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+
+ duelFrame.src="arena/index.html?quality=low&samurai"+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+(s.region===2?"&chapter2":"")+(s.queen?"&queen":"")+
   "&run&hp="+visit.hp+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");
  view.append(duelFrame);
 }
@@ -727,7 +755,7 @@ window.addEventListener("message",e=>{
  }
  if(screen!=="combat"||!run.visit)return;
  const s=stops[run.visit.id],d=e.data;
- if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.mage??false)!==(s.kind==="mage")||(d.fighter??"samurai")!==run.fighter||(d.ng??0)!==run.cycle)return;
+ if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.mage??false)!==(s.kind==="mage")||(d.chapter2??false)!==(s.region===2)||(d.queen??false)!==!!s.queen||(d.fighter??"samurai")!==run.fighter||(d.ng??0)!==run.cycle)return;
  if(d.type==="ashes-samurai-ready"){
   if(!run.visit.started){run.visit.started=true;save();notice("Арена готова. Теперь выход из боя завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
   frame.contentWindow.postMessage({type:"ashes-samurai-start"},location.origin);
@@ -745,6 +773,9 @@ window.addEventListener("message",e=>{
  run.wounds=Math.min(140,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
  if(s.kind!=="boss"&&run.cards.length<3)run.pendingCard=run.path.at(-1);
+ if(s.kind==="boss"&&run.campaign===2&&run.path.at(-1)==="rot-king"){
+  run.wounds=Math.max(0,run.wounds-30);save();reward("Король гнили повержен · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!");return;
+ }
  if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);save();finish();focus();return;}
  if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);save();reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
  const newItem=grant(s.reward);save();

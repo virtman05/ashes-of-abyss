@@ -95,6 +95,7 @@ impl Default for Arena {
                 .with_boss(web::is_boss())
                 .with_shield(web::is_shield())
                 .with_mage(web::is_mage())
+                .with_chapter2(web::is_chapter2(), web::is_queen())
                 .with_cycle(web::duel_ng())
                 .with_start_hp(&web::duel_hp()),
             facing: Vec3::NEG_Z,

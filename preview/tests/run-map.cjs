@@ -41,7 +41,7 @@ const open=(a,id)=>{
  call(a,"enter",id);
  if(!active(a))return;
  const query=active(a).src;
- ready(a,{stalker:query.includes("&stalker"),elite:query.includes("&elite"),boss:query.includes("&boss")});
+ ready(a,{stalker:query.includes("&stalker"),elite:query.includes("&elite"),boss:query.includes("&boss"),chapter2:query.includes("&chapter2"),queen:query.includes("&queen")});
 };
 const visibleChoices=a=>a.el["#view"].children[0].children.map(x=>x.dataset.node);
 
@@ -52,7 +52,7 @@ const visit=(ids,current)=>current==="rot-king"?(assert.equal(ids.length,6),[ids
 const routes=visit([],"start");
 assert(routes.length>=6);
 assert.equal(new Set(routes.map(r=>r.join(","))).size,routes.length);
-assert.deepEqual(new Set(routes.flat()),new Set(Object.keys(stops)));
+assert.deepEqual(new Set(routes.flat()),new Set(Object.keys(stops).filter(id=>stops[id].region!==2)));
 for(const r of routes)r.forEach((id,i)=>assert(layers[i].includes(id),id+" in wrong layer"));
 assert.match(fresh.el["#view"].html,/доступные переходы/);
 assert.match(fresh.el["#view"].html,/#eac085/);
@@ -110,8 +110,21 @@ assert.equal(state(a).path.length,5);assert.equal(a.value("hp(run)"),98);
 call(a,"map");assert.deepEqual(visibleChoices(a),["rot-king"]);
 open(a,"rot-king");assert.match(active(a).src,/&elite&boss&run&hp=98/);
 win(a,66,{elite:true});assert.equal(state(a).outcome,null);
-win(a,66,{elite:true,boss:true});assert.equal(state(a).outcome,"won");assert.equal(state(a).gold,65);
-assert.equal(state(a).path.length,6);assert.equal(a.value("screen"),"finish");
+win(a,66,{elite:true,boss:true});assert.equal(state(a).outcome,null);assert.equal(state(a).gold,65);
+assert.equal(state(a).path.length,6);assert.equal(a.value("screen"),"reward");
+a=reload(a);assert.deepEqual(visibleChoices(a),["glass-archive","ember-crossing","obsidian-gate"]);
+assert.match(a.el["#view"].html,/Цитадель пепла/);
+call(a,"enter","glass-archive");assert.match(active(a).src,/&mage&chapter2&run/);
+ready(a,{mage:true});assert.equal(state(a).visit.started,false);ready(a,{mage:true,chapter2:true});
+win(a,70,{mage:true});assert.equal(state(a).gold,65);
+win(a,70,{mage:true,chapter2:true});assert.equal(state(a).gold,95);
+call(a,"map");open(a,"reliquary");call(a,"collectChest");call(a,"map");
+open(a,"obsidian-warden");win(a,55,{elite:true,chapter2:true});call(a,"map");
+open(a,"rest-cache");call(a,"collectChest");call(a,"map");
+open(a,"ashen-queen");assert.match(active(a).src,/&elite&boss&chapter2&queen&run/);
+win(a,50,{elite:true,boss:true,chapter2:true});assert.equal(state(a).outcome,null);
+win(a,50,{elite:true,boss:true,chapter2:true,queen:true});assert.equal(state(a).outcome,"won");
+assert.equal(state(a).path.length,11);assert.equal(a.value("screen"),"finish");
 assert.equal(reload(a).value("screen"),"finish");
 call(a,"reset");assert.deepEqual(state(a).path,[]);assert.equal(state(a).gold,0);assert.equal(a.value("hp(run)"),100);
 
@@ -386,3 +399,11 @@ assert.equal(state(playableMage).gold,30);call(playableMage,"equipSlot","weapon"
 const mageWin=setup([[initialV4,JSON.stringify({...baseWin,fighter:"mage",weapon:"orb",technique:"ash-circle"})]]);
 call(mageWin,"advanceCycle");assert.equal(state(mageWin).fighter,"mage");assert.equal(mageWin.value("hp(run)"),105);
 console.log("PASS: fourth playable class, mage-versus-mage handshake, weapon and technique eligibility, NG+.");
+
+const graph2=json(fresh.value("paths2")),layers2=json(fresh.value("layers2"));
+const visit2=(ids,current)=>current==="ashen-queen"?(assert.equal(ids.length,5),[ids]):graph2[current].flatMap(next=>visit2([...ids,next],next));
+const routes2=visit2([],"start");assert.equal(routes2.length,24);
+assert.deepEqual(new Set(routes2.flat()),new Set(Object.keys(stops).filter(id=>stops[id].region===2)));
+for(const r of routes2)r.forEach((id,i)=>assert(layers2[i].includes(id),id+" in wrong layer"));
+assert.equal(routes.length*routes2.length,576);
+console.log("PASS: 576 two-chapter routes, first boss opens chapter 2, second boss required for NG+, old one-chapter wins preserved.");

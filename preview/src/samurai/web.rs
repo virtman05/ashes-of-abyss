@@ -25,6 +25,8 @@ export function is_elite() { return is_samurai() && !is_stalker() && new URLSear
 export function is_boss() { return is_elite() && new URLSearchParams(location.search).has("boss"); }
 export function is_shield() { return is_samurai() && !is_stalker() && !is_elite() && new URLSearchParams(location.search).has('shield'); }
 export function is_mage() { return is_samurai() && !is_stalker() && !is_elite() && !is_shield() && new URLSearchParams(location.search).has('mage'); }
+export function is_chapter2(){return is_samurai() && new URLSearchParams(location.search).has("chapter2");}
+export function is_queen(){return is_boss() && is_chapter2() && new URLSearchParams(location.search).has("queen");}
 export function is_campaign() { return is_samurai() && new URLSearchParams(location.search).has('run'); }
 export function duel_ng() {
     const raw = new URLSearchParams(location.search).get('ng') || '';
@@ -42,14 +44,14 @@ export function duel_entry_ready() {
         });
         // Wait for the loaded actors and browser render, not just iframe load or WASM import.
         requestAnimationFrame(() => requestAnimationFrame(() =>
-            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), fighter:duel_class(), ng:duel_ng()},location.origin)
+            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), chapter2:is_chapter2(), queen:is_queen(), fighter:duel_class(), ng:duel_ng()},location.origin)
         ));
     }
     return entryAccepted;
 }
 export function duel_result(won, hp) {
     if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
-    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), fighter:duel_class(), ng:duel_ng()};
+    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), chapter2:is_chapter2(), queen:is_queen(), fighter:duel_class(), ng:duel_ng()};
     const result = won ? {type:'ashes-samurai-win', ...context, hp}
                        : {type:'ashes-samurai-loss', ...context};
     parent.postMessage(result, location.origin);
@@ -170,7 +172,7 @@ export function duel_sound(event) {
         case 'dash':
             grit(t,0.31,0.37,960,270,0.90,0.025); grit(t+0.075,0.15,0.16,3000,890,1.2,0.022,560); break;
         case 'sweep':
-            grit(t,0.41,0.48,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
+            grit(t,0.41,0.49,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
         case 'hit-target': metal(t,false); tone(t,0.13,0.21,132,59,'triangle'); break;
         case 'hit-player': grit(t,0.18,0.32,720,240,1.2,0.012); tone(t,0.16,0.26,108,49,'triangle'); break;
         case 'parry': metal(t,true); metal(t+0.032,false); break;
@@ -207,7 +209,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.48</span>
+      <span class="duel-version">ALPHA 0.49</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -392,6 +394,8 @@ extern "C" {
     pub fn is_boss() -> bool;
     pub fn is_shield() -> bool;
     pub fn is_mage() -> bool;
+    pub fn is_chapter2() -> bool;
+    pub fn is_queen() -> bool;
     pub fn is_campaign() -> bool;
     pub fn duel_ng() -> u8;
     pub fn duel_hp() -> String;
@@ -548,4 +552,13 @@ pub fn duel_cards() -> String {
     std::env::args()
         .find_map(|arg| arg.strip_prefix("--cards=").map(str::to_owned))
         .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_chapter2() -> bool {
+    std::env::args().any(|arg| arg == "--chapter2")
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_queen() -> bool {
+    is_boss() && is_chapter2() && std::env::args().any(|arg| arg == "--queen")
 }

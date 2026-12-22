@@ -87,7 +87,9 @@ pub(super) fn setup(
         duel.gear.id()
     };
     arena.mobile = web::duel_controls(gear_id, &gear_label);
-    commands.insert_resource(ClearColor(if arena.duel.boss {
+    commands.insert_resource(ClearColor(if arena.duel.chapter2 {
+        Color::srgb(0.10, 0.07, 0.18)
+    } else if arena.duel.boss {
         Color::srgb(0.055, 0.105, 0.07)
     } else if arena.duel.mage {
         Color::srgb(0.13, 0.10, 0.19)
@@ -111,13 +113,15 @@ pub(super) fn setup(
     ));
     for x in [-4.6, 4.6]
         .into_iter()
-        .filter(|_| !arena.duel.stalker && !arena.duel.mage)
+        .filter(|_| arena.duel.chapter2 || !arena.duel.stalker && !arena.duel.mage)
     {
         commands.spawn((
             PointLight {
                 intensity: 620_000.0,
                 range: 8.0,
-                color: if arena.duel.boss {
+                color: if arena.duel.chapter2 {
+                    Color::srgb(0.53, 0.38, 1.0)
+                } else if arena.duel.boss {
                     Color::srgb(0.60, 0.95, 0.38)
                 } else {
                     Color::srgb(1.0, 0.57, 0.25)
@@ -137,11 +141,25 @@ pub(super) fn setup(
     ));
 
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    let stone = materials.add(Color::srgb(0.205, 0.218, 0.25));
-    let pale = materials.add(Color::srgb(0.28, 0.285, 0.31));
-    let pillar = materials.add(Color::srgb(0.29, 0.25, 0.25));
+    let stone = materials.add(if arena.duel.chapter2 {
+        Color::srgb(0.19, 0.14, 0.29)
+    } else {
+        Color::srgb(0.205, 0.218, 0.25)
+    });
+    let pale = materials.add(if arena.duel.chapter2 {
+        Color::srgb(0.27, 0.22, 0.39)
+    } else {
+        Color::srgb(0.28, 0.285, 0.31)
+    });
+    let pillar = materials.add(if arena.duel.chapter2 {
+        Color::srgb(0.23, 0.16, 0.36)
+    } else {
+        Color::srgb(0.29, 0.25, 0.25)
+    });
     let wood = materials.add(Color::srgb(0.22, 0.123, 0.105));
-    let red = materials.add(if arena.duel.boss {
+    let red = materials.add(if arena.duel.chapter2 {
+        Color::srgb(0.35, 0.15, 0.58)
+    } else if arena.duel.boss {
         Color::srgb(0.22, 0.38, 0.14)
     } else {
         Color::srgb(0.53, 0.12, 0.15)
@@ -149,12 +167,16 @@ pub(super) fn setup(
     let dark = materials.add(Color::srgb(0.127, 0.138, 0.17));
     let brass = materials.add(Color::srgb(0.49, 0.32, 0.18));
     let glow = materials.add(StandardMaterial {
-        base_color: if arena.duel.boss {
+        base_color: if arena.duel.chapter2 {
+            Color::srgb(0.64, 0.42, 1.0)
+        } else if arena.duel.boss {
             Color::srgb(0.49, 0.9, 0.3)
         } else {
             Color::srgb(1., 0.59, 0.27)
         },
-        emissive: if arena.duel.boss {
+        emissive: if arena.duel.chapter2 {
+            LinearRgba::rgb(0.9, 0.4, 2.1)
+        } else if arena.duel.boss {
             LinearRgba::rgb(0.4, 2.2, 0.12)
         } else {
             LinearRgba::rgb(3.0, 0.65, 0.19)
@@ -169,7 +191,7 @@ pub(super) fn setup(
             Transform::from_translation(position).with_scale(size),
         ));
     };
-    if arena.duel.stalker || arena.duel.mage {
+    if !arena.duel.chapter2 && (arena.duel.stalker || arena.duel.mage) {
         let turf = materials.add(if arena.duel.mage {
             Color::srgb(0.27, 0.25, 0.30)
         } else {
@@ -327,6 +349,49 @@ pub(super) fn setup(
         }
         for x in [-5.0, 5.0] {
             block(&wood, Vec3::new(x, 0.23, -5.7), Vec3::new(1.0, 0.46, 0.67));
+        }
+        drop(block);
+        if arena.duel.chapter2 {
+            for (i, (x, z)) in [
+                (-6.05, -5.7),
+                (6.05, -5.7),
+                (-6.05, -0.5),
+                (6.05, -0.5),
+                (-3.3, -6.8),
+                (3.3, -6.8),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                commands.spawn((
+                    Name::new("Citadel shard"),
+                    Mesh3d(cube.clone()),
+                    MeshMaterial3d(glow.clone()),
+                    Transform::from_xyz(x, 0.6 + (i % 3) as f32 * 0.16, z)
+                        .with_scale(Vec3::new(0.28, 1.25, 0.28))
+                        .with_rotation(Quat::from_euler(
+                            EulerRot::XYZ,
+                            0.15,
+                            0.6,
+                            if x < 0.0 { -0.21 } else { 0.21 },
+                        )),
+                ));
+            }
+        }
+        if arena.duel.elite || arena.duel.stalker {
+            let line = materials.add(StandardMaterial {
+                base_color: Color::srgba(1.0, 0.31, 0.12, 0.44),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            });
+            commands.spawn((
+                LungeMark,
+                Mesh3d(cube.clone()),
+                MeshMaterial3d(line),
+                Transform::default(),
+                Visibility::Hidden,
+            ));
         }
     }
     let ring = meshes.add(Torus::new(0.39, 0.47));
@@ -993,6 +1058,22 @@ pub(super) fn update_view(
             _ => {}
         }
     }
+    if duel.queen {
+        text = match ongoing {
+            Cue::Ready => "Королева пепла · Цитадель".to_owned(),
+            Cue::Win => "Победа · Королева пепла повержена".to_owned(),
+            Cue::LungeWarning => "Королева готовит выпад".to_owned(),
+            Cue::LungeMiss => "Королева промахнулась".to_owned(),
+            Cue::EliteOpen => "Королева открыта · контратакуй".to_owned(),
+            Cue::ElitePhase => format!("Фаза {} · королева меняет стойку", duel.elite_phase()),
+            Cue::CastWarning => "Печать королевы · выйди из круга".to_owned(),
+            Cue::CastMiss => "Печать рассеяна".to_owned(),
+            Cue::AreaWindup => "Волна пепла · выйди или увернись".to_owned(),
+            _ => text,
+        };
+    } else if duel.chapter2 && ongoing == Cue::Ready {
+        text = "Цитадель пепла".to_owned();
+    }
     if arena.campaign && ongoing == Cue::Loss {
         text = "Поражение · забег окончен".to_owned();
     }
@@ -1083,10 +1164,16 @@ pub(super) fn update_view(
             text = "Учебный силуэт · модель недоступна".to_owned();
         }
     }
-    let enemy_name = if duel.boss {
+    let enemy_name = if duel.queen {
+        "Королева пепла"
+    } else if duel.boss {
         "Король гнили"
     } else if duel.elite {
-        "Элитный страж"
+        if duel.chapter2 {
+            "Обсидиановый страж"
+        } else {
+            "Элитный страж"
+        }
     } else if duel.mage {
         "Пепельный маг"
     } else if duel.shield {

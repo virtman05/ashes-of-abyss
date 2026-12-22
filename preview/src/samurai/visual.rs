@@ -240,7 +240,14 @@ fn scene_ready(
                 if let Some(mut tint) = materials.get(&mesh.0).cloned() {
                     let replacement = enemy_materials.entry(mesh.0.id()).or_insert_with(|| {
                         let color = tint.base_color.to_linear();
-                        tint.base_color = if arena.duel.boss {
+                        tint.base_color = if arena.duel.queen {
+                            Color::linear_rgba(
+                                color.red * 0.55 + 0.12,
+                                color.green * 0.22 + 0.025,
+                                color.blue * 0.78 + 0.18,
+                                color.alpha,
+                            )
+                        } else if arena.duel.boss {
                             Color::linear_rgba(
                                 color.red * 0.22 + 0.02,
                                 color.green * 0.75 + 0.12,
@@ -307,6 +314,41 @@ fn scene_ready(
                 });
                 info!("Ash mage focus mounted");
             }
+        }
+        if data.actor == Actor::Target
+            && arena.duel.queen
+            && names.get(entity).is_ok_and(|n| n.as_str() == "Socket_Head")
+        {
+            let gold = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.82, 0.59, 0.23),
+                metallic: 0.72,
+                ..default()
+            });
+            let jewel = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.70, 0.33, 1.0),
+                emissive: Color::srgb(0.70, 0.33, 1.0).to_linear(),
+                ..default()
+            });
+            let band = meshes.add(Torus::new(0.16, 0.19));
+            let crystal = meshes.add(Cuboid::new(0.06, 0.13, 0.06));
+            commands.entity(entity).with_children(|c| {
+                c.spawn((
+                    Name::new("Queen crown band"),
+                    Mesh3d(band),
+                    MeshMaterial3d(gold),
+                    Transform::from_xyz(0.0, 0.10, 0.0),
+                ));
+                for i in 0..5 {
+                    let a = i as f32 * std::f32::consts::TAU / 5.0;
+                    c.spawn((
+                        Name::new("Queen crown shard"),
+                        Mesh3d(crystal.clone()),
+                        MeshMaterial3d(jewel.clone()),
+                        Transform::from_xyz(a.sin() * 0.16, 0.19, a.cos() * 0.16),
+                    ));
+                }
+            });
+            info!("Queen crown mounted");
         }
         if data.actor == Actor::Target
             && arena.duel.shield

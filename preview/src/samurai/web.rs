@@ -50,10 +50,15 @@ export function duel_entry_ready() {
     }
     return entryAccepted;
 }
-export function duel_result(won, hp) {
+export function duel_ultimate_available() { return !is_campaign() || new URLSearchParams(location.search).get('ult') !== '0'; }
+export function duel_ultimate_used() {
+    if (!is_campaign() || parent === window || location.origin === 'null') return;
+    parent.postMessage({type:'ashes-samurai-ultimate', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), chapter2:is_chapter2(), queen:is_queen(), mini:is_mini(), fighter:duel_class(), ng:duel_ng()}, location.origin);
+}
+export function duel_result(won, hp, ultimateUsed) {
     if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
     const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), chapter2:is_chapter2(), queen:is_queen(), mini:is_mini(), fighter:duel_class(), ng:duel_ng()};
-    const result = won ? {type:'ashes-samurai-win', ...context, hp}
+    const result = won ? {type:'ashes-samurai-win', ...context, hp, ultimateUsed}
                        : {type:'ashes-samurai-loss', ...context};
     parent.postMessage(result, location.origin);
 }
@@ -168,6 +173,14 @@ export function duel_sound(event) {
     switch (event) {
         case 'king-cleave':
             tone(t,0.72,0.20,70,102,'triangle',0.10);grit(t+0.12,0.52,0.18,320,1230,1.8,0.16);break;
+        case 'ultimate-sword': tone(t,.24,.14,220,990,'triangle'); tone(t+.18,.36,.15,660,220,'sawtooth'); break;
+        case 'ultimate-sword-hit': grit(t,.18,.27,2500,270,2,.006); tone(t,.18,.11,700,140,'triangle'); break;
+        case 'ultimate-quake': tone(t,.7,.17,90,35,'triangle'); grit(t,.46,.13,250,65,1.3,.04); break;
+        case 'ultimate-quake-hit': grit(t,.40,.30,420,50,1.8,.008); tone(t,.5,.26,62,32,'triangle'); break;
+        case 'ultimate-arrows': tone(t,.35,.12,360,1440,'triangle'); tone(t+.18,.42,.09,540,1600,'sine'); break;
+        case 'ultimate-arrows-hit': grit(t,.15,.22,3400,500,1.2,.004); tone(t,.20,.10,880,440,'triangle'); break;
+        case 'ultimate-star': tone(t,.85,.14,110,440,'sine'); tone(t+.16,.7,.11,220,880,'triangle'); break;
+        case 'ultimate-star-hit': tone(t,.52,.22,140,35,'triangle'); grit(t,.45,.27,2500,100,2,.02); break;
         case 'queen-nova':
             tone(t,0.70,0.13,340,510,'sine',0.13);tone(t+0.10,0.59,0.10,510,765,'sine',0.09);break;
         case 'queen-echo':
@@ -220,7 +233,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.57</span>
+      <span class="duel-version">ALPHA 0.58</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -229,11 +242,24 @@ export function duel_controls(gearId, gearLabel) {
     gear.textContent = gearLabel;
     gear.dataset.gear = gearId || 'standard';
     gear.classList.toggle('duel-sr-only', !gearId);
+    const ultimateName = magician?'Падение звезды':archer?'Небесный ливень':barbarian?'Раскол земли':'Лунный разлом';
+    const ultimateButton=document.createElement('button');
+    ultimateButton.id='ashes-ultimate'; ultimateButton.type='button'; ultimateButton.setAttribute('aria-label','Ульта: '+ultimateName);
+    ultimateButton.innerHTML='<strong>✦ УЛЬТА</strong><small></small>';
+    const ultimateHint=ultimateButton.querySelector('small');
+    ultimateButton.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;e.preventDefault();e.stopPropagation();presses|=1024;});
+    ultimateButton.addEventListener('click',e=>{if(e.detail===0)presses|=1024;});
+    panel.append(ultimateButton);
     document.body.append(panel);
     installAudio(panel);
     document.addEventListener('contextmenu', event => { if (event.target instanceof HTMLCanvasElement || panel.contains(event.target)) event.preventDefault(); });
     const style = document.createElement('style');
     style.textContent = `
+      #ashes-ultimate{position:absolute;pointer-events:auto;right:max(12px,env(safe-area-inset-right));bottom:calc(max(10px,env(safe-area-inset-bottom)) + 56px);min-height:48px;min-width:100px;border:1px solid #e8bb64;border-radius:8px;background:linear-gradient(145deg,#614221,#1c1716);color:#fff1b7;box-shadow:0 3px 20px #c38b3866;padding:6px;touch-action:manipulation;cursor:pointer}
+      #ashes-ultimate small{display:block;color:#ecd3a4;font-size:10px}
+      #ashes-ultimate[data-ready="false"]{opacity:.64;box-shadow:none;background:#221a1e;border-color:#85716d}
+      .is-touch #ashes-ultimate{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 160px);min-width:72px;min-height:42px}
+      @media(min-width:560px) and (max-height:500px){.is-touch #ashes-ultimate{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 152px)}}
       #ashes-duel-overlay {position:fixed;inset:0;pointer-events:none;z-index:12;color:#f5e4ce;font:600 12px system-ui}
       .duel-sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       .duel-version,.duel-vigor {position:absolute;left:50%;transform:translateX(-50%);width:max-content;
@@ -395,7 +421,7 @@ export function duel_controls(gearId, gearLabel) {
     }
     const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===16?['Стрела','Стрела',16,'Удерж. ЛКМ/X']:a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:a[2]===64?['Пробой','Пробивная стрела',64,'Q']:a[2]===512?['Веер','Веер стрел',512,'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
     pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);
-    ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina')};
+    ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina'),ultimateButton,ultimateHint,ultimateName};
     return touch;
 }
 export function duel_hud(stamina, dodge, skill1, skill2, rage, defense, mana) {
@@ -418,6 +444,14 @@ export function duel_hud(stamina, dodge, skill1, skill2, rage, defense, mana) {
             b.setAttribute('aria-description', seconds > 0 ? 'Откат навыка: ' + status : status);
         }
     }
+}
+export function duel_ultimate_hud(state) {
+    if (!ui) return;
+    const label=state===0?(ui.touch?'Готова':'F · Готова'):state===1?'Потрачена':state===2?'Откат: 1 бой':state===3?'Выполняется':'Подожди';
+    ui.ultimateButton.dataset.ready=String(state===0);
+    if(ui.ultimateHint.textContent!==label)ui.ultimateHint.textContent=label;
+    ui.ultimateButton.title=ui.ultimateName+' · '+label;
+    ui.ultimateButton.setAttribute('aria-description', label);
 }
 export function duel_move_x() { return stickX; }
 export function duel_move_y() { return stickY; }
@@ -445,7 +479,10 @@ extern "C" {
     pub fn duel_armor() -> String;
     pub fn duel_technique() -> String;
     pub fn duel_sound(event: &str);
-    pub fn duel_result(won: bool, hp: u8);
+    pub fn duel_result(won: bool, hp: u8, ultimate_used: bool);
+    pub fn duel_ultimate_available() -> bool;
+    pub fn duel_ultimate_used();
+    pub fn duel_ultimate_hud(state: u8);
     pub fn duel_status(text: &str, technique: &str);
     pub fn duel_controls(gear_id: &str, gear_label: &str) -> bool;
     pub fn duel_hud(
@@ -495,7 +532,15 @@ pub fn duel_entry_ready() -> bool {
     true
 }
 #[cfg(not(target_arch = "wasm32"))]
-pub fn duel_result(_: bool, _: u8) {}
+pub fn duel_result(_: bool, _: u8, _: bool) {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_ultimate_available() -> bool {
+    true
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_ultimate_used() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_ultimate_hud(_: u8) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_status(_: &str, _: &str) {}
 #[cfg(not(target_arch = "wasm32"))]

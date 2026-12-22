@@ -6,6 +6,7 @@ pub enum Move {
     Run,
     Dodge,
     Heavy,
+    Ultimate(FighterClass),
     Light(u8),
     Parry,
     Guard,
@@ -49,6 +50,8 @@ pub enum Cue {
     Dash(u8),
     Arrow(Shot, u8),
     Heavy(u8),
+    UltimateWindup(FighterClass),
+    UltimateImpact(FighterClass, u8),
     Dodge,
     DodgeAvoided,
     AreaBlast,
@@ -185,6 +188,7 @@ impl Action {
             Move::Backstep => 0.44,
             Move::Dodge => 0.72,
             Move::Heavy => 0.99,
+            Move::Ultimate(class) => class.ultimate_duration(),
             Move::Hit => 0.31,
             Move::Windup => 0.67,
             Move::AreaWindup => 1.23,
@@ -560,6 +564,40 @@ pub enum FighterClass {
     Mage,
 }
 impl FighterClass {
+    /// Independent, authored ultimate timings. Every impact is a real spatial check.
+    pub const fn ultimate_times(self) -> &'static [(f32, u8)] {
+        match self {
+            Self::Samurai => &[(0.42, 18), (0.73, 18), (1.04, 25)],
+            Self::Barbarian => &[(0.86, 56)],
+            Self::Archer => &[(0.79, 14), (1.12, 14), (1.45, 14), (1.78, 20)],
+            Self::Mage => &[(0.78, 12), (1.34, 47)],
+        }
+    }
+    pub const fn ultimate_duration(self) -> f32 {
+        match self {
+            Self::Samurai => 1.42,
+            Self::Barbarian => 1.48,
+            Self::Archer => 2.14,
+            Self::Mage => 1.88,
+        }
+    }
+    pub const fn ultimate_range(self) -> f32 {
+        match self {
+            Self::Samurai => 2.45,
+            Self::Barbarian => 3.85,
+            Self::Archer => 2.25,
+            Self::Mage => 2.80,
+        }
+    }
+    pub const fn ultimate_name(self) -> &'static str {
+        match self {
+            Self::Samurai => "Лунный разлом",
+            Self::Barbarian => "Раскол земли",
+            Self::Archer => "Небесный ливень",
+            Self::Mage => "Падение звезды",
+        }
+    }
+
     pub fn from_query(id: &str) -> Self {
         match id {
             "barbarian" => Self::Barbarian,
@@ -718,6 +756,12 @@ pub struct Duel {
     pub mage: bool,
     pub hazard_distance: f32,
     pub player_location: [f32; 2],
+    pub target_location: [f32; 2],
+    pub ultimate_available: bool,
+    pub ultimate_used: bool,
+    pub ultimate_center: [f32; 2],
+    pub ultimate_impacts: u8,
+    ultimate_landed: u8,
     pub meteor_centers: [Option<[f32; 2]>; 3],
     pub meteor_impacts: u8,
     meteor_landed: u8,
@@ -804,6 +848,12 @@ impl Default for Duel {
             mage: false,
             hazard_distance: f32::INFINITY,
             player_location: [0.0; 2],
+            target_location: [0.0; 2],
+            ultimate_available: true,
+            ultimate_used: false,
+            ultimate_center: [0.0; 2],
+            ultimate_impacts: 0,
+            ultimate_landed: 0,
             meteor_centers: [None; 3],
             meteor_impacts: 0,
             meteor_landed: 0,
@@ -1994,6 +2044,82 @@ impl Duel {
         }
     }
 
+    pub fn with_ultimate_available(mut self, available: bool) -> Self {
+        self.ultimate_available = available;
+        self
+    }
+
+    /// Charge is spent at commitment, even if the enemy interrupts or the attack misses.
+    pub fn activate_ultimate(&mut self, target: [f32; 2]) -> bool {
+        if self.won
+            || self.lost
+            || !self.player.free()
+            || !self.ultimate_available
+            || self.ultimate_used
+        {
+            return false;
+        }
+        self.ultimate_used = true;
+        self.ultimate_available = false;
+        self.ultimate_landed = 0;
+        self.ultimate_center = target;
+        self.break_flow();
+        self.buffered = false;
+        self.player = Action::new(Move::Ultimate(self.class));
+        self.signal(Cue::UltimateWindup(self.class));
+        true
+    }
+
+    fn ultimate_tick(&mut self, distance: f32, facing: f32) -> Option<Cue> {
+        let Move::Ultimate(class) = self.player.pose else {
+            return None;
+        };
+        if self.won || self.lost {
+            return None;
+        }
+        let mut outcome = None;
+        for (i, (at, damage)) in class.ultimate_times().iter().copied().enumerate() {
+            let bit = 1 << i;
+            if self.player.elapsed < at || self.ultimate_landed & bit != 0 {
+                continue;
+            }
+            self.ultimate_landed |= bit;
+            self.ultimate_impacts |= bit;
+            let in_range = match class {
+                FighterClass::Samurai => distance <= class.ultimate_range() && facing >= 0.18,
+                FighterClass::Barbarian => distance <= class.ultimate_range(),
+                FighterClass::Archer | FighterClass::Mage => {
+                    let dx = self.target_location[0] - self.ultimate_center[0];
+                    let dz = self.target_location[1] - self.ultimate_center[1];
+                    let radius = if class == FighterClass::Mage && i == 0 {
+                        1.55
+                    } else {
+                        class.ultimate_range()
+                    };
+                    dx * dx + dz * dz <= radius * radius
+                }
+            };
+            // The stance can stop frontal sword cuts, but not a quake or an overhead strike.
+            if !in_range
+                || (class == FighterClass::Samurai
+                    && self.shield
+                    && self.target.pose == Move::Guard
+                    && self.target_bearing >= 0.25)
+            {
+                outcome = Some(Cue::UltimateImpact(class, 0));
+                continue;
+            }
+            outcome = Some(Cue::UltimateImpact(class, damage));
+            if let Some(result) = self.damage_target(damage) {
+                outcome = Some(result);
+                if self.won {
+                    break;
+                }
+            }
+        }
+        outcome
+    }
+
     fn damage_target(&mut self, damage: u8) -> Option<Cue> {
         self.target_hp = self.target_hp.saturating_sub(damage);
         if self.target_hp == 0 {
@@ -2121,6 +2247,7 @@ impl Duel {
 
     pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
         self.meteor_impacts = 0;
+        self.ultimate_impacts = 0;
         if self.target.pose != Move::MeteorRain {
             self.clear_meteors();
         }
@@ -2636,6 +2763,9 @@ impl Duel {
             } else if area || nova || cleave {
                 outcome = Some(Cue::AreaBlast);
             }
+        }
+        if let Some(ultimate) = self.ultimate_tick(distance, facing) {
+            outcome = Some(ultimate);
         }
         if let Some(meteor) = self.meteor_rain() {
             outcome = Some(meteor);
@@ -5556,5 +5686,79 @@ mod talent_tree_tests {
         assert!(d.target_hp < hp);
         assert_eq!(d.talent_combo_left, 0.);
         assert!(d.mana >= 30.);
+    }
+}
+
+#[cfg(test)]
+mod ultimate_tests {
+    use super::*;
+    fn ready(class: FighterClass) -> Duel {
+        let mut d = Duel::default().with_class(class);
+        d.target_wait = 20.0;
+        d.target_hp = 180;
+        d
+    }
+    #[test]
+    fn four_ultimates_have_real_distinct_timed_hits_and_one_charge() {
+        for (class, damage, impacts) in [
+            (FighterClass::Samurai, 61, 3),
+            (FighterClass::Barbarian, 56, 1),
+            (FighterClass::Archer, 62, 4),
+            (FighterClass::Mage, 59, 2),
+        ] {
+            let mut d = ready(class);
+            assert!(d.activate_ultimate([0.0, 0.0]));
+            assert!(!d.activate_ultimate([0.0, 0.0]));
+            assert_eq!(d.target_hp, 180);
+            assert!(!d.player.can_dodge());
+            let mut observed = 0;
+            for _ in 0..50 {
+                d.tick(0.05, 1.0, 1.0);
+                observed += d.ultimate_impacts.count_ones();
+            }
+            assert_eq!(d.target_hp, 180 - damage);
+            assert_eq!(observed, impacts);
+            assert!(d.ultimate_used);
+            assert!(!d.ultimate_available);
+            assert!(!d.activate_ultimate([0.0, 0.0]));
+        }
+    }
+    #[test]
+    fn locked_next_fight_and_spatial_misses_do_not_damage() {
+        let mut locked = ready(FighterClass::Samurai).with_ultimate_available(false);
+        assert!(!locked.activate_ultimate([0.0, 0.0]));
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let mut d = ready(class);
+            d.target_location = [8.0, 0.0];
+            assert!(d.activate_ultimate([0.0, 0.0]));
+            for _ in 0..50 {
+                d.tick(0.05, 7.0, -1.0);
+            }
+            assert_eq!(d.target_hp, 180);
+            assert!(d.ultimate_used);
+        }
+    }
+    #[test]
+    fn interruption_and_frontal_guard_respected_and_training_restart_restores() {
+        let mut d = ready(FighterClass::Mage);
+        assert!(d.activate_ultimate([0.0, 0.0]));
+        d.player = Action::new(Move::Hit);
+        d.tick(2.0, 2.0, 1.0);
+        assert_eq!(d.target_hp, 180);
+        assert!(d.ultimate_used);
+        d.restart();
+        assert!(d.ultimate_available && !d.ultimate_used);
+        let mut s = ready(FighterClass::Samurai).with_shield(true);
+        s.target_hp = 180;
+        s.target = Action::new(Move::Guard);
+        s.target_wait = 20.0;
+        assert!(s.activate_ultimate([0.0, 0.0]));
+        s.tick(1.05, 1.0, 1.0);
+        assert_eq!(s.target_hp, 180);
     }
 }

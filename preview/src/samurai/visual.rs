@@ -38,7 +38,11 @@ const NAMES: [&str; 14] = [
 ];
 
 const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
-const AUTHORED: [&str; 22] = [
+const AUTHORED: [&str; 26] = [
+    "UltimateMoon",
+    "UltimateQuake",
+    "UltimateRain",
+    "UltimateStar",
     "CombatRoll",
     "CombatSlash1",
     "CombatSlash2",
@@ -96,7 +100,9 @@ impl Clips {
                 Move::Walk => "Walk",
                 Move::Run => "Run",
                 Move::Dodge => "Dodge",
-                Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => "HeavyCombo",
+                Move::Ultimate(_) | Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => {
+                    "HeavyCombo"
+                }
                 Move::Light(1) | Move::Windup => "Light1",
                 Move::Light(2) => "Light2",
                 Move::Light(_) => "Light3",
@@ -1213,6 +1219,12 @@ pub(super) fn animate(
                 && !arena.duel.stalker
                 && !arena.duel.mage;
         let authored = match pose {
+            Move::Ultimate(class) => Some(match class {
+                super::duel::FighterClass::Samurai => "UltimateMoon",
+                super::duel::FighterClass::Barbarian => "UltimateQuake",
+                super::duel::FighterClass::Archer => "UltimateRain",
+                super::duel::FighterClass::Mage => "UltimateStar",
+            }),
             Move::Dodge => Some("CombatRoll"),
             Move::Light(1) if axe => Some("AxeSlash1"),
             Move::Light(2) if axe => Some("AxeSlash2"),

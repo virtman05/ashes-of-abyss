@@ -121,6 +121,24 @@ for name,upper in [('BowStrafe',bow),('BowStrafePierce',bow_power),('BowStrafeVo
 # Retreat with a reversed walking motion, with the feet returning to the stance.
 clips['CombatBackstep']=retime('Walk',[(0,None),(.18,.85),(.44,.55),(.70,.25),(1,None)])
 
+# New full-body choreography: contact poses line up with the exact normalized
+# gameplay contact times; no damage timed from arbitrary playback speed.
+clips['UltimateMoon']=[
+ (0,idle),(.14,sample('Light1',.12)),(.296,sample('Light1',.48)),
+ (.39,sample('Light2',.20)),(.514,sample('Light2',.61)),
+ (.62,sample('Light3',.01)),(.732,sample('Light3',.10)),
+ (.86,sample('Light3',.55)),(1,idle)]
+clips['UltimateQuake']=[
+ (0,idle),(.14,sample('HeavyCombo',.35)),(.37,sample('HeavyCombo',.54)),
+ (.53,sample('HeavyCombo',.62)),(.581,sample('HeavyCombo',.70)),
+ (.70,sample('HeavyCombo',.79)),(1,idle)]
+sky=blend(bow_power,sample('Parry',.30),.40)
+clips['UltimateRain']=[(0,idle),(.15,bow_volley),(.26,sky),(.369,bow_power),
+ (.43,sky),(.523,bow_power),(.60,sky),(.678,bow_power),
+ (.76,sky),(.832,bow_volley),(.92,bow), (1,idle)]
+clips['UltimateStar']=[(0,idle),(.17,blend(idle,charge,.65)),(.35,charge),
+ (.415,fire),(.50,charge),(.64,charge),(.713,plant),(.82,plant),(.94,blend(plant,idle,.65)),(1,idle)]
+
 # The few dozen samples per clip only include skeleton curves. Keep the scene
 # root/names unchanged so Bevy hashes precisely the same AnimationTargetId.
 newnodes=[]

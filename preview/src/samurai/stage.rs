@@ -788,6 +788,18 @@ fn cue_text(cue: Cue) -> (String, Color) {
             ),
             GOLD,
         ),
+        Cue::UltimateWindup(class) => (
+            format!("✦ {} · подготовка", class.ultimate_name()),
+            Color::srgb(0.94, 0.82, 1.0),
+        ),
+        Cue::UltimateImpact(class, hit) => (
+            if hit == 0 {
+                format!("{} · мимо", class.ultimate_name())
+            } else {
+                format!("{} · −{} HP", class.ultimate_name(), hit)
+            },
+            Color::srgb(0.98, 0.82, 0.40),
+        ),
         Cue::Dodge => ("Уворот".to_owned(), Color::srgb(0.46, 0.95, 0.8)),
         Cue::DodgeAvoided => (
             "Уворот! Удар не достиг цели".to_owned(),
@@ -1137,15 +1149,14 @@ pub(super) fn update_view(
         Cue::Ready
     };
     let (mut text, mut color) = cue_text(ongoing);
-    if duel.class == super::duel::FighterClass::Archer && ongoing == Cue::ShieldRaise {
+    if ongoing == Cue::ShieldRaise && duel.class == super::duel::FighterClass::Archer {
         text = if duel.mini {
             "Отражающий щит · пробой Q или обход"
         } else {
             "Щит поднят · пробой Q или обход"
         }
-        .to_owned();
+        .into();
     }
-
     if duel.class == super::duel::FighterClass::Barbarian {
         if ongoing == Cue::Windup {
             text = "Замах! Блокируй у вспышки".to_owned();
@@ -1445,6 +1456,17 @@ pub(super) fn update_view(
             available(cd, 0.0, link)
         }
     };
+    web::duel_ultimate_hud(if matches!(duel.player.pose, Move::Ultimate(_)) {
+        3
+    } else if duel.ultimate_used {
+        1
+    } else if !duel.ultimate_available {
+        2
+    } else if duel.player.free() && !duel.won && !duel.lost {
+        0
+    } else {
+        4
+    });
     web::duel_hud(
         duel.stamina / 100.0,
         if duel.dodge_left > 0.0 && !duel.won && !duel.lost {

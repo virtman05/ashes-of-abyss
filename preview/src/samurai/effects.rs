@@ -116,6 +116,7 @@ pub(super) fn setup(
     if arena.duel.mage && arena.duel.mini {
         setup_meteor_visuals(&mut commands, &mut meshes, &mut materials);
     }
+    setup_ultimate_visuals(&mut commands, &mut meshes, &mut materials, arena.duel.class);
     commands.insert_resource(Effects {
         ribbons,
         samples: std::array::from_fn(|_| Vec::with_capacity(12)),
@@ -142,6 +143,14 @@ fn empty_mesh() -> Mesh {
 }
 fn trail_contact(a: Action) -> Option<f32> {
     match a.pose {
+        Move::Ultimate(FighterClass::Samurai | FighterClass::Barbarian) => match a.pose {
+            Move::Ultimate(c) => c
+                .ultimate_times()
+                .iter()
+                .map(|(t, _)| *t)
+                .min_by(|x, y| (a.elapsed - *x).abs().total_cmp(&(a.elapsed - *y).abs())),
+            _ => None,
+        },
         Move::Light(_) => Some(LIGHT_CONTACT),
         Move::Dash => Some(0.235),
         Move::Heavy => Some(HEAVY_CONTACT),
@@ -627,6 +636,219 @@ pub(super) fn update_meteors(
                 transform.scale = Vec3::new(0.22, 0.78, 0.22);
                 if landed {
                     *visibility = Visibility::Hidden;
+                }
+            }
+        }
+    }
+}
+
+/// Reusable fixed-budget effects for the four class ultimates. They are placed
+/// in world space, not screen overlays; no added lights or simulation objects.
+#[derive(Component)]
+pub(super) struct UltimateVisual(usize);
+fn setup_ultimate_visuals(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    class: FighterClass,
+) {
+    let ring = meshes.add(Torus::new(0.94, 1.0));
+    let core = meshes.add(Sphere::new(1.0).mesh().uv(14, 7));
+    let shards = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let (main, accent) = match class {
+        FighterClass::Samurai => (Color::srgb(0.46, 0.82, 1.0), Color::srgb(0.98, 0.94, 1.0)),
+        FighterClass::Barbarian => (Color::srgb(1.0, 0.42, 0.06), Color::srgb(1.0, 0.83, 0.20)),
+        FighterClass::Archer => (Color::srgb(0.20, 0.96, 0.68), Color::srgb(0.99, 0.98, 0.56)),
+        FighterClass::Mage => (Color::srgb(0.69, 0.36, 1.0), Color::srgb(1.0, 0.94, 0.72)),
+    };
+    let make = |materials: &mut Assets<StandardMaterial>, c| {
+        materials.add(StandardMaterial {
+            base_color: c,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        })
+    };
+    let main = make(materials, main);
+    let accent = make(materials, accent);
+    for i in 0..14 {
+        let mesh = if i < 2 {
+            ring.clone()
+        } else if i == 2 {
+            core.clone()
+        } else {
+            shards.clone()
+        };
+        commands.spawn((
+            Name::new("Class ultimate effect"),
+            UltimateVisual(i),
+            Mesh3d(mesh),
+            MeshMaterial3d(if i % 2 == 0 {
+                main.clone()
+            } else {
+                accent.clone()
+            }),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+        ));
+    }
+}
+
+pub(super) fn update_ultimates(
+    arena: Res<Arena>,
+    actors: Query<(&Actor, &Transform), Without<UltimateVisual>>,
+    mut q: Query<(&UltimateVisual, &mut Transform, &mut Visibility), (Without<Actor>,)>,
+) {
+    let d = &arena.duel;
+    let active = matches!(d.player.pose, Move::Ultimate(_)) && !d.lost && !d.won;
+    let Some((_, player)) = actors.iter().find(|(kind, _)| **kind == Actor::Player) else {
+        return;
+    };
+    let t = d.player.elapsed;
+    let class = d.class;
+    let duration = class.ultimate_duration();
+    let facing = arena.facing.normalize_or_zero();
+    let target = Vec3::new(d.ultimate_center[0], 0.07, d.ultimate_center[1]);
+    let center = if matches!(class, FighterClass::Archer | FighterClass::Mage) {
+        target
+    } else {
+        player.translation
+    };
+    let last_hit = class
+        .ultimate_times()
+        .iter()
+        .rev()
+        .find(|(at, _)| *at <= t)
+        .map(|(at, _)| *at);
+    for (UltimateVisual(i), mut tr, mut vis) in &mut q {
+        if !active || t > duration {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        *vis = Visibility::Inherited;
+        tr.rotation = Quat::IDENTITY;
+        let phase = (t / duration).clamp(0.0, 1.0);
+        let ring = |r: f32| Vec3::new(r, 0.7, r);
+        let age = last_hit.map_or(-1.0, |at| t - at);
+        match class {
+            FighterClass::Samurai => {
+                // Materialize a blue crescent and three differently angled cuts.
+                if *i < 2 {
+                    let r = 0.8 + phase * 1.35;
+                    tr.translation =
+                        center + facing * (0.6 + phase * 0.4) + Vec3::Y * (0.85 + *i as f32 * 0.24);
+                    tr.rotation = Quat::from_rotation_z(if *i == 0 { 0.9 } else { -0.76 })
+                        * Quat::from_rotation_y(t * 2.7);
+                    tr.scale = ring(r);
+                } else if *i > 2 && age >= 0.0 && age < 0.24 {
+                    let n = (*i - 3) as f32;
+                    let angle = n * 0.44 - 2.0;
+                    let dir = Quat::from_rotation_y(angle) * facing;
+                    tr.translation =
+                        center + dir * (1.0 + age * 7.0) + Vec3::Y * (0.7 + n % 3.0 * 0.21);
+                    tr.rotation = Quat::from_rotation_arc(Vec3::Z, dir)
+                        * Quat::from_rotation_z((n % 3.0 - 1.0) * 0.6);
+                    tr.scale = Vec3::new(0.055, 0.08, 1.5 * (1.0 - age / 0.24).max(0.02));
+                } else {
+                    *vis = Visibility::Hidden;
+                }
+            }
+            FighterClass::Barbarian => {
+                if *i < 2 {
+                    let r = if age < 0.0 {
+                        0.8 + phase * 2.7
+                    } else {
+                        0.9 + (age * 7.4).min(3.35)
+                    };
+                    tr.translation = center + Vec3::Y * (0.07 + *i as f32 * 0.08);
+                    tr.scale = ring(r * if *i == 0 { 1.0 } else { 0.8 });
+                } else if *i > 2 && age >= 0.0 && age < 0.56 {
+                    let n = (*i - 3) as f32;
+                    let a = n * 0.571;
+                    let dir = Vec3::new(a.sin(), 0.0, a.cos());
+                    tr.translation = center
+                        + dir * (0.6 + age * 5.6)
+                        + Vec3::Y * (0.08 + (age * 14.0).sin().max(0.0) * 0.45);
+                    tr.rotation = Quat::from_rotation_y(a) * Quat::from_rotation_z(age * 3.0);
+                    tr.scale = Vec3::new(0.15, 0.25, 0.6) * (1.0 - age / 0.56).max(0.03);
+                } else {
+                    *vis = Visibility::Hidden;
+                }
+            }
+            FighterClass::Archer => {
+                if *i < 2 {
+                    tr.translation = center + Vec3::Y * (0.04 + *i as f32 * 0.10);
+                    tr.scale = ring(class.ultimate_range() * if *i == 0 { 1.0 } else { 0.55 });
+                    tr.rotation = Quat::from_rotation_y(t);
+                } else if *i == 2 {
+                    tr.translation = center + Vec3::Y * (3.6 + 0.35 * (t * 6.0).sin());
+                    tr.scale = Vec3::splat(0.22 + phase * 0.24);
+                } else {
+                    let n = (*i - 3) as f32;
+                    let a = n * 2.39996;
+                    let radius = 0.3 + (n % 4.0) * 0.5;
+                    // Fall in repeated volleys aligned with the four independent damage checks.
+                    let wave = class
+                        .ultimate_times()
+                        .iter()
+                        .find(|(at, _)| *at + 0.20 >= t);
+                    if let Some((at, _)) = wave {
+                        let p = ((t - (*at - 0.64) - 0.02 * (n % 3.0)) / 0.64).clamp(0.0, 1.0);
+                        tr.translation = center
+                            + Vec3::new(a.cos() * radius, 0.13 + 4.0 * (1.0 - p), a.sin() * radius);
+                        tr.scale = Vec3::new(0.045, 0.75 * (1.0 - p * 0.35), 0.045);
+                        tr.rotation = Quat::from_rotation_z(0.10 * a.sin());
+                    } else {
+                        *vis = Visibility::Hidden;
+                    }
+                }
+            }
+            FighterClass::Mage => {
+                if *i < 2 {
+                    let r = if t < 1.34 {
+                        class.ultimate_range() * if *i == 0 { 1.0 } else { 0.52 }
+                    } else {
+                        0.7 + ((t - 1.34) * 8.0).min(3.5)
+                    };
+                    tr.translation = center
+                        + Vec3::Y
+                            * (if *i == 0 {
+                                0.07
+                            } else {
+                                1.5 + 0.35 * (t * 4.0).cos()
+                            });
+                    tr.scale = ring(r);
+                    if *i == 1 {
+                        tr.rotation =
+                            Quat::from_rotation_z(t * 1.8) * Quat::from_rotation_y(t * 3.2);
+                    }
+                } else if *i == 2 {
+                    if t > 1.34 {
+                        *vis = Visibility::Hidden;
+                        continue;
+                    }
+                    let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
+                    tr.translation = center + Vec3::Y * (3.6 * (1.0 - fall) + 0.4);
+                    tr.scale = Vec3::splat(0.18 + 0.84 * (t / 1.1).min(1.0));
+                } else {
+                    let n = (*i - 3) as f32;
+                    let a = n * 0.571 + t * 1.6;
+                    let r = if t < 1.34 {
+                        1.9 * (1.0 - phase * 0.55)
+                    } else {
+                        0.5 + ((t - 1.34) * 6.0).min(3.2)
+                    };
+                    let dir = Vec3::new(a.cos(), 0.0, a.sin());
+                    tr.translation = center
+                        + dir * r
+                        + Vec3::Y
+                            * (if t < 1.34 {
+                                2.0 + (t * 11.0 + n).sin() * 0.7
+                            } else {
+                                0.2 + phase * 0.5
+                            });
+                    tr.rotation = Quat::from_rotation_arc(Vec3::Z, dir);
+                    tr.scale = Vec3::new(0.07, 0.07, 0.55);
                 }
             }
         }

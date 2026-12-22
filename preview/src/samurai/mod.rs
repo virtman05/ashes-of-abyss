@@ -33,6 +33,7 @@ impl Plugin for SamuraiPlugin {
                 (
                     update_duel,
                     effects::update_meteors,
+                    effects::update_ultimates,
                     visual::resolve_model,
                     visual::animate,
                     visual::emphasize_pose,
@@ -114,7 +115,8 @@ impl Default for Arena {
                 .with_chapter2(web::is_chapter2(), web::is_queen())
                 .with_mini(web::is_mini())
                 .with_cycle(web::duel_ng())
-                .with_start_hp(&web::duel_hp()),
+                .with_start_hp(&web::duel_hp())
+                .with_ultimate_available(web::duel_ultimate_available()),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,
@@ -196,6 +198,7 @@ fn update_duel(
         }
     }
     let walk = if stick != Vec3::ZERO { stick } else { walk }.normalize_or_zero();
+    let ultimate_pressed = keyboard.just_pressed(KeyCode::KeyF) || has(1024);
     let keys = Keys {
         light: mouse.just_pressed(MouseButton::Left)
             || keyboard.just_pressed(KeyCode::KeyX)
@@ -245,8 +248,13 @@ fn update_duel(
     if !web::duel_entry_ready() {
         return;
     }
-    arena.started |=
-        walk != Vec3::ZERO || keys.light || keys.parry || keys.dash || keys.dodge || keys.heavy;
+    arena.started |= walk != Vec3::ZERO
+        || keys.light
+        || keys.parry
+        || keys.dash
+        || keys.dodge
+        || keys.heavy
+        || ultimate_pressed;
     if !arena.started {
         return;
     }
@@ -320,7 +328,29 @@ fn update_duel(
         rotate(&mut player, dodge_dir);
     }
     let before_action = arena.duel.player.pose;
-    arena.duel.input(keys);
+    let ultimate_started = if ultimate_pressed && !keys.dodge {
+        let center =
+            player.translation + (target.translation - player.translation).clamp_length_max(7.5);
+        arena.duel.activate_ultimate([center.x, center.z])
+    } else {
+        false
+    };
+    if ultimate_started {
+        if enemy_dir != Vec3::ZERO {
+            arena.direction = enemy_dir;
+            arena.facing = enemy_dir;
+            rotate(&mut player, enemy_dir);
+        }
+        web::duel_ultimate_used();
+        web::duel_sound(match arena.duel.class {
+            FighterClass::Samurai => "ultimate-sword",
+            FighterClass::Barbarian => "ultimate-quake",
+            FighterClass::Archer => "ultimate-arrows",
+            FighterClass::Mage => "ultimate-star",
+        });
+    } else {
+        arena.duel.input(keys);
+    }
     if arena.duel.player.linked && arena.duel.player.pose != before_action {
         let heading = if archer && enemy_dir != Vec3::ZERO && arena.duel.player.pose != Move::Dodge
         {
@@ -382,6 +412,9 @@ fn update_duel(
         }
         Move::Dash if action.elapsed < 0.24 => arena.direction * (10.4 * dt),
         Move::Light(_) if action.elapsed < 0.12 => arena.direction * (1.35 * dt),
+        Move::Ultimate(FighterClass::Samurai) if action.elapsed < 0.30 => {
+            arena.direction * (4.8 * dt.min(0.30 - action.elapsed))
+        }
         _ => Vec3::ZERO,
     };
     let next = inside(player.translation + step);
@@ -609,12 +642,42 @@ fn update_duel(
     let previous_target_pose = arena.duel.target.pose;
     arena.duel.hazard_distance = player.translation.distance(arena.cast_center);
     arena.duel.player_location = [player.translation.x, player.translation.z];
+    arena.duel.target_location = [target.translation.x, target.translation.z];
     arena.duel.player_spell_distance = target.translation.distance(arena.player_cast_center);
     let heavy_contact = action.pose == Move::Heavy
         && action.elapsed < duel::HEAVY_CONTACT
         && action.elapsed + dt >= duel::HEAVY_CONTACT;
     let effect_radius = arena.duel.heavy_radius();
     let mut cue = arena.duel.tick(dt, final_delta.length(), facing);
+    if arena.duel.ultimate_impacts != 0 {
+        let class = arena.duel.class;
+        let center = if matches!(class, FighterClass::Archer | FighterClass::Mage) {
+            Vec3::new(
+                arena.duel.ultimate_center[0],
+                0.07,
+                arena.duel.ultimate_center[1],
+            )
+        } else {
+            player.translation
+        };
+        effects::area_burst(
+            &mut commands,
+            &effects,
+            center,
+            class.ultimate_range(),
+            class == FighterClass::Mage,
+        );
+        info!(
+            "Ultimate {:?} impact bits {}, enemy HP {}",
+            class, arena.duel.ultimate_impacts, arena.duel.target_hp
+        );
+        web::duel_sound(match arena.duel.class {
+            FighterClass::Samurai => "ultimate-sword-hit",
+            FighterClass::Barbarian => "ultimate-quake-hit",
+            FighterClass::Archer => "ultimate-arrows-hit",
+            FighterClass::Mage => "ultimate-star-hit",
+        });
+    }
     if arena.duel.meteor_impacts != 0 {
         for (index, center) in arena.duel.meteor_centers.iter().copied().enumerate() {
             if arena.duel.meteor_impacts & (1 << index) != 0 {
@@ -767,6 +830,25 @@ fn update_duel(
                 tension: (action.elapsed / action.shot_contact(shot)).clamp(0.0, 1.0),
                 aim_point: Some(target.translation + Vec3::Y * 1.12),
             }
+        } else if action.pose == Move::Ultimate(FighterClass::Archer) {
+            let at = FighterClass::Archer
+                .ultimate_times()
+                .iter()
+                .map(|(at, _)| *at)
+                .find(|at| *at > action.elapsed);
+            let windup = at
+                .map(|at| ((action.elapsed - at + 0.32) / 0.32).clamp(0.0, 1.0))
+                .unwrap_or(0.0);
+            crate::bow_visual::BowVisualInput {
+                aiming: true,
+                nocked: at.is_some() && windup > 0.0,
+                tension: windup,
+                aim_point: Some(Vec3::new(
+                    arena.duel.ultimate_center[0],
+                    4.7,
+                    arena.duel.ultimate_center[1],
+                )),
+            }
         } else {
             Default::default()
         };
@@ -881,7 +963,11 @@ fn update_duel(
         arena.flash = Some((cue, center, 0.48));
         if matches!(cue, Cue::Win | Cue::Loss) && !arena.result_posted {
             arena.result_posted = true;
-            web::duel_result(cue == Cue::Win, arena.duel.player_hp);
+            web::duel_result(
+                cue == Cue::Win,
+                arena.duel.player_hp,
+                arena.duel.ultimate_used,
+            );
         }
     }
 }

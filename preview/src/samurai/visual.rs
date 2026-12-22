@@ -200,30 +200,41 @@ fn scene_ready(
         return;
     };
     let mut count = 0;
-    let mut stalker_materials = HashMap::new();
+    let mut enemy_materials = HashMap::new();
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
-        if arena.duel.stalker && data.actor == Actor::Target {
+        if (arena.duel.stalker || arena.duel.elite) && data.actor == Actor::Target {
             // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
             // Leave charcoal mask, black linen and plate on the same animated rig.
-            if names.get(entity).is_ok_and(|name| {
-                matches!(
-                    name.as_str(),
-                    "SamuraiArmor_Head.0" | "SamuraiArmor_Head.1" | "SamuraiArmor_Head.2"
-                )
-            }) {
+            if arena.duel.stalker
+                && names.get(entity).is_ok_and(|name| {
+                    matches!(
+                        name.as_str(),
+                        "SamuraiArmor_Head.0" | "SamuraiArmor_Head.1" | "SamuraiArmor_Head.2"
+                    )
+                })
+            {
                 commands.entity(entity).insert(Visibility::Hidden);
             }
 
             if let Ok(mesh) = materials_on_mesh.get(entity) {
                 if let Some(mut tint) = materials.get(&mesh.0).cloned() {
-                    let replacement = stalker_materials.entry(mesh.0.id()).or_insert_with(|| {
+                    let replacement = enemy_materials.entry(mesh.0.id()).or_insert_with(|| {
                         let color = tint.base_color.to_linear();
-                        tint.base_color = Color::linear_rgba(
-                            color.red * 0.38,
-                            color.green * 0.76,
-                            color.blue * 0.94,
-                            color.alpha,
-                        );
+                        tint.base_color = if arena.duel.elite {
+                            Color::linear_rgba(
+                                color.red * 0.76 + 0.055,
+                                color.green * 0.49 + 0.02,
+                                color.blue * 0.42,
+                                color.alpha,
+                            )
+                        } else {
+                            Color::linear_rgba(
+                                color.red * 0.38,
+                                color.green * 0.76,
+                                color.blue * 0.94,
+                                color.alpha,
+                            )
+                        };
                         materials.add(tint)
                     });
                     commands

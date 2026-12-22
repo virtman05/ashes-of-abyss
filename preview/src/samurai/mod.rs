@@ -59,7 +59,8 @@ struct Arena {
     direction: Vec3,
     flash: Option<(Cue, Vec3, f32)>,
     flinches: [Option<Flinch>; 2],
-    reward_posted: bool,
+    result_posted: bool,
+    campaign: bool,
     started: bool,
     mobile: bool,
     model_ready: [bool; 2],
@@ -70,12 +71,15 @@ impl Default for Arena {
     fn default() -> Self {
         Self {
             duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear()))
-                .with_technique(Technique::from_query(&web::duel_technique())),
+                .with_technique(Technique::from_query(&web::duel_technique()))
+                .with_elite_guard(web::is_elite())
+                .with_start_hp(&web::duel_hp()),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,
             flinches: [None; 2],
-            reward_posted: false,
+            result_posted: false,
+            campaign: web::is_campaign(),
             started: false,
             mobile: false,
             model_ready: [false; 2],
@@ -129,8 +133,9 @@ fn update_duel(
     } else {
         (b, a)
     };
-    if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
+    if !arena.campaign && (keyboard.just_pressed(KeyCode::KeyR) || has(128)) {
         arena.duel.restart();
+        arena.result_posted = false;
         arena.flash = None;
         arena.flinches = [None; 2];
         arena.started = false;
@@ -241,7 +246,7 @@ fn update_duel(
             arena.duel.target.pose = Move::Idle;
         }
     }
-    if arena.duel.stalker {
+    if arena.duel.stalker || arena.duel.elite {
         let enemy = arena.duel.target;
         let forward = target.rotation * Vec3::Z;
         if matches!(enemy.pose, Move::CloseSlash(_)) && enemy.elapsed < 0.15 {
@@ -304,7 +309,7 @@ fn update_duel(
         match cue {
             Cue::Parry => web::duel_sound("parry"),
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
-            Cue::LungeWarning => web::duel_sound("lunge-warning"),
+            Cue::LungeWarning | Cue::ElitePhase => web::duel_sound("lunge-warning"),
             Cue::Win => web::duel_sound("victory"),
             Cue::Loss => web::duel_sound("defeat"),
             _ => {}
@@ -316,9 +321,9 @@ fn update_duel(
             _ => target.translation,
         };
         arena.flash = Some((cue, center, 0.48));
-        if cue == Cue::Win && !arena.reward_posted {
-            arena.reward_posted = true;
-            web::samurai_win();
+        if matches!(cue, Cue::Win | Cue::Loss) && !arena.result_posted {
+            arena.result_posted = true;
+            web::duel_result(cue == Cue::Win, arena.duel.player_hp);
         }
     }
 }

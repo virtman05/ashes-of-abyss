@@ -17,11 +17,17 @@ export function is_samurai() { return new URLSearchParams(location.search).has('
 export function duel_technique() { return new URLSearchParams(location.search).get("technique") || ""; }
 export function duel_gear() { return new URLSearchParams(location.search).get("gear") || ""; }
 export function is_stalker() { return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
-export function samurai_win() {
-    if (parent !== window && location.origin !== 'null') {
-        parent.postMessage({type:'ashes-samurai-win', stalker:is_stalker()}, location.origin);
-    }
+export function is_elite() { return is_samurai() && !is_stalker() && new URLSearchParams(location.search).has('elite'); }
+export function is_campaign() { return is_samurai() && new URLSearchParams(location.search).has('run'); }
+export function duel_hp() { return new URLSearchParams(location.search).get('hp') || ''; }
+export function duel_result(won, hp) {
+    if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
+    const context = {stalker:is_stalker(), elite:is_elite()};
+    const result = won ? {type:'ashes-samurai-win', ...context, hp}
+                       : {type:'ashes-samurai-loss', ...context};
+    parent.postMessage(result, location.origin);
 }
+
 const AUDIO_PREF = 'ashes-duel-audio';
 const AudioType = window.AudioContext || window.webkitAudioContext;
 let soundOn = true, audio, bus, noise, soundToggle, resume, pending;
@@ -171,7 +177,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.35</span>
+      <span class="duel-version">ALPHA 0.36</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -270,7 +276,7 @@ export function duel_controls(gearId, gearLabel) {
         panel.append(node);
     }
     if (touch) pad('ashes-duel-move', TOUCH_DIRS, true);
-    pad('ashes-duel-actions', ACTIONS, false);
+    pad('ashes-duel-actions', is_campaign() ? ACTIONS.filter(action => action[2] !== 128) : ACTIONS, false);
     ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina')};
     return touch;
 }
@@ -298,10 +304,13 @@ export function duel_read_controls() { const bits = down | presses; presses = 0;
 extern "C" {
     pub fn is_samurai() -> bool;
     pub fn is_stalker() -> bool;
+    pub fn is_elite() -> bool;
+    pub fn is_campaign() -> bool;
+    pub fn duel_hp() -> String;
     pub fn duel_gear() -> String;
     pub fn duel_technique() -> String;
     pub fn duel_sound(event: &str);
-    pub fn samurai_win();
+    pub fn duel_result(won: bool, hp: u8);
     pub fn duel_status(text: &str, technique: &str);
     pub fn duel_controls(gear_id: &str, gear_label: &str) -> bool;
     pub fn duel_hud(stamina: f32, dodge_ready_s: f32, skill1_ready_s: f32, skill2_ready_s: f32);
@@ -319,7 +328,21 @@ pub fn is_stalker() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_sound(_: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
-pub fn samurai_win() {}
+pub fn is_elite() -> bool {
+    is_samurai() && !is_stalker() && std::env::args().any(|arg| arg == "--elite")
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_campaign() -> bool {
+    is_samurai() && std::env::args().any(|arg| arg == "--run")
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_hp() -> String {
+    std::env::args()
+        .find_map(|arg| arg.strip_prefix("--hp=").map(str::to_owned))
+        .unwrap_or_default()
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_result(_: bool, _: u8) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_status(_: &str, _: &str) {}
 #[cfg(not(target_arch = "wasm32"))]

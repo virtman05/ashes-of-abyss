@@ -3,10 +3,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 use super::{
-    duel::{
-        Cue, Move, ENEMY_AREA_CONTACT, ENEMY_AREA_RADIUS, HEAVY_CONTACT, HEAVY_RADIUS,
-        MAX_TARGET_HP,
-    },
+    duel::{Cue, Move, ENEMY_AREA_CONTACT, ENEMY_AREA_RADIUS, HEAVY_CONTACT, HEAVY_RADIUS},
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
 };
@@ -490,6 +487,14 @@ fn cue_text(cue: Cue) -> (String, Color) {
             "Ближняя связка · второй удар с задержкой".to_owned(),
             Color::srgb(1.0, 0.48, 0.29),
         ),
+        Cue::ElitePhase => (
+            "Фаза II · страж меняет стойку".to_owned(),
+            Color::srgb(1.0, 0.55, 0.28),
+        ),
+        Cue::EliteOpen => (
+            "Страж открыт · ответь ударом".to_owned(),
+            Color::srgb(0.74, 0.96, 0.65),
+        ),
         Cue::StalkerOpen => (
             "Преследователь открыт после промаха".to_owned(),
             Color::srgb(0.65, 0.94, 1.0),
@@ -709,7 +714,13 @@ pub(super) fn update_view(
     } else if duel.lost {
         Cue::Loss
     } else if duel.target.pose == Move::Open {
-        Cue::StalkerOpen
+        if duel.elite && duel.cue == Cue::ElitePhase {
+            Cue::ElitePhase
+        } else if duel.elite {
+            Cue::EliteOpen
+        } else {
+            Cue::StalkerOpen
+        }
     } else if matches!(duel.target.pose, Move::CloseSlash(1))
         && duel.target.elapsed < super::duel::CLOSE_CONTACT_1
     {
@@ -743,11 +754,29 @@ pub(super) fn update_view(
     if duel.stalker && ongoing == Cue::Win {
         text = "Победа · Преследователь повержен".to_owned();
     }
+    if duel.elite {
+        match ongoing {
+            Cue::Ready => text = "Финальная дуэль · Элитный страж".to_owned(),
+            Cue::Win => text = "Победа · Элитный страж повержен".to_owned(),
+            Cue::LungeMiss => text = "Элитный страж промахнулся".to_owned(),
+            Cue::CloseWarning(1) => text = "Связка стража · первый удар".to_owned(),
+            Cue::CloseWarning(_) => text = "Связка стража · второй удар".to_owned(),
+            _ => {}
+        }
+    }
+    if arena.campaign && ongoing == Cue::Loss {
+        text = "Поражение · забег окончен".to_owned();
+    }
     if !duel.won
         && !duel.lost
         && !matches!(
             ongoing,
-            Cue::AreaWindup | Cue::LungeWarning | Cue::CloseWarning(_) | Cue::StalkerOpen
+            Cue::AreaWindup
+                | Cue::LungeWarning
+                | Cue::CloseWarning(_)
+                | Cue::StalkerOpen
+                | Cue::EliteOpen
+                | Cue::ElitePhase
         )
         && !matches!(ongoing, Cue::Parry | Cue::DodgeAvoided | Cue::Hurt(_))
     {
@@ -777,15 +806,27 @@ pub(super) fn update_view(
             text = "Учебный силуэт · модель недоступна".to_owned();
         }
     }
-    let (enemy_name, enemy_hp_max) = if duel.stalker {
-        (STALKER_NAME, super::duel::STALKER_HP)
+    let enemy_name = if duel.elite {
+        "Элитный страж"
+    } else if duel.stalker {
+        STALKER_NAME
     } else {
-        ("Страж", MAX_TARGET_HP)
+        "Страж"
+    };
+    let enemy_hp_max = duel.enemy_hp_max();
+    let phase = if duel.elite {
+        if duel.elite_phase() == 2 {
+            " · II"
+        } else {
+            " · I"
+        }
+    } else {
+        ""
     };
     for (kind, mut label, mut tint) in &mut readouts {
         let value = match kind {
             Readout::Player => format!("Самурай  {}/{}", duel.player_hp, duel.gear.max_hp()),
-            Readout::Target => format!("{enemy_name}  {}/{}", duel.target_hp, enemy_hp_max),
+            Readout::Target => format!("{enemy_name}{phase}  {}/{}", duel.target_hp, enemy_hp_max),
             Readout::Cue => {
                 tint.0 = color;
                 text.clone()
@@ -793,7 +834,11 @@ pub(super) fn update_view(
             #[cfg(not(target_arch = "wasm32"))]
             Readout::Skill => {
                 if duel.won || duel.lost {
-                    "R — начать заново".to_owned()
+                    if arena.campaign {
+                        "Забег окончен".to_owned()
+                    } else {
+                        "R — начать заново".to_owned()
+                    }
                 } else {
                     format!("WASD Бег • X Удар • C Парирование • Space Уворот • Q Рывок • E Взмах • {:.0}/100 ВЫН", duel.stamina)
                 }
@@ -832,7 +877,7 @@ pub(super) fn update_view(
     );
     web::duel_status(
         &format!(
-            "{text} · Самурай {} · {enemy_name} {}",
+            "{text} · Самурай {} · {enemy_name} {}{phase}",
             duel.player_hp, duel.target_hp
         ),
         duel.technique_status(),

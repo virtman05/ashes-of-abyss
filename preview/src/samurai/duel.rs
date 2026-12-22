@@ -30,6 +30,8 @@ pub enum Cue {
     LungeMiss,
     CloseWarning(u8),
     StalkerOpen,
+    EliteOpen,
+    ElitePhase,
     Miss,
     Light(u8, u8),
     Dash(u8),
@@ -110,6 +112,8 @@ impl Action {
 pub const MAX_PLAYER_HP: u8 = 100;
 pub const MAX_TARGET_HP: u8 = 96;
 pub const STALKER_HP: u8 = 78;
+pub const ELITE_HP: u8 = 144;
+const ELITE_PHASE_TWO_HP: u8 = ELITE_HP / 2;
 pub const LUNGE_BEGIN: f32 = 0.40;
 pub const LUNGE_CONTACT: f32 = 0.68;
 pub const CLOSE_CONTACT_1: f32 = 0.31;
@@ -239,6 +243,10 @@ pub struct Duel {
     pub player_hp: u8,
     pub target_hp: u8,
     pub stalker: bool,
+    pub elite: bool,
+    start_hp: u8,
+    elite_phase_two: bool,
+    elite_pattern: usize,
     pub target_bearing: f32,
     pub player: Action,
     pub target: Action,
@@ -267,6 +275,10 @@ impl Default for Duel {
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
             stalker: false,
+            elite: false,
+            start_hp: MAX_PLAYER_HP,
+            elite_phase_two: false,
+            elite_pattern: 0,
             target_bearing: 1.0,
             player: Action::default(),
             target: Action::default(),
@@ -298,10 +310,72 @@ impl Duel {
         Self {
             gear,
             player_hp: gear.max_hp(),
+            start_hp: gear.max_hp(),
             stalker,
             target_hp: if stalker { STALKER_HP } else { MAX_TARGET_HP },
             ..Self::default()
         }
+    }
+
+    pub fn with_elite_guard(mut self, elite: bool) -> Self {
+        self.elite = elite && !self.stalker;
+        if self.elite {
+            self.target_hp = ELITE_HP;
+        }
+        self
+    }
+
+    pub fn with_start_hp(mut self, query: &str) -> Self {
+        let max = self.gear.max_hp();
+        let digits = query.strip_prefix(['+', '-']).unwrap_or(query);
+        // Accumulate with saturation, treating invalid/missing values as full HP.
+        let hp = if !digits.is_empty() && digits.bytes().all(|d| d.is_ascii_digit()) {
+            if query.starts_with('-') {
+                1
+            } else {
+                digits
+                    .bytes()
+                    .fold(0_u8, |n, d| n.saturating_mul(10).saturating_add(d - b'0'))
+                    .clamp(1, max)
+            }
+        } else {
+            max
+        };
+        self.start_hp = hp;
+        self.player_hp = hp;
+        self
+    }
+
+    pub fn elite_phase(&self) -> u8 {
+        if self.elite_phase_two {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn enemy_hp_max(&self) -> u8 {
+        if self.elite {
+            ELITE_HP
+        } else if self.stalker {
+            STALKER_HP
+        } else {
+            MAX_TARGET_HP
+        }
+    }
+
+    fn elite_next(&self) -> (Move, Cue, f32) {
+        const EARLY: [(Move, Cue, f32); 3] = [
+            (Move::AreaWindup, Cue::AreaWindup, 2.25),
+            (Move::Windup, Cue::Windup, 1.9),
+            (Move::Lunge, Cue::LungeWarning, 2.85),
+        ];
+        const LATE: [(Move, Cue, f32); 3] = [
+            (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
+            (Move::Lunge, Cue::LungeWarning, 2.85),
+            (Move::AreaWindup, Cue::AreaWindup, 2.25),
+        ];
+        (if self.elite_phase_two { LATE } else { EARLY })[self.elite_pattern % 3]
     }
 
     pub fn with_technique(mut self, technique: Technique) -> Self {
@@ -318,7 +392,12 @@ impl Duel {
     }
 
     pub fn restart(&mut self) {
-        *self = Self::equipped(self.stalker, self.gear).with_technique(self.technique);
+        let hp = self.start_hp;
+        *self = Self::equipped(self.stalker, self.gear)
+            .with_elite_guard(self.elite)
+            .with_technique(self.technique);
+        self.start_hp = hp;
+        self.player_hp = hp;
     }
 
     pub fn input(&mut self, keys: Keys) {
@@ -415,6 +494,18 @@ impl Duel {
                     self.won = true;
                     self.target = Action::new(Move::Down);
                     outcome = Some(Cue::Win);
+                } else if self.elite
+                    && !self.elite_phase_two
+                    && self.target_hp <= ELITE_PHASE_TWO_HP
+                {
+                    // A distinct visible breath between phases: cancel any current strike,
+                    // then allow the player to reposition before the faster pattern.
+                    self.elite_phase_two = true;
+                    self.elite_pattern = 0;
+                    self.target = Action::new(Move::Open);
+                    self.target_wait = 0.50;
+                    self.target_missed = false;
+                    outcome = Some(Cue::ElitePhase);
                 } else {
                     if !matches!(
                         self.target.pose,
@@ -479,7 +570,7 @@ impl Duel {
                 {
                     // Invulnerability defeats this hit, not the next swing.
                     // Geometric escapes and parries still end the close chain.
-                    self.target_missed = self.stalker && close != 1;
+                    self.target_missed = (self.stalker || self.elite) && close != 1;
                     outcome = Some(Cue::DodgeAvoided);
                 } else if !area
                     && self.player.pose == Move::Parry
@@ -536,25 +627,37 @@ impl Duel {
             }
             if !self.target.free() && self.target.elapsed >= self.target.duration() {
                 if matches!(self.target.pose, Move::Windup | Move::AreaWindup) {
-                    self.target_wait = 0.88;
+                    self.target_wait = if self.elite_phase_two { 0.60 } else { 0.88 };
                 }
                 let state = self.target.pose;
                 if state == Move::Retreat || state == Move::Open {
                     self.target_wait = 0.40;
                 }
-                let next = if self.stalker && matches!(state, Move::Lunge | Move::CloseSlash(_)) {
+                let next = if (self.stalker || self.elite)
+                    && matches!(state, Move::Lunge | Move::CloseSlash(_))
+                {
                     if self.target_missed
                         || state == Move::CloseSlash(1)
                             && (distance > 1.90 || self.target_bearing < 0.2)
                     {
-                        outcome.get_or_insert(Cue::StalkerOpen);
+                        outcome.get_or_insert(if self.elite {
+                            Cue::EliteOpen
+                        } else {
+                            Cue::StalkerOpen
+                        });
                         Move::Open
                     } else if state == Move::CloseSlash(1) {
                         outcome.get_or_insert(Cue::CloseWarning(2));
                         Move::CloseSlash(2)
+                    } else if self.elite {
+                        self.target_wait = 0.60;
+                        Move::Idle
                     } else {
                         Move::Retreat
                     }
+                } else if self.elite && state == Move::Countered {
+                    self.target_wait = 0.60;
+                    Move::Idle
                 } else if self.stalker && state == Move::Countered {
                     Move::Retreat
                 } else {
@@ -572,8 +675,17 @@ impl Duel {
                 };
                 self.target = Action::new(pose);
                 outcome.get_or_insert(cue);
+            } else if self.target.free() && self.elite && self.target_wait <= 0.0 {
+                let (pose, cue, reach) = self.elite_next();
+                if distance <= reach {
+                    self.elite_pattern = (self.elite_pattern + 1) % 3;
+                    self.target_missed = false;
+                    self.target = Action::new(pose);
+                    outcome.get_or_insert(cue);
+                }
             } else if self.target.free()
                 && !self.stalker
+                && !self.elite
                 && distance <= 1.9
                 && self.target_wait <= 0.0
             {
@@ -1205,5 +1317,120 @@ mod tests {
         run(&mut loss, 65, 1.2, 1.0);
         assert!(loss.lost);
         assert_eq!(loss.cue, Cue::Loss);
+    }
+
+    #[test]
+    fn elite_uses_two_distinct_deterministic_patterns() {
+        let start = || Duel {
+            target_wait: 0.0,
+            ..Duel::new(false).with_elite_guard(true)
+        };
+        let cues = |mut duel: Duel| {
+            let mut list = Vec::new();
+            for _ in 0..800 {
+                // Step out during a warning and approach again between attacks.
+                let distance = if duel.target.free() { 1.58 } else { 3.2 };
+                if let Some(
+                    cue
+                    @ (Cue::Windup | Cue::AreaWindup | Cue::LungeWarning | Cue::CloseWarning(1)),
+                ) = duel.tick(0.01, distance, 1.0)
+                {
+                    list.push(cue);
+                }
+                if list.len() == 3 {
+                    break;
+                }
+            }
+            assert_eq!(duel.player_hp, 100, "visible attacks must permit retreat");
+            list
+        };
+        assert_eq!(start().enemy_hp_max(), ELITE_HP);
+        assert!(ELITE_HP > MAX_TARGET_HP);
+        assert_eq!(
+            cues(start()),
+            [Cue::AreaWindup, Cue::Windup, Cue::LungeWarning]
+        );
+        let mut late = start();
+        late.elite_phase_two = true;
+        assert_eq!(
+            cues(late),
+            [Cue::CloseWarning(1), Cue::LungeWarning, Cue::AreaWindup]
+        );
+        assert!(
+            !Duel::new(true).with_elite_guard(true).elite,
+            "stalker flag takes precedence"
+        );
+    }
+
+    #[test]
+    fn elite_transition_interrupts_contact_and_then_gives_a_fresh_warning() {
+        let mut duel = Duel {
+            target_hp: ELITE_PHASE_TWO_HP + 4,
+            target: Action::new(Move::AreaWindup),
+            ..Duel::new(false).with_elite_guard(true)
+        };
+        duel.target.elapsed = ENEMY_AREA_CONTACT - 0.007;
+        duel.input(LIGHT);
+        duel.player.elapsed = LIGHT_CONTACT - 0.005;
+        assert_eq!(duel.tick(0.01, 1.35, 1.0), Some(Cue::ElitePhase));
+        assert_eq!(duel.player_hp, 100);
+        assert_eq!(duel.elite_phase(), 2);
+        assert_eq!(duel.target.pose, Move::Open);
+        run(&mut duel, 140, 1.35, 1.0);
+        assert_eq!(duel.player_hp, 100);
+        assert_eq!(duel.cue, Cue::CloseWarning(1));
+        assert!(duel.target.elapsed < CLOSE_CONTACT_1);
+        run(&mut duel, 108, CLOSE_DISTANCE + 1.0, 1.0);
+        assert_eq!(duel.player_hp, 100);
+    }
+
+    #[test]
+    fn hp_query_clamps_and_standalone_reset_keeps_configuration() {
+        for (text, expected) in [
+            ("", 120),
+            ("junk", 120),
+            ("7.8", 120),
+            ("-900", 1),
+            ("0", 1),
+            ("001", 1),
+            ("57", 57),
+            ("+90", 90),
+            ("121", 120),
+            ("99999999999999999999999", 120),
+        ] {
+            let mut d = Duel::equipped(false, Gear::Seal)
+                .with_elite_guard(true)
+                .with_technique(Technique::Riposte)
+                .with_start_hp(text);
+            assert_eq!((d.player_hp, d.gear.max_hp()), (expected, 120), "{text}");
+            d.player_hp = 0;
+            d.elite_phase_two = true;
+            d.lost = true;
+            d.restart();
+            assert_eq!((d.player_hp, d.target_hp), (expected, ELITE_HP));
+            assert_eq!(d.technique, Technique::Riposte);
+            assert_eq!(d.gear, Gear::Seal);
+            assert_eq!(d.elite_phase(), 1);
+            assert!(!d.lost);
+        }
+    }
+
+    #[test]
+    fn elite_victory_keeps_remnant_hp_and_defeat_emits_only_once() {
+        let mut win = Duel {
+            target_hp: 8,
+            ..Duel::new(false).with_elite_guard(true).with_start_hp("63")
+        };
+        win.input(LIGHT);
+        assert_eq!(win.tick(0.27, 1.2, 1.0), Some(Cue::Win));
+        assert_eq!(win.player_hp, 63);
+        assert_eq!(win.tick(1.0, 1.2, 1.0), None);
+        let mut loss = Duel {
+            target: Action::new(Move::AreaWindup),
+            ..Duel::new(false).with_elite_guard(true).with_start_hp("11")
+        };
+        assert_eq!(loss.tick(1.0, 1.2, 1.0), Some(Cue::Loss));
+        assert_eq!(loss.player_hp, 0);
+        assert_eq!(loss.tick(1.0, 1.2, 1.0), None);
     }
 }

@@ -44,6 +44,7 @@ pub(super) enum HealthBar {
 #[derive(Component)]
 pub(super) struct HudThreat {
     posture: bool,
+    phases: u8,
 }
 #[derive(Component)]
 pub(super) struct HudTarget {
@@ -917,6 +918,27 @@ fn bone_weakpoint_mesh() -> Mesh {
     mesh
 }
 
+// Long boss names/phase HP wrap to two lines on narrower desktop and
+// portrait screens. Keep the two-line tactical warning clear of the bar.
+fn threat_top(mobile: bool, phases: u8, posture: bool) -> f32 {
+    (if phases > 1 {
+        96.
+    } else if mobile {
+        78.
+    } else {
+        68.
+    }) + if posture { 26. } else { 0. }
+}
+
+#[cfg(test)]
+#[test]
+fn multi_phase_readout_leaves_room_for_health() {
+    assert_eq!(threat_top(false, 1, false), 68.);
+    assert_eq!(threat_top(true, 1, false), 78.);
+    assert_eq!(threat_top(false, 3, false), 96.);
+    assert_eq!(threat_top(true, 3, true), 122.);
+}
+
 fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font: &Handle<Font>) {
     let font_at = |font_size| TextFont {
         font: font.clone(),
@@ -1048,10 +1070,10 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font
         });
     commands
         .spawn((
-            HudThreat { posture },
+            HudThreat { posture, phases },
             Node {
                 width: Val::Percent(100.),
-                top: Val::Px((if mobile { 78. } else { 68. }) + if posture { 26. } else { 0. }),
+                top: Val::Px(threat_top(mobile, phases, posture)),
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -1139,7 +1161,7 @@ pub(super) fn responsive_hud(
         node.top = Val::Px(if wide {
             12.
         } else {
-            78. + if threat.posture { 26. } else { 0. }
+            threat_top(true, threat.phases, threat.posture)
         });
         node.left = Val::Percent(if wide { 26. } else { 0. });
         node.width = Val::Percent(if wide { 36. } else { 100. });
@@ -1232,6 +1254,35 @@ fn king_rift_hud_distinguishes_geometry_and_bonus_failure() {
     assert!(king_rift_readout(3, 3, false).contains("сердце закрыто"));
     assert!(king_rift_readout(3, 1, true).contains("сердце закрыто"));
     assert!(king_rift_readout(3, 2, true).contains("жди раскрытия"));
+}
+
+fn queen_orbit_readout(step: u8) -> &'static str {
+    match step {
+        0 => "Затмение 1/3 · кольцо\nЦентр или за внешним краем",
+        1 => "Затмение 2/3 · ядро\nВыйди из круга",
+        2 => "Затмение 3/3 · кольцо\nЦентр или за внешним краем",
+        _ => "Затмение завершено · готовь контратаку",
+    }
+}
+
+fn queen_seal_readout(second: bool, interrupt: Option<&str>) -> String {
+    let step = if second { 2 } else { 1 };
+    if let Some(key) = interrupt {
+        format!("Печать {step}/2 · ранний {key} может сорвать\nИли выйди сбоку")
+    } else {
+        format!("Печать {step}/2 · выйди из круга\nОбойди Королеву сбоку")
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn queen_two_readout_names_real_safe_regions() {
+    assert!(queen_orbit_readout(0).contains("Центр или за внешним краем"));
+    assert!(queen_orbit_readout(1).contains("Выйди из круга"));
+    assert!(queen_orbit_readout(2).contains("Центр или за внешним краем"));
+    assert!(queen_orbit_readout(3).contains("завершено"));
+    assert!(queen_seal_readout(false, None).contains("1/2"));
+    assert!(queen_seal_readout(true, Some("E")).contains("2/2 · ранний E"));
 }
 
 fn cue_text(cue: Cue) -> (String, Color) {
@@ -2366,6 +2417,57 @@ pub(super) fn update_view(
                 color = Color::srgb(0.46, 0.95, 0.8);
             }
             _ => {}
+        }
+    }
+    if let Some(step) = duel.queen_orbit_step() {
+        // Phase II ordinary survival: both center and outside are legal in
+        // a ring, unlike the special phase III alignment path.
+        text = queen_orbit_readout(step).to_owned();
+        color = if step < 3 {
+            Color::srgb(1.0, 0.62, 0.40)
+        } else {
+            GOLD
+        };
+    } else if duel.queen && duel.elite_phase() == 2 && !duel.won && !duel.lost {
+        let contact = match duel.target.pose {
+            Move::Cast => Some(CAST_CONTACT),
+            Move::EchoCast => Some(super::duel::ECHO_CONTACT),
+            _ => None,
+        };
+        if let Some(at) = contact.filter(|&at| duel.target.elapsed < at) {
+            // The ring is already anchored in arena.cast_center at pose
+            // entry. Never suggest chasing the Queen through her collision
+            // body. Optional interrupt hint is only early and off cooldown;
+            // it still needs a real contact before the hit.
+            let early = duel.target.elapsed < at * 0.20;
+            let gap = player.xz().distance(enemy.xz());
+            let interrupt = if early && duel.player.free() {
+                match duel.class {
+                    super::duel::FighterClass::Samurai | super::duel::FighterClass::Barbarian
+                        if duel.heavy_left <= 0.0 && gap <= duel.heavy_radius() =>
+                    {
+                        Some("E")
+                    }
+                    super::duel::FighterClass::Archer
+                        if duel.dash_left <= 0.0
+                            && gap <= duel.shot_range_for(super::duel::Shot::Pierce) =>
+                    {
+                        Some("Q")
+                    }
+                    super::duel::FighterClass::Mage
+                        if duel.heavy_left <= 0.0
+                            && duel.mana >= duel.mana_cost_e()
+                            && (duel.heavy_targets_area() || gap <= duel.heavy_radius()) =>
+                    {
+                        Some("E")
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            text = queen_seal_readout(duel.target.pose == Move::EchoCast, interrupt);
+            color = Color::srgb(1.0, 0.62, 0.40);
         }
     }
     if let Some((step, aligned)) = duel.queen_alignment_step() {

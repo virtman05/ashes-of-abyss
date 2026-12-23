@@ -2089,6 +2089,17 @@ impl Duel {
             })
     }
 
+    /// Actual completed impact count, independent of the warning clock.
+    /// Phase two has normal safe geometry, not the phase-three alignment bonus.
+    pub fn queen_orbit_step(&self) -> Option<u8> {
+        (self.queen
+            && self.boss_phase == 2
+            && self.target.pose == Move::MeteorRain
+            && !self.won
+            && !self.lost)
+            .then(|| self.meteor_landed.count_ones() as u8)
+    }
+
     pub fn ground_hazard(&self) -> GroundHazard {
         if self.boss {
             if self.queen {
@@ -14724,4 +14735,27 @@ mod earned_king_rift_tests {
             .get("king_rift_path")
             .is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn queen_two_hud_uses_actual_landed_bits_and_only_phase_two() {
+    let mut d = Duel::new(false)
+        .with_elite_guard(true)
+        .with_boss(true)
+        .with_chapter2(true, true)
+        .with_practice_phase("2");
+    d.target = Action::new(Move::MeteorRain);
+    for (bits, expected) in [(0, 0), (1, 1), (3, 2), (7, 3)] {
+        d.meteor_landed = bits;
+        assert_eq!(d.queen_orbit_step(), Some(expected));
+    }
+    d.target = Action::new(Move::Cast);
+    assert_eq!(d.queen_orbit_step(), None);
+    d.target = Action::new(Move::MeteorRain);
+    d.boss_phase = 3;
+    assert_eq!(d.queen_orbit_step(), None);
+    d.boss_phase = 2;
+    d.lost = true;
+    assert_eq!(d.queen_orbit_step(), None);
 }

@@ -709,7 +709,207 @@ impl Arena {
         }
         best
     }
+    // Queen's visible Orbit sequence is not an ordinary meteor circle.
+    // Read only already-locked centers and the upcoming real contact.
+    // Aim for the next exact safe pocket, do not continuously run out of
+    // all circles (which enters the next annulus).
+    fn queen_path_clear(&self, point: V) -> bool {
+        // The real arena will stop movement at the enemy body. Test the
+        // actual straight segment, not just an endpoint beyond the Queen.
+        // If already touching the body, do not forbid a tangential exit.
+        let min_radius = self.p.dist(self.enemy).min(0.88) - 0.005;
+        !arrow_intersects(self.p.arr(), point.arr(), self.enemy.arr(), min_radius)
+    }
+    fn queen_outside_point(&self, center: V, radius: f32, return_center: Option<V>) -> V {
+        let radial = (self.p - center).unit();
+        let base = if radial.zero() {
+            (self.enemy - self.p).unit().perp()
+        } else {
+            radial
+        };
+        let base = if base.zero() { V(1., 0.) } else { base };
+        let mut best = None;
+        for i in 0..16 {
+            let ideal = center + base.rotate(i as f32 * std::f32::consts::TAU / 16.0) * radius;
+            let point = ideal.inside();
+            if point.dist(center) < radius - 0.05
+                || point.dist(self.enemy) < 0.90
+                || !self.queen_path_clear(point)
+            {
+                continue;
+            }
+            let score = point.dist(self.p) + return_center.map_or(0.0, |c| point.dist(c) * 0.20);
+            if best.is_none_or(|(_, s)| score < s) {
+                best = Some((point, score));
+            }
+        }
+        best.map_or(self.p, |(p, _)| p)
+    }
+    fn queen_channel_controls(&mut self) -> Option<(V, Keys, bool)> {
+        let d = &self.d;
+        let pose = d.target.pose;
+        if !d.queen
+            || !matches!(
+                pose,
+                Move::MeteorRain | Move::Cast | Move::EchoCast | Move::Nova
+            )
+        {
+            return None;
+        }
+        let dist = self.p.dist(self.enemy);
+        let archer = d.class == FighterClass::Archer;
+        let mage = d.class == FighterClass::Mage;
+        let ranged = archer || mage;
+        let speed = if archer { 5.3 } else { 4.65 };
+        let now = d.target.elapsed;
+        let index = if pose == Move::MeteorRain {
+            METEOR_WARN.iter().position(|t| *t + METEOR_FALL >= now)
+        } else {
+            None
+        };
+        let contact = match pose {
+            Move::MeteorRain => index.map(|i| METEOR_WARN[i] + METEOR_FALL),
+            Move::Cast => Some(CAST_CONTACT),
+            Move::EchoCast => Some(ECHO_CONTACT),
+            Move::Nova => Some(NOVA_CONTACT),
+            _ => None,
+        };
+        let remaining = contact.map_or(0.0, |t| (t - now) / d.enemy_action_rate());
+        let event_key = self
+            .pose_instance
+            .wrapping_mul(4)
+            .wrapping_add(index.map_or(0, |i| i as u32 + 1));
+        let mut goal = self.p;
+        let mut danger = false;
+        if let Some(i) = index {
+            if let Some([x, z]) = d.meteor_centers[i] {
+                let center = V(x, z);
+                let r = self.p.dist(center);
+                danger = d.ground_hazard().contains(i, (self.p - center).arr());
+                if i == 1 {
+                    // The third center becomes visible just after the first
+                    // ring. Waiting for that lock permits a short out-and-back
+                    // rather than guessing a future center.
+                    if d.meteor_centers[2].is_some() && r < ORBIT_CORE_RADIUS + 0.16 {
+                        let return_center = d.meteor_centers[2].map(|[x, z]| V(x, z));
+                        goal = self.queen_outside_point(
+                            center,
+                            ORBIT_CORE_RADIUS + 0.24,
+                            return_center,
+                        );
+                    }
+                } else {
+                    let center_reachable = center.dist(self.enemy) >= 0.90
+                        && self.queen_path_clear(center)
+                        && (r - ORBIT_INNER + 0.15).max(0.0) <= speed * remaining.max(0.0);
+                    if r < ORBIT_INNER - 0.16 {
+                        goal = self.p;
+                    } else if center_reachable {
+                        goal = center;
+                    } else if r <= ORBIT_OUTER + 0.15 {
+                        goal = self.queen_outside_point(center, ORBIT_OUTER + 0.25, None);
+                    }
+                }
+            }
+        } else if pose.is_cast() {
+            let r = self.p.dist(self.cast_center);
+            danger = r <= CAST_RADIUS;
+            if r < CAST_RADIUS + 0.18 {
+                goal = self.queen_outside_point(self.cast_center, CAST_RADIUS + 0.28, None);
+            }
+            // Pre-contact interrupt is an explicit alternate tactic, only
+            // if the legal action can really complete before the warning.
+            // No assumption that the resulting flight or hit will connect.
+            if remaining > 0.0 && d.player.free() && self.tactic == Tactic::Rotation {
+                let can_q = d.dash_left <= 0.0 && (!mage || d.mana >= d.mana_cost_q());
+                let can_e = d.heavy_left <= 0.0 && (!mage || d.mana >= d.mana_cost_e());
+                let qtime =
+                    d.diagnostic_q_contact() + if archer { dist / 22.0 } else { dist / 13.0 };
+                if ranged
+                    && can_q
+                    && remaining > qtime + 0.12
+                    && dist < q_policy_range(d, true, 0.35)
+                {
+                    return Some((
+                        V(0., 0.),
+                        Keys {
+                            dash: true,
+                            ..Default::default()
+                        },
+                        false,
+                    ));
+                }
+                if !archer
+                    && can_e
+                    && remaining > HEAVY_CONTACT + 0.12
+                    && dist <= e_policy_range(d, archer, mage, 0.15)
+                {
+                    return Some((
+                        V(0., 0.),
+                        Keys {
+                            heavy: true,
+                            ..Default::default()
+                        },
+                        false,
+                    ));
+                }
+            }
+        } else if pose == Move::Nova {
+            danger = dist >= NOVA_INNER && dist <= NOVA_OUTER;
+            if dist >= NOVA_INNER - 0.10 && dist <= NOVA_OUTER + 0.10 {
+                let inward = (dist - NOVA_INNER + 0.25).max(0.0);
+                let outward = (NOVA_OUTER - dist + 0.25).max(0.0);
+                goal = if inward <= outward {
+                    self.enemy + (self.p - self.enemy).unit() * (NOVA_INNER - 0.28)
+                } else {
+                    self.queen_outside_point(self.enemy, NOVA_OUTER + 0.25, None)
+                };
+            }
+        }
+        let travel = goal.dist(self.p);
+        let mut walk = if travel > 0.08 {
+            (goal - self.p).unit()
+        } else {
+            V(0., 0.)
+        };
+        let mut keys = Keys::default();
+        // Keep ordinary movement if it can reach the pocket before danger.
+        // On a truly late/locked threat, spend the actual roll, or Mage
+        // ward only when no legal roll is available; no invulnerability
+        // outside the normal rules and no reset of a missed defense.
+        let locked = !d.player.free();
+        if self.defense_for != Some((pose, event_key))
+            && danger
+            && remaining > 0.0
+            && remaining <= 0.22
+            && (locked || travel > speed * remaining * 0.85 || walk.zero())
+        {
+            if d.player.can_dodge() && d.dodge_left <= 0.0 && d.stamina >= d.dodge_cost() {
+                keys.dodge = true;
+                if walk.zero() {
+                    walk = self.escape(pose, DODGE_DISTANCE);
+                }
+                self.defense_for = Some((pose, event_key));
+            } else if mage
+                && d.parry_left <= 0.0
+                && d.mana >= d.mana_cost_ward()
+                && (d.player.free() || d.can_cancel_parry())
+            {
+                keys.parry = true;
+                walk = V(0., 0.);
+            }
+        }
+        Some((walk, keys, false))
+    }
     fn controls_revised(&mut self) -> (V, Keys, bool) {
+        let pose = self.d.target.pose;
+        if pose != self.last_pose {
+            self.pose_instance = self.pose_instance.wrapping_add(1);
+            self.last_pose = pose;
+        }
+        if let Some(control) = self.queen_channel_controls() {
+            return control;
+        }
         let d = &self.d;
         let delta = self.enemy - self.p;
         let dist = delta.len();
@@ -1904,6 +2104,51 @@ mod harness_tests {
         }
         assert_eq!(a.d.player_hp, 0);
         assert_eq!((a.d.combat_time, a.d.target_hp, a.stats.frames), before);
+    }
+    #[test]
+    fn queen_escape_does_not_choose_safe_endpoint_through_boss_body() {
+        let mut a = Arena::new(
+            build(FighterClass::Samurai, Tier::Starter)
+                .create(FighterClass::Samurai, Encounter::Queen),
+            Tactic::Rotation,
+            Controller::Revised,
+        );
+        // Deliberate local navigation test fixture, not a matrix run.
+        a.enemy = V(0., 0.);
+        a.p = V(0., 0.9);
+        assert!(!a.queen_path_clear(V(0., -1.0)));
+        let destination = a.queen_outside_point(a.p, CAST_RADIUS + 0.28, None);
+        assert!(a.queen_path_clear(destination));
+        assert!(destination.dist(a.p) > CAST_RADIUS);
+    }
+    #[test]
+    fn queen_near_and_ranged_rotation_diagnostic_win_with_no_revive() {
+        for class in [FighterClass::Samurai, FighterClass::Archer] {
+            let (damage, hp, won, lost, _seconds) = run(
+                class,
+                Tier::Starter,
+                Encounter::Queen,
+                Tactic::Rotation,
+                Controller::Revised,
+                1800,
+                false,
+            );
+            assert!(won && !lost);
+            assert_eq!(damage, u32::from(QUEEN_HP));
+            assert!(hp > 0);
+            // The stricter no-damage expectation belongs to the explicitly
+            // idealized diagnostic configuration, not the default controller.
+            if cfg!(all(balance_cancel, balance_facing)) {
+                assert_eq!(
+                    hp,
+                    if class == FighterClass::Samurai {
+                        100
+                    } else {
+                        90
+                    }
+                );
+            }
+        }
     }
     #[test]
     fn legal_loadouts() {

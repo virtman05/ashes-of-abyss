@@ -51,6 +51,8 @@ pub(super) struct Effects {
     skill_crack: Handle<Mesh>,
     skill_sigil: Handle<Mesh>,
     skill_ring: Handle<Mesh>,
+    ranged_accents: [Handle<Mesh>; 4],
+    ranged_accent_material: Handle<StandardMaterial>,
     skill_tints: [Handle<StandardMaterial>; 4],
 }
 
@@ -175,6 +177,14 @@ pub(super) fn setup(
     let skill_crack = meshes.add(fracture_mesh());
     let skill_sigil = meshes.add(sigil_mesh());
     let skill_ring = meshes.add(Torus::new(0.94, 1.0));
+    let ranged_accents = std::array::from_fn(|i| meshes.add(ranged_accent_mesh(i)));
+    let ranged_accent_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        cull_mode: None,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
     let skill_tints = [
         Color::srgba(0.68, 0.88, 1.0, 0.78),
         Color::srgba(1.0, 0.49, 0.16, 0.78),
@@ -223,6 +233,8 @@ pub(super) fn setup(
         skill_crack,
         skill_sigil,
         skill_ring,
+        ranged_accents,
+        ranged_accent_material,
         skill_tints,
     });
 }
@@ -763,6 +775,94 @@ fn pulse(
             .with_scale(from),
     ));
 }
+/// Four original local fantasy glyph silhouettes: long focused gold/teal
+/// rune, compact crystal star, violet broken pulse, wide split magic fan.
+/// These are short-lived decorations, not Flight meshes or collision shapes.
+fn ranged_accent_vertices(index: usize) -> Vec<([f32; 3], [f32; 4])> {
+    let gold = [1.0, 0.68, 0.20, 0.9];
+    let mint = [0.35, 1.0, 0.88, 0.95];
+    let white = [1.0, 0.98, 0.94, 0.95];
+    let purple = [0.64, 0.31, 1.0, 0.85];
+    let lilac = [0.95, 0.73, 1.0, 0.96];
+    let mut verts = Vec::new();
+    // Two crossed thin planes keep the runes readable from either the
+    // top-down game camera or an oblique angle. Never a circle/disc.
+    let mut shard = |x: f32, z0: f32, z1: f32, w: f32, lean: f32, tint: [f32; 4]| {
+        let zm = z0 + (z1 - z0) * 0.46;
+        let points = [
+            [x - lean, 0.0, z0],
+            [x - w, 0.0, zm],
+            [x + lean, 0.0, z1],
+            [x - lean, 0.0, z0],
+            [x + lean, 0.0, z1],
+            [x + w, 0.0, zm],
+        ];
+        for p in points {
+            verts.push((p, tint));
+        }
+        for p in points {
+            verts.push(([0.0, p[0], p[2]], tint));
+        }
+    };
+    match index {
+        0 => {
+            // Crossbow Q: focused rune streak with two tiny flanking ticks.
+            shard(0.0, -0.16, 0.72, 0.055, 0.0, white);
+            for sign in [-1.0, 1.0] {
+                shard(sign * 0.095, -0.08, 0.40, 0.026, sign * 0.055, gold);
+                shard(sign * 0.16, 0.10, 0.28, 0.045, -sign * 0.025, mint);
+            }
+        }
+        1 => {
+            // Crossbow E: a compact faceted crystal star, not a pressure ring.
+            shard(0.0, -0.12, 0.38, 0.12, 0.0, mint);
+            for sign in [-1.0, 1.0] {
+                shard(sign * 0.21, -0.11, 0.29, 0.085, sign * 0.15, gold);
+                shard(sign * 0.34, 0.04, 0.20, 0.05, sign * 0.035, white);
+            }
+        }
+        2 => {
+            // Arcane Q: angular luminous pulse, asymmetrical segments.
+            shard(-0.08, -0.12, 0.32, 0.075, 0.08, lilac);
+            shard(0.055, 0.18, 0.58, 0.065, -0.095, white);
+            shard(-0.12, 0.05, 0.42, 0.040, -0.04, purple);
+            shard(0.19, -0.10, 0.21, 0.06, 0.05, purple);
+        }
+        3 => {
+            // Arcane E: broad split fan. These short shards dissipate at
+            // the actual release/contact instead of suggesting more shots.
+            shard(0.0, -0.08, 0.31, 0.12, 0.0, lilac);
+            for sign in [-1.0, 1.0] {
+                shard(sign * 0.22, -0.16, 0.22, 0.12, sign * 0.19, purple);
+                shard(sign * 0.41, -0.04, 0.12, 0.08, sign * 0.10, lilac);
+            }
+        }
+        _ => unreachable!("four authored accents"),
+    }
+    verts
+}
+
+fn ranged_accent_mesh(index: usize) -> Mesh {
+    let (positions, colors): (Vec<_>, Vec<_>) = ranged_accent_vertices(index).into_iter().unzip();
+    let n = positions.len();
+    let mut mesh = empty_mesh();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
+    mesh
+}
+
+fn ranged_accent_index(kit: crate::bow_visual::RangedVisualKit, shot: Shot) -> Option<usize> {
+    use crate::bow_visual::RangedVisualKit::*;
+    match (kit, shot) {
+        (Crossbow, Shot::Pierce) => Some(0),
+        (Crossbow, Shot::Volley) => Some(1),
+        (ArcaneFocus, Shot::Pierce) => Some(2),
+        (ArcaneFocus, Shot::Volley) => Some(3),
+        _ => None,
+    }
+}
+
 /// The only release embellishment that leaves the bow/staff: emitted after
 /// the simulation returned a released_shot and the actual origin is known.
 /// Misses still have a muzzle release, never sparks at the enemy.
@@ -794,28 +894,53 @@ pub(super) fn projectile_release(
         Shot::Normal => 0.26,
     };
     let tint = effects.skill_tints[i].clone();
-    let rot = Quat::from_rotation_arc(Vec3::Y, direction);
-    pulse(
-        commands,
-        "Actual release pressure ring",
-        effects.skill_ring.clone(),
-        tint.clone(),
-        origin + direction * 0.10,
-        rot,
-        Vec3::new(0.16, 0.65, 0.16),
-        Vec3::new(extent, 0.55, extent),
-        if shot == Shot::Normal { 0.12 } else { 0.22 },
-        0.0,
-        0.0,
-    );
+    let accent = ranged_accent_index(kit, shot);
+    if let Some(i) = accent {
+        // Replace, rather than stack on top of, the previously generic
+        // muzzle ring. The actual origin and direction are unchanged.
+        pulse(
+            commands,
+            "Actual fantasy skill release glyph",
+            effects.ranged_accents[i].clone(),
+            effects.ranged_accent_material.clone(),
+            origin,
+            Quat::from_rotation_arc(Vec3::Z, direction),
+            Vec3::splat(0.48),
+            Vec3::splat(0.94),
+            if shot == Shot::Pierce { 0.22 } else { 0.17 },
+            0.0,
+            0.0,
+        );
+    } else {
+        let rot = Quat::from_rotation_arc(Vec3::Y, direction);
+        pulse(
+            commands,
+            "Actual release pressure ring",
+            effects.skill_ring.clone(),
+            tint.clone(),
+            origin + direction * 0.10,
+            rot,
+            Vec3::new(0.16, 0.65, 0.16),
+            Vec3::new(extent, 0.55, extent),
+            if shot == Shot::Normal { 0.12 } else { 0.22 },
+            0.0,
+            0.0,
+        );
+    }
     // Muzzle wake fragments follow the very same angle list as actual shots.
     // They never fly across the arena or resemble extra arrows.
     for (j, angle) in angles.iter().take(5).enumerate() {
         let dir = Quat::from_rotation_y(*angle) * direction;
-        let n = if rich { 2 } else { 1 };
+        let n = if rich && accent.is_none() { 2 } else { 1 };
         for layer in 0..n {
             let side = dir.cross(Vec3::Y).normalize_or_zero() * (layer as f32 - 0.5) * 0.11;
-            let size = Vec3::new(0.035, 0.035, if shot == Shot::Pierce { 0.74 } else { 0.43 });
+            let size = match accent {
+                Some(0) => Vec3::new(0.045, 0.045, 0.62),
+                Some(1) => Vec3::new(0.075, 0.075, 0.23),
+                Some(2) => Vec3::new(0.075, 0.075, 0.36),
+                Some(3) => Vec3::new(0.11, 0.07, 0.17),
+                _ => Vec3::new(0.035, 0.035, if shot == Shot::Pierce { 0.74 } else { 0.43 }),
+            };
             commands.spawn((
                 Name::new("Actual projectile muzzle wake"),
                 Particle {
@@ -1146,12 +1271,68 @@ pub(super) fn target_impact(
     commands: &mut Commands,
     effects: &Effects,
     class: FighterClass,
+    kit: crate::bow_visual::RangedVisualKit,
     kind: ImpactKind,
     center: Vec3,
     direction: Vec3,
     rich: bool,
 ) {
     let magic = class == FighterClass::Mage;
+    if let (FighterClass::Archer, ImpactKind::Projectile(shot)) = (class, kind) {
+        if let Some(i) = ranged_accent_index(kit, shot) {
+            // A confirmed HP decrease and the actual incoming heading are
+            // required by the caller. No impact glyph for whiffs/blocked shots.
+            let dir = direction.normalize_or_zero();
+            if dir.length_squared() > 0.5 {
+                pulse(
+                    commands,
+                    "Confirmed fantasy skill impact glyph",
+                    effects.ranged_accents[i].clone(),
+                    effects.ranged_accent_material.clone(),
+                    center,
+                    Quat::from_rotation_arc(Vec3::Z, dir),
+                    Vec3::splat(0.38),
+                    Vec3::splat(1.05),
+                    0.29,
+                    0.0,
+                    0.0,
+                );
+                // Replace the former seven sparks + ring(+echo) with
+                // three/five compact local shards. No additional hit events.
+                let side = dir.cross(Vec3::Y).normalize_or_zero();
+                let n = if rich { 5 } else { 3 };
+                for j in 0..n {
+                    let u = 2.0 * j as f32 / (n - 1) as f32 - 1.0;
+                    let travel = (side * u + Vec3::Y * (0.6 + 0.5 * (1.0 - u.abs())) + dir * 0.28)
+                        .normalize_or_zero();
+                    let size = if i < 2 {
+                        Vec3::new(0.06, 0.045, 0.18)
+                    } else {
+                        Vec3::new(0.085, 0.055, 0.13)
+                    };
+                    commands.spawn((
+                        Name::new("Confirmed fantasy crystal fragment"),
+                        Particle {
+                            age: 0.0,
+                            duration: 0.23,
+                            speed: travel * 1.35,
+                            size,
+                        },
+                        Mesh3d(effects.spark_mesh.clone()),
+                        MeshMaterial3d(if i < 2 {
+                            effects.gold.clone()
+                        } else {
+                            effects.violet.clone()
+                        }),
+                        Transform::from_translation(center)
+                            .with_rotation(Quat::from_rotation_arc(Vec3::Z, travel))
+                            .with_scale(size),
+                    ));
+                }
+                return;
+            }
+        }
+    }
     if !kind.power() || kind == ImpactKind::Ultimate {
         burst(commands, effects, center, kind.power(), magic);
         return;
@@ -3357,5 +3538,53 @@ mod idle_change_tests {
         );
         app.update();
         assert_clean(&app);
+    }
+}
+
+#[cfg(test)]
+mod ranged_accent_tests {
+    use super::*;
+    #[test]
+    fn four_distinct_bounded_fantasy_skill_glyphs() {
+        let glyphs: Vec<_> = (0..4).map(ranged_accent_vertices).collect();
+        let bounds = |g: &Vec<([f32; 3], [f32; 4])>| {
+            g.iter().fold([0.0_f32; 3], |mut acc, (p, _)| {
+                for i in 0..3 {
+                    acc[i] = acc[i].max(p[i].abs());
+                }
+                acc
+            })
+        };
+        for (i, g) in glyphs.iter().enumerate() {
+            assert!(g.len() <= 60 && !g.is_empty() && g.len() % 3 == 0);
+            assert!(g
+                .iter()
+                .all(|(p, c)| p.iter().all(|v| v.is_finite() && v.abs() <= 0.75)
+                    && c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))));
+            for old in &glyphs[..i] {
+                assert_ne!(g, old);
+            }
+        }
+        let q = bounds(&glyphs[0]);
+        let e = bounds(&glyphs[1]);
+        assert!(q[2] > e[2] && e[0] > q[0]);
+        let q = bounds(&glyphs[2]);
+        let e = bounds(&glyphs[3]);
+        assert!(q[2] > e[2] && e[0] > q[0]);
+    }
+
+    #[test]
+    fn ordinary_bow_and_normal_attack_keep_existing_effects() {
+        use crate::bow_visual::RangedVisualKit::*;
+        for shot in [Shot::Normal, Shot::Pierce, Shot::Volley] {
+            assert_eq!(ranged_accent_index(Bow, shot), None);
+        }
+        for kit in [Crossbow, ArcaneFocus] {
+            assert_eq!(ranged_accent_index(kit, Shot::Normal), None);
+        }
+        assert_eq!(ranged_accent_index(Crossbow, Shot::Pierce), Some(0));
+        assert_eq!(ranged_accent_index(Crossbow, Shot::Volley), Some(1));
+        assert_eq!(ranged_accent_index(ArcaneFocus, Shot::Pierce), Some(2));
+        assert_eq!(ranged_accent_index(ArcaneFocus, Shot::Volley), Some(3));
     }
 }

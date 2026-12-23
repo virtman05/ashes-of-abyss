@@ -734,14 +734,14 @@ fn kit_art(kit: RangedVisualKit, projectile: bool) -> Mesh {
                 );
                 for sign in [-1.0, 1.0] {
                     gem(
-                        Vec3::new(sign * 0.105, 0.035, 0.18),
-                        Vec3::new(0.065, 0.14, 0.13),
+                        Vec3::new(sign * 0.139, 0.035, 0.18),
+                        Vec3::new(0.083, 0.165, 0.13),
                         violet,
                     );
                 }
                 gem(
                     Vec3::new(0.0, 0.04, 0.30),
-                    Vec3::new(0.095, 0.10, 0.09),
+                    Vec3::new(0.13, 0.13, 0.09),
                     white,
                 );
             }

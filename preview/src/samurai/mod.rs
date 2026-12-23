@@ -1450,6 +1450,13 @@ fn update_duel(
             &mut commands,
             &effects,
             arena.duel.class,
+            // Only a real existing Flight with a retained actual direction
+            // may request the distinct alternate ranged impact artwork.
+            if impact_direction.is_some() {
+                kit_art
+            } else {
+                crate::bow_visual::RangedVisualKit::Bow
+            },
             kind,
             target.translation + Vec3::Y * 0.98,
             impact_direction.unwrap_or(arena.facing),

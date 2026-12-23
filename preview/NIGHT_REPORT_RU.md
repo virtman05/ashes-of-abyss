@@ -882,3 +882,19 @@ frozen screenshot /tmp/a64-v7-gated-exact/v7-frozen.png, лог SHA
 Exact-inline Node шесть состояний и no redundant writes pass; реальный
 мобильный кадр нового исправления впереди. RELEASE_ACCEPTANCE_RU.md
 сводка проверенного и оставшихся блокеров, без заявления AAA.
+Строгий общий frozen descriptor bridge source-only: exact v1/routeV2,
+strict nullable IDs/unknown/missing rejection, все допустимые class/gear/
+rune/weapon/armor/kit/cards/talents/forge/HP/cycle/F, rich Longbow+mixed
+kit actual NG3 HP81/110 и реальные pulse/rebind. Визуальный gate пока
+только class-default weapon/Ronin/plain-kit, иначе явный отказ без
+подмены; фиксированный Longbow отдельно. Reserved separate codec-only
+path читает exact persisted descriptor, Rust summary прикладывает
+оригинальные entry/path/card order, родитель обязан проверить их.
+263 codec + Node gate и прежние58 bytes. Не активировано.
+V3 source-only route contract: отдельное storage, fresh seed, реальные
+map normalize/nextChoices/hp/rank/prepareCombatDraft, один детерминированный
+north-gate Guard+Sweeper, другие пути остаются. Старые V1/2 сохраняются,
+только строгий V3 authority и canonical groupNode; 535 assertions,
+248/521 ранее pass. Синтетический future V7 plan без выдачи награды.
+Rust V3 необходимо явно согласовать, не использовать alias V2. Нет
+привязки к реальной ordinary route или физическому renderer.

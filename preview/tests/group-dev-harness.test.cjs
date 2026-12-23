@@ -136,6 +136,18 @@ const packet=(state,l=lease,profile='full')=>JSON.stringify({token,lease:l,state
   assert.equal(activeChild.store.get(v7cp),'opaque F spent','pending owner cannot overwrite old packet');
   assert.equal(activeChild.context.group_v7_frame('blocked stale',1,true),false);
   assert.equal(activeChild.messages.filter(m=>m.data.type==='ashes-group-v7-terminal').length,0);
+  const frozenPath='/preview/group-configured-descriptor-dev/index.html',frozenQ='?group-configured-descriptor-dev&visit='+token+'&lease='+lease;
+  const frozenKey='ashes-group-frozen-descriptor-dev-v7',frozenEntry={visitToken:token,descriptorVersion:1,kind:'ordinary-group',loadout:{fighter:'mage'}};
+  const frozenRecord={version:7,status:'active',token,lease,reward:0,started:true,ultimateUsed:false,pendingLease:newLease,entry:frozenEntry};
+  function frozenChild(p=frozenPath,q=frozenQ,embedded=true,r=frozenRecord){const c=child(p,q,embedded);c.store.set(frozenKey,JSON.stringify(r));return c.context;}
+  const fd=frozenChild();
+  assert.equal(fd.requested(),false,'descriptor codec gate must not activate renderer');
+  assert.equal(fd.group_frozen_descriptor_read(token,lease,''),JSON.stringify(frozenEntry));
+  assert.equal(fd.group_frozen_descriptor_read(token,lease,newLease),JSON.stringify(frozenEntry));
+  for(const [p,q,embedded] of [['/preview/index.html',frozenQ,true],['/preview/group-configured-dev/index.html',frozenQ,true],[frozenPath,frozenQ,false],[frozenPath,frozenQ+'&class=mage',true],[frozenPath,frozenQ+'&hp=66',true],[frozenPath,frozenQ+'&weapon=orb',true],[frozenPath,frozenQ+'&visit='+token,true]])assert.equal(frozenChild(p,q,embedded).group_frozen_descriptor_read(token,lease,''),'');
+  for(const r of [{...frozenRecord,status:'win'},{...frozenRecord,lease:newLease},{...frozenRecord,entry:{...frozenEntry,visitToken:newLease}},{...frozenRecord,pendingLease:lease},{...frozenRecord,started:false}])assert.equal(frozenChild(frozenPath,frozenQ,true,r).group_frozen_descriptor_read(token,lease,''),'');
+  assert.equal(fd.group_frozen_descriptor_read(token,lease,lease),'');
+  assert.equal(frozenChild(frozenPath,frozenQ,true,{...frozenRecord,pendingLease:null}).group_frozen_descriptor_read(token,lease,newLease),'');
   const wrongQuery=child('/preview/group-campaign-dev/index.html',q.replace('archer','mage'));
   // Syntax selects the gated renderer so it fails closed without launching
   // a normal arena; persisted Archer cannot be restored as Mage.

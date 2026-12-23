@@ -6,6 +6,11 @@
 //! support all four standard training classes; no production persistence.
 #![cfg_attr(not(test), allow(dead_code))]
 use super::*;
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+#[path = "group_descriptor.rs"]
+mod group_descriptor;
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+pub(crate) use group_descriptor::FrozenGroupBridge;
 
 const VERSION: u8 = 4;
 const ARMORED_VERSION: u8 = 5;

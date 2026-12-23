@@ -10,8 +10,12 @@ const ids=['fighter','equipped','bossRelic','rune','technique','weapon','armor',
 // raw browser query or replacing them with a permissive validator is invalid.
 function project(run,visit,route,authority,initial){
  if(!run||!visit||!route||!authority||route.kind!=='ordinary-group'||route.id!==visit.id||
-    run.routeVersion!==2||!seed(run.routeSeed)||run.outcome!==null||!int(run.campaign,1,2)||!int(run.cycle,0,4)||
+    run.routeVersion!==(authority.groupRouteVersion===3?3:2)||!seed(run.routeSeed)||run.outcome!==null||!int(run.campaign,1,2)||!int(run.cycle,0,4)||
     !run.visit||!exact(visit,run.visit)||!token(visit.checkpointToken)||typeof run.ultimateRest!=='boolean'||typeof visit.started!=='boolean'||typeof visit.ultimateBlocked!=='boolean'||typeof visit.ultimateUsed!=='boolean')return null;
+ if(authority.groupRouteVersion===3){
+  const canonical=authority.groupRouteNode?.(run,visit.id);
+  if(canonical?.kind!=='ordinary-group'||canonical.id!==route.id)return null;
+ }
  if((visit.started&&!token(visit.lease))||(!visit.started&&visit.lease!==null&&!token(visit.lease))||
     (visit.ultimateUsed&&(!visit.started||visit.ultimateBlocked)))return null;
  if(initial&&(visit.started||visit.ultimateUsed||visit.ultimateBlocked!==run.ultimateRest))return null;

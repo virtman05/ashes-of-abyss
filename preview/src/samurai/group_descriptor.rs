@@ -1,0 +1,479 @@
+//! Strict physical projection of the parent-owned GroupEntry descriptor.
+//! Parent still owns route legality, earned budgets, original card order,
+//! immutable descriptor equality, lease ownership and all accounting.
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(transparent)]
+struct NullableId(Option<String>);
+fn required_nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NullableId, D::Error> {
+    // deserialize_with forces a missing-field error; literal JSON null still
+    // maps to the explicit unequipped state.
+    <NullableId as serde::Deserialize>::deserialize(d)
+}
+
+impl NullableId {
+    fn parse<T>(&self, allowed: &[&str], parse: impl FnOnce(&str) -> T) -> Option<T> {
+        match self.0.as_deref() {
+            None => Some(parse("")),
+            Some(id) if allowed.contains(&id) => Some(parse(id)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FrozenKit {
+    head: String,
+    hands: String,
+    feet: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FrozenLoadout {
+    fighter: String,
+    #[serde(deserialize_with = "required_nullable")]
+    gear: NullableId,
+    #[serde(deserialize_with = "required_nullable")]
+    boss_relic: NullableId,
+    #[serde(deserialize_with = "required_nullable")]
+    rune: NullableId,
+    #[serde(deserialize_with = "required_nullable")]
+    technique: NullableId,
+    weapon: String,
+    armor: String,
+    kit: FrozenKit,
+    talents: u16,
+    cards: Vec<String>,
+    forge_weapon: u8,
+    forge_armor: u8,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FrozenDescriptor {
+    descriptor_version: u8,
+    kind: String,
+    route_version: u8,
+    route_seed: String,
+    campaign: u8,
+    path: Vec<String>,
+    node: String,
+    visit_token: String,
+    cycle: u8,
+    entry_hp: u8,
+    max_hp: u8,
+    ultimate_available: bool,
+    loadout: FrozenLoadout,
+}
+
+fn strict_id<T>(id: &str, allowed: &[&str], parse: impl FnOnce(&str) -> T) -> Option<T> {
+    allowed.contains(&id).then(|| parse(id))
+}
+fn route_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+impl FrozenDescriptor {
+    fn physical(&self, visit: &str) -> Option<ConfiguredGroupEntry> {
+        if self.descriptor_version != 1
+            || self.kind != "ordinary-group"
+            || self.route_version != 2 // version 3 requires explicit parent registry migration
+            || !(1..=2).contains(&self.campaign)
+            || self.route_seed.len() != 8
+            || !self.route_seed.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || !valid_campaign_token(visit)
+            || self.visit_token != visit
+            || self.path.len() > 64
+            || !route_id(&self.node)
+            || self.path.iter().enumerate().any(|(i,id)|!route_id(id) || id == &self.node || self.path[..i].contains(id))
+        {
+            return None;
+        }
+        let l = &self.loadout;
+        let class = strict_id(
+            &l.fighter,
+            &["samurai", "barbarian", "archer", "mage"],
+            FighterClass::from_query,
+        )?;
+        let piece = |id: &str| strict_id(id, &["plain", "guard", "wind"], SetPiece::from_query);
+        if l.cards.len() > 3
+            || l.cards.iter().enumerate().any(|(i, c)| {
+                !["edge", "echo", "focus", "aftershock", "breath", "shell"].contains(&c.as_str())
+                    || l.cards[..i].contains(c)
+            })
+        {
+            return None;
+        }
+        let cards = Cards::from_query(&l.cards.join(","));
+        let talents = Talents::from_query(&l.talents.to_string());
+        if cards.count() as usize != l.cards.len() || talents.0 != l.talents {
+            return None;
+        }
+        let loadout = PlayerLoadout {
+            class,
+            gear: l.gear.parse(
+                &[
+                    "seal",
+                    "fang",
+                    "amber",
+                    "scout",
+                    "ash",
+                    "execution",
+                    "mirror",
+                    "bastion",
+                    "oath",
+                ],
+                Gear::from_query,
+            )?,
+            boss_relic: l
+                .boss_relic
+                .parse(&["crown", "eclipse"], BossRelic::from_query)?,
+            rune: l
+                .rune
+                .parse(&["blood", "ember", "frost", "venom"], Rune::from_query)?,
+            technique: l.technique.parse(
+                &[
+                    "riposte",
+                    "follow-through",
+                    "wind-step",
+                    "crimson-mark",
+                    "berserk",
+                    "eagle-eye",
+                    "arrow-chain",
+                    "resonance",
+                    "ash-circle",
+                ],
+                Technique::from_query,
+            )?,
+            weapon: strict_id(
+                &l.weapon,
+                &[
+                    "katana", "storm", "axe", "maul", "recurve", "longbow", "staff", "orb",
+                ],
+                Weapon::from_query,
+            )?,
+            armor: strict_id(&l.armor, &["ronin", "guard", "wind"], Armor::from_query)?,
+            kit: Kit {
+                head: piece(&l.kit.head)?,
+                hands: piece(&l.kit.hands)?,
+                feet: piece(&l.kit.feet)?,
+            },
+            cards,
+            talents,
+            forge_weapon: l.forge_weapon.to_string(),
+            forge_armor: l.forge_armor.to_string(),
+            start_hp: self.entry_hp.to_string(),
+            ultimate_available: self.ultimate_available,
+        };
+        let entry = ConfiguredGroupEntry::new(loadout, self.cycle).ok()?;
+        (entry.expected.max_hp() == self.max_hp).then_some(entry)
+    }
+}
+
+/// No mutable expected player and no renderer query. Construct from the exact
+/// frozen descriptor read from trusted parent storage. The native physical
+/// parser knows all class-compatible loadouts; renderer admission is separate
+/// and deliberately rejects unimplemented equipped geometry.
+pub(crate) struct FrozenGroupBridge {
+    descriptor: FrozenDescriptor,
+    entry: ConfiguredGroupEntry,
+}
+#[derive(serde::Serialize)]
+struct FrozenSummary<'a> {
+    #[serde(flatten)]
+    physical: ConfiguredCampaignSummary,
+    entry: &'a FrozenDescriptor,
+}
+#[derive(serde::Serialize)]
+struct FrozenRebound<'a> {
+    raw: String,
+    summary: FrozenSummary<'a>,
+}
+impl FrozenGroupBridge {
+    pub(crate) fn parse(raw: &str, visit: &str) -> Option<Self> {
+        if raw.len() > 16384 {
+            return None;
+        }
+        let descriptor: FrozenDescriptor = serde_json::from_str(raw).ok()?;
+        let entry = descriptor.physical(visit)?;
+        Some(Self { descriptor, entry })
+    }
+    /// Existing generic group renderer supports base rig/weapon only. The
+    /// separate fixed Longbow proof is NOT yet general equipment admission.
+    /// No implicit downgrade. Enable each additional verified visual profile
+    /// only after actual shared weapon/socket/kit wiring and browser proof.
+    pub(crate) fn visual_supported(&self) -> bool {
+        let p = &self.entry.expected;
+        let weapon = match p.class {
+            FighterClass::Samurai => Weapon::Katana,
+            FighterClass::Barbarian => Weapon::Axe,
+            FighterClass::Archer => Weapon::Recurve,
+            FighterClass::Mage => Weapon::RuneStaff,
+        };
+        p.weapon == weapon && p.armor == Armor::Ronin && p.kit == Kit::default()
+    }
+    pub(crate) fn fresh(&self) -> GroupTraining {
+        GroupTraining::from_configured_entry(&self.entry)
+    }
+    pub(crate) fn encode(&self, group: &GroupTraining, visit: &str, lease: &str) -> Option<String> {
+        if visit != self.descriptor.visit_token {
+            return None;
+        }
+        group.encode_campaign_checkpoint_v7(&self.entry, visit, lease)
+    }
+    fn decode(
+        &self,
+        raw: &str,
+        visit: &str,
+        lease: &str,
+    ) -> Option<(GroupTraining, ConfiguredCampaignSummary)> {
+        if visit != self.descriptor.visit_token {
+            return None;
+        }
+        GroupTraining::decode_campaign_checkpoint_v7(raw, &self.entry, visit, lease)
+    }
+    pub(crate) fn validate_json(&self, raw: &str, visit: &str, lease: &str) -> Option<String> {
+        let (_, physical) = self.decode(raw, visit, lease)?;
+        serde_json::to_string(&FrozenSummary {
+            physical,
+            entry: &self.descriptor,
+        })
+        .ok()
+    }
+    pub(crate) fn rebind_json(
+        &self,
+        raw: &str,
+        visit: &str,
+        old: &str,
+        new: &str,
+    ) -> Option<String> {
+        if old == new {
+            return None;
+        }
+        let (g, _) = self.decode(raw, visit, old)?;
+        let raw = self.encode(&g, visit, new)?;
+        let (_, physical) = self.decode(&raw, visit, new)?;
+        serde_json::to_string(&FrozenRebound {
+            raw,
+            summary: FrozenSummary {
+                physical,
+                entry: &self.descriptor,
+            },
+        })
+        .ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    const VISIT: &str = "0123456789abcdef0123456789abcdef";
+    const LEASE: &str = "fedcba9876543210fedcba9876543210";
+    const NEW: &str = "abcdef0123456789abcdef0123456789";
+    fn descriptor(fighter: &str, weapon: &str, hp: u8) -> Value {
+        json!({"descriptorVersion":1,"kind":"ordinary-group","routeVersion":2,"routeSeed":"deadbeef","campaign":2,
+          "path":["north-gate"],"node":"risk-group","visitToken":VISIT,"cycle":0,"entryHp":hp-19,"maxHp":hp,
+          "ultimateAvailable":true,"loadout":{"fighter":fighter,"gear":null,"bossRelic":null,"rune":null,"technique":null,
+          "weapon":weapon,"armor":"ronin","kit":{"head":"plain","hands":"plain","feet":"plain"},"talents":0,"cards":[],"forgeWeapon":0,"forgeArmor":0}})
+    }
+    fn parse(v: &Value) -> Option<FrozenGroupBridge> {
+        FrozenGroupBridge::parse(&v.to_string(), VISIT)
+    }
+    #[test]
+    fn exact_frozen_physical_projection_all_classes_and_ng() {
+        for (fighter, weapon, hp, class) in [
+            ("samurai", "katana", 100, FighterClass::Samurai),
+            ("barbarian", "axe", 120, FighterClass::Barbarian),
+            ("archer", "recurve", 90, FighterClass::Archer),
+            ("mage", "staff", 85, FighterClass::Mage),
+        ] {
+            for cycle in 0..=4 {
+                let mut d = descriptor(fighter, weapon, hp);
+                d["cycle"] = json!(cycle);
+                d["loadout"]["cards"] = json!(["focus", "echo"]);
+                d["loadout"]["talents"] = json!(3);
+                d["loadout"]["forgeWeapon"] = json!(2);
+                d["loadout"]["forgeArmor"] = json!(1);
+                d["loadout"]["rune"] = json!("frost");
+                d["loadout"]["bossRelic"] = json!("crown");
+                let bridge = parse(&d).unwrap();
+                assert!(bridge.visual_supported());
+                let g = bridge.fresh();
+                assert_eq!(g.player.class, class);
+                assert_eq!(g.player.player_hp, hp - 19);
+                assert_eq!(g.enemies.map(|e| e.hp), [96 + 12 * cycle, 112 + 12 * cycle]);
+                let raw = bridge.encode(&g, VISIT, LEASE).unwrap();
+                let summary: Value =
+                    serde_json::from_str(&bridge.validate_json(&raw, VISIT, LEASE).unwrap())
+                        .unwrap();
+                assert_eq!(summary["entry"], d);
+                assert_eq!(summary["playerHp"], hp - 19);
+                let re: Value =
+                    serde_json::from_str(&bridge.rebind_json(&raw, VISIT, LEASE, NEW).unwrap())
+                        .unwrap();
+                assert_eq!(re["summary"]["entry"], d);
+                assert_eq!(re["summary"]["lease"], NEW);
+                assert!(bridge
+                    .validate_json(re["raw"].as_str().unwrap(), VISIT, LEASE)
+                    .is_none());
+                assert!(bridge
+                    .validate_json(re["raw"].as_str().unwrap(), VISIT, NEW)
+                    .is_some());
+                assert!(bridge.validate_json(&raw, NEW, LEASE).is_none());
+                let mut wrong = d.clone();
+                wrong["loadout"]["forgeWeapon"] = json!(3);
+                assert!(parse(&wrong)
+                    .unwrap()
+                    .validate_json(&raw, VISIT, LEASE)
+                    .is_none());
+            }
+        }
+        let mut d = descriptor("archer", "longbow", 110);
+        d["cycle"] = json!(3);
+        d["entryHp"] = json!(81);
+        d["loadout"]["gear"] = json!("seal");
+        d["loadout"]["technique"] = json!("arrow-chain");
+        d["loadout"]["rune"] = json!("frost");
+        d["loadout"]["armor"] = json!("guard");
+        d["loadout"]["kit"] = json!({"head":"wind","hands":"guard","feet":"wind"});
+        d["loadout"]["forgeWeapon"] = json!(2);
+        d["loadout"]["forgeArmor"] = json!(3);
+        d["loadout"]["talents"] = json!(3);
+        d["ultimateAvailable"] = json!(false);
+        let b = parse(&d).unwrap();
+        assert!(!b.visual_supported());
+        let mut g = b.fresh();
+        assert_eq!(
+            (
+                g.player.weapon,
+                g.player.armor,
+                g.player.start_hp,
+                g.player.max_hp(),
+                g.player.forge_weapon,
+                g.player.forge_armor
+            ),
+            (Weapon::Longbow, Armor::Guard, 81, 110, 2, 3)
+        );
+        assert_eq!(
+            g.player.kit,
+            Kit {
+                head: SetPiece::Wind,
+                hands: SetPiece::Guard,
+                feet: SetPiece::Wind
+            }
+        );
+        assert!(!g.activate_test_ultimate());
+        assert_eq!(g.enemies.map(|e| e.hp), [132, 148]);
+    }
+    #[test]
+    fn actual_generalized_mage_f_contact_and_rebind_preserve_one_charge() {
+        let d = descriptor("mage", "staff", 85);
+        let bridge = parse(&d).unwrap();
+        let mut g = bridge.fresh();
+        assert!(g.activate_test_ultimate());
+        let mut pulse = 0;
+        for _ in 0..60 {
+            let p = g.player.player_location;
+            let e = g.step(0.05, Keys::default(), p, [0., -1.]);
+            if e.ultimate_pulses != 0 {
+                pulse = e.ultimate_pulses;
+                assert!(e.ultimate_hits.iter().any(|&hp| hp > 0));
+                break;
+            }
+        }
+        assert_eq!(pulse, 1);
+        let old = bridge.encode(&g, VISIT, LEASE).unwrap();
+        let rebound: Value =
+            serde_json::from_str(&bridge.rebind_json(&old, VISIT, LEASE, NEW).unwrap()).unwrap();
+        assert_eq!(rebound["summary"]["entry"], d);
+        assert_eq!(rebound["summary"]["ultimateUsed"], true);
+        let (mut restored, _) = bridge
+            .decode(rebound["raw"].as_str().unwrap(), VISIT, NEW)
+            .unwrap();
+        assert!(!restored.activate_test_ultimate());
+        let mut seen = pulse;
+        for _ in 0..40 {
+            let p = g.player.player_location;
+            let q = restored.player.player_location;
+            let a = g.step(0.05, Keys::default(), p, [0., -1.]);
+            let b = restored.step(0.05, Keys::default(), q, [0., -1.]);
+            assert_eq!(a.ultimate_pulses, b.ultimate_pulses);
+            assert_eq!(a.ultimate_hits, b.ultimate_hits);
+            assert_eq!(seen & b.ultimate_pulses, 0);
+            seen |= b.ultimate_pulses;
+            assert_eq!(
+                bridge.encode(&g, VISIT, NEW),
+                bridge.encode(&restored, VISIT, NEW)
+            );
+            if g.won() || g.lost() || g.player.player.free() {
+                break;
+            }
+        }
+        assert!(restored.player.ultimate_used);
+    }
+    #[test]
+    fn strict_descriptor_rejects_malformed_unknown_and_coerced_fields() {
+        let good = descriptor("mage", "staff", 85);
+        for (key, value) in [
+            ("routeVersion", json!(3)),
+            ("descriptorVersion", json!(2)),
+            ("kind", json!("group-training")),
+            ("campaign", json!(0)),
+            ("cycle", json!(5)),
+            ("routeSeed", json!("DEADBEEF")),
+            ("entryHp", json!(86)),
+            ("maxHp", json!(84)),
+            ("visitToken", json!(NEW)),
+            ("node", json!("north-gate")),
+            ("path", json!(["north-gate", "north-gate"])),
+            ("extra", json!(true)),
+        ] {
+            let mut d = good.clone();
+            d[key] = value;
+            assert!(parse(&d).is_none(), "{key}");
+        }
+        for (key, value) in [
+            ("fighter", json!("wizard")),
+            ("weapon", json!("axe")),
+            ("weapon", json!("invalid")),
+            ("gear", json!("")),
+            ("bossRelic", json!("fake")),
+            ("rune", json!("fake")),
+            ("technique", json!("riposte")),
+            ("armor", json!("fake")),
+            ("talents", json!(2)),
+            ("talents", json!(16384)),
+            ("cards", json!(["echo", "echo"])),
+            ("cards", json!(["fake"])),
+            ("cards", json!(["echo", "focus", "edge", "shell"])),
+            ("forgeWeapon", json!(4)),
+            ("forgeArmor", json!(-1)),
+            (
+                "kit",
+                json!({"head":"plain","hands":"plain","feet":"unknown"}),
+            ),
+            ("extra", json!(true)),
+        ] {
+            let mut d = good.clone();
+            d["loadout"][key] = value;
+            assert!(parse(&d).is_none(), "{key}");
+        }
+        for key in ["gear", "bossRelic", "rune", "technique"] {
+            let mut d = good.clone();
+            d["loadout"].as_object_mut().unwrap().remove(key);
+            assert!(parse(&d).is_none(), "{key} must be explicit null");
+        }
+        let mut alt = good.clone();
+        alt["loadout"]["weapon"] = json!("orb");
+        assert!(!parse(&alt).unwrap().visual_supported());
+        let mut alt = good.clone();
+        alt["loadout"]["kit"]["head"] = json!("guard");
+        assert!(!parse(&alt).unwrap().visual_supported());
+    }
+}

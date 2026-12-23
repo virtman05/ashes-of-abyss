@@ -87,6 +87,27 @@ export function group_v7_bridge_allowed(visit,lease,newLease){
     return newLease===''||(devTokenValid(newLease)&&newLease!==lease&&r.pendingLease===newLease&&r.started);
   }catch{return false;}
 }
+// Reserved separate DEV descriptor bridge. No page is packaged or renderer
+// activated for it yet. The future parent must independently validate the
+// actual original frozen descriptor against its authoritative run/route.
+const frozenRunKey='ashes-group-frozen-descriptor-dev-v7';
+export function group_frozen_descriptor_read(visit,lease,newLease){
+  try{
+    const q=devParams;
+    if(self===top||parent!==top||parent.location.origin!==location.origin||
+       !/\/group-configured-descriptor-dev\/(?:index\.html)?$/.test(parent.location.pathname)||
+       q.get('group-configured-descriptor-dev')!==''||q.get('visit')!==visit||q.get('lease')!==lease||
+       !devTokenValid(visit)||!devTokenValid(lease)||
+       [...q.keys()].some(k=>!['group-configured-descriptor-dev','visit','lease'].includes(k))||
+       ['group-configured-descriptor-dev','visit','lease'].some(k=>q.getAll(k).length!==1))return '';
+    const r=JSON.parse(localStorage.getItem(frozenRunKey)||'null');
+    if(r?.version!==7||r.status!=='active'||r.token!==visit||r.lease!==lease||r.reward!==0||
+       typeof r.started!=='boolean'||typeof r.ultimateUsed!=='boolean'||!r.entry||r.entry.visitToken!==visit||
+       (r.pendingLease!==null&&(!r.started||!devTokenValid(r.pendingLease)||r.pendingLease===lease))||
+       (newLease!==''&&(!r.started||!devTokenValid(newLease)||newLease===lease||r.pendingLease!==newLease)))return '';
+    return JSON.stringify(r.entry);
+  }catch{return '';}
+}
 const v7CPKey=()=> 'ashes-group-configured-dev-cp-v7:'+devToken+':'+devLease;
 function v7Current(){
   if(!group_v7_bridge_allowed(devToken,devLease,''))return null;
@@ -294,6 +315,7 @@ extern "C" {
     fn group_checkpoint_requested() -> bool;
     fn group_campaign_requested() -> bool;
     fn group_v7_bridge_allowed(visit: &str, lease: &str, new_lease: &str) -> bool;
+    fn group_frozen_descriptor_read(visit: &str, lease: &str, new_lease: &str) -> String;
     fn group_v7_requested() -> bool;
     fn group_v7_visit() -> String;
     fn group_v7_lease() -> String;
@@ -420,6 +442,34 @@ pub fn group_v7_rebind_fixed_mage(raw: &str, visit: &str, old: &str, new: &str) 
         return String::new();
     }
     super::duel::group_core::FixedV7MageBridge::rebind_json(raw, visit, old, new)
+        .unwrap_or_default()
+}
+
+/// Codec-only generalized admission; reads the persisted descriptor in the
+/// exact reserved same-origin DEV path, never takes an arbitrary query build.
+/// Unimplemented visual combinations fail closed, not standard substitution.
+#[cfg(target_arch = "wasm32")]
+fn frozen_descriptor_bridge(
+    visit: &str,
+    lease: &str,
+    new: &str,
+) -> Option<super::duel::group_core::FrozenGroupBridge> {
+    let descriptor = group_frozen_descriptor_read(visit, lease, new);
+    let b = super::duel::group_core::FrozenGroupBridge::parse(&descriptor, visit)?;
+    b.visual_supported().then_some(b)
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn group_v7_validate_frozen(raw: &str, visit: &str, lease: &str) -> String {
+    frozen_descriptor_bridge(visit, lease, "")
+        .and_then(|b| b.validate_json(raw, visit, lease))
+        .unwrap_or_default()
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn group_v7_rebind_frozen(raw: &str, visit: &str, old: &str, new: &str) -> String {
+    frozen_descriptor_bridge(visit, old, new)
+        .and_then(|b| b.rebind_json(raw, visit, old, new))
         .unwrap_or_default()
 }
 

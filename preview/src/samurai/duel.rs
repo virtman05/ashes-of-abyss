@@ -14966,7 +14966,7 @@ mod snare_star_tests {
         d.ranged_linked = true;
         assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::CastInterrupted));
         assert!(d.archer_mark_left > 0.0);
-        d.tick(0.10, 4.0, 1.0); // finish Q's link window before E
+        d.tick(0.45, 4.0, 1.0); // MoonThread has a second wave; wait through its full link window
 
         // E: the selected Snare Star lands once on its real marked area.
         d.input(Keys { heavy: true, ..Default::default() });

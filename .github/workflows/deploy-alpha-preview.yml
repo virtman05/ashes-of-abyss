@@ -124,3 +124,5 @@ jobs:
       - name: Publish stable root plus Alpha preview
         id: deployment
         uses: actions/deploy-pages@v4
+
+# Deploys the unchanged main build at / and Alpha 0.63-dev at /preview/.

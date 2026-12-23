@@ -981,7 +981,9 @@ console.log("PASS: eight distinct read-only build plans, valid class/slot/techni
  const names=json(t.value('Object.keys(artifactMeta).sort()'));
  assert.deepEqual(json(t.value('Object.keys(artifactGlyphs).sort()')),names);
  assert.equal(t.value('new Set(Object.values(artifactGlyphs)).size'),names.length);
- console.log("PASS: each ordinary, rare, epic and legendary artifact has its own icon");
+ assert.deepEqual(json(t.value('Object.keys(artifactBrief).sort()')),names);
+ assert(t.value('Object.values(artifactBrief).every(x=>x.length>0&&x.length<=70)'));
+ console.log("PASS: every artifact has a distinct icon and compact effect text");
 }
 
 // Detached canonical accounting: a failed parent write must not consume the

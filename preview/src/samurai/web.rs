@@ -30,10 +30,10 @@ export function duel_gear() { if(routeV3Entry)return routeV3Entry.loadout.gear||
 export function is_stalker() { if(routeV3Entry)return false;return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
 export function is_elite() { if(routeV3Entry)return false;return is_samurai() && !is_stalker() && new URLSearchParams(location.search).has('elite'); }
 export function is_boss() { if(routeV3Entry)return false;return is_elite() && new URLSearchParams(location.search).has("boss"); }
-export function is_shield() { if(routeV3Entry)return true;return is_samurai() && !is_stalker() && !is_elite() && new URLSearchParams(location.search).has('shield'); }
+export function is_shield() { if(routeV3Entry)return routeV3Entry.node==='shield-watch';return is_samurai() && !is_stalker() && !is_elite() && new URLSearchParams(location.search).has('shield'); }
 export function is_mage() { if(routeV3Entry)return false;return is_samurai() && !is_stalker() && !is_elite() && !is_shield() && new URLSearchParams(location.search).has('mage'); }
 export function is_chapter2(){if(routeV3Entry)return false;return is_samurai() && new URLSearchParams(location.search).has("chapter2");}
-export function is_mini(){if(routeV3Entry)return true;return is_samurai() && !is_boss() && new URLSearchParams(location.search).has("mini");}
+export function is_mini(){if(routeV3Entry)return routeV3Entry.node==='shield-watch';return is_samurai() && !is_boss() && new URLSearchParams(location.search).has("mini");}
 export function is_queen(){if(routeV3Entry)return false;return is_boss() && is_chapter2() && new URLSearchParams(location.search).has("queen");}
 export function is_campaign() { if(routeV3Entry)return true;return is_samurai() && new URLSearchParams(location.search).has('run'); }
 export function duel_ng() {
@@ -65,11 +65,14 @@ export function route_v3_duel_descriptor_read(visit,lease,newLease){
         // Never read the normal global run/checkpoint keys in this gate.
         const r=JSON.parse(localStorage.getItem('ashes-group-route-dev-v3')||'null'),v=r?.visit,d=v?.duelEntry,l=d?.loadout;
         const pending=r?.duelPendingLease??null;
-        if(r?.routeVersion!==3||r.outcome!==null||JSON.stringify(r.path)!=='["north-gate","road-market"]'||r.groupPendingLease!=null||
-           v?.id!=='shield-watch'||v.checkpointToken!==visit||v.lease!==lease||Object.hasOwn(v,'groupEntry')||
+        const path=JSON.stringify(r?.path);
+        const admitted=v?.id==='shield-watch'&&path==='["north-gate","road-market"]'||
+            v?.id==='supply-watch'&&path==='["north-gate","road-market","shield-watch","wood-market"]';
+        if(r?.routeVersion!==3||r.outcome!==null||!admitted||r.groupPendingLease!=null||
+           v.checkpointToken!==visit||v.lease!==lease||Object.hasOwn(v,'groupEntry')||
            typeof v.started!=='boolean'||typeof v.ultimateBlocked!=='boolean'||typeof v.ultimateUsed!=='boolean'||
            v.ultimateUsed&&(!v.started||v.ultimateBlocked)||r.ultimateRest!==(v.ultimateBlocked||v.ultimateUsed)||
-           d?.descriptorVersion!==1||d.kind!=='duel-v1'||d.routeVersion!==3||d.node!=='shield-watch'||d.visitToken!==visit||
+           d?.descriptorVersion!==1||d.kind!=='duel-v1'||d.routeVersion!==3||d.node!==v.id||d.visitToken!==visit||
            JSON.stringify(d.path)!==JSON.stringify(r.path)||d.routeSeed!==r.routeSeed||d.campaign!==r.campaign||d.cycle!==r.cycle||
            d.entryHp!==v.hp||d.ultimateAvailable!==!v.ultimateBlocked||!l||l.fighter!==r.fighter||l.gear!==r.equipped||l.bossRelic!==r.bossRelic||l.rune!==r.rune||l.technique!==r.technique||
            l.weapon!==r.weapon||l.armor!==r.armor||l.kit?.head!==r.head||l.kit?.hands!==r.hands||l.kit?.feet!==r.feet||l.talents!==r.talents||JSON.stringify(l.cards)!==JSON.stringify(r.cards)||

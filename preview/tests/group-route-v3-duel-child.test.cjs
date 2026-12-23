@@ -33,6 +33,21 @@ const restored=setup(query.replace(l,l2),records);yes(restored.value('route_v3_d
 // Wrong parent/extra query never fall through to ordinary even with &samurai&run.
 for(const q of [query+'&samurai&run',query+'&hp=99',query+'&visit='+t]){const bad=setup(q,records);no(bad.value('route_v3_duel_bootstrap()'));no(bad.value('is_samurai()'));no(bad.value('is_campaign()'));eq(bad.writes.length,0);}
 const wrong=setup(query.replace(l,l2),records,'/preview/');no(wrong.value('route_v3_duel_bootstrap()'));no(wrong.value('is_samurai()'));eq(wrong.writes.length,0);
+// The later canonical supply-watch has ordinary Guard flags, not Bastion.
+const later=record();later.path=['north-gate','road-market','shield-watch','wood-market'];
+later.visit.id='supply-watch';later.visit.duelEntry={...entry,node:'supply-watch',path:later.path};
+const laterRecords=new Map([[key,JSON.stringify(later)],[main,'main bytes']]);
+const guard=setup(query,laterRecords);yes(guard.value('route_v3_duel_bootstrap()'));yes(guard.value('route_v3_duel_enable(route_v3_duel_bootstrap())'));no(guard.value('is_shield()'));no(guard.value('is_mini()'));no(guard.value('is_boss()'));no(guard.value('is_elite()'));
+yes(guard.value('duel_checkpoint_write('+JSON.stringify(state())+',true)'));eq(JSON.parse(laterRecords.get(cp)).entry.node,'supply-watch');eq(laterRecords.get(main),'main bytes');
+for(const change of [
+ r=>r.visit.duelEntry.node='shield-watch',
+ r=>r.path=r.visit.duelEntry.path=['north-gate','road-market','shield-watch','ash-altar'],
+ r=>r.path=r.visit.duelEntry.path=['north-gate','road-market'],
+ r=>r.visit.id='ruin-elite',
+]){
+ const bad=JSON.parse(JSON.stringify(later));change(bad);
+ const probe=setup(query,new Map([[key,JSON.stringify(bad)]]));no(probe.value('route_v3_duel_bootstrap()'));no(probe.value('is_samurai()'));eq(probe.writes.length,0);
+}
 // Existing normal mode still writes only original normal checkpoint shape.
 const normalRecords=new Map([[main,JSON.stringify({visit:{checkpointToken:t,lease:l}})],[key,'V3 bytes']]);const normal=setup('samurai&run&visit='+t+'&lease='+l,normalRecords,'/preview/');yes(normal.value('is_samurai()'));yes(normal.value('is_campaign()'));yes(normal.value('duel_checkpoint_write('+JSON.stringify(state())+',true)'));eq(JSON.parse(normalRecords.get(mainCP)),{token:t,state:state()});eq(normalRecords.get(key),'V3 bytes');
 console.log('PASS',count,'assertions actual inline JS V3 ordinary child transport with typed-admission/physical fixture; no real WASM renderer');

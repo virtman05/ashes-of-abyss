@@ -2,8 +2,11 @@
 // Holds an exclusive Web Lock for this page's entire writable lifetime because
 // canonical camp controls save synchronously. A second tab remains read-only.
 let devLocked=false,v3SceneReady=false,v3Ready=false,v3Accepted=false,v3Mode=null;
-// First gated group has one reachable canonical noncombat continuation.
-const devMarketNode=(r,id)=>r?.routeVersion===3&&r.path.length===1&&r.path[0]==='north-gate'&&id==='road-market'&&stops[id]?.kind==='shop'&&nextChoices(r).includes(id);
+// Reuse canonical merchant accounting along the explicitly admitted V3 spine.
+const devMarketNode=(r,id)=>r?.routeVersion===3&&stops[id]?.kind==='shop'&&nextChoices(r).includes(id)&&(
+ id==='road-market'&&JSON.stringify(r.path)==='["north-gate"]'||
+ id==='wood-market'&&JSON.stringify(r.path)==='["north-gate","road-market","shield-watch"]');
+
 const supportedVisual=entry=>{
  const l=entry?.loadout;if(!l||!['samurai','barbarian','archer','mage'].includes(l.fighter)||l.armor!=='ronin'||!l.kit)return false;
  const weapon=l.weapon===defaultWeapon(l.fighter)||l.fighter==='archer'&&l.weapon==='longbow'||l.fighter==='barbarian'&&l.weapon==='maul';
@@ -31,7 +34,7 @@ function v3Codec(){try{return frame?.contentWindow?.[v3Family(currentV3())?.code
 function v3Mount(mode){
  const v=currentV3(),family=v3Family(v);if(!v?.lease||!family||!supportedVisual(v[family.entry])){v3Stop('Точный комплект ещё не поддерживается V3 рендерером.');return;}
  v3Mode=mode;v3SceneReady=v3Ready=v3Accepted=false;
- const title=family===duelFamily?'Железный бастион · V3 DEV':'Схватка у каменных ворот · V3 DEV';
+ const title=family===duelFamily?duelRouteNode(run,v.id).label+' · V3 DEV':'Схватка у каменных ворот · V3 DEV';
  const url=family.url(v);if(!url){v3Stop('Несовместимый адрес арены.');return;}
  page('combat',title,'<p>'+(family===duelFamily?'Один противник · дуэль':'Guard + Sweeper · групповой бой')+' · отдельный тестовый забег. Продолжение только после проверки сохранения Rust. Основной забег не изменяется.</p>');
  const panel=document.createElement('section');panel.id='group-v3-overlay';panel.setAttribute('aria-label',family===duelFamily?'Вход в дуэль':'Вход в групповой бой');

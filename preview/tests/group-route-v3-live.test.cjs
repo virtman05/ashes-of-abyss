@@ -62,7 +62,7 @@ afterReload.fail(false);afterReload.value('enter("shield-watch")');
 r=current();assert(r.visit.duelEntry);assert.equal(r.visit.groupEntry,undefined);assert.equal(r.visit.hp,71);assert.equal(r.visit.ultimateBlocked,true);
 assert.equal(r.visit.duelEntry.path.join(','),'north-gate,road-market');assert.match(frame(afterReload).src,/route-v3-duel=/);assert.doesNotMatch(frame(afterReload).src,/&run|group-route-v3-dev/);
 const duelCodec={validate:(raw,visit,lease)=>{const x=JSON.parse(raw),p=JSON.parse(x.state);if(x.visit!==visit||x.lease!==lease)throw Error('wrong id');return JSON.stringify({kind:x.kind,version:x.version,visit,lease,entry:x.entry,...p});},rebind:(raw,visit,old,next)=>{duelCodec.validate(raw,visit,old);const x=JSON.parse(raw);x.lease=next;const encoded=JSON.stringify(x);return JSON.stringify({raw:encoded,summary:JSON.parse(duelCodec.validate(encoded,visit,next))});}};
-const duelPacket=(r,hp=r.visit.hp,targetHp=7212,t=0)=>JSON.stringify({kind:'duel-v1-dev',version:1,visit:r.visit.checkpointToken,lease:r.visit.lease,entry:r.visit.duelEntry,state:JSON.stringify({playerHp:hp,targetHp,combatTime:t,ultimateUsed:false,won:targetHp===0,lost:hp===0})});
+const duelPacket=(r,hp=r.visit.hp,targetHp=7212,t=0,used=false)=>JSON.stringify({kind:'duel-v1-dev',version:1,visit:r.visit.checkpointToken,lease:r.visit.lease,entry:r.visit.duelEntry,state:JSON.stringify({playerHp:hp,targetHp,combatTime:t,ultimateUsed:used,won:targetHp===0,lost:hp===0})});
 const duelKey=r=>api.devDuelCheckpointKey(r.visit.checkpointToken,r.visit.lease),putDuel=raw=>storage.set(duelKey(current()),raw);
 function readyDuelScene(a){frame(a).contentWindow.__ashesV1DuelCodec=duelCodec;emit(a,'ashes-v3-duel-ready');emit(a,'ashes-v3-duel-codec-ready');}
 putDuel(duelPacket(r));frame(afterReload).contentWindow.__ashesV7Codec=codec;emit(afterReload,'ashes-group-v7-ready');emit(afterReload,'ashes-group-v7-codec-ready');assert.equal(current().visit.started,false);readyDuelScene(afterReload);assert.equal(current().visit.started,true);assert.equal(afterReload.value('v3Ready'),true);
@@ -75,7 +75,27 @@ const duelBefore=JSON.stringify(current());emit(duelReload,'ashes-v3-duel-termin
 putDuel(duelPacket(current(),61,0,320));emit(duelReload,'ashes-group-v7-terminal');assert.equal(JSON.stringify(current()),duelBefore);duelReload.emit('message',{origin,source:duelOldFrame.contentWindow,data:{type:'ashes-v3-duel-terminal',visit:current().visit.checkpointToken,lease:duelOld}});assert.equal(JSON.stringify(current()),duelBefore);
 const finalDuelKey=duelKey(current());duelReload.fail(true);emit(duelReload,'ashes-v3-duel-terminal');assert.equal(JSON.stringify(current()),duelBefore);assert(storage.has(finalDuelKey));duelReload.fail(false);emit(duelReload,'ashes-v3-duel-terminal');const duelWon=current();assert.equal(duelWon.gold,35);assert.deepEqual(duelWon.path,['north-gate','road-market','shield-watch']);assert.equal(duelWon.wounds,29);assert.equal(duelWon.ultimateRest,false);assert.equal(duelWon.visit,null);assert.equal(storage.has(finalDuelKey),false);assert.equal(duelReload.value('screen'),'reward');assert.equal(storage.get(main),mainRaw);
 duelReload.emit('pagehide',{});await Promise.resolve();const finalDuelReload=setup(api,storage);assert.deepEqual(current(),duelWon);assert.equal(frame(finalDuelReload),null);assert.equal(finalDuelReload.value('available("shield-watch")'),false);
-for(const id of finalDuelReload.value('nextChoices(run)'))assert.equal(finalDuelReload.value('available('+JSON.stringify(id)+')'),false);
+for(const id of finalDuelReload.value('nextChoices(run)'))assert.equal(finalDuelReload.value('available('+JSON.stringify(id)+')'),id==='wood-market');
+// Explicit transport fixture continuation, not a played Bastion victory.
+finalDuelReload.fail(true);finalDuelReload.value('enter("wood-market")');assert.equal(JSON.stringify(current()),JSON.stringify(duelWon));finalDuelReload.fail(false);
+finalDuelReload.value('enter("wood-market")');assert.equal(current().visit.id,'wood-market');assert.equal(finalDuelReload.value('screen'),'shop');assert.equal(frame(finalDuelReload),null);
+const woodBefore=JSON.stringify(current());finalDuelReload.emit('pagehide',{});await Promise.resolve();const wood=setup(api,storage);assert.equal(JSON.stringify(current()),woodBefore);assert.equal(wood.value('screen'),'shop');
+wood.fail(true);wood.value('heal()');assert.equal(JSON.stringify(current()),woodBefore);wood.fail(false);wood.value('heal()');assert.equal(current().gold,20);assert.equal(current().wounds,0);assert(current().visit.healed);
+wood.value('leaveShop()');assert.deepEqual(current().path,['north-gate','road-market','shield-watch','wood-market']);assert.equal(current().visit,null);
+for(const id of wood.value('nextChoices(run)'))assert.equal(wood.value('available('+JSON.stringify(id)+')'),id==='supply-watch');
+wood.value('enter("supply-watch")');const supply=current();assert.equal(supply.visit.duelEntry.node,'supply-watch');assert.equal(supply.visit.hp,90);assert.equal(supply.visit.duelEntry.ultimateAvailable,true);assert.match(frame(wood).src,/route-v3-duel=/);
+const supplyAuthority=wood.value('devAuthority');
+assert.equal(api.readyDuel(supply,duelPacket(supply,90,7212,0),duelCodec,supplyAuthority),null); // Bastion HP invalid for Guard.
+putDuel(duelPacket(supply,90,96,0));readyDuelScene(wood);assert.equal(current().visit.started,true);
+wood.value('document.querySelector("#group-v3-continue").events.click()');
+putDuel(duelPacket(current(),79,60,2,true));emit(wood,'ashes-v3-duel-f');assert(current().visit.ultimateUsed&&current().ultimateRest);
+const supplyOld=current().visit.lease,supplyOldKey=duelKey(current()),supplyRaw=storage.get(supplyOldKey);wood.emit('pagehide',{});await Promise.resolve();
+const supplyReload=setup(api,storage);assert.equal(supplyReload.value('v3Mode'),'rotation');assert.equal(storage.get(supplyOldKey),supplyRaw);readyDuelScene(supplyReload);
+assert.equal(storage.has(supplyOldKey),false);assert.notEqual(current().visit.lease,supplyOld);assert.equal(JSON.parse(storage.get(duelKey(current()))).state,JSON.parse(supplyRaw).state);assert(current().visit.ultimateUsed&&current().ultimateRest);
+readyDuelScene(supplyReload);supplyReload.value('document.querySelector("#group-v3-continue").events.click()');
+const supplyBefore=JSON.stringify(current());putDuel(duelPacket(current(),79,0,8,true));supplyReload.fail(true);emit(supplyReload,'ashes-v3-duel-terminal');assert.equal(JSON.stringify(current()),supplyBefore);supplyReload.fail(false);
+const supplyFinalKey=duelKey(current());emit(supplyReload,'ashes-v3-duel-terminal');assert.equal(current().gold,50);assert.equal(current().wounds,11);assert.equal(current().ultimateRest,true);assert.equal(current().visit,null);assert.deepEqual(current().path,['north-gate','road-market','shield-watch','wood-market','supply-watch']);assert.equal(storage.has(supplyFinalKey),false);assert.equal(storage.get(main),mainRaw);
+console.log('PASS V3 later wood-market→supply-watch: canonical merchant save/reload/heal, guard descriptor rejects Bastion HP, accepts 96 HP; F durable, exact rotation, fail-first once settlement; synthetic transport only.');
 console.log('PASS actual generated mixed V3 parent: strict V1 key/codec, real canonical route/accounting, frozen Continue/rebind, wrong family/stale/failed-save/in-progress rejection, once payout; decoder fixture only.');
 
 // Alternate legal branch: spend 15 on healing rather than buy a 25-gold item.

@@ -190,8 +190,8 @@ impl FrozenDescriptor {
     }
 }
 
-/// Source-only exact ordinary V1 descriptor for the single legal next combat
-/// after Gate + road-market. No group family or arbitrary encounter flags.
+/// Exact ordinary V1 descriptors along the explicitly admitted mixed-route
+/// spine. No group family or arbitrary encounter flags.
 pub(crate) struct FrozenDuelBridge {
     descriptor: FrozenDescriptor,
     expected: Duel,
@@ -202,13 +202,30 @@ impl FrozenDuelBridge {
             return None;
         }
         let d: FrozenDescriptor = serde_json::from_str(raw).ok()?;
+        let shield = match d.node.as_str() {
+            "shield-watch"
+                if d.path
+                    .iter()
+                    .map(String::as_str)
+                    .eq(["north-gate", "road-market"]) =>
+            {
+                true
+            }
+            "supply-watch"
+                if d.path.iter().map(String::as_str).eq([
+                    "north-gate",
+                    "road-market",
+                    "shield-watch",
+                    "wood-market",
+                ]) =>
+            {
+                false
+            }
+            _ => return None,
+        };
         if d.descriptor_version != 1
             || d.kind != "duel-v1"
             || d.route_version != 3
-            || d.node != "shield-watch"
-            || d.path.len() != 2
-            || d.path[0] != "north-gate"
-            || d.path[1] != "road-market"
             || !(1..=2).contains(&d.campaign)
             || d.route_seed.len() != 8
             || !d
@@ -229,8 +246,8 @@ impl FrozenDuelBridge {
         let expected = Duel::configured(
             d.parse_loadout()?,
             EncounterConfig {
-                shield: true,
-                mini: true,
+                shield,
+                mini: shield,
                 cycle: d.cycle,
                 ..Default::default()
             },
@@ -240,8 +257,8 @@ impl FrozenDuelBridge {
             || expected.max_hp() != d.max_hp
             || expected.ultimate_available != d.ultimate_available
             || expected.cycle != d.cycle
-            || !expected.shield
-            || !expected.mini
+            || expected.shield != shield
+            || expected.mini != shield
             || expected.stalker
             || expected.mage
             || expected.elite
@@ -452,6 +469,45 @@ mod tests {
                     wrong[field] = bad;
                     assert!(FrozenDuelBridge::parse_route_v3(&wrong.to_string(), VISIT).is_none());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn v3_supply_watch_is_regular_guard_with_exact_path_and_checkpoint() {
+        for (fighter, weapon, hp) in [
+            ("samurai", "katana", 100),
+            ("barbarian", "axe", 120),
+            ("archer", "recurve", 90),
+            ("mage", "staff", 85),
+        ] {
+            for cycle in 0..=4 {
+                let mut d = descriptor(fighter, weapon, hp);
+                d["kind"] = json!("duel-v1");
+                d["routeVersion"] = json!(3);
+                d["node"] = json!("supply-watch");
+                d["path"] = json!(["north-gate", "road-market", "shield-watch", "wood-market"]);
+                d["cycle"] = json!(cycle);
+                d["ultimateAvailable"] = json!(false);
+                let b = FrozenDuelBridge::parse_route_v3(&d.to_string(), VISIT).unwrap();
+                let expected = b.expected();
+                assert_eq!(b.entry_value().unwrap(), d);
+                assert_eq!(expected.target_hp, 96 + 12 * cycle as u16);
+                assert_eq!(expected.player_hp, hp - 19);
+                assert!(!expected.ultimate_available);
+                assert!(!expected.shield && !expected.mini && !expected.boss && !expected.elite);
+                let snapshot = expected.checkpoint_copy();
+                assert!(snapshot.validates_checkpoint(expected));
+                let mut wrong = snapshot.checkpoint_copy();
+                wrong.shield = true;
+                wrong.mini = true;
+                assert!(!wrong.validates_checkpoint(expected));
+                let mut wrong = d.clone();
+                wrong["node"] = json!("shield-watch");
+                assert!(FrozenDuelBridge::parse_route_v3(&wrong.to_string(), VISIT).is_none());
+                wrong = d.clone();
+                wrong["path"] = json!(["north-gate", "road-market", "shield-watch", "ash-altar"]);
+                assert!(FrozenDuelBridge::parse_route_v3(&wrong.to_string(), VISIT).is_none());
             }
         }
     }

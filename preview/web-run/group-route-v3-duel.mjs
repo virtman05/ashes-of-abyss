@@ -2,11 +2,18 @@
 // normal/public storage access, no query-derived HP/build or rewards.
 import {freezeDuelEntry,validateDuelEntry} from './group-entry.mjs';
 const token=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
-const node=Object.freeze({id:'shield-watch',kind:'duel-v1',label:'Железный бастион · дозор'});
-export function duelRouteNode(run,id){return run?.routeVersion===3&&id===node.id&&Array.isArray(run.path)&&run.path.length===2&&run.path[0]==='north-gate'&&run.path[1]==='road-market'?node:null;}
+// Explicit canonical mixed-route spine; never admit arbitrary query-derived flags.
+const routes=Object.freeze([
+ Object.freeze({id:'shield-watch',kind:'duel-v1',label:'Железный бастион · дозор',path:Object.freeze(['north-gate','road-market'])}),
+ Object.freeze({id:'supply-watch',kind:'duel-v1',label:'Дозор стражей · подножие руин',path:Object.freeze(['north-gate','road-market','shield-watch','wood-market'])}),
+]);
+export function duelRouteNode(run,id){
+ return run?.routeVersion===3&&Array.isArray(run.path)?routes.find(n=>n.id===id&&n.path.length===run.path.length&&n.path.every((v,i)=>v===run.path[i]))??null:null;
+}
 export function devDuelCheckpointKey(visit,lease){return token(visit)&&token(lease)?'ashes-group-route-dev-v3:duel-cp:'+visit+':'+lease:null;}
 export function enterDevDuel(run,id,checkpointToken,authority){
- if(!duelRouteNode(run,id)||authority.groupRouteVersion!==3||run.visit||run.outcome||run.groupPendingLease!=null||run.duelPendingLease!=null||!token(checkpointToken)||!authority.nextChoices(run).includes(id))return null;
+ const node=duelRouteNode(run,id);
+ if(!node||authority.groupRouteVersion!==3||run.visit||run.outcome||run.groupPendingLease!=null||run.duelPendingLease!=null||!token(checkpointToken)||!authority.nextChoices(run).includes(id))return null;
  const draft=JSON.parse(JSON.stringify(run));draft.pendingCard=null;
  draft.visit={id,hp:authority.hp(draft),started:false,ultimateBlocked:draft.ultimateRest,ultimateUsed:false,checkpointToken,lease:null};
  const entry=freezeDuelEntry(draft,draft.visit,node,authority);if(!entry)return null;

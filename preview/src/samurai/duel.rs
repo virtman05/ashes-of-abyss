@@ -1571,6 +1571,40 @@ impl Duel {
             }
     }
 
+    // Decide only while free. Once a warning starts, keep its original geometry.
+    fn mini_intent(&self, distance: f32) -> (Move, Cue, f32) {
+        use Move::*;
+        let step = self.elite_pattern;
+        if self.stalker && step == 0 && distance <= 1.65 {
+            return (AreaWindup, Cue::AreaWindup, 2.25);
+        }
+        if self.stalker && step == 2 && distance <= 1.65 && self.boss_phase != 3 {
+            return (CloseSlash(1), Cue::CloseWarning(1), 1.73);
+        }
+        if self.elite && !self.chapter2 && step == 1 && distance <= 1.9 {
+            // The warden's challenge can be interrupted, parried or blocked.
+            return (Windup, Cue::Windup, 1.9);
+        }
+        if self.elite && self.chapter2 && step == 0 {
+            return if distance <= 1.73 {
+                (CloseSlash(1), Cue::CloseWarning(1), 1.73)
+            } else {
+                (Lunge, Cue::LungeWarning, 3.3)
+            };
+        }
+        if self.mage && step == 1 && distance > NOVA_OUTER {
+            return (Cast, Cue::CastWarning, 6.0);
+        }
+        if !(self.stalker || self.shield || self.mage || self.elite)
+            && step == 1
+            && distance <= 1.9
+            && matches!(self.player.pose, Light(3))
+        {
+            return (Cleave, Cue::CleaveWarning, 3.2);
+        }
+        self.mini_next()
+    }
+
     fn mini_next(&self) -> (Move, Cue, f32) {
         use Move::*;
         let late = self.elite_phase_two;
@@ -2318,6 +2352,9 @@ impl Duel {
     }
 
     fn target_action_duration(&self) -> f32 {
+        if self.mini && self.elite && !self.chapter2 && self.target.pose == Move::Countered {
+            return 1.8;
+        }
         if self.target.pose == Move::Open {
             if self.king_core {
                 return KING_CORE_WINDOW;
@@ -3700,7 +3737,11 @@ impl Duel {
                 let guarded = self.shield
                     && self.target.pose == Move::Guard
                     && incoming.map_or(self.target_bearing, |(_, bearing)| bearing) >= 0.25;
-                let interrupts = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Pierce, _))
+                let interrupts = (self.mini
+                    && self.mage
+                    && self.target.pose == Move::EchoCast
+                    && matches!(cue, Cue::Dash(_)))
+                    || matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Pierce, _))
                     || (guarded
                         && self.class == FighterClass::Barbarian
                         && self.talent_combo_left > 0.0
@@ -3925,6 +3966,10 @@ impl Duel {
                     outcome = Some(
                         self.resolve_confirmed_barbarian_block(direct, self.mini || self.boss),
                     );
+                    if self.mini && self.elite && !self.chapter2 && !self.lost {
+                        self.target = Action::new(Move::Countered);
+                        self.target_wait = 0.30;
+                    }
                 } else if self.class == FighterClass::Samurai
                     && !area
                     && !spell
@@ -4017,6 +4062,16 @@ impl Duel {
                 self.target_missed = self.melee_boss();
                 outcome = Some(Cue::CastMiss);
             } else if area || nova || cleave {
+                // Sidestep the executioner's blade within reach to regain the gap closer.
+                if cleave
+                    && self.mini
+                    && !(self.shield || self.elite || self.mage || self.stalker)
+                    && self.melee_boss()
+                    && distance <= CLEAVE_REACH
+                    && across > CLEAVE_HALF_WIDTH
+                {
+                    self.dash_left = 0.0;
+                }
                 self.target_missed = self.melee_boss();
                 outcome = Some(Cue::AreaBlast);
             }
@@ -4075,6 +4130,16 @@ impl Duel {
                     outcome.get_or_insert(Cue::EchoWarning);
                     Move::EchoCast
                 } else if self.mini
+                    && self.elite
+                    && self.chapter2
+                    && state == Move::CloseSlash(1)
+                    && !self.target_missed
+                    && distance <= 1.90
+                    && self.target_bearing >= 0.2
+                {
+                    outcome.get_or_insert(Cue::CleaveWarning);
+                    Move::Cleave
+                } else if self.mini
                     && self.stalker
                     && self.elite_phase_two
                     && state == Move::Lunge
@@ -4094,7 +4159,7 @@ impl Duel {
                     Move::Cleave
                 } else if self.mini
                     && self.elite
-                    && self.boss_phase == 3
+                    && (self.chapter2 || self.boss_phase == 3)
                     && state == Move::Lunge
                     && !self.target_missed
                     && distance <= 2.0
@@ -4170,7 +4235,8 @@ impl Duel {
                 self.target = Action::new(next);
             }
             if self.target.free() && self.mini && self.target_wait <= 0.0 {
-                if let Some((pose, cue, anchor)) = self.bastion_pressure(self.mini_next(), distance)
+                if let Some((pose, cue, anchor)) =
+                    self.bastion_pressure(self.mini_intent(distance), distance)
                 {
                     self.elite_pattern = (self.elite_pattern + 1) % 3;
                     self.target_missed = false;
@@ -9384,3 +9450,76 @@ mod king_corruption_tests {
 #[cfg(any(test, feature = "group-core"))]
 #[path = "group_core.rs"]
 pub mod group_core;
+
+#[cfg(test)]
+mod tactical_mini_tests {
+    use super::*;
+
+    #[test]
+    fn hunter_punishes_hugging_but_never_retargets_a_warning() {
+        let mut d = Duel::new(true).with_mini(true);
+        assert_eq!(d.mini_intent(2.6).0, Move::Lunge);
+        d.target_wait = 0.0;
+        d.tick(0.01, 1.4, 1.0);
+        assert_eq!(d.target.pose, Move::AreaWindup);
+        d.tick(0.05, 2.6, 1.0);
+        assert_eq!(d.target.pose, Move::AreaWindup);
+    }
+
+    #[test]
+    fn executioner_reads_swing_and_refunds_only_a_near_side_escape() {
+        let mut d = Duel::new(false).with_mini(true);
+        d.elite_pattern = 1;
+        assert_eq!(d.mini_intent(1.4).0, Move::Windup);
+        d.player = Action::new(Move::Light(3));
+        assert_eq!(d.mini_intent(1.4).0, Move::Cleave);
+        for (distance, bearing, refund) in [(2.0, 0.0, true), (5.0, 0.0, false), (2.0, 1.0, false)]
+        {
+            let mut x = Duel::new(false).with_mini(true);
+            x.dash_left = 4.0;
+            x.target_bearing = bearing;
+            x.target = Action::new(Move::Cleave);
+            x.target.elapsed = CLEAVE_CONTACT - 0.005;
+            x.tick(0.01, distance, 1.0);
+            assert_eq!(x.dash_left == 0.0, refund);
+        }
+    }
+
+    #[test]
+    fn grave_warden_breaks_on_block_but_knight_delays_second_strike() {
+        let mut d = Duel::new(false)
+            .with_elite_guard(true)
+            .with_mini(true)
+            .with_class(FighterClass::Barbarian);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.565;
+        d.player = Action::new(Move::Parry);
+        d.player.elapsed = 0.10;
+        assert!(matches!(d.tick(0.01, 1.4, 1.0), Some(Cue::Block(_))));
+        assert_eq!(d.target.pose, Move::Countered);
+        assert_eq!(d.target_action_duration(), 1.8);
+        let mut k = Duel::new(false)
+            .with_elite_guard(true)
+            .with_chapter2(true, false)
+            .with_mini(true);
+        assert_eq!(k.mini_intent(2.6).0, Move::Lunge);
+        k.target = Action::new(k.mini_intent(1.3).0);
+        assert_eq!(k.target.pose, Move::CloseSlash(1));
+        k.target.elapsed = k.target.duration();
+        k.target.contact_done = true;
+        k.tick(0.01, 1.3, 1.0);
+        assert_eq!(k.target.pose, Move::Cleave);
+    }
+
+    #[test]
+    fn melee_dash_breaks_only_the_second_seal() {
+        for pose in [Move::Cast, Move::EchoCast] {
+            let mut d = Duel::new(false).with_mage(true).with_mini(true);
+            d.target = Action::new(pose);
+            d.player = Action::new(Move::Dash);
+            d.player.elapsed = 0.23;
+            d.tick(0.01, 1.2, 1.0);
+            assert_eq!(d.target.pose == Move::Open, pose == Move::EchoCast);
+        }
+    }
+}

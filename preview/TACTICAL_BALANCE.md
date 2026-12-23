@@ -89,3 +89,21 @@ initial Guard/Q break, continuously Walk from t1.92. 147 damage
 contacts/projectile events recorded, no health/clock mutation. This
 is a failed balance acceptance, not a victory; the targeted fix is
 in 9006331 and its exact browser rerun is pending.
+
+## Exact full-browser Bastion rerun — actual victory
+Exact normal 9006331 pressure build, software Chromium, real held X,
+real Q/E/Space and movement inputs only; no HP/clock/positions/collision
+injection, no artificial damage, no timers deciding victory. Two earlier
+attempt outcomes documented separately (old range stall stopped; corrected
+pressure attempt1 genuine defeat). Attempt2 full-health 7212 HP Bastion
+and stock Archer played continuously across all three phases. Phase II at
+223.1435s (boss4798), III at504.6314s (boss2391), actual terminal `Win`
+at703.993103s = 11:43.993 simulation time, boss0/player51. 7212 total
+actual damage, 69 incoming damage with intended phase healing, 452
+released projectile events, 423 contact events, 199 dodge events,
+29 reflected arrows and zero returned-arrow hits, 365 reported input
+batches, no page/asset errors. Wall6108.506s (~101m49s due software
+render), not human time/physical-phone performance. The run deliberately
+used a conservative automated real-input controller; it demonstrates
+one sustained legitimate fight, not median human duration or proof of
+all builds and bosses. Current visual polish doesn't alter those rules.

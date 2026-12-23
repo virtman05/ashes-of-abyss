@@ -251,16 +251,18 @@ pub(super) fn setup(
             ("pine_wild.glb", 8.9, -9.1, 6.4),
             ("spruce.glb", 1.1, -10.0, 7.5),
             ("snag.glb", -4.2, -9.8, 5.2),
-            ("pine_swept.glb", 9.1, -2.5, 6.1),
-            ("spruce.glb", -9.2, -3.1, 5.5),
+            ("pine_swept.glb", 10.1, -2.5, 6.1),
+            ("spruce.glb", -10.0, -3.1, 5.5),
             ("shrub.glb", -8.3, -5.2, 1.9),
-            ("fern.glb", -8.1, 2.9, 1.2),
-            ("log.glb", 9.0, 3.4, 2.2),
-            ("fern.glb", 8.3, -6.0, 1.8),
+            ("fern.glb", -10.0, 2.9, 0.95),
+            // The authored log is 3.88m long before scaling. At 2.2×
+            // it crossed the playable edge and occluded the hero on real D input.
+            ("log.glb", 11.2, -8.8, 1.15),
+            ("fern.glb", 10.0, -6.0, 1.1),
             ("stump.glb", 3.2, -9.2, 1.4),
             ("shrub.glb", -0.1, -9.7, 2.4),
-            ("fern.glb", -8.1, 7.0, 1.1),
-            ("stump.glb", 8.1, 7.1, 1.1),
+            ("fern.glb", -10.1, 7.0, 0.85),
+            ("stump.glb", 10.1, 7.1, 0.85),
         ]
         .into_iter()
         .enumerate()

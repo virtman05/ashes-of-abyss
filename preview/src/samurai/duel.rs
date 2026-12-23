@@ -2337,6 +2337,18 @@ impl Duel {
         damage.saturating_add(2 * self.forge_weapon)
     }
 
+    /// Oath scales only a confirmed leading contact, after forge and before
+    /// target rune, shared critical and armor. Caller supplies actual stance.
+    fn oath_contact_damage(&self, damage: u8, open: bool) -> u8 {
+        if self.gear != Gear::Oath {
+            damage
+        } else if open {
+            damage + damage / 2
+        } else {
+            (damage * 4 / 5).max(1)
+        }
+    }
+
     /// Consume one player's critical opportunity for a confirmed leading
     /// contact. An absent talent is distinct from a scaling multiplier:
     /// even a zero base damage must remain zero in the no-talent case.
@@ -3640,15 +3652,10 @@ impl Duel {
                     );
                 } else {
                     let damage = self.forged_leading_damage(damage);
-                    let damage = if self.gear == Gear::Oath {
-                        if matches!(self.target.pose, Move::Open | Move::Countered) {
-                            damage + damage / 2
-                        } else {
-                            (damage * 4 / 5).max(1)
-                        }
-                    } else {
-                        damage
-                    };
+                    let damage = self.oath_contact_damage(
+                        damage,
+                        matches!(self.target.pose, Move::Open | Move::Countered),
+                    );
                     let damage = damage
                         .saturating_add(self.boss_hit_bonus(cue))
                         .saturating_add(self.rune_hit(cue))

@@ -387,3 +387,39 @@ one-dead/loss/win 20 fixtures, old fixture bytes unchanged. Node harness
 and 148 direct validator checks pass. This is a fixed DEV fixture, not
 actual earned campaign wounds; browser proof pending. Main route, real
 rewards, arbitrary builds and NG scaling remain unconnected.
+
+Real exact734d5264 wounded fixture on gated artifact17627047708
+SHA256aab03cac7c7ef8fefef6ef7963d9139f69e76bd455787a87ea2879ab6cff0afc:
+default Full90 visible; select Wounded, true Rust entry71/96/112,
+class/profile locked. Actual Sweeper Hurt(14) t1.66319954395 HP57;
+real reload rotates lease and exact same t/57/96/112 frozen1.2s.
+Continue real X contact t2.285799 HP57/87/112; actual abandon reward0,
+checkpoint removed and reload persistent wound record, main campaign save
+bytes untouched, no errors, exit0. Browser/server closed. No ordinary
+campaign actual wounds or reward claim. Repro
+`tests/group-dev-wounded-harness-browser.cjs`; raw log digest
+ db2866776b7ee377692883acb6821d69f53e1a066860953d16b94bc68c16d5f2.
+
+Native-only next build parity: typed test-only CrimsonSamurai profile
+Execution+Focus/Echo/Aftershock forge2. Three actual buffered X contacts:
+A40 total, B receives34 finishing hit; only B marks6s. Real E confirms
+A16/B24, B mark clears, one shared Echo Q refund1.5. Real miss and real
+shield block X2 reset shared combo; out-of-range E on B preserves mark
+until expiry; marked snapshot restores then actual E gives byte-equal
+frame, invalid profile/timer reject. Per-target Heavy base then pure
+forge, shared crit once, no sentinel mark. 205 native/223 codec passed;
+all 38 prior generated full/wounded V4/V5 fixtures byte-identical. No
+renderer/campaign exposure, remaining Oath/counter/NG/F and gear gates.
+
+Native-only next Oath target-local melee: shared exact normal formula
+`Duel::oath_contact_damage(damage, open)` (after forge, before rune/crit/
+armor), applies per actual accepted victim. Test-only OathSamurai profile,
+actual shield Open or distinct genuine sword-parry Recovery1.15 counts,
+ordinary recovery/interruption does not. Actual Guard parry + E A24/B12,
+one Echo refund; actual frontal X block no Focus; miss E no refund;
+real E shield break closed A5/B12 and linked X against open A33.
+Parried snapshot exact restore then E/full state byte-equal, wrong profile
+and impossible recovery rejected. 207 native/226 codec, all38 old fixture
+bytes unchanged. Oath ranged/F, boss relics and Barbarian counter cannot
+be silently enabled for ordinary groups; require actual attacker/target
+semantics and validation, next milestones. No campaign or query exposure.

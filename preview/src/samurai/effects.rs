@@ -2284,7 +2284,8 @@ fn archer_spectacle(
                 return false;
             }
             if i == 27 {
-                tr.translation = target + Vec3::Y * (2.48 + 0.14 * (t * 4.0).sin());
+                // Keep the drawn bow below the warning HUD in the ordinary camera.
+                tr.translation = target + Vec3::Y * (2.03 + 0.14 * (t * 4.0).sin());
                 tr.rotation =
                     Quat::from_rotation_x(-0.22) * Quat::from_rotation_y(0.18 * (t * 3.0).sin());
                 tr.scale = Vec3::splat(0.54 + 0.08 * (t * 9.0).sin().abs());

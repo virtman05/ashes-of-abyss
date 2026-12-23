@@ -11,6 +11,7 @@ const VERSION: u8 = 4;
 const ARMORED_VERSION: u8 = 5;
 const SHIELD_GUARD_TIME: f32 = 1.60;
 const SHIELD_OPEN_TIME: f32 = 0.60;
+const PARRY_RECOVERY: f32 = 1.15;
 const MAX_FLIGHTS: usize = 8;
 const HANDOFF_GRACE: f32 = 0.60;
 const BODY_SEPARATION: f32 = 1.05;
@@ -254,6 +255,17 @@ impl Enemy {
             || self.pose == EnemyPose::Recovery && !self.recovery_contacted
     }
 
+    // Normal Oath recognizes Open/Countered, not ordinary recovery or
+    // generic hit stagger. The existing distinct 1.15s sword-parry recovery
+    // is the Countered analogue; an interrupted ordinary windup is not.
+    fn oath_open(self) -> bool {
+        matches!(self.shield, ShieldStance::Open(_))
+            || self.kind.is_thrust()
+                && self.pose == EnemyPose::Recovery
+                && !self.recovery_contacted
+                && self.recovery_for == PARRY_RECOVERY
+    }
+
     fn armor_context(self, class: FighterClass) -> TargetArmorContext {
         match self.kind {
             // Existing ordinary bodies never acquire this armor profile.
@@ -414,6 +426,8 @@ enum CuratedGroupBuild {
     Amber(FighterClass),
     ExecutionFocusSamurai,
     ExecutionFocusBarbarian,
+    CrimsonSamurai,
+    OathSamurai,
     ArcherElemental(Rune),
 }
 
@@ -422,9 +436,16 @@ impl CuratedGroupBuild {
     fn player(self, start_hp: Option<u8>) -> Option<Duel> {
         let (class, gear, cards, forge, rune) = match self {
             Self::Amber(class) => (class, Gear::Amber, Cards::default(), "0", Rune::None),
-            Self::ExecutionFocusSamurai => (
+            Self::ExecutionFocusSamurai | Self::CrimsonSamurai => (
                 FighterClass::Samurai,
                 Gear::Execution,
+                Cards::from_query("focus,echo,aftershock"),
+                "2",
+                Rune::None,
+            ),
+            Self::OathSamurai => (
+                FighterClass::Samurai,
+                Gear::Oath,
                 Cards::from_query("focus,echo,aftershock"),
                 "2",
                 Rune::None,
@@ -455,7 +476,11 @@ impl CuratedGroupBuild {
             PlayerLoadout {
                 class,
                 gear,
-                technique: Technique::None,
+                technique: if matches!(self, Self::CrimsonSamurai) {
+                    Technique::CrimsonMark
+                } else {
+                    Technique::None
+                },
                 weapon,
                 armor: Armor::Ronin,
                 kit: Kit::default(),
@@ -843,9 +868,12 @@ impl GroupTraining {
         }
         // Each live victim owns its mark clock. The sentinel Duel never
         // receives a target mark, and its player clocks run only once.
-        if self.player.class == FighterClass::Archer {
-            for enemy in self.enemies.iter_mut().filter(|e| e.alive()) {
+        for enemy in self.enemies.iter_mut().filter(|e| e.alive()) {
+            if self.player.class == FighterClass::Archer {
                 enemy.marks.advance_archer(dt);
+            }
+            if self.player.technique == Technique::CrimsonMark {
+                enemy.marks.advance_crimson(dt);
             }
         }
         self.player.advance_player_action(dt);
@@ -856,8 +884,8 @@ impl GroupTraining {
             self.advance_flights(dt, &mut events);
         }
 
-        // Standard enemies have no shield/armor/stance modifiers. Oath,
-        // boss relic, Crimson and counter damage require their own target
+        // Standard enemies have no armor. Oath is resolved per actual
+        // confirmed melee victim. Boss relic and counter damage require their own target
         // transaction before any nonstandard campaign loadout can be allowed.
         // A single call consumes the real ContactDone bit. X and Q choose one
         // qualified opponent; E checks all actual positions independently.
@@ -927,11 +955,22 @@ impl GroupTraining {
             }
             let mut melee_hits = [0u16; 2];
             if accepted.iter().any(|&hit| hit) {
-                let mut forged = contact;
-                forged.damage = self.player.forged_leading_damage(contact.damage);
                 let critical = self.player.take_critical_multiplier(contact.cue);
                 for (i, &hit) in accepted.iter().enumerate() {
                     if hit {
+                        let mut forged = contact;
+                        let base = if area && self.player.technique == Technique::CrimsonMark {
+                            self.player
+                                .heavy_contact_damage(self.enemies[i].marks.crimson_marked())
+                        } else {
+                            contact.damage
+                        };
+                        // Forge is a pure leading damage modifier; each eligible victim
+                        // gets its own base, but critical and all resources are shared.
+                        forged.damage = self.player.oath_contact_damage(
+                            self.player.forged_leading_damage(base),
+                            self.enemies[i].oath_open(),
+                        );
                         let mut resolved = self.with_enemy_rune(i, forged);
                         resolved.damage = Duel::scale_critical_damage(resolved.damage, critical);
                         resolved.damage = self.player.armored_contact_damage_for(
@@ -939,6 +978,11 @@ impl GroupTraining {
                             resolved.cue,
                             self.enemies[i].armor_context(self.player.class),
                         );
+                        // X selects one victim, so this advances its shared combo
+                        // once. E consumes only the actual victim's mark. Apply
+                        // before HP resolution, which clears marks on death.
+                        self.player
+                            .confirmed_crimson_contact_on(resolved.cue, &mut self.enemies[i].marks);
                         melee_hits[i] = self.damage_enemy(i, resolved);
                         events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
                         if breaks[i] && self.enemies[i].alive() {
@@ -953,6 +997,9 @@ impl GroupTraining {
                 if melee_hits != [0, 0] {
                     self.player.apply_confirmed_player_contact(contact.cue);
                 }
+            }
+            if melee_hits == [0, 0] && matches!(contact.cue, Cue::Light(..)) {
+                self.player.combo_hits = 0;
             }
             if mage_area {
                 events.spell_hits = melee_hits;
@@ -1399,7 +1446,7 @@ impl GroupTraining {
                 && (PARRY_BEGIN..=PARRY_END).contains(&self.player.player.elapsed)
                 && dot(self.facing, unit(sub(origin, p))) > 0.05
             {
-                e.recover(1.15, false);
+                e.recover(PARRY_RECOVERY, false);
                 self.player.apply_confirmed_samurai_parry(false);
                 Cue::Parry
             } else {
@@ -1615,7 +1662,15 @@ impl GroupTraining {
                 || !(0.0..=1.15).contains(&e.recovery_for)
                 || e.pose == EnemyPose::Recovery && e.recovery_for < kind.recovery()
                 || e.recovery_contacted && e.pose != EnemyPose::Recovery
-                || e.marks.crimson_left != 0.0
+                || expected.gear == Gear::Oath
+                    && e.pose == EnemyPose::Recovery
+                    && e.recovery_for != kind.recovery()
+                    && !(kind.is_thrust()
+                        && !e.recovery_contacted
+                        && e.recovery_for == PARRY_RECOVERY)
+                || !(0.0..=6.0).contains(&e.marks.crimson_left)
+                || (!e.alive() || expected.technique != Technique::CrimsonMark)
+                    && e.marks.crimson_left != 0.0
                 || !valid_rune_state(e.rune, if e.alive() { rune } else { Rune::None })
                 || !(0.0..=4.0).contains(&e.marks.archer_left)
                 || (!e.alive() || self.player.class != FighterClass::Archer)
@@ -2409,6 +2464,344 @@ mod tests {
         g.enemies[1].position = [0., 1.35];
         g.grace = HANDOFF_GRACE;
         g
+    }
+
+    // Actual buffered input and committed contact frames with controlled
+    // target geometry. Neither combo progress nor mark timers are injected.
+    fn crimson_chain(g: &mut GroupTraining, miss_middle: bool, block_middle: bool) -> [u16; 2] {
+        let mut hits = [0; 2];
+        let mut contacts = 0;
+        for _ in 0..80 {
+            let third = matches!(g.player.player.pose, Move::Light(3));
+            let middle = matches!(g.player.player.pose, Move::Light(2));
+            let (front, back) = if third { (1, 0) } else { (0, 1) };
+            g.enemies[front].position = if middle && miss_middle {
+                [0., -5.]
+            } else {
+                [0., -1.22]
+            };
+            g.enemies[back].position = [0., 1.35];
+            if block_middle && middle {
+                g.enemies[0].start_shield_guard(P);
+            }
+            if g.active.is_none() {
+                g.grace = HANDOFF_GRACE;
+            }
+            let f = g.step(
+                DT,
+                Keys {
+                    light: true,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            for i in 0..2 {
+                hits[i] += f.hits[i];
+            }
+            if let Some(PlayerContact {
+                cue: Cue::Light(n, _),
+                ..
+            }) = f.player_contact
+            {
+                contacts += 1;
+                if n == 1 {
+                    assert!(f.hits[0] > 0);
+                }
+                if n == 2 && block_middle {
+                    assert_eq!(f.shield_blocks, [1, 0]);
+                    assert_eq!(f.hits, [0, 0]);
+                }
+                if n == 2 && miss_middle {
+                    assert_eq!(f.hits, [0, 0]);
+                    assert_eq!(f.shield_blocks, [0, 0]);
+                }
+                if n == 3 {
+                    assert_eq!(contacts, 3);
+                    return hits;
+                }
+            }
+        }
+        panic!("actual three-contact combo not reached");
+    }
+
+    #[test]
+    fn crimson_actual_group_chain_marks_finishing_victim_and_e_consumes_only_local_mark() {
+        let build = CuratedGroupBuild::CrimsonSamurai;
+        let mut g = curated_melee_fixture(build);
+        assert_eq!(crimson_chain(&mut g, false, false), [40, 34]);
+        assert_eq!(g.player.combo_hits, 3);
+        assert_eq!(g.enemies[0].marks.crimson_left, 0.);
+        assert_eq!(g.enemies[1].marks.crimson_left, 6.);
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+        assert!(!g.validates_full_training_snapshot());
+        // After the combo, a real E hits both; Forge2 and Echo each apply
+        // to the proper base, and the shared Q refund is applied only once.
+        for _ in 0..15 {
+            if g.player.player.free() {
+                break;
+            }
+            g.enemies[0].position = [0., -1.22];
+            g.enemies[1].position = [0., 1.35];
+            g.grace = HANDOFF_GRACE;
+            idle(&mut g, 1);
+        }
+        g.player.dash_left = 6.;
+        let time = g.player.combat_time;
+        let e = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(e.hits, [16, 24]);
+        assert_eq!(g.enemies[1].marks.crimson_left, 0.);
+        assert_eq!(g.player.mark_left, 0.);
+        assert!((6. - g.player.dash_left - (g.player.combat_time - time) - 1.5).abs() < 0.001);
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+    }
+
+    #[test]
+    fn crimson_actual_missed_or_blocked_light_breaks_combo_and_heavy_miss_preserves_mark() {
+        let build = CuratedGroupBuild::CrimsonSamurai;
+        let mut missed = curated_melee_fixture(build);
+        crimson_chain(&mut missed, true, false);
+        assert_eq!(missed.enemies[1].marks.crimson_left, 0.);
+        assert_eq!(missed.player.combo_hits, 0);
+        let mut blocked = armored_melee_fixture(build);
+        // Start open so X1 connects; X2 gets the explicit front guard.
+        blocked.enemies[0].shield = ShieldStance::Neutral;
+        crimson_chain(&mut blocked, false, true);
+        assert_eq!(blocked.enemies[1].marks.crimson_left, 0.);
+        assert_eq!(blocked.player.combo_hits, 0);
+        let mut g = curated_melee_fixture(build);
+        crimson_chain(&mut g, false, false);
+        for _ in 0..15 {
+            if g.player.player.free() {
+                break;
+            }
+            g.grace = HANDOFF_GRACE;
+            idle(&mut g, 1);
+        }
+        g.enemies[0].position = [0., -1.22];
+        g.enemies[1].position = [0., 5.5];
+        g.grace = HANDOFF_GRACE;
+        let e = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(e.hits, [16, 0]);
+        assert!(g.enemies[1].marks.crimson_left > 0.);
+        for _ in 0..130 {
+            g.enemies[0].position = [0., -5.5];
+            g.enemies[1].position = [0., 5.5];
+            if g.active.is_none() {
+                g.grace = HANDOFF_GRACE;
+            }
+            idle(&mut g, 1);
+        }
+        assert_eq!(g.enemies[1].marks.crimson_left, 0.);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn crimson_marked_roundtrip_trusted_profile_only() {
+        let build = CuratedGroupBuild::CrimsonSamurai;
+        let mut g = curated_melee_fixture(build);
+        crimson_chain(&mut g, false, false);
+        let mut restored: GroupTraining =
+            serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert!(restored.validates_curated_snapshot(build, Some(71)));
+        assert!(!restored
+            .validates_curated_snapshot(CuratedGroupBuild::ExecutionFocusSamurai, Some(71)));
+        for _ in 0..4 {
+            idle(&mut g, 1);
+            idle(&mut restored, 1);
+            assert_eq!(
+                serde_json::to_string(&g).unwrap(),
+                serde_json::to_string(&restored).unwrap()
+            );
+        }
+        let mut bad: GroupTraining =
+            serde_json::from_str(&serde_json::to_string(&restored).unwrap()).unwrap();
+        bad.enemies[1].marks.crimson_left = 6.01;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        for _ in 0..15 {
+            if g.player.player.free() {
+                break;
+            }
+            for v in [&mut g, &mut restored] {
+                v.enemies[0].position = [0., -1.22];
+                v.enemies[1].position = [0., 1.35];
+                v.grace = HANDOFF_GRACE;
+                idle(v, 1);
+            }
+        }
+        let keys = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        assert_eq!(attack(&mut g, keys, FORWARD).hits, [16, 24]);
+        assert_eq!(attack(&mut restored, keys, FORWARD).hits, [16, 24]);
+        assert_eq!(
+            serde_json::to_string(&g).unwrap(),
+            serde_json::to_string(&restored).unwrap()
+        );
+        assert!(restored.validates_curated_snapshot(build, Some(71)));
+    }
+
+    fn oath_parried_fixture() -> GroupTraining {
+        let mut g = curated_melee_fixture(CuratedGroupBuild::OathSamurai);
+        g.active = Some(0);
+        g.next_attacker = 1;
+        g.grace = 0.;
+        g.enemies[0].heading = [0., 1.];
+        g.enemies[0].enter(EnemyPose::Windup);
+        g.enemies[0].elapsed = g.enemies[0].kind.warning() - 0.20;
+        let mut incoming = None;
+        for i in 0..6 {
+            let f = g.step(
+                DT,
+                Keys {
+                    parry: i == 0,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            if let Some(c) = f.incoming {
+                incoming = Some(c.cue);
+                break;
+            }
+        }
+        assert_eq!(incoming, Some(Cue::Parry));
+        assert!(g.enemies[0].oath_open());
+        assert!(!g.enemies[1].oath_open());
+        assert!(g.validates_curated_snapshot(CuratedGroupBuild::OathSamurai, Some(71)));
+        g
+    }
+
+    fn oath_e_after_parry(g: &mut GroupTraining) -> FrameEvents {
+        for _ in 0..15 {
+            if g.player.player.free() {
+                break;
+            }
+            idle(g, 1);
+        }
+        assert!(g.enemies[0].oath_open());
+        let time = g.player.combat_time;
+        g.player.dash_left = 6.;
+        let e = attack(
+            g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert!((6. - g.player.dash_left - (g.player.combat_time - time) - 1.5).abs() < 0.001);
+        e
+    }
+
+    #[test]
+    fn oath_real_parry_opens_only_actual_victim_and_e_uses_one_refund() {
+        let mut g = oath_parried_fixture();
+        // Same base15-Echo3+forge4=16; parried A x1.5, closed B x0.8.
+        assert_eq!(oath_e_after_parry(&mut g).hits, [24, 12]);
+        assert_eq!(g.player.target.pose, Move::Idle);
+        assert!(g.validates_curated_snapshot(CuratedGroupBuild::OathSamurai, Some(71)));
+        assert!(!g.validates_full_training_snapshot());
+        // A genuine ordinary interruption/attack recovery is not Countered.
+        for contacted in [false, true] {
+            let mut enemy = Enemy::new(EnemyKind::Guard, [0., -1.22]);
+            enemy.recover(enemy.kind.recovery(), contacted);
+            assert!(!enemy.oath_open());
+        }
+    }
+
+    #[test]
+    fn oath_actual_front_block_and_miss_do_not_refund_and_breaking_e_is_closed() {
+        let build = CuratedGroupBuild::OathSamurai;
+        let mut g = armored_melee_fixture(build);
+        g.player.heavy_left = 6.;
+        let time = g.player.combat_time;
+        let x = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(x.hits, [0, 0]);
+        assert_eq!(x.shield_blocks, [1, 0]);
+        assert!((6. - g.player.heavy_left - (g.player.combat_time - time)).abs() < 0.001);
+        let mut m = curated_melee_fixture(build);
+        m.enemies[0].position = [0., -5.5];
+        m.enemies[1].position = [0., 5.5];
+        m.player.dash_left = 6.;
+        let e = attack(
+            &mut m,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(e.hits, [0, 0]);
+        assert!((6. - m.player.dash_left - m.player.combat_time).abs() < 0.001);
+        let mut g = armored_melee_fixture(build);
+        let e = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        // The break is after the damage; it cannot retroactively buff E.
+        assert_eq!(e.hits, [5, 12]);
+        assert_eq!(e.shield_breaks, [1, 0]);
+        assert!(g.enemies[0].oath_open());
+        assert!(!g.enemies[1].oath_open());
+        assert!(g.validates_armored_snapshot(build, Some(71)));
+        let x = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(x.hits, [33, 0]);
+        assert_eq!(x.shield_blocks, [0, 0]);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn oath_parried_actual_snapshot_roundtrip_rejects_wrong_profile_and_impossible_recovery() {
+        let build = CuratedGroupBuild::OathSamurai;
+        let mut g = oath_parried_fixture();
+        let raw = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&raw).unwrap();
+        assert!(restored.validates_curated_snapshot(build, Some(71)));
+        assert!(!restored
+            .validates_curated_snapshot(CuratedGroupBuild::ExecutionFocusSamurai, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.enemies[0].recovery_for = 1.14;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        assert_eq!(oath_e_after_parry(&mut g).hits, [24, 12]);
+        assert_eq!(oath_e_after_parry(&mut restored).hits, [24, 12]);
+        assert_eq!(
+            serde_json::to_string(&g).unwrap(),
+            serde_json::to_string(&restored).unwrap()
+        );
     }
 
     #[test]

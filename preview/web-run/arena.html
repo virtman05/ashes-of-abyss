@@ -235,6 +235,12 @@ if (window.parent !== window && location.protocol !== "file:") {
         // Only gated artifact exports these functions. The exports themselves
         // recheck current persisted V7 authority and exact same-origin parent.
         const q=new URLSearchParams(location.search);
+        if(q.has('group-route-v3-dev')&&typeof module.group_v7_validate_route_v3==='function'&&
+           typeof module.group_v7_rebind_route_v3==='function'&&self!==top&&parent===top&&
+           parent.location.origin===location.origin&&/\/group-route-v3-dev\/(?:index\.html)?$/.test(parent.location.pathname)){
+          Object.defineProperty(window,'__ashesV7Codec',{value:Object.freeze({validate:module.group_v7_validate_route_v3,rebind:module.group_v7_rebind_route_v3})});
+          parent.postMessage({type:'ashes-group-v7-codec-ready',visit:q.get('visit'),lease:q.get('lease')},location.origin);
+        }
         if(q.has('group-configured-dev')&&typeof module.group_v7_validate_fixed_mage==='function'&&
            typeof module.group_v7_rebind_fixed_mage==='function'&&self!==top&&parent===top&&
            parent.location.origin===location.origin&&/\/group-configured-dev\/(?:index\.html)?$/.test(parent.location.pathname)){

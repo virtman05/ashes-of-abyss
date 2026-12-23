@@ -23,6 +23,8 @@ function project(run,visit,route,authority,initial){
  // A normalized run's active combat fields must be unchanged by the real map
  // sanitizer. Do not silently clamp an invalid entry hp, loadout or route.
  const base={...run,visit:null};
+ // Mutable lease proposal is validated by the V3 parent, not the frozen build.
+ delete base.groupPendingLease;
  const clean=authority.normalize(base);
  if(!clean||!['routeVersion','routeSeed','campaign','cycle','path','wounds',...ids].every(k=>exact(base[k],clean[k]))||
     !exact(base.forge,clean.forge)||!authority.nextChoices(clean).includes(visit.id)||

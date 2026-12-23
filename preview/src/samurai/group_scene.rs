@@ -108,8 +108,47 @@ export function group_frozen_descriptor_read(visit,lease,newLease){
     return JSON.stringify(r.entry);
   }catch{return '';}
 }
-const v7CPKey=()=> 'ashes-group-configured-dev-cp-v7:'+devToken+':'+devLease;
+const routeV3Key='ashes-group-route-dev-v3';
+export function group_route_v3_requested(){
+  try{
+    const q=devParams;
+    return self!==top&&parent===top&&parent.location.origin===location.origin&&
+      /\/group-route-v3-dev\/(?:index\.html)?$/.test(parent.location.pathname)&&
+      q.get('group-route-v3-dev')===''&&devTokenValid(devToken)&&devTokenValid(devLease)&&
+      [...q.keys()].every(k=>['group-route-v3-dev','visit','lease'].includes(k))&&
+      ['group-route-v3-dev','visit','lease'].every(k=>q.getAll(k).length===1);
+  }catch{return false;}
+}
+function routeV3Current(){
+  try{
+    if(!group_route_v3_requested())return null;
+    const run=JSON.parse(localStorage.getItem(routeV3Key)||'null'),v=run?.visit,d=v?.groupEntry,l=d?.loadout;
+    const pending=run?.groupPendingLease??null;
+    if(run?.routeVersion!==3||run.outcome!==null||!Array.isArray(run.path)||run.path.length!==0||
+       v?.id!=='north-gate'||v.checkpointToken!==devToken||v.lease!==devLease||
+       typeof v.started!=='boolean'||typeof v.ultimateBlocked!=='boolean'||typeof v.ultimateUsed!=='boolean'||
+       (v.ultimateUsed&&(!v.started||v.ultimateBlocked))||run.ultimateRest!==(v.ultimateBlocked||v.ultimateUsed)||
+       d?.descriptorVersion!==1||d.kind!=='ordinary-group'||d.routeVersion!==3||d.node!=='north-gate'||
+       d.visitToken!==devToken||d.routeSeed!==run.routeSeed||d.campaign!==run.campaign||d.cycle!==run.cycle||
+       !Array.isArray(d.path)||d.path.length!==0||d.entryHp!==v.hp||d.ultimateAvailable!==!v.ultimateBlocked||
+       !l||l.fighter!==run.fighter||l.gear!==run.equipped||l.bossRelic!==run.bossRelic||l.rune!==run.rune||l.technique!==run.technique||
+       l.weapon!==run.weapon||l.armor!==run.armor||l.kit?.head!==run.head||l.kit?.hands!==run.hands||l.kit?.feet!==run.feet||
+       l.talents!==run.talents||JSON.stringify(l.cards)!==JSON.stringify(run.cards)||
+       l.forgeWeapon!==(run.forge?.weapon?.[run.weapon]||0)||l.forgeArmor!==(run.forge?.armor?.[run.armor]||0)||
+       (pending!==null&&(!v.started||!devTokenValid(pending)||pending===devLease)))return null;
+    return {entry:d,started:v.started,ultimateUsed:v.ultimateUsed,pendingLease:pending};
+  }catch{return null;}
+}
+export function group_route_v3_descriptor_read(visit,lease,newLease){
+  const r=routeV3Current();
+  if(!r||visit!==devToken||lease!==devLease||(newLease!==''&&(!r.started||!devTokenValid(newLease)||newLease===lease||r.pendingLease!==newLease)))return '';
+  return JSON.stringify(r.entry);
+}
+function group_v7_scene_requested(){return group_v7_requested()||group_route_v3_requested();}
+const v7CPKey=()=> (group_route_v3_requested()?routeV3Key+':cp:':'ashes-group-configured-dev-cp-v7:')+devToken+':'+devLease;
+
 function v7Current(){
+  if(group_route_v3_requested())return routeV3Current();
   if(!group_v7_bridge_allowed(devToken,devLease,''))return null;
   try{return JSON.parse(localStorage.getItem(v7RunKey));}catch{return null;}
 }
@@ -147,7 +186,7 @@ export function group_v7_frame(raw,terminal,used){
   return true;
 }
 export function group_v7_invalid(){v7Fail();}
-if(group_v7_requested()){
+if(group_v7_scene_requested()){
   window.addEventListener('message',e=>{
     if(e.origin===location.origin&&e.source===parent&&e.data?.type==='ashes-group-v7-start'&&
        e.data.visit===devToken&&e.data.lease===devLease&&v7Current()?.started&&v7Current()?.pendingLease===null)v7Accepted=true;
@@ -222,7 +261,7 @@ function fixedLongbowQuery(q){
 }
 export function group_longbow_requested(){return fixedLongbowQuery(new URLSearchParams(location.search));}
 export function requested() {
-  if(group_campaign_requested()||group_v7_requested())return true;
+  if(group_campaign_requested()||group_v7_scene_requested())return true;
   const q = new URLSearchParams(location.search);
   // Fixed configured visual fixture is deliberately stricter than the legacy
   // training gate; no arbitrary loadout/cycle/HP/F, no embedded campaign.
@@ -236,7 +275,7 @@ export function group_armored_requested(){
   return requested() && new URLSearchParams(location.search).has('armored');
 }
 export function group_ultimate_requested(){
-  const q=new URLSearchParams(location.search);return group_v7_requested()||(requested()&&q.has("ultimate"));
+  const q=new URLSearchParams(location.search);return group_v7_scene_requested()||(requested()&&q.has("ultimate"));
 }
 // Explicit local-only training slot, separate from campaign keys. No automatic
 // replay, checkpoint upload, cross-tab ownership, or reward bridge.
@@ -285,7 +324,7 @@ export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
   if(!panel)return;
   if(!group_ultimate_requested())panel.querySelector('#ashes-ultimate')?.remove();
-  if(group_campaign_requested()||group_v7_requested()){
+  if(group_campaign_requested()||group_v7_scene_requested()){
     panel.querySelector('.duel-training-restart')?.remove();
     panel.querySelector('#ashes-duel-actions button[data-action="128"]')?.remove();
   }
@@ -317,6 +356,8 @@ extern "C" {
     fn group_v7_bridge_allowed(visit: &str, lease: &str, new_lease: &str) -> bool;
     fn group_frozen_descriptor_read(visit: &str, lease: &str, new_lease: &str) -> String;
     fn group_v7_requested() -> bool;
+    fn group_route_v3_requested() -> bool;
+    fn group_route_v3_descriptor_read(visit: &str, lease: &str, new_lease: &str) -> String;
     fn group_v7_visit() -> String;
     fn group_v7_lease() -> String;
     fn group_v7_read() -> String;
@@ -473,6 +514,31 @@ pub fn group_v7_rebind_frozen(raw: &str, visit: &str, old: &str, new: &str) -> S
         .unwrap_or_default()
 }
 
+#[cfg(target_arch = "wasm32")]
+fn route_v3_bridge(
+    visit: &str,
+    lease: &str,
+    new: &str,
+) -> Option<super::duel::group_core::FrozenGroupBridge> {
+    let d = group_route_v3_descriptor_read(visit, lease, new);
+    let b = super::duel::group_core::FrozenGroupBridge::parse_route_v3(&d, visit)?;
+    b.visual_supported().then_some(b)
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn group_v7_validate_route_v3(raw: &str, visit: &str, lease: &str) -> String {
+    route_v3_bridge(visit, lease, "")
+        .and_then(|b| b.validate_json(raw, visit, lease))
+        .unwrap_or_default()
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn group_v7_rebind_route_v3(raw: &str, visit: &str, old: &str, new: &str) -> String {
+    route_v3_bridge(visit, old, new)
+        .and_then(|b| b.rebind_json(raw, visit, old, new))
+        .unwrap_or_default()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn group_longbow_requested() -> bool {
     requested() && std::env::args().any(|a| a == "--longbow")
@@ -499,6 +565,10 @@ fn group_campaign_requested() -> bool {
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_v7_requested() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_route_v3_requested() -> bool {
     false
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -647,6 +717,8 @@ struct GroupArena {
     checkpoint: DevCheckpoint,
     campaign_dev: bool,
     campaign_v7: bool,
+    #[cfg(target_arch = "wasm32")]
+    route_v3_bridge: Option<super::duel::group_core::FrozenGroupBridge>,
     campaign_entry: Option<ScaledGroupEntry>,
     campaign_failed: bool,
     campaign_offered: bool,
@@ -742,6 +814,42 @@ fn load_v7_core(core: GroupTraining) -> (GroupTraining, bool) {
         (core, true)
     }
 }
+#[cfg(target_arch = "wasm32")]
+fn load_route_v3_core(
+    core: GroupTraining,
+    bridge: Option<&super::duel::group_core::FrozenGroupBridge>,
+) -> (GroupTraining, bool) {
+    let Some(b) = bridge else {
+        return (core, true);
+    };
+    let raw = group_v7_read();
+    if raw.is_empty() {
+        return (b.fresh(), false);
+    }
+    if let Some((g, _)) = b.decode(&raw, &group_v7_visit(), &group_v7_lease()) {
+        return (g, false);
+    }
+    (core, true)
+}
+#[cfg(target_arch = "wasm32")]
+fn route_v3_matches(arena: &GroupArena) -> bool {
+    arena.route_v3_bridge.as_ref().is_some_and(|bridge| {
+        bridge.matches_descriptor(&group_route_v3_descriptor_read(
+            &group_v7_visit(),
+            &group_v7_lease(),
+            "",
+        ))
+    })
+}
+#[cfg(target_arch = "wasm32")]
+fn route_v3_encode(arena: &GroupArena) -> Option<String> {
+    let bridge = arena.route_v3_bridge.as_ref()?;
+    if !route_v3_matches(arena) {
+        return None;
+    }
+    bridge.encode(&arena.core, &group_v7_visit(), &group_v7_lease())
+}
+
 fn campaign_can_run(v7: bool) -> bool {
     if v7 {
         group_v7_can_run()
@@ -756,9 +864,14 @@ fn campaign_invalid(v7: bool) {
         group_campaign_invalid()
     }
 }
-fn offer_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>, v7: bool) -> bool {
+fn offer_campaign_core(arena: &GroupArena) -> bool {
+    let (core, entry, v7) = (&arena.core, arena.campaign_entry, arena.campaign_v7);
     #[cfg(target_arch = "wasm32")]
     {
+        if group_route_v3_requested() {
+            return route_v3_encode(arena)
+                .is_some_and(|raw| group_v7_offer(&raw, core.player().ultimate_used));
+        }
         if v7 {
             use super::duel::group_core::FixedV7MageBridge as Bridge;
             return Bridge::encode(core, &group_v7_visit(), &group_v7_lease())
@@ -774,7 +887,8 @@ fn offer_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>, v7
         false
     }
 }
-fn write_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>, v7: bool) -> bool {
+fn write_campaign_core(arena: &GroupArena) -> bool {
+    let (core, entry, v7) = (&arena.core, arena.campaign_entry, arena.campaign_v7);
     #[cfg(target_arch = "wasm32")]
     {
         // Only actual two bodies/player determine the terminal result.
@@ -785,6 +899,10 @@ fn write_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>, v7
         } else {
             0
         };
+        if group_route_v3_requested() {
+            return route_v3_encode(arena)
+                .is_some_and(|raw| group_v7_frame(&raw, terminal, core.player().ultimate_used));
+        }
         if v7 {
             use super::duel::group_core::FixedV7MageBridge as Bridge;
             return Bridge::encode(core, &group_v7_visit(), &group_v7_lease())
@@ -816,7 +934,14 @@ impl Default for GroupArena {
             armored_dev,
             longbow_dev,
         );
-        let campaign_v7 = group_v7_requested();
+        let route_v3 = group_route_v3_requested();
+        let campaign_v7 = group_v7_requested() || route_v3;
+        #[cfg(target_arch = "wasm32")]
+        let route_v3_bridge = if route_v3 {
+            route_v3_bridge(&group_v7_visit(), &group_v7_lease(), "")
+        } else {
+            None
+        };
         let campaign_dev = group_campaign_requested() || campaign_v7;
         // JS binds class/profile to persisted token + lease and returns a
         // fixed entry HP, never an arbitrary URL or saved snapshot value.
@@ -831,7 +956,16 @@ impl Default for GroupArena {
         } else {
             None
         };
-        let (core, campaign_failed) = if campaign_v7 {
+        let (core, campaign_failed) = if route_v3 {
+            #[cfg(target_arch = "wasm32")]
+            {
+                load_route_v3_core(core, route_v3_bridge.as_ref())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                (core, true)
+            }
+        } else if campaign_v7 {
             load_v7_core(core)
         } else {
             match campaign_entry {
@@ -863,6 +997,8 @@ impl Default for GroupArena {
             checkpoint,
             campaign_dev,
             campaign_v7,
+            #[cfg(target_arch = "wasm32")]
+            route_v3_bridge,
             campaign_entry,
             campaign_failed,
             campaign_offered: false,
@@ -1972,6 +2108,10 @@ fn drive(
     };
     let rigs_ready = !arena.model_failed && arena.ready.iter().all(|v| *v);
     if arena.campaign_dev {
+        #[cfg(target_arch = "wasm32")]
+        if group_route_v3_requested() && !route_v3_matches(&arena) {
+            arena.campaign_failed = true;
+        }
         if arena.campaign_failed || arena.model_failed {
             campaign_invalid(arena.campaign_v7);
             return;
@@ -1980,8 +2120,7 @@ fn drive(
             return;
         }
         if !arena.campaign_offered {
-            arena.campaign_offered =
-                offer_campaign_core(&arena.core, arena.campaign_entry, arena.campaign_v7);
+            arena.campaign_offered = offer_campaign_core(&arena);
             if !arena.campaign_offered {
                 arena.campaign_failed = true;
                 campaign_invalid(arena.campaign_v7);
@@ -2000,8 +2139,7 @@ fn drive(
         }
         if arena.core.won() || arena.core.lost() {
             if !arena.campaign_terminal_sent {
-                arena.campaign_terminal_sent =
-                    write_campaign_core(&arena.core, arena.campaign_entry, arena.campaign_v7);
+                arena.campaign_terminal_sent = write_campaign_core(&arena);
                 if !arena.campaign_terminal_sent {
                     arena.campaign_failed = true;
                     campaign_invalid(arena.campaign_v7);
@@ -2287,7 +2425,7 @@ fn drive(
     }
     arena.events = events;
     if arena.campaign_dev {
-        let ok = write_campaign_core(&arena.core, arena.campaign_entry, arena.campaign_v7);
+        let ok = write_campaign_core(&arena);
         if !ok {
             arena.campaign_failed = true;
             campaign_invalid(arena.campaign_v7);

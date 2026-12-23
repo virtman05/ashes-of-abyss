@@ -148,6 +148,25 @@ const packet=(state,l=lease,profile='full')=>JSON.stringify({token,lease:l,state
   for(const r of [{...frozenRecord,status:'win'},{...frozenRecord,lease:newLease},{...frozenRecord,entry:{...frozenEntry,visitToken:newLease}},{...frozenRecord,pendingLease:lease},{...frozenRecord,started:false}])assert.equal(frozenChild(frozenPath,frozenQ,true,r).group_frozen_descriptor_read(token,lease,''),'');
   assert.equal(fd.group_frozen_descriptor_read(token,lease,lease),'');
   assert.equal(frozenChild(frozenPath,frozenQ,true,{...frozenRecord,pendingLease:null}).group_frozen_descriptor_read(token,lease,newLease),'');
+  const route3Path='/preview/group-route-v3-dev/index.html',route3Q='?group-route-v3-dev&visit='+token+'&lease='+lease;
+  const route3Key='ashes-group-route-dev-v3',route3CP=route3Key+':cp:'+token+':'+lease;
+  const route3Entry={descriptorVersion:1,kind:'ordinary-group',routeVersion:3,routeSeed:'deadbeef',campaign:2,path:[],node:'north-gate',visitToken:token,cycle:0,entryHp:85,maxHp:85,ultimateAvailable:true,loadout:{fighter:'mage',gear:null,bossRelic:null,rune:null,technique:null,weapon:'staff',armor:'ronin',kit:{head:'plain',hands:'plain',feet:'plain'},talents:0,cards:[],forgeWeapon:0,forgeArmor:0}};
+  const route3={routeVersion:3,routeSeed:'deadbeef',campaign:2,path:[],cycle:0,outcome:null,ultimateRest:false,fighter:'mage',equipped:null,bossRelic:null,rune:null,technique:null,weapon:'staff',armor:'ronin',head:'plain',hands:'plain',feet:'plain',talents:0,cards:[],forge:{weapon:{},armor:{}},groupPendingLease:newLease,visit:{id:'north-gate',hp:85,checkpointToken:token,lease,started:true,ultimateBlocked:false,ultimateUsed:false,groupEntry:route3Entry}};
+  function routeChild(p=route3Path,q=route3Q,embedded=true,r=route3){const c=child(p,q,embedded);c.store.set(route3Key,JSON.stringify(r));return c;}
+  const route=routeChild();
+  assert.equal(route.context.requested(),true);assert.equal(route.context.group_route_v3_requested(),true);
+  assert.equal(route.context.group_v7_can_run(),false);
+  assert.equal(route.context.group_route_v3_descriptor_read(token,lease,newLease),JSON.stringify(route3Entry));
+  route.store.set(route3CP,'old raw');assert.equal(route.context.group_v7_read(),'old raw');
+  assert.equal(route.context.group_v7_offer('normalized raw',false),true);assert.equal(route.store.get(route3CP),'old raw');
+  for(const [p,q,embedded] of [['/preview/index.html',route3Q,true],['/preview/group-configured-dev/index.html',route3Q,true],[route3Path,route3Q,false],[route3Path,route3Q+'&class=mage',true],[route3Path,route3Q+'&hp=85',true]])assert.equal(routeChild(p,q,embedded).context.group_route_v3_requested(),false);
+  for(const r of [{...route3,routeVersion:2},{...route3,path:['forest-track']},{...route3,fighter:'archer'},{...route3,weapon:'orb'},{...route3,ultimateRest:true},{...route3,visit:{...route3.visit,lease:newLease}},{...route3,visit:{...route3.visit,groupEntry:{...route3Entry,node:'forest-track'}}},{...route3,groupPendingLease:lease}])assert.equal(routeChild(route3Path,route3Q,true,r).context.group_route_v3_descriptor_read(token,lease,''),'');
+  const routeActive=routeChild(route3Path,route3Q,true,{...route3,groupPendingLease:null});
+  assert.equal(routeActive.context.group_v7_offer('fresh raw',false),true);assert.equal(routeActive.store.get(route3CP),'fresh raw');
+  routeActive.events.get('message')({origin:'http://localhost',source:routeActive.parent,data:{type:'ashes-group-v7-start',visit:token,lease}});
+  assert.equal(routeActive.context.group_v7_can_run(),true);
+  assert.equal(routeActive.context.group_v7_frame('spent raw',0,true),true);assert.equal(routeActive.store.get(route3CP),'spent raw');
+  assert.equal(routeActive.messages.at(-1).data.type,'ashes-group-v7-f');
   const wrongQuery=child('/preview/group-campaign-dev/index.html',q.replace('archer','mage'));
   // Syntax selects the gated renderer so it fails closed without launching
   // a normal arena; persisted Archer cannot be restored as Mage.

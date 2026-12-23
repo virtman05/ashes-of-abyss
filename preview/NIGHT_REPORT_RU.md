@@ -898,3 +898,33 @@ north-gate Guard+Sweeper, другие пути остаются. Старые V
 248/521 ранее pass. Синтетический future V7 plan без выдачи награды.
 Rust V3 необходимо явно согласовать, не использовать alias V2. Нет
 привязки к реальной ordinary route или физическому renderer.
+V3 explicit Rust registry: north-gate/path empty, версия не alias V2.
+Generalized V7 outer entry bound exact descriptor (route/seed/card order);
+fixed envelope без entry остаётся побайтно, explicit null отвергается.
+Actual native V3 F/rebind; renderer source GroupArena typed configured
+class/default weapon/Ronin/plain-kit actual initial HP/cycle/F, rejects
+unsupported visuals. Persisted descriptor проверяется до каждого input
+и записи (stale/mutation fail-closed). Separate gated V3 key + parent
+path agreed, actual parent still not wired. 264 codec + Node transport,
+старые58 без изменений; браузер ещё нужен.
+Exact4e497d7 normal mobile actual PASS, engine SHA
+00f65d5840b876d8e67ffe6930463e5622bd5a5a6ac5dc303c529acbc71b3a94.
+UI fixtures 320×780/360×800/800×360 all six states inside targets,
+44px/disjoint, прежние FPS persistence/geometry checks. Реальный
+360×800 touchscreen F Mage t.078, «Идёт» 25.58×10.69px within
+50.39×64 target, hit=true/no overlaps/full aria-description, screenshot
+bracket .988 enemy96→61 HP85, hood clean. Genuine touch, not physical
+phone, no errors or save changes, browser/server closed. Evidence
+/a64-ultimate-label-exact-evidence, UI fixtures separate from actual.
+V3 live DEV generator: канонический index, строгие anchors, отдельная
+страница только gated artifact, не копия поддерживаемой вручную карты.
+Первый north-gate → Guard+Sweeper; остальные узлы read-only. Реальный
+camp/class/equip UI, точный frozen entry, Web Lock lifetime для всех
+синхронных записей; второй tab read-only. Reload exact old raw/pending,
+actual Rust decode/rebind, new packet before lease record then old
+cleanup, explicit Continue. Терминал/F только актуальный frame + durable
+Rust summary, strict settlement + canonical draft, один save перед
+наградой. Default weapon/Ronin/plain-kit пока единственный visual gate;
+неподдерживаемые не понижаются. Generated VM prep/live и 57 state
+assertions с явным transport stub (не реальный бой) pass; 264 codec +
+старые58 bytes, warm checks pass. Реальный gated браузер обязателен.

@@ -587,7 +587,27 @@ struct ConfiguredCampaignPacket {
     version: u8,
     visit: String,
     lease: String,
+    // Fixed historical V7 packets omit this field and remain byte-identical.
+    // Generalized frozen descriptor packets require its exact full value,
+    // including route version and ordered cards/path, not just physical mask.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_frozen_entry"
+    )]
+    entry: Option<serde_json::Value>,
     state: GroupTraining,
+}
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+fn non_null_frozen_entry<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    if !value.is_object() {
+        return Err(serde::de::Error::custom("frozen entry must be an object"));
+    }
+    Ok(Some(value))
 }
 
 #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
@@ -2172,6 +2192,16 @@ impl GroupTraining {
         visit: &str,
         lease: &str,
     ) -> Option<String> {
+        self.encode_campaign_checkpoint_bound(entry, visit, lease, None)
+    }
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    fn encode_campaign_checkpoint_bound(
+        &self,
+        entry: &ConfiguredGroupEntry,
+        visit: &str,
+        lease: &str,
+        frozen: Option<serde_json::Value>,
+    ) -> Option<String> {
         if !valid_campaign_token(visit) || !valid_campaign_token(lease) {
             return None;
         }
@@ -2189,6 +2219,7 @@ impl GroupTraining {
             version: CONFIGURED_CAMPAIGN_VERSION,
             visit: visit.into(),
             lease: lease.into(),
+            entry: frozen,
             state,
         })
         .ok()?;
@@ -2205,6 +2236,16 @@ impl GroupTraining {
         visit: &str,
         lease: &str,
     ) -> Option<(Self, ConfiguredCampaignSummary)> {
+        Self::decode_campaign_checkpoint_bound(raw, entry, visit, lease, None)
+    }
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    fn decode_campaign_checkpoint_bound(
+        raw: &str,
+        entry: &ConfiguredGroupEntry,
+        visit: &str,
+        lease: &str,
+        frozen: Option<serde_json::Value>,
+    ) -> Option<(Self, ConfiguredCampaignSummary)> {
         if raw.len() > 65536 || !valid_campaign_token(visit) || !valid_campaign_token(lease) {
             return None;
         }
@@ -2213,6 +2254,7 @@ impl GroupTraining {
             || packet.version != CONFIGURED_CAMPAIGN_VERSION
             || packet.visit != visit
             || packet.lease != lease
+            || packet.entry != frozen
             || !packet.state.validates_snapshot_cycle(
                 &entry.expected,
                 [EnemyKind::Guard, EnemyKind::Sweeper],

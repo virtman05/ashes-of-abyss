@@ -23,6 +23,13 @@ function normalizeDevRun(raw,base,authority){
  const normalized=base.normalize({...raw,routeVersion:2});
  if(!normalized||normalized.routeVersion!==2||JSON.stringify(normalized.path)!==JSON.stringify(raw.path))return null;
  normalized.routeVersion=3;
+ // Mutable rotation proposal is intentionally outside immutable visit fields.
+ // Only a started, exact group record may hold a distinct pending lease.
+ if(Object.hasOwn(raw,'groupPendingLease')){
+  const pending=raw.groupPendingLease;
+  if(pending!==null&&(!raw.visit?.started||!groupRouteNode(raw,raw.visit.id)||!token(pending)||pending===raw.visit.lease))return null;
+  normalized.groupPendingLease=pending;
+ }
  if(!raw.visit)return normalized;
  const route=groupRouteNode(raw,raw.visit.id);
  if(!route){

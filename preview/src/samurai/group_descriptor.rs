@@ -79,18 +79,29 @@ fn route_id(id: &str) -> bool {
 }
 
 impl FrozenDescriptor {
-    fn physical(&self, visit: &str) -> Option<ConfiguredGroupEntry> {
+    fn physical(&self, visit: &str, v3: bool) -> Option<ConfiguredGroupEntry> {
         if self.descriptor_version != 1
             || self.kind != "ordinary-group"
-            || self.route_version != 2 // version 3 requires explicit parent registry migration
+            || if v3 {
+                self.route_version != 3 || self.node != "north-gate" || !self.path.is_empty()
+            } else {
+                self.route_version != 2
+            }
             || !(1..=2).contains(&self.campaign)
             || self.route_seed.len() != 8
-            || !self.route_seed.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || !self
+                .route_seed
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
             || !valid_campaign_token(visit)
             || self.visit_token != visit
             || self.path.len() > 64
             || !route_id(&self.node)
-            || self.path.iter().enumerate().any(|(i,id)|!route_id(id) || id == &self.node || self.path[..i].contains(id))
+            || self
+                .path
+                .iter()
+                .enumerate()
+                .any(|(i, id)| !route_id(id) || id == &self.node || self.path[..i].contains(id))
         {
             return None;
         }
@@ -196,11 +207,19 @@ struct FrozenRebound<'a> {
 }
 impl FrozenGroupBridge {
     pub(crate) fn parse(raw: &str, visit: &str) -> Option<Self> {
+        Self::parse_family(raw, visit, false)
+    }
+    /// Explicit registry-backed DEV V3: north-gate is the first route node,
+    /// not a V2 alias; no previous path is legal at this entry.
+    pub(crate) fn parse_route_v3(raw: &str, visit: &str) -> Option<Self> {
+        Self::parse_family(raw, visit, true)
+    }
+    fn parse_family(raw: &str, visit: &str, v3: bool) -> Option<Self> {
         if raw.len() > 16384 {
             return None;
         }
         let descriptor: FrozenDescriptor = serde_json::from_str(raw).ok()?;
-        let entry = descriptor.physical(visit)?;
+        let entry = descriptor.physical(visit, v3)?;
         Some(Self { descriptor, entry })
     }
     /// Existing generic group renderer supports base rig/weapon only. The
@@ -217,6 +236,9 @@ impl FrozenGroupBridge {
         };
         p.weapon == weapon && p.armor == Armor::Ronin && p.kit == Kit::default()
     }
+    pub(crate) fn matches_descriptor(&self, raw: &str) -> bool {
+        serde_json::from_str::<FrozenDescriptor>(raw).ok().as_ref() == Some(&self.descriptor)
+    }
     pub(crate) fn fresh(&self) -> GroupTraining {
         GroupTraining::from_configured_entry(&self.entry)
     }
@@ -224,9 +246,14 @@ impl FrozenGroupBridge {
         if visit != self.descriptor.visit_token {
             return None;
         }
-        group.encode_campaign_checkpoint_v7(&self.entry, visit, lease)
+        group.encode_campaign_checkpoint_bound(
+            &self.entry,
+            visit,
+            lease,
+            Some(serde_json::to_value(&self.descriptor).ok()?),
+        )
     }
-    fn decode(
+    pub(crate) fn decode(
         &self,
         raw: &str,
         visit: &str,
@@ -235,7 +262,13 @@ impl FrozenGroupBridge {
         if visit != self.descriptor.visit_token {
             return None;
         }
-        GroupTraining::decode_campaign_checkpoint_v7(raw, &self.entry, visit, lease)
+        GroupTraining::decode_campaign_checkpoint_bound(
+            raw,
+            &self.entry,
+            visit,
+            lease,
+            Some(serde_json::to_value(&self.descriptor).ok()?),
+        )
     }
     pub(crate) fn validate_json(&self, raw: &str, visit: &str, lease: &str) -> Option<String> {
         let (_, physical) = self.decode(raw, visit, lease)?;
@@ -416,6 +449,95 @@ mod tests {
             }
         }
         assert!(restored.player.ultimate_used);
+    }
+    #[test]
+    fn v3_north_gate_is_explicit_family_and_binds_full_descriptor() {
+        let mut d = descriptor("mage", "staff", 85);
+        d["routeVersion"] = json!(3);
+        d["path"] = json!([]);
+        d["node"] = json!("north-gate");
+        assert!(parse(&d).is_none());
+        let bridge = FrozenGroupBridge::parse_route_v3(&d.to_string(), VISIT).unwrap();
+        assert!(bridge.visual_supported());
+        let mut g = bridge.fresh();
+        assert!(bridge.matches_descriptor(&d.to_string()));
+        let raw = bridge.encode(&g, VISIT, LEASE).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&raw).unwrap()["entry"], d);
+        let mut v2 = d.clone();
+        v2["routeVersion"] = json!(2);
+        let v2bridge = parse(&v2).unwrap();
+        assert!(FrozenGroupBridge::parse_route_v3(&v2.to_string(), VISIT).is_none());
+        assert!(v2bridge.validate_json(&raw, VISIT, LEASE).is_none());
+        let v2raw = v2bridge.encode(&v2bridge.fresh(), VISIT, LEASE).unwrap();
+        assert!(bridge.validate_json(&v2raw, VISIT, LEASE).is_none());
+        let fixed = g
+            .encode_campaign_checkpoint_v7(&bridge.entry, VISIT, LEASE)
+            .unwrap();
+        assert!(bridge.validate_json(&fixed, VISIT, LEASE).is_none());
+        let mut null: Value = serde_json::from_str(&fixed).unwrap();
+        null["entry"] = Value::Null;
+        assert!(GroupTraining::decode_campaign_checkpoint_v7(
+            &null.to_string(),
+            &bridge.entry,
+            VISIT,
+            LEASE
+        )
+        .is_none());
+        let mut missing: Value = serde_json::from_str(&raw).unwrap();
+        missing.as_object_mut().unwrap().remove("entry");
+        assert!(bridge
+            .validate_json(&missing.to_string(), VISIT, LEASE)
+            .is_none());
+
+        assert!(
+            GroupTraining::decode_campaign_checkpoint_v7(&raw, &bridge.entry, VISIT, LEASE)
+                .is_none()
+        );
+        for (k, v) in [
+            ("path", json!(["ash-grove"])),
+            ("node", json!("forest-track")),
+            ("routeVersion", json!(1)),
+        ] {
+            let mut bad = d.clone();
+            bad[k] = v;
+            assert!(FrozenGroupBridge::parse_route_v3(&bad.to_string(), VISIT).is_none());
+        }
+        let mut changed = d.clone();
+        changed["routeSeed"] = json!("abcd1234");
+        let other = FrozenGroupBridge::parse_route_v3(&changed.to_string(), VISIT).unwrap();
+        assert!(!bridge.matches_descriptor(&changed.to_string()));
+        assert!(other.validate_json(&raw, VISIT, LEASE).is_none());
+        // Real F commit/contact in exact V3 first-node geometry; bound packet
+        // rebind retains all physical state and one-use future pulses.
+        assert!(g.activate_test_ultimate());
+        for _ in 0..60 {
+            let p = g.player.player_location;
+            let e = g.step(0.05, Keys::default(), p, [0., -1.]);
+            if e.ultimate_pulses != 0 {
+                assert!(e.ultimate_hits.iter().any(|&hp| hp > 0));
+                break;
+            }
+        }
+        let old = bridge.encode(&g, VISIT, LEASE).unwrap();
+        let re: Value =
+            serde_json::from_str(&bridge.rebind_json(&old, VISIT, LEASE, NEW).unwrap()).unwrap();
+        assert_eq!(re["summary"]["entry"], d);
+        assert_eq!(re["summary"]["ultimateUsed"], true);
+        let (restored, _) = bridge
+            .decode(re["raw"].as_str().unwrap(), VISIT, NEW)
+            .unwrap();
+        assert_eq!(
+            bridge.encode(&g, VISIT, NEW),
+            bridge.encode(&restored, VISIT, NEW)
+        );
+        // Even physical-equal card order is bound at the packet boundary.
+        let mut a = d.clone();
+        a["loadout"]["cards"] = json!(["echo", "focus"]);
+        let ab = FrozenGroupBridge::parse_route_v3(&a.to_string(), VISIT).unwrap();
+        let packet = ab.encode(&ab.fresh(), VISIT, LEASE).unwrap();
+        a["loadout"]["cards"] = json!(["focus", "echo"]);
+        let ba = FrozenGroupBridge::parse_route_v3(&a.to_string(), VISIT).unwrap();
+        assert!(ba.validate_json(&packet, VISIT, LEASE).is_none());
     }
     #[test]
     fn strict_descriptor_rejects_malformed_unknown_and_coerced_fields() {

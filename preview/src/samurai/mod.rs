@@ -488,7 +488,16 @@ fn update_duel(
             target.translation = inside(
                 target.translation
                     + pursuit
-                        * (duel::pursuit_speed(back.length(), false) * walk_dt)
+                        * ((duel::pursuit_speed(back.length(), false)
+                            + if (arena.duel.mini || arena.duel.boss)
+                                && ranged
+                                && back.length() > 3.2
+                            {
+                                1.8
+                            } else {
+                                0.0
+                            })
+                            * walk_dt)
                             .min(back.length() - approach),
             );
             arena.duel.target.pose = Move::Walk;
@@ -523,7 +532,7 @@ fn update_duel(
     }
     let final_delta = target.translation - player.translation;
     let facing = arena.facing.dot(final_delta.normalize_or_zero());
-    let hp = [arena.duel.player_hp, arena.duel.target_hp];
+    let hp = [u16::from(arena.duel.player_hp), arena.duel.target_hp];
     arena.duel.target_bearing = (target.rotation * Vec3::Z).dot(-final_delta.normalize_or_zero());
     let mut reflected_hit = false;
     if ranged {
@@ -901,7 +910,7 @@ fn update_duel(
             _ => {}
         }
     }
-    if hp[0] > arena.duel.player_hp && !matches!(cue, Some(Cue::Block(_))) {
+    if hp[0] > u16::from(arena.duel.player_hp) && !matches!(cue, Some(Cue::Block(_))) {
         web::duel_sound("hit-player");
         effects::burst(
             &mut commands,
@@ -911,7 +920,7 @@ fn update_duel(
             false,
         );
     }
-    if hp[1].saturating_sub(arena.duel.target_hp) > arena.duel.periodic_damage {
+    if hp[1].saturating_sub(arena.duel.target_hp) > u16::from(arena.duel.periodic_damage) {
         let (power, magic) = effects::impact_class(action, arena.duel.class);
         web::duel_sound(if magic {
             "spell-impact"
@@ -945,13 +954,14 @@ fn update_duel(
             false,
         );
     }
-    let hp_after = [arena.duel.player_hp, arena.duel.target_hp];
+    let hp_after = [u16::from(arena.duel.player_hp), arena.duel.target_hp];
     let away_from_player = final_delta.normalize_or_zero();
     for index in 0..hp.len() {
         if hp_after[index] < hp[index]
             && !(index == 0 && matches!(cue, Some(Cue::Block(_))))
             && !(index == 1
-                && hp[index].saturating_sub(hp_after[index]) <= arena.duel.periodic_damage)
+                && hp[index].saturating_sub(hp_after[index])
+                    <= u16::from(arena.duel.periodic_damage))
         {
             arena.flinches[index] = Some(Flinch {
                 elapsed: 0.0,

@@ -1295,7 +1295,11 @@ pub(super) fn update_view(
         text = match ongoing {
             Cue::Ready => format!("Мини-босс · {}", duel.mini_name()),
             Cue::Win => format!("Победа · {} повержен", duel.mini_name()),
-            Cue::ElitePhase => format!("Фаза II · {} меняет стойку", duel.mini_name()),
+            Cue::ElitePhase => format!(
+                "Фаза {} · {} меняет стойку",
+                duel.elite_phase(),
+                duel.mini_name()
+            ),
             Cue::EliteOpen | Cue::StalkerOpen => "Мини-босс открыт · контратакуй".to_owned(),
             Cue::AreaWindup if duel.shield => "Удар щитом · покинь опасную зону".to_owned(),
             _ => text,
@@ -1471,6 +1475,12 @@ pub(super) fn update_view(
     } else {
         ""
     };
+    let clock = if duel.boss || duel.mini {
+        let seconds = duel.combat_time as u32;
+        format!(" · {:02}:{:02}", seconds / 60, seconds % 60)
+    } else {
+        String::new()
+    };
     for (kind, mut label, mut tint) in &mut readouts {
         let value = match kind {
             Readout::Player => format!(
@@ -1573,6 +1583,25 @@ pub(super) fn update_view(
         build.push_str(" · ");
         build.push_str(&technique);
     }
+    if duel.mini || duel.boss {
+        if !build.is_empty() {
+            build.push_str(" · ");
+        }
+        let armor_text = if duel.boss_open() {
+            format!(
+                "ОКНО УЯЗВИМОСТИ · урон +{}%",
+                duel.boss_open_percent() - 100
+            )
+        } else {
+            let reduction = 100 - duel.boss_armor_percent();
+            if reduction == 0 {
+                "Стойка босса · магия проходит".to_string()
+            } else {
+                format!("Стойка босса · урон −{reduction}%")
+            }
+        };
+        build.push_str(&armor_text);
+    }
     let archer = duel.archer_status();
     if !archer.is_empty() {
         if !build.is_empty() {
@@ -1596,7 +1625,7 @@ pub(super) fn update_view(
     }
     web::duel_status(
         &format!(
-            "{text} · {} {} · {enemy_name} {}{phase}",
+            "{text} · {} {} · {enemy_name} {}{phase}{clock}",
             duel.class.name(),
             duel.player_hp,
             duel.target_hp
@@ -1605,7 +1634,7 @@ pub(super) fn update_view(
     );
     for (kind, mut node) in &mut bars {
         let (hp, max) = match kind {
-            HealthBar::Player => (duel.player_hp, duel.max_hp()),
+            HealthBar::Player => (u16::from(duel.player_hp), u16::from(duel.max_hp())),
             HealthBar::Target => (duel.target_hp, enemy_hp_max),
         };
         let width = Val::Percent(f32::from(hp) * 100. / f32::from(max));

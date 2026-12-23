@@ -289,10 +289,10 @@ pub fn pursuit_speed(distance: f32, caster: bool) -> f32 {
 }
 
 pub const MAX_PLAYER_HP: u8 = 100;
-pub const MAX_TARGET_HP: u8 = 96;
-pub const STALKER_HP: u8 = 78;
-pub const SHIELD_HP: u8 = 112;
-pub const MAGE_HP: u8 = 82;
+pub const MAX_TARGET_HP: u16 = 96;
+pub const STALKER_HP: u16 = 78;
+pub const SHIELD_HP: u16 = 112;
+pub const MAGE_HP: u16 = 82;
 pub const CAST_RADIUS: f32 = 1.65;
 pub const CLEAVE_CONTACT: f32 = 1.22;
 pub const CLEAVE_REACH: f32 = 3.65;
@@ -324,10 +324,14 @@ impl Move {
     }
 }
 pub const CAST_CONTACT: f32 = 0.96;
-pub const ELITE_HP: u8 = 144;
-pub const BOSS_HP: u8 = 210;
+pub const ELITE_HP: u16 = 144;
+pub const BOSS_HP: u16 = 14400;
+pub const QUEEN_HP: u16 = 14800;
+pub const MINIBOSS_HP_BONUS: u16 = 7100;
+pub const BOSS_NG_HP: u16 = 1200;
+pub const MINI_NG_HP: u16 = 600;
 #[cfg(test)]
-const ELITE_PHASE_TWO_HP: u8 = ELITE_HP / 2;
+const ELITE_PHASE_TWO_HP: u16 = ELITE_HP / 2;
 pub const MAX_NG: u8 = 4;
 pub const LUNGE_BEGIN: f32 = 0.40;
 pub const LUNGE_CONTACT: f32 = 0.68;
@@ -795,7 +799,8 @@ pub struct Duel {
     pub mark_left: f32,
     combo_hits: u8,
     pub player_hp: u8,
-    pub target_hp: u8,
+    pub target_hp: u16,
+    pub combat_time: f32,
     pub stalker: bool,
     pub shield: bool,
     pub mage: bool,
@@ -890,6 +895,7 @@ impl Default for Duel {
             combo_hits: 0,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
+            combat_time: 0.0,
             stalker: false,
             shield: false,
             mage: false,
@@ -1050,7 +1056,7 @@ impl Duel {
     }
 
     pub fn elite_phase(&self) -> u8 {
-        if self.boss {
+        if self.boss || self.mini {
             self.boss_phase
         } else if self.elite_phase_two {
             2
@@ -1065,9 +1071,9 @@ impl Duel {
         self
     }
 
-    pub fn enemy_hp_max(&self) -> u8 {
+    pub fn enemy_hp_max(&self) -> u16 {
         let (base, step) = if self.boss {
-            (if self.queen { 212 } else { BOSS_HP }, 10)
+            (if self.queen { QUEEN_HP } else { BOSS_HP }, BOSS_NG_HP)
         } else if self.elite {
             (ELITE_HP, 16)
         } else if self.mage {
@@ -1079,27 +1085,40 @@ impl Duel {
         } else {
             (MAX_TARGET_HP, 12)
         };
-        (base + step * self.cycle)
-            .saturating_add(if self.chapter2 && !self.queen && !self.boss {
-                8
-            } else {
-                0
-            })
-            .saturating_add(if self.mini {
-                if self.elite {
-                    12
+        let cycle = u16::from(self.cycle);
+        base + step * cycle
+            + if self.chapter2 && !self.boss {
+                if self.mini {
+                    300
                 } else {
-                    20
+                    8
                 }
             } else {
                 0
-            })
+            }
+            + if self.mini {
+                MINIBOSS_HP_BONUS + MINI_NG_HP * cycle
+            } else {
+                0
+            }
     }
 
     fn mini_next(&self) -> (Move, Cue, f32) {
         use Move::*;
         let late = self.elite_phase_two;
-        let sequence = if self.mage {
+        let sequence = if self.boss_phase == 3 {
+            if self.mage {
+                [MeteorRain, Nova, Cast]
+            } else if self.shield {
+                [Guard, Cleave, Lunge]
+            } else if self.stalker {
+                [Lunge, Cleave, CloseSlash(1)]
+            } else if self.elite {
+                [Lunge, Cleave, AreaWindup]
+            } else {
+                [Cleave, Lunge, CloseSlash(1)]
+            }
+        } else if self.mage {
             if late {
                 [MeteorRain, Cast, Nova]
             } else {
@@ -1122,11 +1141,19 @@ impl Duel {
             Cast => (Cast, Cue::CastWarning, 6.0),
             MeteorRain => (MeteorRain, Cue::MeteorWarning, 6.0),
             Nova => (Nova, Cue::NovaWarning, 5.4),
-            Guard => (Guard, Cue::ShieldRaise, 2.5),
+            Guard => (
+                Guard,
+                Cue::ShieldRaise,
+                if self.class == FighterClass::Archer {
+                    4.5
+                } else {
+                    2.5
+                },
+            ),
             Cleave => (Cleave, Cue::CleaveWarning, 3.2),
             Windup => (Windup, Cue::Windup, 1.9),
             AreaWindup => (AreaWindup, Cue::AreaWindup, 2.25),
-            Lunge => (Lunge, Cue::LungeWarning, 2.85),
+            Lunge => (Lunge, Cue::LungeWarning, 3.3),
             _ => (CloseSlash(1), Cue::CloseWarning(1), 1.73),
         }
     }
@@ -1554,17 +1581,17 @@ impl Duel {
         match shot {
             Shot::Normal => self.basic_card_damage(
                 (if self.weapon == Weapon::Longbow {
-                    19
+                    14
                 } else {
-                    16
+                    11
                 }) + self.normal_bonus(),
             ),
             Shot::Pierce => self.q_card_damage(if self.weapon == Weapon::Longbow {
-                38
+                31
             } else {
-                33
+                27
             }),
-            Shot::Volley => self.e_card_damage(14),
+            Shot::Volley => self.e_card_damage(11),
         }
     }
     pub fn heavy_radius(&self) -> f32 {
@@ -1692,6 +1719,39 @@ impl Duel {
             100
         };
         ((u16::from(damage) * factor / 100).clamp(1, 255)) as u8
+    }
+
+    pub fn boss_open(&self) -> bool {
+        matches!(self.target.pose, Move::Open | Move::Countered)
+    }
+
+    pub fn boss_armor_percent(&self) -> u16 {
+        match self.class {
+            FighterClass::Samurai => 45,
+            FighterClass::Barbarian => 30,
+            FighterClass::Archer => 65,
+            FighterClass::Mage => 100,
+        }
+    }
+
+    pub fn boss_open_percent(&self) -> u16 {
+        if self.class == FighterClass::Barbarian {
+            110
+        } else {
+            125
+        }
+    }
+
+    fn armored_damage(&self, damage: u8) -> u8 {
+        if !(self.mini || self.boss) || damage == 0 {
+            return damage;
+        }
+        let factor = if self.boss_open() {
+            self.boss_open_percent()
+        } else {
+            self.boss_armor_percent()
+        };
+        (u16::from(damage) * factor / 100).clamp(1, 255) as u8
     }
 
     fn talent_critical(&mut self, damage: u8, cue: Cue) -> u8 {
@@ -2246,6 +2306,7 @@ impl Duel {
             } else {
                 damage
             };
+            let damage = self.armored_damage(damage);
             outcome = Some(Cue::UltimateImpact(class, damage));
             if let Some(result) = self.damage_target(damage) {
                 outcome = Some(result);
@@ -2258,24 +2319,33 @@ impl Duel {
     }
 
     fn damage_target(&mut self, damage: u8) -> Option<Cue> {
-        self.target_hp = self.target_hp.saturating_sub(damage);
+        self.target_hp = self.target_hp.saturating_sub(u16::from(damage));
         if self.target_hp == 0 {
             self.won = true;
             self.target = Action::new(Move::Down);
             return Some(Cue::Win);
         }
         if (self.elite || self.mini)
-            && (self.boss
+            && ((self.boss || self.mini)
                 && (self.boss_phase == 1
-                    && u16::from(self.target_hp) <= u16::from(self.enemy_hp_max()) * 2 / 3
+                    && u32::from(self.target_hp) <= u32::from(self.enemy_hp_max()) * 2 / 3
                     || self.boss_phase == 2 && self.target_hp <= self.enemy_hp_max() / 3)
-                || !self.boss && !self.elite_phase_two && self.target_hp <= self.enemy_hp_max() / 2)
+                || !self.boss
+                    && !self.mini
+                    && !self.elite_phase_two
+                    && self.target_hp <= self.enemy_hp_max() / 2)
         {
-            if self.boss {
+            if self.boss || self.mini {
                 self.boss_phase += 1;
             }
             self.elite_phase_two = true;
             self.elite_pattern = 0;
+            if self.mini || self.boss {
+                self.player_hp = self
+                    .player_hp
+                    .saturating_add(self.max_hp() / 6)
+                    .min(self.start_hp);
+            }
             self.target = Action::new(Move::Open);
             self.target_wait = 0.50;
             self.target_missed = false;
@@ -2398,6 +2468,7 @@ impl Duel {
         if self.won || self.lost {
             return None;
         }
+        self.combat_time += dt;
         self.cue_left = (self.cue_left - dt).max(0.0);
         self.reflection_left = (self.reflection_left - dt).max(0.0);
         self.talent_guard_left = (self.talent_guard_left - dt).max(0.0);
@@ -2527,6 +2598,7 @@ impl Duel {
                         .saturating_add(self.rune_hit(cue))
                         .saturating_add(self.archer_combo_hit(cue, ranged_linked));
                     let damage = self.talent_critical(damage, cue);
+                    let damage = self.armored_damage(damage);
                     let cue = match cue {
                         Cue::Light(n, _) => Cue::Light(n, damage),
                         Cue::Dash(_) => Cue::Dash(damage),
@@ -2663,7 +2735,8 @@ impl Duel {
         // A periodic tick must not discard a projectile that landed in the same frame.
         if periodic_damage > 0 && !self.won {
             self.rune_flash = true;
-            self.periodic_damage = periodic_damage.min(self.target_hp);
+            let periodic_damage = self.armored_damage(periodic_damage);
+            self.periodic_damage = u16::from(periodic_damage).min(self.target_hp) as u8;
             if let Some(result) = self.damage_target(periodic_damage) {
                 outcome = Some(result);
             }
@@ -2936,7 +3009,7 @@ impl Duel {
                 }
                 let state = self.target.pose;
                 if state == Move::Retreat || state == Move::Open {
-                    self.target_wait = if self.boss && self.boss_phase == 3 {
+                    self.target_wait = if (self.boss || self.mini) && self.boss_phase == 3 {
                         0.20
                     } else {
                         0.40
@@ -3212,7 +3285,7 @@ mod tests {
                 ..Default::default()
             });
             run(&mut duel, 100, 2.6, 1.0);
-            assert_eq!(duel.target_hp, MAX_TARGET_HP - HEAVY_DAMAGE);
+            assert_eq!(duel.target_hp, MAX_TARGET_HP - u16::from(HEAVY_DAMAGE));
             duel.input(DASH);
             run(&mut duel, 28, dash_distance, 1.0);
             duel
@@ -3565,7 +3638,7 @@ mod tests {
             ..Default::default()
         });
         run(&mut skill, 62, 3.10, 1.0);
-        assert_eq!(skill.target_hp, MAX_TARGET_HP - HEAVY_DAMAGE);
+        assert_eq!(skill.target_hp, MAX_TARGET_HP - u16::from(HEAVY_DAMAGE));
     }
 
     #[test]
@@ -3743,7 +3816,7 @@ mod tests {
         assert_eq!(king.enemy_hp_max(), BOSS_HP);
         assert_eq!(king.elite_phase(), 1);
         assert_eq!(king.enemy_area_radius(), ENEMY_AREA_RADIUS);
-        for (hp, phase, radius) in [(150, 2, 4.0), (80, 3, 4.6)] {
+        for (hp, phase, radius) in [(BOSS_HP * 2 / 3 + 4, 2, 4.0), (BOSS_HP / 3 + 4, 3, 4.6)] {
             king.target_hp = hp;
             king.target = Action::new(Move::AreaWindup);
             king.target.elapsed = ENEMY_AREA_CONTACT - LIGHT_CONTACT;
@@ -3990,10 +4063,10 @@ mod ng_tests {
                 .with_elite_guard(true)
                 .with_boss(true)
                 .with_cycle(cycle);
-            assert_eq!(guard.target_hp, 96 + 12 * cycle);
-            assert_eq!(stalker.target_hp, 78 + 12 * cycle);
-            assert_eq!(elite.target_hp, 144 + 16 * cycle);
-            assert_eq!(king.target_hp, 210 + 10 * cycle);
+            assert_eq!(guard.target_hp, 96 + 12 * u16::from(cycle));
+            assert_eq!(stalker.target_hp, 78 + 12 * u16::from(cycle));
+            assert_eq!(elite.target_hp, 144 + 16 * u16::from(cycle));
+            assert_eq!(king.target_hp, BOSS_HP + BOSS_NG_HP * u16::from(cycle));
             assert_eq!(king.enemy_hp_max(), king.target_hp);
             assert_eq!(king.player_hp, 100);
         }
@@ -4011,7 +4084,7 @@ mod ng_tests {
                 .with_boss(true)
                 .with_cycle(255)
                 .target_hp,
-            250
+            BOSS_HP + BOSS_NG_HP * 4
         );
     }
 
@@ -4021,7 +4094,10 @@ mod ng_tests {
             .with_elite_guard(true)
             .with_boss(true)
             .with_cycle(4);
-        for (hp, phase, radius) in [(180, 2, 4.0), (97, 3, 4.6)] {
+        for (hp, phase, radius) in [
+            (king.enemy_hp_max() * 2 / 3 + 4, 2, 4.0),
+            (king.enemy_hp_max() / 3 + 4, 3, 4.6),
+        ] {
             king.target_hp = hp;
             king.target = Action::new(Move::AreaWindup);
             king.target.elapsed = ENEMY_AREA_CONTACT - LIGHT_CONTACT;
@@ -4431,12 +4507,12 @@ mod archer_tests {
         assert_eq!(d.target_hp, MAX_TARGET_HP);
         d.dash_left = 6.0;
         d.ranged_hit = Some((Shot::Normal, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Normal, 19)));
-        assert_eq!(d.target_hp, MAX_TARGET_HP - 19);
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Normal, 14)));
+        assert_eq!(d.target_hp, MAX_TARGET_HP - 14);
         assert!(d.dash_left < 5.2);
         d.tick(0.05, 4., 1.);
         assert_eq!(d.released_shot, None);
-        assert_eq!(d.target_hp, MAX_TARGET_HP - 19);
+        assert_eq!(d.target_hp, MAX_TARGET_HP - 14);
     }
     #[test]
     fn piercing_breaks_shield_but_normal_and_volley_do_not() {
@@ -4452,7 +4528,7 @@ mod archer_tests {
         d.heavy_left = 8.;
         d.ranged_hit = Some((Shot::Pierce, 1.0));
         assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::ShieldBreak));
-        assert_eq!(d.target_hp, SHIELD_HP - 33);
+        assert_eq!(d.target_hp, SHIELD_HP - 27);
         assert!(d.heavy_left < 5.);
     }
     #[test]
@@ -4622,12 +4698,12 @@ mod card_tests {
         let mut d = Duel::new(false)
             .with_class(FighterClass::Archer)
             .with_cards(Cards::from_query("focus,shell,breath"));
-        assert_eq!(d.shot_damage(Shot::Normal), 14);
+        assert_eq!(d.shot_damage(Shot::Normal), 9);
         assert_eq!(d.direct_reduction(), 2);
         assert_eq!(d.dodge_cost(), 30.0);
         d.heavy_left = 5.0;
         d.ranged_hit = Some((Shot::Normal, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Normal, 14)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Normal, 9)));
         assert!((d.heavy_left - 4.34).abs() < 0.001);
         d.target = Action::new(Move::Windup);
         d.target.elapsed = 0.34;
@@ -4739,14 +4815,14 @@ mod citadel_tests {
             .with_chapter2(true, true)
             .with_cycle(4);
         assert!(d.queen);
-        assert_eq!(d.target_hp, 252);
+        assert_eq!(d.target_hp, QUEEN_HP + BOSS_NG_HP * 4);
         d.target_wait = 0.;
         assert_eq!(d.tick(0.01, 5.0, 1.0), Some(Cue::CastWarning));
         assert_eq!(d.target.pose, Move::Cast);
         d.hazard_distance = 0.5;
         assert_eq!(d.tick(0.97, 5.0, 1.0), Some(Cue::Hurt(28)));
         d.player = Action::new(Move::Idle);
-        d.target_hp = 170;
+        d.target_hp = d.enemy_hp_max() * 2 / 3 + 5;
         d.target = Action::new(Move::Idle);
         d.input(Keys {
             dash: true,
@@ -4755,7 +4831,7 @@ mod citadel_tests {
         assert_eq!(d.tick(0.24, 1.4, 1.0), Some(Cue::ElitePhase));
         assert_eq!(d.elite_phase(), 2);
         d.player = Action::new(Move::Idle);
-        d.target_hp = 85;
+        d.target_hp = d.enemy_hp_max() / 3 + 5;
         d.target = Action::new(Move::Idle);
         d.input(Keys {
             light: true,
@@ -4766,7 +4842,7 @@ mod citadel_tests {
         d.restart();
         assert_eq!(d.elite_phase(), 1);
         assert!(d.queen && d.chapter2);
-        assert_eq!(d.target_hp, 252);
+        assert_eq!(d.target_hp, QUEEN_HP + BOSS_NG_HP * 4);
     }
     #[test]
     fn citadel_enemies_tougher_and_queen_cast_interruptible() {
@@ -4997,7 +5073,7 @@ mod relic_miniboss_tests {
     #[test]
     fn miniboss_variants_have_different_patterns_and_phase_transition() {
         let mut executioner = Duel::new(false).with_mini(true);
-        assert_eq!(executioner.target_hp, 116);
+        assert_eq!(executioner.target_hp, MAX_TARGET_HP + MINIBOSS_HP_BONUS);
         assert_eq!(executioner.mini_next().0, Move::Cleave);
         let hunter = Duel::new(true).with_mini(true);
         assert_eq!(hunter.mini_next().0, Move::Lunge);
@@ -5007,7 +5083,7 @@ mod relic_miniboss_tests {
         assert_eq!(mage.mini_next().0, Move::Cast);
         mage.elite_pattern = 1;
         assert_eq!(mage.mini_next().0, Move::Nova);
-        executioner.target_hp = 61;
+        executioner.target_hp = executioner.enemy_hp_max() * 2 / 3 + 3;
         assert_eq!(
             hit(&mut executioner, Move::Light(1), 1.3, Move::Cleave),
             Some(Cue::ElitePhase)
@@ -5016,7 +5092,7 @@ mod relic_miniboss_tests {
         executioner.elite_pattern = 1;
         assert_eq!(executioner.mini_next().0, Move::CloseSlash(1));
         executioner.restart();
-        assert_eq!(executioner.target_hp, 116);
+        assert_eq!(executioner.target_hp, MAX_TARGET_HP + MINIBOSS_HP_BONUS);
         assert!(executioner.mini);
         assert_eq!(executioner.elite_phase(), 1);
     }
@@ -5113,11 +5189,11 @@ mod boss_relic_tests {
         d.target_hp = 240;
         d.target_wait = 100.0;
         d.ranged_hit = Some((Shot::Pierce, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Pierce, 33)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Pierce, 27)));
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 28)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 25)));
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 14)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 11)));
     }
 }
 
@@ -5216,14 +5292,14 @@ mod rune_tests {
             .with_elite_guard(true)
             .with_boss(true)
             .with_rune(Rune::Ember);
-        d.target_hp = 142;
+        d.target_hp = d.enemy_hp_max() * 2 / 3 + 2;
         d.rune_ticks = 3;
         d.rune_left = 0.1;
         d.target = Action::new(Move::Cleave);
         assert_eq!(d.tick(0.2, 6.0, 1.0), Some(Cue::ElitePhase));
         assert_eq!(d.boss_phase, 2);
         assert_eq!(d.target.pose, Move::Open);
-        d.target_hp = 4;
+        d.target_hp = 1;
         assert_eq!(d.tick(1.0, 6.0, 1.0), Some(Cue::Win));
         assert!(d.won);
         assert_eq!(d.target.pose, Move::Down);
@@ -5314,7 +5390,7 @@ mod combat_flow_tests {
         assert!(d.heavy_left > 6.0);
         assert_eq!(d.target_hp, 153);
         run(&mut d, 60);
-        assert_eq!(d.target_hp, 153 - HEAVY_DAMAGE);
+        assert_eq!(d.target_hp, 153 - u16::from(HEAVY_DAMAGE));
         assert!(d.flow_status().contains("×3"));
         d.input(Q);
         assert!(d.queued_link.is_none()); // cooldown remains active.
@@ -5437,22 +5513,22 @@ mod archer_mobile_tests {
             d.ranged_hit = Some((Shot::Normal, 1.));
             d.tick(0.01, 4., 1.);
         }
-        assert_eq!(d.target_hp, 168);
+        assert_eq!(d.target_hp, 178);
         assert_eq!(d.archer_focus_hits, 2);
         d.ranged_hit = Some((Shot::Pierce, 1.));
         d.ranged_linked = true;
         d.tick(0.01, 4., 1.);
-        assert_eq!(d.target_hp, 127);
+        assert_eq!(d.target_hp, 143);
         assert!(d.archer_mark_left > 0.);
         d.ranged_hit = Some((Shot::Volley, 1.));
         d.ranged_linked = true;
         d.tick(0.01, 4., 1.);
-        assert_eq!(d.target_hp, 103);
+        assert_eq!(d.target_hp, 122);
         assert_eq!(d.archer_mark_left, 0.);
         d.ranged_hit = Some((Shot::Volley, 1.));
         d.ranged_linked = true;
         d.tick(0.01, 4., 1.);
-        assert_eq!(d.target_hp, 89);
+        assert_eq!(d.target_hp, 111);
     }
     #[test]
     fn shield_miniboss_reflects_only_ordinary_frontal_arrows_during_guard() {
@@ -5484,7 +5560,7 @@ mod archer_mobile_tests {
         let hp = d.target_hp;
         d.ranged_hit = Some((Shot::Pierce, 1.));
         assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::CastInterrupted));
-        assert_eq!(d.target_hp, hp - 33);
+        assert_eq!(d.target_hp, hp - 17);
         assert!(!d.reflects_arrow(Shot::Normal, 1.));
         d.target = Action::new(Move::Cast);
         d.target.elapsed = 0.81;
@@ -5515,7 +5591,8 @@ mod meteor_rain_tests {
 
     fn ash_eater() -> Duel {
         let mut d = Duel::new(false).with_mage(true).with_mini(true);
-        assert_eq!(d.damage_target(60), Some(Cue::ElitePhase));
+        d.target_hp = d.enemy_hp_max() * 2 / 3 + 10;
+        assert_eq!(d.damage_target(10), Some(Cue::ElitePhase));
         assert_eq!(d.elite_phase(), 2);
         // Real transition: after the phase-change recovery the new phase's first
         // attack must be the meteor rain, not the normal single seal.
@@ -5781,15 +5858,15 @@ mod talent_tree_tests {
             d.tick(0.01, 4., 1.);
         }
         d.ranged_hit = Some((Shot::Pierce, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Pierce, 41)));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Pierce, 35)));
         assert!(d.archer_mark_left > 0.);
         d.dash_left = 6.;
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 24)));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 21)));
         assert!(d.dash_left < 4.0);
         assert_eq!(d.archer_mark_left, 0.);
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 14)));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 11)));
     }
     #[test]
     fn archer_backstep_talents_release_real_fans() {
@@ -5980,7 +6057,7 @@ mod expanded_tree_tests {
     #[test]
     fn critical_hits_count_actual_landed_attacks_and_reduce_other_hits() {
         let mut d = ready(FighterClass::Archer, "1024");
-        for (i, damage) in [14, 14, 14, 28].iter().copied().enumerate() {
+        for (i, damage) in [9, 9, 9, 19].iter().copied().enumerate() {
             let hp = d.target_hp;
             d.ranged_hit = Some((Shot::Normal, 1.0));
             d.tick(0.01, 4., 1.);
@@ -6111,5 +6188,95 @@ mod roomier_arena_tests {
         assert!((pursuit_speed(20.0, false) - 2.34).abs() < 0.001);
         assert!((pursuit_speed(20.0, true) - 2.01).abs() < 0.001);
         assert!(pursuit_speed(20.0, false) < 4.65);
+    }
+}
+
+#[cfg(test)]
+mod endurance_balance_tests {
+    use super::*;
+    #[test]
+    fn boss_armor_rewards_recovery_and_phase_heal_cannot_exceed_entry_hp() {
+        let mut d = Duel::new(false).with_mini(true).with_start_hp("70");
+        assert_eq!(d.armored_damage(20), 9);
+        d.target = Action::new(Move::Open);
+        assert_eq!(d.armored_damage(20), 25);
+        d.player_hp = 25;
+        d.target_hp = d.enemy_hp_max() * 2 / 3 + 1;
+        assert_eq!(d.damage_target(1), Some(Cue::ElitePhase));
+        assert_eq!(d.elite_phase(), 2);
+        assert_eq!(d.player_hp, 41);
+        assert_eq!(d.damage_target(1), None);
+        assert_eq!(d.player_hp, 41);
+        d.player_hp = 65;
+        d.target_hp = d.enemy_hp_max() / 3 + 1;
+        assert_eq!(d.damage_target(1), Some(Cue::ElitePhase));
+        assert_eq!(d.elite_phase(), 3);
+        assert_eq!(d.player_hp, 70);
+        assert_eq!(Duel::new(false).armored_damage(20), 20);
+    }
+
+    // Accelerated combat-rules exercise: actual action timers, linking, phase and
+    // armor rules. Every released projectile is assumed to connect immediately;
+    // incoming wounds are forgiven to measure sustained output, not survivability.
+    #[test]
+    fn sustained_damage_benchmark() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            for boss in [false, true] {
+                let mut d = Duel::new(false)
+                    .with_class(class)
+                    .with_elite_guard(boss)
+                    .with_boss(boss)
+                    .with_mini(!boss);
+                let mut time = 0.0;
+                let mut phase_changes = 0;
+                let mut last_phase = 1;
+                let range = if matches!(class, FighterClass::Archer | FighterClass::Mage) {
+                    4.0
+                } else {
+                    1.4
+                };
+                while time < 1800.0 && !d.won {
+                    let keys = Keys {
+                        light: true,
+                        dash: d.dash_left <= 0.0,
+                        heavy: d.heavy_left <= 0.0,
+                        ..Default::default()
+                    };
+                    d.input(keys);
+                    d.player_spell_distance = 0.0;
+                    d.tick(0.02, range, 1.0);
+                    if let Some(shot) = d.released_shot.take() {
+                        d.ranged_hit = Some((shot, 1.0));
+                        d.ranged_linked = d.player.linked;
+                    }
+                    // Measure offensive duration without dying from this stationary test.
+                    d.player_hp = d.max_hp();
+                    d.lost = false;
+                    if d.player.pose == Move::Down {
+                        d.player = Action::new(Move::Idle);
+                    }
+                    if last_phase != d.elite_phase() {
+                        phase_changes += 1;
+                        last_phase = d.elite_phase();
+                    }
+                    time += 0.02;
+                }
+                println!(
+                    "{class:?} boss={boss}: {time:.1}s, phase transitions={phase_changes}, HP={}",
+                    d.target_hp
+                );
+                assert!(d.won, "test must finish");
+                assert!(
+                    time >= if boss { 600.0 } else { 300.0 },
+                    "baseline sustained damage defeats boss too fast"
+                );
+                assert_eq!(phase_changes, 2);
+            }
+        }
     }
 }

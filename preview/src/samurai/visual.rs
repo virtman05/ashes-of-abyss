@@ -302,6 +302,56 @@ pub(super) fn resolve_model(
     commands.remove_resource::<SamuraiModel>();
 }
 
+/// Exact authored normal Longbow appearance, also used by the gated group
+/// rig. Keep the actual Eirin bow node and its grip/nock hierarchy intact.
+pub(super) fn longbow_node_scale(
+    class: super::duel::FighterClass,
+    weapon: Weapon,
+    name: &str,
+) -> Option<Vec3> {
+    (class == super::duel::FighterClass::Archer
+        && weapon == Weapon::Longbow
+        && name == "Eirin_Recurve_Bow")
+        .then_some(Vec3::new(1.0, 1.24, 1.06))
+}
+pub(super) fn longbow_limb_tint(
+    class: super::duel::FighterClass,
+    weapon: Weapon,
+    name: &str,
+) -> Option<Color> {
+    (class == super::duel::FighterClass::Archer
+        && weapon == Weapon::Longbow
+        && name.starts_with("Eirin_Recurve_Bow.")
+        && !name.ends_with(".2"))
+    .then_some(Color::srgb(0.82, 0.65, 0.32))
+}
+
+#[cfg(test)]
+mod longbow_visual_tests {
+    use super::*;
+    use crate::samurai::duel::FighterClass;
+    #[test]
+    fn normal_and_group_use_only_actual_eirin_longbow_node_and_limb_material() {
+        assert_eq!(
+            longbow_node_scale(FighterClass::Archer, Weapon::Longbow, "Eirin_Recurve_Bow"),
+            Some(Vec3::new(1.0, 1.24, 1.06))
+        );
+        assert!(
+            longbow_node_scale(FighterClass::Archer, Weapon::Recurve, "Eirin_Recurve_Bow")
+                .is_none()
+        );
+        assert!(longbow_node_scale(FighterClass::Archer, Weapon::Longbow, "hand_l").is_none());
+        assert_eq!(
+            longbow_limb_tint(FighterClass::Archer, Weapon::Longbow, "Eirin_Recurve_Bow.0"),
+            Some(Color::srgb(0.82, 0.65, 0.32))
+        );
+        assert!(
+            longbow_limb_tint(FighterClass::Archer, Weapon::Longbow, "Eirin_Recurve_Bow.2")
+                .is_none()
+        );
+    }
+}
+
 /// Rigid hood shell and split cloth panels on the existing humanoid joints.
 /// The front is open so the original character face remains visible.
 pub(super) fn mage_hood_mesh() -> Mesh {
@@ -803,21 +853,18 @@ fn scene_ready(
             let storm = arena.duel.weapon == Weapon::Storm
                 && matches!(name, "Samurai_Blade.0" | "Samurai_Blade.1");
             let archer = arena.duel.class == super::duel::FighterClass::Archer;
-            let longbow = archer
-                && arena.duel.weapon == Weapon::Longbow
-                && name.starts_with("Eirin_Recurve_Bow.")
-                && !name.ends_with(".2");
+            let longbow_color = longbow_limb_tint(arena.duel.class, arena.duel.weapon, name);
+            let longbow = longbow_color.is_some();
             // The alternate weapons must change shape, not just hue. The
             // bow is a rigid hand_l child with its grip around local origin;
             // extend its limbs along the measured GLB local Y axis. Blade
             // primitives extend along local +Z; keep the actual hilt intact.
-            let longbow_node =
-                archer && arena.duel.weapon == Weapon::Longbow && name == "Eirin_Recurve_Bow";
-            if longbow_node || storm {
+            let longbow_scale = longbow_node_scale(arena.duel.class, arena.duel.weapon, name);
+            if longbow_scale.is_some() || storm {
                 if let Ok(local) = local_transforms.get(entity) {
                     let mut shape = *local;
-                    if longbow_node {
-                        shape.scale *= Vec3::new(1.0, 1.24, 1.06);
+                    if let Some(scale) = longbow_scale {
+                        shape.scale *= scale;
                         info!("Equipped longbow geometry: extended limbs at original grip");
                     } else {
                         shape.scale *= Vec3::new(1.0, 1.0, 1.15);
@@ -835,8 +882,8 @@ fn scene_ready(
                 if let Ok(mesh) = materials_on_mesh.get(entity) {
                     if let Some(mut tint) = materials.get(&mesh.0).cloned() {
                         let color = tint.base_color.to_linear();
-                        tint.base_color = if longbow {
-                            Color::srgb(0.82, 0.65, 0.32)
+                        tint.base_color = if let Some(color) = longbow_color {
+                            color
                         } else if storm {
                             Color::srgb(0.37, 0.78, 0.98)
                         } else {

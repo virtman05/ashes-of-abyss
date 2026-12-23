@@ -587,6 +587,18 @@ pub(crate) enum ConfiguredGroupError {
     IncompatibleLoadout,
 }
 impl ConfiguredGroupEntry {
+    /// One exact visual-test loadout: full standard Eirin with Longbow,
+    /// no arbitrary query equipment, NG, F, or campaign reward.
+    pub(crate) fn longbow_dev() -> Self {
+        let mut loadout = PlayerLoadout::standard(
+            FighterClass::Archer,
+            GroupTraining::base_player()
+                .with_class(FighterClass::Archer)
+                .max_hp(),
+        );
+        loadout.weapon = Weapon::Longbow;
+        Self::new(loadout, 0).expect("fixed Longbow DEV loadout")
+    }
     pub(crate) fn new(loadout: PlayerLoadout, cycle: u8) -> Result<Self, ConfiguredGroupError> {
         use self::ConfiguredGroupError::*;
         let cycle = GroupCycle::new(cycle).ok_or(InvalidCycle)?;
@@ -5209,6 +5221,53 @@ mod tests {
         assert_eq!(releases, if shot == Shot::Volley { 3 } else { 1 });
         assert_eq!(g.enemies[1].hp, 112);
         (actual, missed)
+    }
+
+    #[test]
+    fn fixed_longbow_visual_profile_exact_and_restart_has_no_arbitrary_loadout() {
+        let entry = ConfiguredGroupEntry::longbow_dev();
+        let mut g = GroupTraining::from_configured_entry(&entry);
+        assert_eq!(
+            (g.player.class, g.player.weapon, g.player.gear),
+            (FighterClass::Archer, Weapon::Longbow, Gear::Standard)
+        );
+        assert_eq!(g.player.start_hp, 90);
+        assert_eq!(g.player.player_hp, 90);
+        assert_eq!(g.player.shot_range(), 9.);
+        assert_eq!(g.player.kit, Kit::default());
+        assert_eq!(g.player.cards, Cards::default());
+        assert_eq!(g.player.talents, Talents::default());
+        assert_eq!(g.player.rune, Rune::None);
+        assert_eq!(g.player.boss_relic, BossRelic::None);
+        assert_eq!(g.player.technique, Technique::None);
+        assert_eq!(g.player.forge_weapon, 0);
+        assert_eq!(g.player.forge_armor, 0);
+        assert!(!g.player.ultimate_available);
+        assert_eq!(g.cycle, GroupCycle::default());
+        assert!(!g.activate_test_ultimate());
+        let fresh = GroupTraining::from_configured_entry(&ConfiguredGroupEntry::longbow_dev());
+        assert_eq!(fresh.player.weapon, Weapon::Longbow);
+        assert_eq!(fresh.player.player_hp, 90);
+        #[cfg(feature = "checkpoint-codec")]
+        {
+            let raw = fresh.encode_configured_checkpoint(&entry).unwrap();
+            assert!(GroupTraining::decode_configured_checkpoint(
+                &raw,
+                &ConfiguredGroupEntry::longbow_dev()
+            )
+            .is_some());
+            assert!(
+                GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Archer, false).is_none()
+            );
+            let wrong =
+                ConfiguredGroupEntry::new(PlayerLoadout::standard(FighterClass::Archer, 90), 0)
+                    .unwrap();
+            assert!(GroupTraining::decode_configured_checkpoint(&raw, &wrong).is_none());
+            let mut l = PlayerLoadout::standard(FighterClass::Archer, 89);
+            l.weapon = Weapon::Longbow;
+            let wrong = ConfiguredGroupEntry::new(l, 0).unwrap();
+            assert!(GroupTraining::decode_configured_checkpoint(&raw, &wrong).is_none());
+        }
     }
 
     #[test]

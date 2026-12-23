@@ -8,10 +8,10 @@ use super::{
     duel::{
         dodge_heading,
         group_core::{
-            EnemyKind, EnemyPose, FrameEvents, GroupTraining, ScaledGroupEntry, ShieldStance,
-            StandardGroupEntry,
+            ConfiguredGroupEntry, EnemyKind, EnemyPose, FrameEvents, GroupTraining,
+            ScaledGroupEntry, ShieldStance, StandardGroupEntry,
         },
-        Cue, FighterClass, Keys, Move, Shot, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN,
+        Cue, FighterClass, Keys, Move, Shot, Weapon, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN,
         HEAVY_CONTACT, LIGHT_CONTACT,
     },
     floor_mesh, web,
@@ -118,9 +118,19 @@ if(group_campaign_requested()){
   window.addEventListener('pagehide',()=>{if(devLatest)devFlush();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&devLatest)devFlush();});
 }
+function fixedLongbowQuery(q){
+  return self===top && q.get('group-training')==='' && q.get('class')==='archer' && q.get('longbow')==='' &&
+    (!q.has('checkpoint')||q.get('checkpoint')==='') &&
+    [...q.keys()].every(k=>['group-training','class','longbow','checkpoint'].includes(k)) &&
+    ['group-training','class','longbow'].every(k=>q.getAll(k).length===1) && q.getAll('checkpoint').length<=1;
+}
+export function group_longbow_requested(){return fixedLongbowQuery(new URLSearchParams(location.search));}
 export function requested() {
   if(group_campaign_requested())return true;
   const q = new URLSearchParams(location.search);
+  // Fixed configured visual fixture is deliberately stricter than the legacy
+  // training gate; no arbitrary loadout/cycle/HP/F, no embedded campaign.
+  if(q.has('longbow'))return fixedLongbowQuery(q);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
     !q.has('lease') && (!q.has('checkpoint') || !q.has('ultimate')) && (!q.has('armored') || (!q.has('ultimate') && (!q.has('class') || q.get('class')==='samurai'))) &&
@@ -139,7 +149,7 @@ export function group_checkpoint_requested(){
 }
 const checkpointQuery=new URLSearchParams(location.search);
 const groupCheckpointKey='ashes-group-training-dev-v1:'+
-  (checkpointQuery.has('armored')?'armored-samurai':(checkpointQuery.get('class')||'samurai'));
+  (checkpointQuery.has('longbow')?'archer-longbow':checkpointQuery.has('armored')?'armored-samurai':(checkpointQuery.get('class')||'samurai'));
 let checkpointAction=0;
 export function group_checkpoint_read(){
   if(!group_checkpoint_requested())return '';
@@ -184,23 +194,26 @@ export function group_controls_ready(){
     panel.querySelector('#ashes-duel-actions button[data-action="128"]')?.remove();
   }
   panel.querySelector('.duel-version')?.remove();
-  panel.querySelector('#ashes-duel-gear')?.remove();
+  const gear=panel.querySelector('#ashes-duel-gear');
+  if(group_longbow_requested()&&gear)gear.textContent='Длинный лук · фиксированный DEV';
+  else gear?.remove();
   const sound=panel.querySelector('#ashes-duel-sound');
   if(sound&&!panel.classList.contains('is-touch')&&!group_ultimate_requested())sound.style.top='95px';
 }
-export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady,maxHp0,maxHp1) {
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady,maxHp0,maxHp1,weapon,shotRange,longbowGeometryReady) {
   const statusEl=document.getElementById('ashes-duel-status');
   if(statusEl)statusEl.textContent=status;
   const panel=document.getElementById('ashes-duel-overlay');
-  if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);panel.dataset.maxHpGuard=String(maxHp0);panel.dataset.maxHpSweeper=String(maxHp1);}
+  if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);panel.dataset.maxHpGuard=String(maxHp0);panel.dataset.maxHpSweeper=String(maxHp1);panel.dataset.groupWeapon=weapon;panel.dataset.shotRange=String(shotRange);panel.dataset.longbowGeometryReady=String(longbowGeometryReady);}
   if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
-    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady,maxHp0,maxHp1
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady,maxHp0,maxHp1,weapon,shotRange,longbowGeometryReady
   }}));
 }
 "#)]
 extern "C" {
     pub fn requested() -> bool;
     fn group_ultimate_requested() -> bool;
+    fn group_longbow_requested() -> bool;
     fn group_armored_requested() -> bool;
     fn group_controls_ready();
     fn group_checkpoint_requested() -> bool;
@@ -277,10 +290,23 @@ extern "C" {
         shield_socket_ready: bool,
         max_hp0: u16,
         max_hp1: u16,
+        weapon: &str,
+        shot_range: f32,
+        longbow_geometry_ready: bool,
     );
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn requested() -> bool {
+    if std::env::args().any(|a| a == "--longbow") {
+        return web::duel_class() == "archer"
+            && std::env::args().any(|a| a == "--group-training")
+            && std::env::args().skip(1).all(|a| {
+                matches!(
+                    a.as_str(),
+                    "--group-training" | "--class=archer" | "--longbow"
+                )
+            });
+    }
     std::env::args().any(|a| a == "--group-training")
         && (!std::env::args().any(|a| a == "--armored")
             || (!std::env::args().any(|a| a == "--ultimate")
@@ -289,6 +315,10 @@ pub fn requested() -> bool {
             web::duel_class().as_str(),
             "" | "samurai" | "barbarian" | "archer" | "mage"
         )
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_longbow_requested() -> bool {
+    requested() && std::env::args().any(|a| a == "--longbow")
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_ultimate_requested() -> bool {
@@ -394,6 +424,9 @@ fn group_status(
     _: bool,
     _: u16,
     _: u16,
+    _: &str,
+    _: f32,
+    _: bool,
 ) {
 }
 
@@ -442,6 +475,8 @@ struct GroupArena {
     ultimate_dev: bool,
     armored_dev: bool,
     shield_socket_ready: bool,
+    longbow_dev: bool,
+    longbow_geometry_ready: bool,
     checkpoint: DevCheckpoint,
     campaign_dev: bool,
     campaign_entry: Option<ScaledGroupEntry>,
@@ -457,7 +492,11 @@ enum DevCheckpoint {
     Invalid = 3,
 }
 
-fn load_dev_checkpoint(core: GroupTraining, armored: bool) -> (GroupTraining, DevCheckpoint) {
+fn load_dev_checkpoint(
+    core: GroupTraining,
+    armored: bool,
+    longbow: bool,
+) -> (GroupTraining, DevCheckpoint) {
     if !group_checkpoint_requested() {
         return (core, DevCheckpoint::Off);
     }
@@ -467,25 +506,32 @@ fn load_dev_checkpoint(core: GroupTraining, armored: bool) -> (GroupTraining, De
         if raw.is_empty() {
             return (core, DevCheckpoint::Ready);
         }
-        if let Some(restored) =
+        let restored = if longbow {
+            GroupTraining::decode_configured_checkpoint(&raw, &ConfiguredGroupEntry::longbow_dev())
+        } else {
             GroupTraining::decode_dev_checkpoint(&raw, core.player().class, armored)
-        {
+        };
+        if let Some(restored) = restored {
             return (restored, DevCheckpoint::Paused);
         }
     }
-    let _ = armored;
+    let _ = (armored, longbow);
     (core, DevCheckpoint::Invalid)
 }
 
-fn save_dev_checkpoint(core: &GroupTraining, armored: bool) -> bool {
+fn save_dev_checkpoint(core: &GroupTraining, armored: bool, longbow: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        core.encode_dev_checkpoint(core.player().class, armored)
-            .is_some_and(|raw| group_checkpoint_write(&raw))
+        let raw = if longbow {
+            core.encode_configured_checkpoint(&ConfiguredGroupEntry::longbow_dev())
+        } else {
+            core.encode_dev_checkpoint(core.player().class, armored)
+        };
+        raw.is_some_and(|raw| group_checkpoint_write(&raw))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (core, armored);
+        let _ = (core, armored, longbow);
         false
     }
 }
@@ -547,13 +593,16 @@ impl Default for GroupArena {
     fn default() -> Self {
         let ultimate_dev = group_ultimate_requested();
         let armored_dev = group_armored_requested();
+        let longbow_dev = group_longbow_requested();
         let (core, checkpoint) = load_dev_checkpoint(
             selected_core(
                 FighterClass::from_query(&web::duel_class()),
                 ultimate_dev,
                 armored_dev,
+                longbow_dev,
             ),
             armored_dev,
+            longbow_dev,
         );
         let campaign_dev = group_campaign_requested();
         // JS binds class/profile to persisted token + lease and returns a
@@ -592,6 +641,8 @@ impl Default for GroupArena {
             ultimate_dev,
             armored_dev,
             shield_socket_ready: false,
+            longbow_dev,
+            longbow_geometry_ready: false,
             checkpoint,
             campaign_dev,
             campaign_entry,
@@ -601,7 +652,15 @@ impl Default for GroupArena {
         }
     }
 }
-fn selected_core(class: FighterClass, ultimate_dev: bool, armored_dev: bool) -> GroupTraining {
+fn selected_core(
+    class: FighterClass,
+    ultimate_dev: bool,
+    armored_dev: bool,
+    longbow_dev: bool,
+) -> GroupTraining {
+    if longbow_dev {
+        return GroupTraining::from_configured_entry(&ConfiguredGroupEntry::longbow_dev());
+    }
     if armored_dev {
         return GroupTraining::armored_dev_core();
     }
@@ -1308,6 +1367,7 @@ fn rig_ready(
     names: Query<&Name>,
     rig_joints: Query<(), super::visual::RigJointFilter>,
     mesh_materials: Query<&MeshMaterial3d<StandardMaterial>>,
+    local_transforms: Query<&Transform>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut arena: ResMut<GroupArena>,
@@ -1339,6 +1399,8 @@ fn rig_ready(
         _ => None,
     };
     let mut count = 0;
+    let mut longbow_nodes = 0;
+    let mut longbow_limbs = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
         if let Some(sculpt) = &sculpt {
             if mesh_materials.get(entity).is_ok() {
@@ -1390,6 +1452,32 @@ fn rig_ready(
                 commands.entity(face).add_child(edge);
             }
             arena.shield_socket_ready = true;
+        }
+        if data.id == 0 && arena.longbow_dev {
+            let player = arena.core.player();
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            if let Some(scale) =
+                super::visual::longbow_node_scale(player.class, player.weapon, name)
+            {
+                if let Ok(local) = local_transforms.get(entity) {
+                    let mut shape = *local;
+                    shape.scale *= scale;
+                    commands.entity(entity).insert(shape);
+                    longbow_nodes += 1;
+                }
+            }
+            if let Some(color) = super::visual::longbow_limb_tint(player.class, player.weapon, name)
+            {
+                if let Ok(mesh) = mesh_materials.get(entity) {
+                    if let Some(mut tint) = mats.get(&mesh.0).cloned() {
+                        tint.base_color = color;
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(mats.add(tint)));
+                        longbow_limbs += 1;
+                    }
+                }
+            }
         }
         if data.id == 0 && arena.core.player().class == FighterClass::Barbarian {
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
@@ -1575,7 +1663,18 @@ fn rig_ready(
         ));
         count += 1;
     }
-    if count == 0 || (data.id == 1 && arena.armored_dev && !arena.shield_socket_ready) {
+    if data.id == 0 && arena.longbow_dev {
+        arena.longbow_geometry_ready = longbow_nodes == 1
+            && longbow_limbs > 0
+            && arena.core.player().weapon == Weapon::Longbow;
+        if arena.longbow_geometry_ready {
+            info!("Group Longbow geometry mounted on real Eirin node ({longbow_limbs} limbs); shared bow socket retained");
+        }
+    }
+    if count == 0
+        || (data.id == 1 && arena.armored_dev && !arena.shield_socket_ready)
+        || (data.id == 0 && arena.longbow_dev && !arena.longbow_geometry_ready)
+    {
         arena.model_failed = true;
         return;
     }
@@ -1708,6 +1807,7 @@ fn drive(
             arena.core.player().class,
             arena.ultimate_dev,
             arena.armored_dev,
+            arena.longbow_dev,
         );
         arena.generation = arena.generation.wrapping_add(1);
         arena.release_position = Vec3::ZERO;
@@ -1731,11 +1831,12 @@ fn drive(
         let save = checkpoint_action == 1 || keyboard.just_pressed(KeyCode::KeyK);
         if arena.checkpoint == DevCheckpoint::Ready && save {
             // Previous complete frame; no input, timer advance or contact replay.
-            arena.checkpoint = if save_dev_checkpoint(&arena.core, arena.armored_dev) {
-                DevCheckpoint::Paused
-            } else {
-                DevCheckpoint::Invalid
-            };
+            arena.checkpoint =
+                if save_dev_checkpoint(&arena.core, arena.armored_dev, arena.longbow_dev) {
+                    DevCheckpoint::Paused
+                } else {
+                    DevCheckpoint::Invalid
+                };
             arena.events = FrameEvents::default();
             return;
         }
@@ -2524,6 +2625,7 @@ fn update_hud(
     for (id, mut label) in &mut stats {
         let i = id.0 as usize;
         let name = match i {
+            0 if arena.longbow_dev => "Лучница · Длинный лук",
             0 => player.class.name(),
             1 if arena.armored_dev => "Бастион",
             1 => "Страж",
@@ -2706,5 +2808,8 @@ fn update_hud(
         arena.shield_socket_ready,
         max[1],
         max[2],
+        &format!("{:?}", player.weapon),
+        player.shot_range(),
+        arena.longbow_geometry_ready,
     );
 }

@@ -67,6 +67,27 @@ const packet=(state,l=lease,profile='full')=>JSON.stringify({token,lease:l,state
     ['/preview/group-campaign-dev/index.html',q+'&lease='+lease,true],
   ])assert.equal(child(parentPath,params,embedded).context.requested(),false);
   assert.equal(child('/preview/index.html','?group-training&class=archer',false).context.requested(),true);
+  // Fixed configured Longbow cannot enter the embedded DEV or main map,
+  // accept arbitrary gear/HP/cycle, or reuse legacy Archer checkpoint slot.
+  const longbow='?group-training&class=archer&longbow';
+  const bow=child('/preview/index.html',longbow,false);
+  assert.equal(bow.context.requested(),true);assert.equal(bow.context.group_longbow_requested(),true);
+  assert.equal(bow.context.group_checkpoint_requested(),false);assert.equal(bow.context.group_campaign_requested(),false);
+  assert.equal(bow.context.group_checkpoint_write('not-authorized'),false);
+  const bowSave=child('/preview/index.html',longbow+'&checkpoint',false);
+  bowSave.store.set('ashes-group-training-dev-v1:archer','legacy');
+  assert.equal(bowSave.context.group_checkpoint_requested(),true);
+  assert.equal(bowSave.context.group_checkpoint_read(),'');
+  assert.equal(bowSave.context.group_checkpoint_write('isolated-transport-fixture'),true);
+  assert.equal(bowSave.store.get('ashes-group-training-dev-v1:archer-longbow'),'isolated-transport-fixture');
+  assert.equal(bowSave.store.get('ashes-group-training-dev-v1:archer'),'legacy');
+  assert.equal(bowSave.context.group_checkpoint_read(),'isolated-transport-fixture');
+  for(const query of [longbow+'&weapon=recurve',longbow+'&hp=1',longbow+'&gear=seal',longbow+'&ng=2',longbow+'&ultimate',longbow+'&armored',longbow+'&run',longbow+'&longbow',longbow+'&class=mage',longbow.replace('archer','mage'),longbow.replace('&longbow','&longbow=foo'),longbow+'&checkpoint=1']){
+    const c=child('/preview/index.html',query,false);assert.equal(c.context.requested(),false);assert.equal(c.context.group_longbow_requested(),false);assert.equal(c.context.group_checkpoint_write('forbidden'),false);
+  }
+  assert.equal(child('/preview/group-campaign-dev/index.html',longbow,true).context.requested(),false);
+  assert.equal(child('/preview/group-campaign-dev/index.html',q+'&longbow',true).context.requested(),false);
+
   const wrongQuery=child('/preview/group-campaign-dev/index.html',q.replace('archer','mage'));
   // Syntax selects the gated renderer so it fails closed without launching
   // a normal arena; persisted Archer cannot be restored as Mage.

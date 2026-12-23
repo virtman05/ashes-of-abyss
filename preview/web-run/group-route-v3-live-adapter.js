@@ -6,7 +6,7 @@ let devLocked=false,v3SceneReady=false,v3Ready=false,v3Accepted=false,v3Mode=nul
 const devMarketNode=(r,id)=>r?.routeVersion===3&&r.path.length===1&&r.path[0]==='north-gate'&&id==='road-market'&&stops[id]?.kind==='shop'&&nextChoices(r).includes(id);
 const supportedVisual=entry=>{
  const l=entry?.loadout;if(!l||!['samurai','barbarian','archer','mage'].includes(l.fighter)||l.armor!=='ronin'||!l.kit)return false;
- const weapon=l.weapon===defaultWeapon(l.fighter)||l.fighter==='archer'&&l.weapon==='longbow';
+ const weapon=l.weapon===defaultWeapon(l.fighter)||l.fighter==='archer'&&l.weapon==='longbow'||l.fighter==='barbarian'&&l.weapon==='maul';
  const kit=['head','hands','feet'].every(k=>l.kit[k]==='plain')||['archer','samurai'].includes(l.fighter)&&['head','hands','feet'].every(k=>['plain','guard','wind'].includes(l.kit[k]));
  return weapon&&kit;
 };

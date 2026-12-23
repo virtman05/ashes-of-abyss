@@ -725,6 +725,18 @@ impl ConfiguredGroupEntry {
         loadout.weapon = Weapon::Longbow;
         Self::new(loadout, 0).expect("fixed Longbow DEV loadout")
     }
+    /// One exact visual-test Maul loadout. No arbitrary query equipment,
+    /// saved training slot, ultimate, or campaign reward.
+    pub(crate) fn maul_dev() -> Self {
+        let mut loadout = PlayerLoadout::standard(
+            FighterClass::Barbarian,
+            GroupTraining::base_player()
+                .with_class(FighterClass::Barbarian)
+                .max_hp(),
+        );
+        loadout.weapon = Weapon::Maul;
+        Self::new(loadout, 0).expect("fixed Maul DEV loadout")
+    }
     pub(crate) fn new(loadout: PlayerLoadout, cycle: u8) -> Result<Self, ConfiguredGroupError> {
         use self::ConfiguredGroupError::*;
         let cycle = GroupCycle::new(cycle).ok_or(InvalidCycle)?;

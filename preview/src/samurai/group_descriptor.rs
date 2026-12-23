@@ -302,7 +302,8 @@ impl FrozenGroupBridge {
     }
     /// V3 gated renderer uses shared real Eirin Longbow node/nock plus the
     /// actual shared Samurai/Eirin head/forearm/shin kit geometry. Ronin torso
-    /// only; other alternate weapons and Mage/Barbarian nonplain kit remain
+    /// only, plus the shared animated-hand Barbarian Maul. Other alternate
+    /// weapons and Mage/Barbarian nonplain kit remain
     /// unavailable, never silently rendered as base. Exact group browser
     /// acceptance for new equipped combinations remains a separate gate.
     pub(crate) fn visual_supported(&self) -> bool {
@@ -313,7 +314,9 @@ impl FrozenGroupBridge {
             FighterClass::Archer => Weapon::Recurve,
             FighterClass::Mage => Weapon::RuneStaff,
         };
-        (p.weapon == weapon || p.class == FighterClass::Archer && p.weapon == Weapon::Longbow)
+        (p.weapon == weapon
+            || p.class == FighterClass::Archer && p.weapon == Weapon::Longbow
+            || p.class == FighterClass::Barbarian && p.weapon == Weapon::Maul)
             && p.armor == Armor::Ronin
             && (p.kit == Kit::default()
                 || matches!(p.class, FighterClass::Archer | FighterClass::Samurai))
@@ -733,6 +736,71 @@ mod tests {
         assert!(!FrozenGroupBridge::parse_route_v3(&d.to_string(), VISIT)
             .unwrap()
             .visual_supported());
+    }
+    #[test]
+    fn v3_maul_visual_admission_keeps_exact_typed_damage_and_checkpoint() {
+        let mut d = descriptor("barbarian", "maul", 120);
+        d["routeVersion"] = json!(3);
+        d["path"] = json!([]);
+        d["node"] = json!("north-gate");
+        let bridge = FrozenGroupBridge::parse_route_v3(&d.to_string(), VISIT).unwrap();
+        assert!(bridge.visual_supported());
+        let mut group = bridge.fresh();
+        assert_eq!(group.player.weapon, Weapon::Maul);
+        assert_eq!(group.player.player_hp, 101);
+        assert_eq!(group.player.heavy_damage(), 16);
+        assert_eq!(group.player.heavy_radius(), 4.1);
+        // Actual E against two independently advancing targets, no injury/reward injection.
+        let mut hits = [0; 2];
+        for i in 0..80 {
+            let p = group.player.player_location;
+            let aim = unit(sub(group.enemies[0].position, p));
+            let moving = if i < 6 {
+                [p[0] + aim[0] * 0.22, p[1] + aim[1] * 0.22]
+            } else {
+                p
+            };
+            group.begin_input(
+                Keys {
+                    heavy: i == 6,
+                    ..Default::default()
+                },
+                aim,
+            );
+            let e = group.resolve_after_move_with_socket(0.05, moving, None);
+            if i == 8 {
+                let raw = bridge.encode(&group, VISIT, LEASE).unwrap();
+                let (restored, _) = bridge.decode(&raw, VISIT, LEASE).unwrap();
+                assert_eq!(bridge.encode(&restored, VISIT, LEASE).unwrap(), raw);
+                assert_eq!(restored.player.weapon, Weapon::Maul);
+                let mut wrong = d.clone();
+                wrong["loadout"]["weapon"] = json!("axe");
+                let axe = FrozenGroupBridge::parse_route_v3(&wrong.to_string(), VISIT).unwrap();
+                assert!(axe.decode(&raw, VISIT, LEASE).is_none());
+                group = restored;
+            }
+            for i in 0..2 {
+                hits[i] += e.hits[i];
+            }
+            if hits.iter().all(|&h| h > 0) {
+                break;
+            }
+        }
+        assert_eq!(hits, [16, 16]);
+        let mut bad = d.clone();
+        bad["loadout"]["kit"]["head"] = json!("guard");
+        assert!(!FrozenGroupBridge::parse_route_v3(&bad.to_string(), VISIT)
+            .unwrap()
+            .visual_supported());
+        let mut bad = d.clone();
+        bad["loadout"]["armor"] = json!("guard");
+        assert!(!FrozenGroupBridge::parse_route_v3(&bad.to_string(), VISIT)
+            .unwrap()
+            .visual_supported());
+        let fixed = GroupTraining::from_configured_entry(&ConfiguredGroupEntry::maul_dev());
+        assert_eq!(fixed.player.weapon, Weapon::Maul);
+        assert_eq!(fixed.player.player_hp, 120);
+        assert!(!fixed.player.ultimate_available);
     }
     #[test]
     fn strict_descriptor_rejects_malformed_unknown_and_coerced_fields() {

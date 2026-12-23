@@ -45,6 +45,7 @@ jobs:
           node preview/tests/group-dev-harness.test.cjs
           node preview/tests/group-typed-controls.test.cjs
           node preview/tests/group-v3-visual-admission.test.cjs
+          node preview/tests/group-maul-gate.test.cjs
           node preview/tests/group-entry.test.cjs
           node preview/tests/group-route-v3.test.cjs
           node preview/tests/group-route-v3-duel.test.cjs

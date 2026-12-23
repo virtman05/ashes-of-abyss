@@ -790,7 +790,24 @@ console.log("PASS: camp navigation isolated from campaign, preview never saves, 
   assert.equal(upgraded.el["#compare-equip"].disabled,false);
   assert.deepEqual(state(upgraded),snapshot);assert.equal(upgraded.store.get(key),serialized);
  }
- console.log("PASS: lead/followup Eirin damage, independent per-weapon forge, echo, melee radius/damage tradeoffs and nonmutating comparisons");
+ // Both melee classes expose each real X contact, Q, and cooldowns. No
+ // temporary riposte, rage, talent, mark or relic charge is assumed.
+ for(const [fighter,weapon,x,q,eq] of [["samurai","katana",[16,20,32],31,15],["barbarian","axe",[22,24,38],27,18]]){
+  const fresh=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],fighter})]]);
+  assert.deepEqual(json(fresh.value('compareStats(run).slice(-6).map(x=>x[1])')),[...x,q,eq,fighter==="samurai"?3.2:3.5]);
+  const upgraded=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],fighter,inventory:["fang","ash"],equipped:"fang",hands:"guard",forge:{weapon:{[weapon]:2}},cards:["focus"]})]]);
+  const snapshot=state(upgraded),serialized=upgraded.store.get(key);
+  // One earned card is allowed by the single reached combat node.
+  assert.deepEqual(json(upgraded.value('compareStats(run).slice(-6).map(x=>x[1])')),[...x.map(n=>n+8),q+4,eq+4,fighter==="samurai"?3.2:3.5]);
+  assert.deepEqual(json(upgraded.value('compareStats({...run,equipped:"ash",cards:["edge"]}).slice(6,9).map(x=>x[1])')),[8,6.5,1.8]);
+  assert.deepEqual(state(upgraded),snapshot);assert.equal(upgraded.store.get(key),serialized);
+ }
+ for(const [fighter,q,e] of [["samurai",5,8],["barbarian",5,8],["archer",6.5,8],["mage",7,9]]){
+  const f=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],fighter})]]);
+  assert.deepEqual(json(f.value('compareStats(run).slice(6,9).map(x=>x[1])')),[q,e,1.8]);
+  assert.deepEqual(json(f.value('compareStats({...run,equipped:"ash",cards:["edge"]}).slice(6,9).map(x=>x[1])')),[q+3,6.5,1.8]);
+ }
+ console.log("PASS: melee X/Q and all-class cooldown values, lead/followup Eirin damage, per-weapon forge, echo, radius/damage tradeoffs and nonmutating comparisons");
 }
 
 // Presentation feedback accompanies committed results only; bridge fixture

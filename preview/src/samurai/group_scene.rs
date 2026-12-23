@@ -260,12 +260,19 @@ function fixedLongbowQuery(q){
     ['group-training','class','longbow'].every(k=>q.getAll(k).length===1) && q.getAll('checkpoint').length<=1;
 }
 export function group_longbow_requested(){return fixedLongbowQuery(new URLSearchParams(location.search));}
+function fixedMaulQuery(q){
+  return self===top && q.get('group-training')==='' && q.get('class')==='barbarian' && q.get('maul')==='' &&
+    [...q.keys()].every(k=>['group-training','class','maul'].includes(k)) &&
+    ['group-training','class','maul'].every(k=>q.getAll(k).length===1);
+}
+export function group_maul_requested(){return fixedMaulQuery(new URLSearchParams(location.search));}
 export function requested() {
   if(group_campaign_requested()||group_v7_scene_requested())return true;
   const q = new URLSearchParams(location.search);
   // Fixed configured visual fixture is deliberately stricter than the legacy
   // training gate; no arbitrary loadout/cycle/HP/F, no embedded campaign.
   if(q.has('longbow'))return fixedLongbowQuery(q);
+  if(q.has('maul'))return fixedMaulQuery(q);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
     !q.has('lease') && (!q.has('checkpoint') || !q.has('ultimate')) && (!q.has('armored') || (!q.has('ultimate') && (!q.has('class') || q.get('class')==='samurai'))) &&
@@ -331,6 +338,7 @@ export function group_controls_ready(){
   panel.querySelector('.duel-version')?.remove();
   const gear=panel.querySelector('#ashes-duel-gear');
   if(group_longbow_requested()&&gear)gear.textContent='Длинный лук · фиксированный DEV';
+  if(group_maul_requested()&&gear)gear.textContent='Боевой молот · фиксированный DEV';
   else gear?.remove();
   const sound=panel.querySelector('#ashes-duel-sound');
   if(sound&&!panel.classList.contains('is-touch')&&!group_ultimate_requested())sound.style.top='95px';
@@ -349,6 +357,7 @@ extern "C" {
     pub fn requested() -> bool;
     fn group_ultimate_requested() -> bool;
     fn group_longbow_requested() -> bool;
+    fn group_maul_requested() -> bool;
     fn group_armored_requested() -> bool;
     fn group_controls_ready();
     fn group_checkpoint_requested() -> bool;
@@ -444,6 +453,16 @@ extern "C" {
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn requested() -> bool {
+    if std::env::args().any(|a| a == "--maul") {
+        return web::duel_class() == "barbarian"
+            && std::env::args().any(|a| a == "--group-training")
+            && std::env::args().skip(1).all(|a| {
+                matches!(
+                    a.as_str(),
+                    "--group-training" | "--class=barbarian" | "--maul"
+                )
+            });
+    }
     if std::env::args().any(|a| a == "--longbow") {
         return web::duel_class() == "archer"
             && std::env::args().any(|a| a == "--group-training")
@@ -539,6 +558,10 @@ pub fn group_v7_rebind_route_v3(raw: &str, visit: &str, old: &str, new: &str) ->
         .unwrap_or_default()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn group_maul_requested() -> bool {
+    requested() && std::env::args().any(|a| a == "--maul")
+}
 #[cfg(not(target_arch = "wasm32"))]
 fn group_longbow_requested() -> bool {
     requested() && std::env::args().any(|a| a == "--longbow")
@@ -715,6 +738,7 @@ struct GroupArena {
     armored_dev: bool,
     shield_socket_ready: bool,
     longbow_dev: bool,
+    maul_dev: bool,
     longbow_geometry_ready: bool,
     checkpoint: DevCheckpoint,
     campaign_dev: bool,
@@ -926,12 +950,14 @@ impl Default for GroupArena {
         let ultimate_dev = group_ultimate_requested();
         let armored_dev = group_armored_requested();
         let longbow_dev = group_longbow_requested();
+        let maul_dev = group_maul_requested();
         let (core, checkpoint) = load_dev_checkpoint(
             selected_core(
                 FighterClass::from_query(&web::duel_class()),
                 ultimate_dev,
                 armored_dev,
                 longbow_dev,
+                maul_dev,
             ),
             armored_dev,
             longbow_dev,
@@ -995,6 +1021,7 @@ impl Default for GroupArena {
             armored_dev,
             shield_socket_ready: false,
             longbow_dev,
+            maul_dev,
             longbow_geometry_ready: false,
             checkpoint,
             campaign_dev,
@@ -1013,7 +1040,11 @@ fn selected_core(
     ultimate_dev: bool,
     armored_dev: bool,
     longbow_dev: bool,
+    maul_dev: bool,
 ) -> GroupTraining {
+    if maul_dev {
+        return GroupTraining::from_configured_entry(&ConfiguredGroupEntry::maul_dev());
+    }
     if longbow_dev {
         return GroupTraining::from_configured_entry(&ConfiguredGroupEntry::longbow_dev());
     }
@@ -1796,6 +1827,7 @@ fn rig_ready(
         && arena.core.player().weapon == Weapon::Longbow;
     let mut longbow_nodes = 0;
     let mut longbow_limbs = 0;
+    let mut barbarian_weapon_mounts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
         if let Some(sculpt) = &sculpt {
             if mesh_materials.get(entity).is_ok() {
@@ -1896,60 +1928,17 @@ fn rig_ready(
                     }
                 }
             }
-            if name == "hand_r" {
-                let grip = mats.add(StandardMaterial {
-                    base_color: Color::srgb(0.24, 0.13, 0.065),
-                    perceptual_roughness: 0.87,
-                    ..default()
-                });
-                let metal = mats.add(StandardMaterial {
-                    base_color: Color::srgb(0.38, 0.43, 0.46),
-                    metallic: 0.78,
-                    perceptual_roughness: 0.38,
-                    ..default()
-                });
-                let edge = mats.add(StandardMaterial {
-                    base_color: Color::srgb(0.78, 0.80, 0.81),
-                    metallic: 0.85,
-                    perceptual_roughness: 0.26,
-                    ..default()
-                });
-                let shaft = meshes.add(Cuboid::new(0.046, 0.046, 0.91));
-                let maul = false;
-                let head = meshes.add(Cuboid::new(
-                    if maul { 0.19 } else { 0.085 },
-                    if maul { 0.27 } else { 0.33 },
-                    0.22,
-                ));
-                let bevel = meshes.add(Cuboid::new(
-                    if maul { 0.20 } else { 0.065 },
-                    if maul { 0.055 } else { 0.075 },
-                    0.24,
-                ));
-                commands.entity(entity).with_children(|c| {
-                    c.spawn((
-                        Name::new("Barbarian haft"),
-                        Mesh3d(shaft),
-                        MeshMaterial3d(grip),
-                        Transform::from_xyz(0.0, 0.04, 0.30),
-                    ));
-                    c.spawn((
-                        Name::new("Barbarian weapon head"),
-                        Mesh3d(head),
-                        MeshMaterial3d(metal),
-                        Transform::from_xyz(0.0, if maul { 0.04 } else { 0.15 }, 0.67),
-                    ));
-                    c.spawn((
-                        Name::new("Barbarian weapon edge"),
-                        Mesh3d(bevel),
-                        MeshMaterial3d(edge),
-                        Transform::from_xyz(0.0, if maul { 0.18 } else { 0.32 }, 0.67),
-                    ));
-                });
-                info!(
-                    "Barbarian weapon mounted: {}",
-                    if maul { "maul" } else { "axe" }
-                );
+            if name == "hand_r"
+                && rig_joints.contains(entity)
+                && super::visual::mount_barbarian_weapon(
+                    &mut commands,
+                    entity,
+                    arena.core.player().weapon,
+                    &mut meshes,
+                    &mut mats,
+                )
+            {
+                barbarian_weapon_mounts += 1;
             }
         }
         if data.id == 0 && arena.core.player().class == FighterClass::Mage {
@@ -2102,7 +2091,16 @@ fn rig_ready(
             kit_mounts, kit_socket_bits, expected_mounts, expected_socket_bits
         );
     }
+    if data.id == 0 && arena.core.player().class == FighterClass::Barbarian {
+        info!(
+            "Group actual {:?} animated hand_r mounts: {barbarian_weapon_mounts}",
+            arena.core.player().weapon
+        );
+    }
     if count == 0
+        || (data.id == 0
+            && arena.core.player().class == FighterClass::Barbarian
+            && barbarian_weapon_mounts != 1)
         || (data.id == 1 && arena.armored_dev && !arena.shield_socket_ready)
         || (longbow_visual && !arena.longbow_geometry_ready)
         || (data.id == 0
@@ -2244,6 +2242,7 @@ fn drive(
             arena.ultimate_dev,
             arena.armored_dev,
             arena.longbow_dev,
+            arena.maul_dev,
         );
         arena.generation = arena.generation.wrapping_add(1);
         arena.release_position = Vec3::ZERO;

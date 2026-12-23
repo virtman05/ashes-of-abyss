@@ -302,6 +302,74 @@ pub(super) fn resolve_model(
     commands.remove_resource::<SamuraiModel>();
 }
 
+/// Both duel and group mount the same class-valid actual weapon geometry on
+/// the animated right hand. Invalid weapon IDs never substitute an axe.
+pub(super) fn mount_barbarian_weapon(
+    commands: &mut Commands,
+    entity: Entity,
+    weapon: Weapon,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) -> bool {
+    if !matches!(weapon, Weapon::Axe | Weapon::Maul) {
+        return false;
+    }
+    let grip = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.24, 0.13, 0.065),
+        perceptual_roughness: 0.87,
+        ..default()
+    });
+    let metal = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.38, 0.43, 0.46),
+        metallic: 0.78,
+        perceptual_roughness: 0.38,
+        ..default()
+    });
+    let edge = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.78, 0.80, 0.81),
+        metallic: 0.85,
+        perceptual_roughness: 0.26,
+        ..default()
+    });
+    let shaft = meshes.add(Cuboid::new(0.046, 0.046, 0.91));
+    let maul = weapon == Weapon::Maul;
+    let head = meshes.add(Cuboid::new(
+        if maul { 0.19 } else { 0.085 },
+        if maul { 0.27 } else { 0.33 },
+        0.22,
+    ));
+    let bevel = meshes.add(Cuboid::new(
+        if maul { 0.20 } else { 0.065 },
+        if maul { 0.055 } else { 0.075 },
+        0.24,
+    ));
+    commands.entity(entity).with_children(|c| {
+        c.spawn((
+            Name::new("Barbarian haft"),
+            Mesh3d(shaft),
+            MeshMaterial3d(grip),
+            Transform::from_xyz(0.0, 0.04, 0.30),
+        ));
+        c.spawn((
+            Name::new("Barbarian weapon head"),
+            Mesh3d(head),
+            MeshMaterial3d(metal),
+            Transform::from_xyz(0.0, if maul { 0.04 } else { 0.15 }, 0.67),
+        ));
+        c.spawn((
+            Name::new("Barbarian weapon edge"),
+            Mesh3d(bevel),
+            MeshMaterial3d(edge),
+            Transform::from_xyz(0.0, if maul { 0.18 } else { 0.32 }, 0.67),
+        ));
+    });
+    info!(
+        "Barbarian weapon mounted: {}",
+        if maul { "maul" } else { "axe" }
+    );
+    true
+}
+
 /// Shared selected armor-piece material lookup; the group deliberately
 /// admits only Ronin torso until full torso parity, but uses the same slot tint.
 pub(super) fn equipment_piece_for_node(armor: Armor, kit: Kit, name: &str) -> SetPiece {
@@ -832,58 +900,12 @@ fn scene_ready(
                 }
             }
             if name == "hand_r" {
-                let grip = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.24, 0.13, 0.065),
-                    perceptual_roughness: 0.87,
-                    ..default()
-                });
-                let metal = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.38, 0.43, 0.46),
-                    metallic: 0.78,
-                    perceptual_roughness: 0.38,
-                    ..default()
-                });
-                let edge = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.78, 0.80, 0.81),
-                    metallic: 0.85,
-                    perceptual_roughness: 0.26,
-                    ..default()
-                });
-                let shaft = meshes.add(Cuboid::new(0.046, 0.046, 0.91));
-                let maul = arena.duel.weapon == Weapon::Maul;
-                let head = meshes.add(Cuboid::new(
-                    if maul { 0.19 } else { 0.085 },
-                    if maul { 0.27 } else { 0.33 },
-                    0.22,
-                ));
-                let bevel = meshes.add(Cuboid::new(
-                    if maul { 0.20 } else { 0.065 },
-                    if maul { 0.055 } else { 0.075 },
-                    0.24,
-                ));
-                commands.entity(entity).with_children(|c| {
-                    c.spawn((
-                        Name::new("Barbarian haft"),
-                        Mesh3d(shaft),
-                        MeshMaterial3d(grip),
-                        Transform::from_xyz(0.0, 0.04, 0.30),
-                    ));
-                    c.spawn((
-                        Name::new("Barbarian weapon head"),
-                        Mesh3d(head),
-                        MeshMaterial3d(metal),
-                        Transform::from_xyz(0.0, if maul { 0.04 } else { 0.15 }, 0.67),
-                    ));
-                    c.spawn((
-                        Name::new("Barbarian weapon edge"),
-                        Mesh3d(bevel),
-                        MeshMaterial3d(edge),
-                        Transform::from_xyz(0.0, if maul { 0.18 } else { 0.32 }, 0.67),
-                    ));
-                });
-                info!(
-                    "Barbarian weapon mounted: {}",
-                    if maul { "maul" } else { "axe" }
+                mount_barbarian_weapon(
+                    &mut commands,
+                    entity,
+                    arena.duel.weapon,
+                    &mut meshes,
+                    &mut materials,
                 );
             }
         }

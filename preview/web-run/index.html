@@ -1783,13 +1783,19 @@ function renderRunes(){
  panel.append(list);
 }
 function compareStats(r){
+ const forge=2*rankOf(r,"weapon"),normal=(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0),ash=r.equipped==="ash";
+ const ranged=["mage","archer"].includes(r.fighter),mage=r.fighter==="mage";
+ const qBase=mage?7:ranged?6.5:5,eBase=mage?9:8;
  return [
   ["Здоровье, текущее / макс.",hp(r)+"/"+maxHp(r),maxHp(r)],
   ["Расход выносливости на кувырок",(r.equipped==="amber"?19:26)+(r.armor==="guard"?6:r.armor==="wind"?-2:0)-(r.feet==="guard"?2:r.feet==="wind"?5:0)+(r.cards.includes("shell")?4:0),-1],
   ["Восстановление вынос./с",(r.equipped==="scout"?40:29)+(r.head==="wind"?5:0)+(setCount(r,"wind")>=2?7:0),1],
   ["Снижение прямого урона",(r.armor==="guard"?3:0)+(r.head==="guard"?1:0)+(setCount(r,"guard")>=2?2:0)+(r.cards.includes("shell")?2:0)+rankOf(r,"armor"),1],
   ["Бонус обычного попадания",(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0),1],
-  ["Бонус ковки ведущему попаданию X / Q / E",rankOf(r,"weapon")*2,1],
+  ["Бонус ковки ведущему попаданию X / Q / E",forge,1],
+  ["Откат Q без сбросов, с",qBase+(ash?1.5:0)+(r.cards.includes("edge")?1.5:0),-1],
+  ["Откат E без сбросов, с",ash?6.5:eBase,-1],
+  ["Откат кувырка, с",1.8,-1],
   ...(["mage","archer"].includes(r.fighter)?[
    ["Дальность выстрела, м",r.weapon==="longbow"?9:r.weapon==="staff"?8:7,1],
    ...(r.fighter==="archer"?[["Натяжение X, с",r.weapon==="longbow"?0.34:0.24,-1]]:[]),
@@ -1799,6 +1805,8 @@ function compareStats(r){
    ...(r.fighter==="archer"?[["Базовый урон E (2-й и 3-й залпы)",14-(r.cards.includes("echo")?3:0),1]]:[])
   ]:[]),
   ...(["samurai","barbarian"].includes(r.fighter)?[
+   ...(r.fighter==="barbarian"?[22,24,38]:[16,20,32]).map((damage,i)=>["Базовый урон X · удар "+(i+1),Math.max(1,damage+normal)+forge,1]),
+   ["Базовый урон Q",(r.fighter==="barbarian"?27:31)+(r.cards.includes("edge")?7:0)+forge,1],
    ["Базовый урон E",Math.max(1,({katana:15,storm:12,axe:18,maul:16})[r.weapon]-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1]
   ]:[]),
   ...(["samurai","barbarian","mage"].includes(r.fighter)?[["Базовый радиус E, м",({storm:3.8,axe:3.5,maul:4.1,orb:4})[r.weapon]||3.2,1]]:[])
@@ -1836,7 +1844,7 @@ function renderComparison(){
   const a=setCount(run,id),b=setCount(after,id),gain=[2,4].filter(t=>a<t&&b>=t),loss=[2,4].filter(t=>a>=t&&b<t);
   return (i?"Ветер":"Страж")+": "+a+"/4"+(a!==b?" → "+b+"/4":"")+(gain.length?" · включится "+gain.join("/"):loss.length?" · потеря "+loss.join("/"):"");
  }).join(" · ");box.append(sets);
- const note=document.createElement("small");note.textContent="Показатели экипировки и карт до брони и сопротивлений цели. Без эффектов рун, временных зарядов реликвий, критов и ситуационных талантов. У Эйрин каждое из трёх попаданий E проверяется отдельно.";box.append(note);
+ const note=document.createElement("small");note.textContent="Показатели экипировки и карт до брони и сопротивлений цели. Без эффектов рун, временных зарядов реликвий, критов и ситуационных талантов."+(run.fighter==="archer"?" Каждый из трёх залпов E проверяется отдельно.":"");box.append(note);
  const b=document.querySelector("#compare-equip");
  const available=key==="equipped"?owns(candidate):!!table[candidate]&&unlocked(run,table[candidate]);
  b.disabled=!(canEquip()&&comparison!==null&&candidate!==cur&&available);

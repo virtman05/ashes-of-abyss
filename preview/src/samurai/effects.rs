@@ -1572,6 +1572,63 @@ fn sky_streak_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
+/// A faceted six-point star for the mage's descending focus. It has a
+/// compact bright body and long tapering points, with no collision/trigger.
+fn astral_star_mesh() -> Mesh {
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3, color: [f32; 4]| {
+        if (b - a).cross(c - a).dot(out) < 0.0 {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+            colors.push(color);
+        }
+    };
+    for k in 0..3 {
+        for sign in [-1.0, 1.0] {
+            let axis = axes[k] * sign;
+            let u = axes[(k + 1) % 3];
+            let v = axes[(k + 2) % 3];
+            let base = [
+                axis * 0.18 + u * 0.30,
+                axis * 0.18 + v * 0.30,
+                axis * 0.18 - u * 0.30,
+                axis * 0.18 - v * 0.30,
+            ];
+            let tip = axis * if k == 1 { 1.0 } else { 0.78 };
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                let tint = if i % 2 == 0 {
+                    [1.0, 0.82, 1.0, 1.0]
+                } else {
+                    [0.62, 0.40, 0.94, 1.0]
+                };
+                tri(base[i], base[j], tip, (base[i] + base[j] + tip) / 3.0, tint);
+                tri(
+                    Vec3::ZERO,
+                    base[j],
+                    base[i],
+                    axis * -1.0,
+                    [0.84, 0.67, 1.0, 1.0],
+                );
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 fn setup_ultimate_visuals(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -1579,8 +1636,12 @@ fn setup_ultimate_visuals(
     class: FighterClass,
 ) {
     let ring = meshes.add(Torus::new(0.94, 1.0));
-    let core = meshes.add(Sphere::new(1.0).mesh().uv(14, 7));
-    let shards = if class == FighterClass::Archer {
+    let core = if class == FighterClass::Mage {
+        meshes.add(astral_star_mesh())
+    } else {
+        meshes.add(Sphere::new(1.0).mesh().uv(14, 7))
+    };
+    let shards = if matches!(class, FighterClass::Archer | FighterClass::Mage) {
         meshes.add(sky_streak_mesh())
     } else {
         meshes.add(Cuboid::new(1.0, 1.0, 1.0))
@@ -1616,17 +1677,29 @@ fn setup_ultimate_visuals(
         },
         Transform::IDENTITY,
     ));
-    let trail = (class == FighterClass::Archer).then(|| {
+    let trail = matches!(class, FighterClass::Archer | FighterClass::Mage).then(|| {
+        let colors = if class == FighterClass::Archer {
+            [
+                Color::srgba(0.25, 0.91, 0.66, 0.87),
+                Color::srgba(1.0, 0.86, 0.48, 0.90),
+            ]
+        } else {
+            [
+                Color::srgba(0.75, 0.43, 1.0, 0.91),
+                Color::srgba(1.0, 0.87, 0.61, 0.88),
+            ]
+        };
+
         [
             materials.add(StandardMaterial {
-                base_color: Color::srgba(0.25, 0.91, 0.66, 0.87),
+                base_color: colors[0],
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
                 cull_mode: None,
                 ..default()
             }),
             materials.add(StandardMaterial {
-                base_color: Color::srgba(1.0, 0.86, 0.48, 0.90),
+                base_color: colors[1],
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
                 cull_mode: None,
@@ -1670,7 +1743,9 @@ fn setup_ultimate_visuals(
             Mesh3d(mesh),
             MeshMaterial3d(if i >= 32 {
                 shadow_material.as_ref().unwrap().clone()
-            } else if class == FighterClass::Archer && (3..28).contains(&i) {
+            } else if matches!(class, FighterClass::Archer | FighterClass::Mage)
+                && (3..28).contains(&i)
+            {
                 trail.as_ref().unwrap()[i % 2].clone()
             } else if i % 2 == 0 {
                 main.clone()
@@ -1876,7 +1951,8 @@ pub(super) fn update_ultimates(
                     }
                     let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
                     tr.translation = center + Vec3::Y * (3.6 * (1.0 - fall) + 0.4);
-                    tr.scale = Vec3::splat(0.18 + 0.84 * (t / 1.1).min(1.0));
+                    tr.rotation = Quat::from_rotation_y(t * 2.8) * Quat::from_rotation_z(t * 0.32);
+                    tr.scale = Vec3::splat(0.22 + 0.62 * (t / 1.1).min(1.0));
                 } else {
                     let n = (*i - 3) as f32;
                     if n < 6.0 && t <= 1.34 {
@@ -1884,8 +1960,8 @@ pub(super) fn update_ultimates(
                         let a = n * std::f32::consts::TAU / 6.0 + t * 3.0;
                         tr.translation = center
                             + Vec3::new(a.cos() * 0.46, 3.8 * (1.0 - fall) + 1.4, a.sin() * 0.46);
-                        tr.rotation = Quat::IDENTITY;
-                        tr.scale = Vec3::new(0.13, 1.5 + fall * 0.65, 0.13);
+                        tr.rotation = Quat::from_rotation_arc(Vec3::Z, Vec3::NEG_Y);
+                        tr.scale = Vec3::new(0.12, 0.12, 1.5 + fall * 0.65);
                         continue;
                     }
                     let a = n * 0.571 + t * 1.6;

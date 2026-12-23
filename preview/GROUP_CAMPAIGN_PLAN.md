@@ -135,3 +135,40 @@ Don't claim security against malicious local scripts.
   NG, first kill only, duplicate result, terminal reload, old v1/v2 active
   visit, new lease stale write, startup error, pre-start exit vs started
   abandon, unavailable storage. Keep old route exhaustive checks passing.
+
+## 23.12 progress update: extracted confirmed player-only transaction
+
+A behavior-preserving helper `Duel::apply_confirmed_player_contact` now
+isolates the ordered post-contact technique/card/gear/cooldown/rage/talent
+mutations. Normal Duel still calls it after confirmed leading contact; enemy
+Crimson/mark/rune/armor and pre-damage calculations remain in the original path.
+No group call yet. 161 native and 167 serde tests, paired 108 four-class cases,
+and independent before/after 600-case serialized full-state comparison
+(byte-identical) passed. This is a prerequisite, not arbitrary equipped group
+combat; later use one shared player contact transaction, not both existing
+group rage/archer procs and the normal helper.
+
+Further small pre-offense boundary: pure `forged_leading_damage`, once
+consumed `take_critical_multiplier(cue)` and pure
+`scale_critical_damage(damage, result)`; legacy wrapper preserves exact normal
+call order. Target Oath/rune/mark/armor/counter still in place. Native162/168
+serde passed and another 600 complete old/new serialized results identical,
+including crit talents, forge ranks, Crown, Ember ticks, and mini stance.
+No group call or route enabled.
+
+Further target-local prerequisite: `RuneTargetState` (stacks, ticks, timer,
+flash) runs independent Bleed/Blood, Ember detonation, Frost shatter and Venom
+periodic state, with explicit Rune and open-target condition. Normal Duel
+copies its existing flat serialized fields in/out, no schema change and no
+group wiring. Native164/serde170 pass; full 1,920 old/new serialized frames
+byte-identical through all class/rune/skill/stance combinations. Marks remain
+untouched because Crimson combo and Archer Focus/Bastion share player state;
+extract narrowly before multi-target application.
+
+Crimson-only `TargetMarks` adapter: old flat mark_left remains serialized
+unchanged; shared combo progress still increments once, target-local mark
+timer/consume and `heavy_contact_damage(crimson_marked)` keep the original
+ordering before ECHO/Mirror/forge. Pure test with separate marks demonstrates
+no cross-target consumption. Old/new 1,152 complete serialized contact cases
+byte-identical; 167 native /173 serde before final integration passed.
+Archer shared Focus/Bastion and per-target mark remain the next explicit split.

@@ -1,0 +1,16 @@
+# Latest V2 ranged group regression
+Commit 35b4b90, CI 51234325500, gated artifact 17621214109 digest verified by root. Exact WASM, Chromium software renderer, direct top-level DEV group only. No injected state, no campaign/save mutations. Sequential tests using previous verified real-input acceptance.
+
+## Archer result: PASS exit 0
+X releases .242/.592, contacts .442/.742: Guard9+9. Q release .650, contact .800: Guard43. E releases .550/.800/1.081, contacts .700/.950/1.231: Guard14+14 and Sweeper14. Three actual visible arrows per E release; real mesh count matches authoritative flight count. Nock Y range 1.134–1.228, no missing socket. Eirin C actual displacement2.100m, remaining CD3.65; held X + roll accepted, actual Dodge, stamina74, CD1.75. No HTTP/page errors, reset state restored and campaign/save unchanged. Screenshot three distinct rigs and updated mottled armor/bone materials visually inspected.
+
+These are actual projectile releases/hits, count and sampled height. Existing browser telemetry does not inspect every individual older mesh Y after a later simultaneous release, and this short path does not prove a V2 resume; per-wave height/snapshot invariants still need native V2 codec tests. No online/gear/physical phone/story/boss claim.
+
+## Mage 35b4b90 projectile regression (full test FAIL)
+The actual X released one rendered orb from the animated staff gem at (-1.014,1.458,2.946), but its original parallel root-facing path was too far laterally offset and missed both real foes. Projectile expired at sim 1.035; HP stayed 96/112, no fabricated hit. Different socket pose/frame cadence from previous exact artifact (X release x=-.60 had contacted), so genuine aiming robustness issue. Asset/HTTP errors absent, 3 actual rigs and fresh enemy-iron/enemy-bone textures loaded (HTTP200). The full Mage test aborts at X, Q not tested on that attempt.
+
+## Mage unaffected E/C actual separate test PASS
+A separate real-input test ran E and C only, explicitly did not claim projectile pass. E real locked center (-1.20,-.50), actual contact sim .600, independent damage17+17, mana65.20; C Guard actual Block9, HP85→76, mana83.00/CD4.75. Reset and save isolation verified, HTTP/page errors absent. Two exact runtime tasks closed. Screenshots mage/ show distinct Mage/staff, locked ground impact and real ward outcome. Logs mage.log (actual failure), mage-area-ward.log (partial PASS), corresponding HTTP logs. No new public site.
+
+## Isolated corrective aim candidate; browser retest pending
+Patch /tmp/a64-mage-aim-fix/mage-aim.patch changes only group_core: actual muzzle aims once at nearest living target within committed facing cone (dot >.25), deterministic source order ties; no target behind or homing; fallback original facing and real miss. Existing V2 wave origin/direction/height schema unchanged; normal Duel untouched. Regression fixture reproduces observed muzzle XZ(-1.014,2.946), Y1.458, verifies no instant contact, actual X13 later and full V2 invariant; no enemy inside facing cone means real miss/expiry. Native 163/163 PASS, serde checkpoint-codec tests 169/169 PASS, gated WASM check PASS. This is not a browser pass until rebuilt/tested exact artifact. No push by verification agent.

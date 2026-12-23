@@ -929,6 +929,119 @@ impl Talents {
     }
 }
 
+/// Effects attached to a single victim, not a second player. The equipped
+/// Rune is supplied by the owning attack; stance is the actual victim's open
+/// window at contact. Neither helper knows about HP, armor or the player clock.
+/// Legacy Duel checkpoints retain their flat rune fields via the adapter below.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct RuneTargetState {
+    stacks: u8,
+    left: f32,
+    ticks: u8,
+    flash: bool,
+}
+impl RuneTargetState {
+    fn frost_walk_scale(self, rune: Rune) -> f32 {
+        if rune == Rune::Frost && self.left > 0.0 {
+            0.65
+        } else {
+            1.0
+        }
+    }
+
+    fn hit(&mut self, rune: Rune, cue: Cue, open: bool) -> u8 {
+        let normal = matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _));
+        let q = matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
+        let e = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _));
+        match rune {
+            Rune::Blood if normal && self.ticks == 0 => {
+                if self.left <= 0.0 {
+                    self.stacks = 0;
+                }
+                self.stacks += 1;
+                self.left = 5.0;
+                if self.stacks == 3 {
+                    self.stacks = 0;
+                    self.ticks = 3;
+                    self.left = 1.0;
+                    self.flash = true;
+                }
+                0
+            }
+            Rune::Venom if normal && self.ticks == 0 => {
+                self.ticks = 4;
+                self.left = 1.0;
+                self.flash = true;
+                0
+            }
+            Rune::Ember if q && self.ticks == 0 => {
+                self.ticks = 3;
+                self.left = 1.0;
+                self.flash = true;
+                0
+            }
+            Rune::Ember if e && self.ticks > 0 => {
+                self.flash = true;
+                let bonus = self.ticks * 5 + 3;
+                self.ticks = 0;
+                self.left = 0.0;
+                bonus
+            }
+            Rune::Frost if e && self.left <= 0.0 => {
+                self.left = 5.0;
+                self.flash = true;
+                0
+            }
+            Rune::Frost if normal && self.left > 0.0 && open => {
+                self.left = 0.0;
+                self.flash = true;
+                18
+            }
+            _ => 0,
+        }
+    }
+
+    fn tick_damage(&mut self, rune: Rune, dt: f32) -> u8 {
+        self.left -= dt;
+        if self.ticks == 0 {
+            if self.left <= 0.0 {
+                self.left = 0.0;
+                self.stacks = 0;
+            }
+            return 0;
+        }
+        let mut damage = 0;
+        while self.ticks > 0 && self.left <= 0.0 {
+            self.ticks -= 1;
+            self.left += 1.0;
+            damage += match rune {
+                Rune::Blood => 4,
+                Rune::Venom => 2,
+                _ => 5,
+            };
+        }
+        if self.ticks == 0 {
+            self.left = 0.0;
+        }
+        damage
+    }
+}
+
+/// Mark timer attached to one victim. The player's successful combo
+/// sequence is separate. Archer mark migration is deliberately deferred.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct TargetMarks {
+    crimson_left: f32,
+}
+impl TargetMarks {
+    fn advance(&mut self, dt: f32) {
+        self.crimson_left = (self.crimson_left - dt).max(0.0);
+    }
+    fn crimson_marked(self) -> bool {
+        self.crimson_left > 0.0
+    }
+}
+
 #[derive(Clone, Copy)]
 enum DamageKind {
     Physical,
@@ -1616,92 +1729,41 @@ impl Duel {
         self
     }
 
-    pub fn frost_walk_scale(&self) -> f32 {
-        if self.rune == Rune::Frost && self.rune_left > 0.0 {
-            0.65
-        } else {
-            1.0
+    fn rune_target_state(&self) -> RuneTargetState {
+        RuneTargetState {
+            stacks: self.rune_stacks,
+            left: self.rune_left,
+            ticks: self.rune_ticks,
+            flash: self.rune_flash,
         }
+    }
+
+    fn set_rune_target_state(&mut self, state: RuneTargetState) {
+        self.rune_stacks = state.stacks;
+        self.rune_left = state.left;
+        self.rune_ticks = state.ticks;
+        self.rune_flash = state.flash;
+    }
+
+    pub fn frost_walk_scale(&self) -> f32 {
+        self.rune_target_state().frost_walk_scale(self.rune)
     }
 
     fn rune_hit(&mut self, cue: Cue) -> u8 {
-        let normal = matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _));
-        let q = matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
-        let e = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _));
-        match self.rune {
-            Rune::Blood if normal && self.rune_ticks == 0 => {
-                if self.rune_left <= 0.0 {
-                    self.rune_stacks = 0;
-                }
-                self.rune_stacks += 1;
-                self.rune_left = 5.0;
-                if self.rune_stacks == 3 {
-                    self.rune_stacks = 0;
-                    self.rune_ticks = 3;
-                    self.rune_left = 1.0;
-                    self.rune_flash = true;
-                }
-                0
-            }
-            Rune::Venom if normal && self.rune_ticks == 0 => {
-                self.rune_ticks = 4;
-                self.rune_left = 1.0;
-                self.rune_flash = true;
-                0
-            }
-            Rune::Ember if q && self.rune_ticks == 0 => {
-                self.rune_ticks = 3;
-                self.rune_left = 1.0;
-                self.rune_flash = true;
-                0
-            }
-            Rune::Ember if e && self.rune_ticks > 0 => {
-                self.rune_flash = true;
-                let bonus = self.rune_ticks * 5 + 3;
-                self.rune_ticks = 0;
-                self.rune_left = 0.0;
-                bonus
-            }
-            Rune::Frost if e && self.rune_left <= 0.0 => {
-                self.rune_left = 5.0;
-                self.rune_flash = true;
-                0
-            }
-            Rune::Frost
-                if normal
-                    && self.rune_left > 0.0
-                    && matches!(self.target.pose, Move::Open | Move::Countered) =>
-            {
-                self.rune_left = 0.0;
-                self.rune_flash = true;
-                18
-            }
-            _ => 0,
-        }
+        let mut state = self.rune_target_state();
+        let bonus = state.hit(
+            self.rune,
+            cue,
+            matches!(self.target.pose, Move::Open | Move::Countered),
+        );
+        self.set_rune_target_state(state);
+        bonus
     }
 
     fn rune_tick_damage(&mut self, dt: f32) -> u8 {
-        self.rune_left -= dt;
-        if self.rune_ticks == 0 {
-            if self.rune_left <= 0.0 {
-                self.rune_left = 0.0;
-                self.rune_stacks = 0;
-            }
-            return 0;
-        }
-        let mut damage = 0;
-        while self.rune_ticks > 0 && self.rune_left <= 0.0 {
-            self.rune_ticks -= 1;
-            self.rune_left += 1.0;
-            damage += match self.rune {
-                Rune::Blood => 4,
-                Rune::Venom => 2,
-                _ => 5,
-            };
-        }
-        if self.rune_ticks == 0 {
-            self.rune_left = 0.0;
-        }
+        let mut state = self.rune_target_state();
+        let damage = state.tick_damage(self.rune, dt);
+        self.set_rune_target_state(state);
         damage
     }
 
@@ -1981,6 +2043,52 @@ impl Duel {
         }
     }
 
+    /// Compute the Heavy base for the actual victim before forge/Oath,
+    /// rune/critical scaling and armor; ECHO/Mirror remain inside this base.
+    fn heavy_contact_damage(&self, crimson_marked: bool) -> u8 {
+        self.e_card_damage(
+            self.heavy_damage()
+                + if crimson_marked { 8 } else { 0 }
+                + if self.rage_surge { 10 } else { 0 },
+        )
+    }
+
+    fn target_marks(&self) -> TargetMarks {
+        TargetMarks {
+            crimson_left: self.mark_left,
+        }
+    }
+
+    fn set_target_marks(&mut self, marks: TargetMarks) {
+        self.mark_left = marks.crimson_left;
+    }
+
+    /// The caller must pass the confirmed victim only, after its damage is
+    /// computed. Successful X sequencing remains one player-wide transaction.
+    /// E consumes an actual hit victim's mark, not a miss or an untouched foe.
+    fn confirmed_crimson_contact_on(&mut self, cue: Cue, marks: &mut TargetMarks) {
+        match (self.technique, cue) {
+            (Technique::CrimsonMark, Cue::Light(n, _)) => {
+                if self.combo_hits + 1 == n {
+                    self.combo_hits = n;
+                    if n == 3 {
+                        marks.crimson_left = 6.0;
+                    }
+                } else {
+                    self.combo_hits = 0;
+                }
+            }
+            (Technique::CrimsonMark, Cue::Heavy(_)) => marks.crimson_left = 0.0,
+            _ => {}
+        }
+    }
+
+    fn confirmed_crimson_contact(&mut self, cue: Cue) {
+        let mut marks = self.target_marks();
+        self.confirmed_crimson_contact_on(cue, &mut marks);
+        self.set_target_marks(marks);
+    }
+
     pub fn technique_status(&self) -> String {
         if !self.won && !self.lost {
             match self.gear {
@@ -2164,9 +2272,18 @@ impl Duel {
         (u16::from(damage) * factor / 100).clamp(1, 255) as u8
     }
 
-    fn talent_critical(&mut self, damage: u8, cue: Cue) -> u8 {
+    /// The forge modifies only a leading confirmed contact, before target
+    /// stance. Followup volley waves deliberately do not use this.
+    fn forged_leading_damage(&self, damage: u8) -> u8 {
+        damage.saturating_add(2 * self.forge_weapon)
+    }
+
+    /// Consume one player's critical opportunity for a confirmed leading
+    /// contact. An absent talent is distinct from a scaling multiplier:
+    /// even a zero base damage must remain zero in the no-talent case.
+    fn take_critical_multiplier(&mut self, cue: Cue) -> Option<u16> {
         if !self.talents.has(10) {
-            return damage;
+            return None;
         }
         let upgraded = self.talents.has(11);
         let period = if upgraded { 3 } else { 4 };
@@ -2189,7 +2306,19 @@ impl Duel {
         } else {
             90
         };
-        ((u16::from(damage) * multiplier / 100).clamp(1, 255)) as u8
+        Some(multiplier)
+    }
+
+    /// Apply a previously captured critical result without advancing its
+    /// opportunity again. Target-specific damage still precedes this stage.
+    fn scale_critical_damage(damage: u8, multiplier: Option<u16>) -> u8 {
+        multiplier.map_or(damage, |m| {
+            ((u16::from(damage) * m / 100).clamp(1, 255)) as u8
+        })
+    }
+
+    fn talent_critical(&mut self, damage: u8, cue: Cue) -> u8 {
+        Self::scale_critical_damage(damage, self.take_critical_multiplier(cue))
     }
 
     pub fn ultimate_radius(&self, index: usize) -> f32 {
@@ -3056,7 +3185,9 @@ impl Duel {
         }
         self.riposte_left = (self.riposte_left - dt).max(0.0);
         self.wind_left = (self.wind_left - dt).max(0.0);
-        self.mark_left = (self.mark_left - dt).max(0.0);
+        let mut marks = self.target_marks();
+        marks.advance(dt);
+        self.set_target_marks(marks);
         self.dash_left = (self.dash_left - dt).max(0.0);
         self.dodge_left = (self.dodge_left - dt).max(0.0);
         self.heavy_left = (self.heavy_left - dt).max(0.0);
@@ -3137,11 +3268,7 @@ impl Duel {
                     )
                 }),
                 Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then(|| {
-                    let damage = self.e_card_damage(
-                        self.heavy_damage()
-                            + if self.mark_left > 0.0 { 8 } else { 0 }
-                            + if self.rage_surge { 10 } else { 0 },
-                    );
+                    let damage = self.heavy_contact_damage(self.target_marks().crimson_marked());
                     (self.heavy_radius(), -1.01, damage, Cue::Heavy(damage))
                 }),
                 _ => None,
@@ -3165,6 +3292,78 @@ impl Duel {
             self.queued_link = None;
             self.player = Action::new(next);
         }
+    }
+
+    /// One actual, unblocked leading contact. This is the player-only half
+    /// after damage computation; no target state is inspected or mutated.
+    /// Caller consumes the cast's contact budget and calls this once, even
+    /// if several victims are hit. Never call for missed/blocked/followup
+    /// waves, periodic damage or ultimate pulses. Damage bonuses, target
+    /// marks, runes, armor and stagger still belong to separate resolution.
+    fn apply_confirmed_player_contact(&mut self, cue: Cue) {
+        match (self.technique, cue) {
+            (Technique::Resonance, Cue::Arrow(Shot::Pierce, _)) => {
+                self.mana = (self.mana + 10.0).min(100.0)
+            }
+            (Technique::AshCircle, Cue::Heavy(_)) => {
+                self.dash_left = (self.dash_left - 2.0).max(0.0)
+            }
+            (Technique::EagleEye, Cue::Arrow(Shot::Normal, _)) => {
+                self.dash_left = (self.dash_left - 0.8).max(0.0)
+            }
+            (Technique::ArrowChain, Cue::Arrow(Shot::Pierce, _)) => {
+                self.heavy_left = (self.heavy_left - 3.0).max(0.0)
+            }
+            (Technique::Riposte, Cue::Light(..)) => self.riposte_left = 0.0,
+            (Technique::FollowThrough, Cue::Dash(_)) => {
+                self.heavy_left = (self.heavy_left - 3.0).max(0.0);
+            }
+            (Technique::WindStep, Cue::Dash(_)) => self.wind_left = 0.0,
+            _ => {}
+        }
+        let normal = matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _));
+        let q = matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
+        let e = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _));
+        if self.gear == Gear::Execution {
+            if q && self.relic_ready {
+                self.relic_ready = false;
+                self.relic_hits = 0;
+            }
+            if normal && !self.relic_ready {
+                self.relic_hits += 1;
+                self.relic_ready = self.relic_hits >= 3;
+            }
+        }
+        if self.gear == Gear::Mirror && e {
+            self.relic_ready = false;
+        }
+        if self.gear == Gear::Bastion && e {
+            self.relic_barrier_left = 6.0;
+        }
+        if normal && self.cards.has(Cards::FOCUS) {
+            self.heavy_left = (self.heavy_left - 0.65).max(0.0);
+        }
+        if q && self.cards.has(Cards::AFTERSHOCK) {
+            self.heavy_left = (self.heavy_left - 1.5).max(0.0);
+        }
+        if e && self.cards.has(Cards::ECHO) {
+            self.dash_left = (self.dash_left - 1.5).max(0.0);
+        }
+        if self.kit.hands == SetPiece::Wind
+            && matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _))
+        {
+            self.heavy_left = (self.heavy_left - 0.35).max(0.0);
+        }
+        if self.class == FighterClass::Barbarian && matches!(cue, Cue::Light(..)) {
+            self.rage = (self.rage + 15).min(100);
+        }
+        if matches!(self.weapon, Weapon::Storm | Weapon::Maul) && matches!(cue, Cue::Heavy(_)) {
+            self.dash_left = (self.dash_left - 2.0).max(0.0);
+        }
+        if self.rage_surge && self.technique == Technique::Berserk && matches!(cue, Cue::Heavy(_)) {
+            self.dash_left = (self.dash_left - 2.0).max(0.0);
+        }
+        self.talent_hit(cue);
     }
 
     pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
@@ -3232,7 +3431,7 @@ impl Duel {
                             .unwrap_or(Cue::Arrow(Shot::Volley, damage)),
                     );
                 } else {
-                    let damage = damage.saturating_add(2 * self.forge_weapon);
+                    let damage = self.forged_leading_damage(damage);
                     let damage = if self.gear == Gear::Oath {
                         if matches!(self.target.pose, Move::Open | Move::Countered) {
                             damage + damage / 2
@@ -3268,85 +3467,8 @@ impl Duel {
                         Cue::Arrow(shot, _) => Cue::Arrow(shot, damage),
                         _ => cue,
                     };
-                    match (self.technique, cue) {
-                        (Technique::Resonance, Cue::Arrow(Shot::Pierce, _)) => {
-                            self.mana = (self.mana + 10.0).min(100.0)
-                        }
-                        (Technique::AshCircle, Cue::Heavy(_)) => {
-                            self.dash_left = (self.dash_left - 2.0).max(0.0)
-                        }
-                        (Technique::EagleEye, Cue::Arrow(Shot::Normal, _)) => {
-                            self.dash_left = (self.dash_left - 0.8).max(0.0)
-                        }
-                        (Technique::ArrowChain, Cue::Arrow(Shot::Pierce, _)) => {
-                            self.heavy_left = (self.heavy_left - 3.0).max(0.0)
-                        }
-                        (Technique::Riposte, Cue::Light(..)) => self.riposte_left = 0.0,
-                        (Technique::FollowThrough, Cue::Dash(_)) => {
-                            self.heavy_left = (self.heavy_left - 3.0).max(0.0);
-                        }
-                        (Technique::WindStep, Cue::Dash(_)) => self.wind_left = 0.0,
-                        (Technique::CrimsonMark, Cue::Light(n, _)) => {
-                            if self.combo_hits + 1 == n {
-                                self.combo_hits = n;
-                                if n == 3 {
-                                    self.mark_left = 6.0;
-                                }
-                            } else {
-                                self.combo_hits = 0;
-                            }
-                        }
-                        (Technique::CrimsonMark, Cue::Heavy(_)) => self.mark_left = 0.0,
-                        _ => {}
-                    }
-                    let normal = matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _));
-                    let q = matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
-                    let e = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _));
-                    if self.gear == Gear::Execution {
-                        if q && self.relic_ready {
-                            self.relic_ready = false;
-                            self.relic_hits = 0;
-                        }
-                        if normal && !self.relic_ready {
-                            self.relic_hits += 1;
-                            self.relic_ready = self.relic_hits >= 3;
-                        }
-                    }
-                    if self.gear == Gear::Mirror && e {
-                        self.relic_ready = false;
-                    }
-                    if self.gear == Gear::Bastion && e {
-                        self.relic_barrier_left = 6.0;
-                    }
-                    if normal && self.cards.has(Cards::FOCUS) {
-                        self.heavy_left = (self.heavy_left - 0.65).max(0.0);
-                    }
-                    if q && self.cards.has(Cards::AFTERSHOCK) {
-                        self.heavy_left = (self.heavy_left - 1.5).max(0.0);
-                    }
-                    if e && self.cards.has(Cards::ECHO) {
-                        self.dash_left = (self.dash_left - 1.5).max(0.0);
-                    }
-                    if self.kit.hands == SetPiece::Wind
-                        && matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _))
-                    {
-                        self.heavy_left = (self.heavy_left - 0.35).max(0.0);
-                    }
-                    if self.class == FighterClass::Barbarian && matches!(cue, Cue::Light(..)) {
-                        self.rage = (self.rage + 15).min(100);
-                    }
-                    if matches!(self.weapon, Weapon::Storm | Weapon::Maul)
-                        && matches!(cue, Cue::Heavy(_))
-                    {
-                        self.dash_left = (self.dash_left - 2.0).max(0.0);
-                    }
-                    if self.rage_surge
-                        && self.technique == Technique::Berserk
-                        && matches!(cue, Cue::Heavy(_))
-                    {
-                        self.dash_left = (self.dash_left - 2.0).max(0.0);
-                    }
-                    self.talent_hit(cue);
+                    self.confirmed_crimson_contact(cue);
+                    self.apply_confirmed_player_contact(cue);
                     if let Some(result) = self.damage_target(damage) {
                         outcome = Some(result);
                     } else {
@@ -5009,6 +5131,59 @@ mod new_technique_tests {
         assert_eq!(expiry.technique, Technique::WindStep);
     }
     #[test]
+    fn crimson_mark_target_context_preserves_player_sequence_and_independent_victims() {
+        let mut d = Duel::new(false)
+            .with_technique(Technique::CrimsonMark)
+            .with_equipment(Weapon::Storm, Armor::Ronin)
+            .with_cards(Cards::from_query("echo"));
+        let mut a = TargetMarks::default();
+        let mut b = a;
+        // A connected player sequence still counts once per successful X;
+        // the mark is assigned to the actual recipient of the third hit.
+        d.confirmed_crimson_contact_on(Cue::Light(1, 16), &mut a);
+        d.confirmed_crimson_contact_on(Cue::Light(2, 20), &mut b);
+        d.confirmed_crimson_contact_on(Cue::Light(3, 32), &mut b);
+        assert_eq!(d.combo_hits, 3);
+        assert!(!a.crimson_marked());
+        assert_eq!(b.crimson_left, 6.);
+        assert_eq!(d.heavy_contact_damage(a.crimson_marked()), 9);
+        assert_eq!(d.heavy_contact_damage(b.crimson_marked()), 17);
+        // Hitting A cannot clear B's mark, which independently expires.
+        d.confirmed_crimson_contact_on(Cue::Heavy(9), &mut a);
+        b.advance(0.5);
+        assert_eq!(b.crimson_left, 5.5);
+        d.confirmed_crimson_contact_on(Cue::Heavy(17), &mut b);
+        assert!(!b.crimson_marked());
+        assert_eq!(d.heavy_contact_damage(b.crimson_marked()), 9);
+        // Existing flat Duel state was never mutated by other targets.
+        assert_eq!(d.mark_left, 0.);
+    }
+
+    #[test]
+    fn crimson_heavy_base_precedes_card_forge_and_critical_and_miss_does_not_consume() {
+        let mut d = Duel::new(false)
+            .with_technique(Technique::CrimsonMark)
+            .with_equipment(Weapon::Storm, Armor::Ronin)
+            .with_cards(Cards::from_query("echo"))
+            .with_forge("3", "0")
+            .with_talents(Talents::from_query("3072"));
+        d.target_wait = 10.;
+        d.mark_left = 5.;
+        d.crit_hits = 2;
+        d.player = Action::new(Move::Heavy);
+        d.player.elapsed = HEAVY_CONTACT - 0.01;
+        assert_eq!(d.tick(0.02, 6., 1.), Some(Cue::Miss));
+        assert!(d.mark_left > 0.);
+        assert_eq!(d.crit_hits, 2);
+        d.player = Action::new(Move::Heavy);
+        d.player.elapsed = HEAVY_CONTACT - 0.01;
+        // Storm 12 + mark 8 - Echo 3 + forge 6; critical skill ×2.
+        assert_eq!(d.tick(0.02, 1.5, 1.), Some(Cue::Heavy(46)));
+        assert_eq!(d.crit_hits, 0);
+        assert_eq!(d.mark_left, 0.);
+    }
+
+    #[test]
     fn crimson_mark_requires_three_connected_hits_and_detonates_once() {
         let combo = |middle_reach| {
             let mut d = Duel::new(false)
@@ -5500,6 +5675,211 @@ mod set_tests {
         });
         miss.tick(0.26, 4.0, 1.0);
         assert!((miss.heavy_left - 4.74).abs() < 0.001);
+    }
+}
+
+#[cfg(test)]
+mod confirmed_player_contact_tests {
+    use super::*;
+
+    fn assert_procs_equal(a: &Duel, b: &Duel) {
+        assert_eq!(
+            (
+                a.heavy_left,
+                a.dash_left,
+                a.mana,
+                a.rage,
+                a.riposte_left,
+                a.wind_left
+            ),
+            (
+                b.heavy_left,
+                b.dash_left,
+                b.mana,
+                b.rage,
+                b.riposte_left,
+                b.wind_left
+            ),
+        );
+        assert_eq!(
+            (
+                a.relic_ready,
+                a.relic_hits,
+                a.relic_barrier_left,
+                a.talent_guard_left,
+                a.talent_combo_left,
+                a.talent_evade_left
+            ),
+            (
+                b.relic_ready,
+                b.relic_hits,
+                b.relic_barrier_left,
+                b.talent_guard_left,
+                b.talent_combo_left,
+                b.talent_evade_left
+            ),
+        );
+    }
+
+    fn fixture(class: FighterClass, technique: Technique, gear: Gear) -> Duel {
+        let weapon = match class {
+            FighterClass::Samurai => Weapon::Storm,
+            FighterClass::Barbarian => Weapon::Maul,
+            FighterClass::Archer => Weapon::Longbow,
+            FighterClass::Mage => Weapon::RuneStaff,
+        };
+        let mut d = Duel::equipped(false, gear)
+            .with_class(class)
+            .with_technique(technique)
+            .with_equipment(weapon, Armor::Ronin)
+            .with_cards(Cards::from_query("focus,aftershock,echo"))
+            .with_kit(Kit {
+                hands: SetPiece::Wind,
+                ..Default::default()
+            })
+            .with_talents(Talents::from_query("63"));
+        d.target_wait = 10.;
+        d.heavy_left = 7.;
+        d.dash_left = 6.;
+        d.mana = 55.;
+        d.rage = 60;
+        d.rage_surge = class == FighterClass::Barbarian;
+        d.riposte_left = if class == FighterClass::Samurai {
+            3.
+        } else {
+            0.
+        };
+        d.wind_left = 2.;
+        d.talent_guard_left = 3.;
+        d.talent_combo_left = 4.;
+        d.talent_evade_left = 3.;
+        d.relic_hits = 2;
+        d.relic_ready = gear != Gear::Execution;
+        d
+    }
+
+    // Install an already-committed action at its real contact boundary,
+    // or an actual projectile-contact message from the ranged adapter.
+    fn stage(d: &mut Duel, skill: u8) {
+        if (d.class == FighterClass::Archer) || (d.class == FighterClass::Mage && skill != 2) {
+            let shot = [Shot::Normal, Shot::Pierce, Shot::Volley][skill as usize];
+            d.ranged_hit = Some((shot, 1.));
+        } else {
+            let (pose, contact) = [
+                (Move::Light(1), LIGHT_CONTACT),
+                (Move::Dash, 0.235),
+                (Move::Heavy, HEAVY_CONTACT),
+            ][skill as usize];
+            d.player = Action::new(pose);
+            d.player.elapsed = contact - 0.005;
+            d.player_spell_distance = 1.;
+        }
+    }
+
+    #[test]
+    fn actual_duel_contact_and_one_player_only_transaction_match_for_all_class_procs() {
+        for (class, techniques) in [
+            (
+                FighterClass::Samurai,
+                &[
+                    Technique::Riposte,
+                    Technique::FollowThrough,
+                    Technique::WindStep,
+                ][..],
+            ),
+            (
+                FighterClass::Barbarian,
+                &[Technique::Berserk, Technique::FollowThrough][..],
+            ),
+            (
+                FighterClass::Archer,
+                &[Technique::EagleEye, Technique::ArrowChain][..],
+            ),
+            (
+                FighterClass::Mage,
+                &[Technique::Resonance, Technique::AshCircle][..],
+            ),
+        ] {
+            for &technique in techniques {
+                for gear in [Gear::Standard, Gear::Execution, Gear::Mirror, Gear::Bastion] {
+                    for skill in 0..3 {
+                        let mut normal = fixture(class, technique, gear);
+                        stage(&mut normal, skill);
+                        let mut isolated = normal.clone();
+                        let hp = normal.target_hp;
+                        let actual = normal.tick(0.01, 1., 1.).expect("contact");
+                        assert!(
+                            normal.target_hp < hp,
+                            "{:?} {:?} {}",
+                            class,
+                            technique,
+                            skill
+                        );
+                        isolated.tick_player_timers(0.01);
+                        // No target mark/rune/stagger/damage side effect in the
+                        // player transaction, even if caller resolves several victims.
+                        let target_hp = isolated.target_hp;
+                        let target_pose = isolated.target.pose;
+                        isolated.rune_left = 3.;
+                        isolated.rune_ticks = 2;
+                        isolated.mark_left = 5.;
+                        isolated.combo_hits = 2;
+                        isolated.archer_mark_left = 4.;
+                        isolated.apply_confirmed_player_contact(actual);
+                        assert_procs_equal(&normal, &isolated);
+                        assert_eq!(isolated.target_hp, target_hp);
+                        assert_eq!(isolated.target.pose, target_pose);
+                        assert_eq!(
+                            (
+                                isolated.rune_left,
+                                isolated.rune_ticks,
+                                isolated.mark_left,
+                                isolated.combo_hits,
+                                isolated.archer_mark_left
+                            ),
+                            (3., 2, 5., 2, 4.)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn missed_blocked_and_followup_contacts_do_not_apply_player_transaction() {
+        let mut missed = fixture(
+            FighterClass::Samurai,
+            Technique::FollowThrough,
+            Gear::Execution,
+        );
+        stage(&mut missed, 1);
+        let mut no_contact = missed.clone();
+        no_contact.tick_player_timers(0.01);
+        assert_eq!(missed.tick(0.01, 20., 1.), Some(Cue::Miss));
+        assert_procs_equal(&missed, &no_contact);
+
+        let mut blocked = fixture(FighterClass::Samurai, Technique::Riposte, Gear::Execution);
+        blocked.shield = true;
+        blocked.target = Action::new(Move::Guard);
+        blocked.target_bearing = 1.;
+        stage(&mut blocked, 0);
+        let mut no_contact = blocked.clone();
+        no_contact.tick_player_timers(0.01);
+        assert_eq!(blocked.tick(0.01, 1., 1.), Some(Cue::ShieldBlock));
+        assert_procs_equal(&blocked, &no_contact);
+
+        let mut follow = fixture(FighterClass::Archer, Technique::ArrowChain, Gear::Mirror);
+        stage(&mut follow, 2);
+        follow.ranged_followup = true;
+        let mut no_contact = follow.clone();
+        no_contact.tick_player_timers(0.01);
+        let hp = follow.target_hp;
+        assert!(matches!(
+            follow.tick(0.01, 4., 1.),
+            Some(Cue::Arrow(Shot::Volley, _))
+        ));
+        assert!(follow.target_hp < hp, "followup deals its own real damage");
+        assert_procs_equal(&follow, &no_contact);
     }
 }
 
@@ -6050,6 +6430,92 @@ mod boss_relic_tests {
 
 #[cfg(test)]
 mod rune_tests {
+    #[test]
+    fn each_actual_victim_owns_its_rune_clock_and_contact_stance() {
+        let mut a = RuneTargetState::default();
+        let mut b = a;
+        let x = Cue::Light(1, 16);
+        let q = Cue::Dash(31);
+        let e = Cue::Heavy(15);
+
+        // Blood on two different targets must not share stacking.
+        a.hit(Rune::Blood, x, false);
+        a.hit(Rune::Blood, x, false);
+        b.hit(Rune::Blood, x, false);
+        assert_eq!((a.stacks, b.stacks), (2, 1));
+        a.hit(Rune::Blood, x, false);
+        assert_eq!((a.ticks, b.ticks), (3, 0));
+        assert_eq!(a.tick_damage(Rune::Blood, 1.), 4);
+        assert_eq!(b.tick_damage(Rune::Blood, 1.), 0);
+        assert_eq!((a.ticks, b.stacks), (2, 1));
+
+        // Ember detonates only the marked victim; separate clocks are
+        // independent and a consumed burn cannot be reused.
+        let mut a = RuneTargetState::default();
+        let mut b = a;
+        a.hit(Rune::Ember, q, false);
+        b.hit(Rune::Ember, q, false);
+        assert_eq!(a.tick_damage(Rune::Ember, 1.), 5);
+        assert_eq!(a.hit(Rune::Ember, e, false), 13);
+        assert_eq!(a.hit(Rune::Ember, e, false), 0);
+        assert_eq!(b.hit(Rune::Ember, e, false), 18);
+
+        let mut a = RuneTargetState::default();
+        let mut b = a;
+        a.hit(Rune::Frost, e, false);
+        b.hit(Rune::Frost, e, false);
+        assert_eq!(a.hit(Rune::Frost, x, false), 0);
+        assert_eq!(b.hit(Rune::Frost, x, true), 18);
+        assert_eq!(a.frost_walk_scale(Rune::Frost), 0.65);
+        assert_eq!(b.frost_walk_scale(Rune::Frost), 1.);
+        assert_eq!(b.hit(Rune::Frost, x, true), 0);
+        assert_eq!(a.hit(Rune::Frost, x, true), 18);
+
+        let mut a = RuneTargetState::default();
+        let mut b = a;
+        a.hit(Rune::Venom, x, false);
+        assert_eq!(a.tick_damage(Rune::Venom, 2.), 4);
+        assert_eq!(b.tick_damage(Rune::Venom, 2.), 0);
+        assert_eq!((a.ticks, b.ticks), (2, 0));
+    }
+
+    #[test]
+    fn flat_duel_rune_adapter_matches_target_context_and_keeps_stance_explicit() {
+        for rune in [
+            Rune::None,
+            Rune::Blood,
+            Rune::Venom,
+            Rune::Ember,
+            Rune::Frost,
+        ] {
+            for pose in [Move::Idle, Move::Open, Move::Countered, Move::Guard] {
+                let mut d = Duel::new(false).with_rune(rune);
+                let mut r = RuneTargetState::default();
+                d.target = Action::new(pose);
+                for (cue, dt) in [
+                    (Cue::Light(1, 16), 0.1),
+                    (Cue::Light(2, 20), 0.2),
+                    (Cue::Light(3, 32), 1.0),
+                    (Cue::Dash(31), 0.3),
+                    (Cue::Heavy(15), 0.4),
+                    (Cue::Light(1, 16), 2.0),
+                    (Cue::Arrow(Shot::Normal, 9), 5.0),
+                ] {
+                    let before = d.target.pose;
+                    assert_eq!(
+                        d.rune_hit(cue),
+                        r.hit(rune, cue, matches!(pose, Move::Open | Move::Countered))
+                    );
+                    assert_eq!(d.rune_target_state(), r);
+                    assert_eq!(d.rune_tick_damage(dt), r.tick_damage(rune, dt));
+                    assert_eq!(d.rune_target_state(), r);
+                    assert_eq!(d.frost_walk_scale(), r.frost_walk_scale(rune));
+                    assert_eq!(d.target.pose, before);
+                }
+            }
+        }
+    }
+
     use super::*;
     fn hit(d: &mut Duel, action: Move, distance: f32, target: Move) -> Option<Cue> {
         d.target_wait = 100.0;
@@ -6909,6 +7375,65 @@ mod expanded_tree_tests {
             assert_eq!(d.player_hp, d.max_hp() - magic);
         }
     }
+    #[test]
+    fn one_critical_result_can_scale_different_damage_without_advancing_twice() {
+        for mask in ["0", "1024", "3072"] {
+            for prior in 0..3 {
+                for cue in [
+                    Cue::Light(1, 20),
+                    Cue::Dash(20),
+                    Cue::Heavy(20),
+                    Cue::Arrow(Shot::Normal, 20),
+                    Cue::Arrow(Shot::Pierce, 20),
+                    Cue::Arrow(Shot::Volley, 20),
+                ] {
+                    let mut shared = Duel::new(false).with_talents(Talents::from_query(mask));
+                    shared.crit_hits = prior;
+                    let independent = shared.clone();
+                    let multiplier = shared.take_critical_multiplier(cue);
+                    let expected = match mask {
+                        "0" => None,
+                        "1024" if prior < 3 => Some(90),
+                        "3072" if prior < 2 => Some(80),
+                        "3072"
+                            if matches!(
+                                cue,
+                                Cue::Dash(_)
+                                    | Cue::Heavy(_)
+                                    | Cue::Arrow(Shot::Pierce | Shot::Volley, _)
+                            ) =>
+                        {
+                            Some(200)
+                        }
+                        _ => Some(175),
+                    };
+                    assert_eq!(multiplier, expected);
+                    let count = shared.crit_hits;
+                    let flash = shared.crit_flash;
+                    // Independent real target damage may differ due to rune,
+                    // stance or armor; only one player-wide proc was consumed.
+                    for damage in 0..=u8::MAX {
+                        let mut normal = independent.clone();
+                        let normal_damage = normal.talent_critical(damage, cue);
+                        let actual = Duel::scale_critical_damage(damage, multiplier);
+                        assert_eq!(actual, normal_damage);
+                        assert_eq!(normal.crit_hits, count);
+                        assert_eq!(normal.crit_flash, flash);
+                        assert_eq!(shared.crit_hits, count);
+                    }
+                }
+            }
+        }
+        let mut d = Duel::new(false).with_talents(Talents::from_query("1024"));
+        d.crit_hits = 3;
+        assert_eq!(d.take_critical_multiplier(Cue::Heavy(20)), Some(175));
+        assert_eq!(d.crit_hits, 0);
+        assert_eq!(d.crit_flash, 0.85);
+        let d = Duel::new(false).with_forge("3", "0");
+        assert_eq!(d.forged_leading_damage(20), 26);
+        assert_eq!(d.forged_leading_damage(255), 255);
+    }
+
     #[test]
     fn critical_hits_count_actual_landed_attacks_and_reduce_other_hits() {
         let mut d = ready(FighterClass::Archer, "1024");

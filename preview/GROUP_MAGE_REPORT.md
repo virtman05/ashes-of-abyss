@@ -48,3 +48,18 @@ HP85→76, mana83 after cost/regeneration, CD4.75. No missing socket, HTTP or
 page errors; all separate saves unchanged. Initial test reset at already-zero
 clock swallowed X in the same frame; test pacing corrected, no game change.
 Full group campaign, gear and F still not enabled.
+
+## 35b4b90 V2 browser regression and targeted fix
+
+Real browser launch from actual animated staff sampled a lateral muzzle
+(-1.014, 1.458, 2.946) and the old parallel root-facing direction missed both
+opponents; projectile expired without fake damage. Earlier actual frame
+cadence had sampled a different muzzle and hit. The isolated gated-group
+fix aims once from real muzzle to nearest living enemy in committed facing
+cone (dot >0.25, stable index tie), falls back to original heading if none,
+then uses unchanged swept projectile collision/range. No homing, no instant
+damage, no new snapshot field, no shared changes to ordinary Duel. New test
+reproduces lateral socket, validates the live V2 wave, checks real contact13
+and separate rear-target fallback miss/expiry. Native/WASM pass; exact
+browser recheck of the fixed binary is still needed. E locked center and C
+remain unchanged.

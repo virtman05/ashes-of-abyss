@@ -43,6 +43,7 @@ jobs:
           rustc --test preview/src/samurai/duel.rs -o "$RUNNER_TEMP/duel-tests"
           "$RUNNER_TEMP/duel-tests"
           cargo test --locked --manifest-path preview/tests/checkpoint-codec/Cargo.toml
+          cargo test --locked --manifest-path preview/tests/checkpoint-codec/Cargo.toml --features group-core
           bash preview/tests/run-combat-matrix.sh "$RUNNER_TEMP/combat-matrix" 1800
           python3 -m pip install --quiet jsonschema==4.26.0
           bash preview/echo-protocol/run-tests.sh

@@ -13,7 +13,7 @@ const scenes=[
 (async()=>{
  const options={headless:true};if(process.env.CHROMIUM_SPARTICUZ==='1'){const C=require('@sparticuz/chromium').default;options.executablePath=await C.executablePath();options.args=C.args;}else if(process.env.CHROMIUM_PATH)options.executablePath=process.env.CHROMIUM_PATH;
  const browser=await chromium.launch(options);const c=await browser.newContext({viewport:{width:960,height:720}});
- const p=await c.newPage(),errors=[],logs=[];
+ const p=await c.newPage(),errors=[],logs=[];const cdp=await c.newCDPSession(p);
  p.on('console',m=>{logs.push(m.text());});
  p.on('pageerror',e=>{if(!e.message.startsWith('Using exceptions for control flow'))errors.push(String(e))});
  p.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url())});fs.mkdirSync(out,{recursive:true});
@@ -25,7 +25,8 @@ const scenes=[
     if(Date.now()>end)throw Error('rig not ready '+name+' '+logs.slice(-15).join('\n'));await p.waitForTimeout(100);
    }
    await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r)))));
-   await p.screenshot({path:out+'/'+name+'.png'});
+   const screenshot=await cdp.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,fromSurface:true});
+   fs.writeFileSync(out+'/'+name+'.png',Buffer.from(screenshot.data,'base64'));
    const info=await p.locator('canvas').evaluate(e=>({w:e.width,h:e.height}));assert.deepEqual(info,{w:960,h:720});
    console.log('actual rendered scene',name,form,info);
   }

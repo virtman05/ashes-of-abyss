@@ -592,7 +592,21 @@ impl GroupTraining {
             return;
         };
         let direction = if self.player.class == FighterClass::Mage {
-            self.facing
+            // Staff socket can move laterally by over a metre during animated
+            // casting. A parallel ray along the root heading would miss a foe
+            // directly ahead, depending on sampling cadence. Aim once from
+            // the actual muzzle toward a living target in the committed cone.
+            // No target behind the player and no homing after release.
+            let root = self.player.player_location;
+            self.enemies
+                .iter()
+                .filter(|e| e.alive() && dot(self.facing, unit(sub(e.position, root))) > 0.25)
+                .min_by(|a, b| {
+                    length(sub(a.position, root)).total_cmp(&length(sub(b.position, root)))
+                })
+                .map(|e| unit(sub(e.position, nock)))
+                .filter(|dir| *dir != [0., 0.])
+                .unwrap_or(self.facing)
         } else {
             self.enemies
                 .iter()
@@ -1059,6 +1073,70 @@ mod tests {
         g.player = GroupTraining::mage_core().player;
         g.player.player_location = P;
         g
+    }
+
+    #[test]
+    fn mage_staff_lateral_socket_aims_in_committed_cone_once() {
+        // Observed real animated staff release of 35b4b90: root (0,3.8),
+        // muzzle x=-1.014,z=2.946 (occasional frame cadence). Its parallel
+        // root ray misses; actual muzzle->front-enemy aim must still fly/hit.
+        let mut g = GroupTraining::mage_core();
+        let root = g.player.player_location;
+        let muzzle = [-1.014, 2.946];
+        let facing = unit(sub(g.enemies[0].position, root));
+        assert!(g.begin_input(
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            facing
+        ));
+        let mut released = false;
+        let mut hits = 0;
+        for _ in 0..28 {
+            let e = g.resolve_after_move_with_socket(DT, root, Some((muzzle, 1.458)));
+            if e.release.is_some() {
+                released = true;
+                assert_eq!(e.hits, [0, 0]);
+                assert_eq!(g.flights()[0].origin, muzzle);
+                assert!((g.flights()[0].release_height - 1.458).abs() < 0.001);
+                assert!(
+                    length(sub(
+                        g.flights()[0].direction,
+                        unit(sub(g.enemies[0].position, muzzle))
+                    )) < 0.001
+                );
+                assert!(g.validates_full_training_snapshot());
+            }
+            hits += e.hits[0];
+        }
+        assert!(released);
+        assert_eq!(hits, 13);
+        assert_eq!(g.enemies[1].hp, 112);
+        // No target in facing cone: projectile follows original heading,
+        // misses/expiries, never switches toward a target behind caster.
+        let mut g = GroupTraining::mage_core();
+        let root = g.player.player_location;
+        let facing = [0., 1.];
+        assert!(g.begin_input(
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            facing
+        ));
+        let mut misses = 0;
+        for _ in 0..40 {
+            let e = g.resolve_after_move_with_socket(DT, root, Some(([0.8, root[1]], 1.2)));
+            if e.release.is_some() {
+                assert_eq!(g.flights()[0].direction, facing);
+                assert_eq!(e.hits, [0, 0]);
+            }
+            assert_eq!(e.hits, [0, 0]);
+            misses += e.missed_waves;
+        }
+        assert_eq!(misses, 1);
+        assert!(g.flights().is_empty());
     }
 
     #[test]

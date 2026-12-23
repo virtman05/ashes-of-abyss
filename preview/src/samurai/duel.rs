@@ -1534,7 +1534,9 @@ impl Duel {
         if self.won || self.lost {
             return None;
         }
-        if (self.is_king() && self.boss_phase == 3 || self.mini && self.stalker)
+        if (self.is_king() && self.boss_phase == 3
+            || self.mini && self.stalker
+            || self.obsidian_knight() && self.boss_phase == 3)
             && self.target.pose == Move::CloseSlash(1)
         {
             return Some(Cue::CloseWarning(1));
@@ -1670,7 +1672,7 @@ impl Duel {
         };
         let echo = match self.class {
             FighterClass::Samurai | FighterClass::Barbarian => {
-                "Вторая печать · новый круг, прерви E"
+                "Вторая печать · новый круг, прерви Q/E"
             }
             FighterClass::Archer => "Вторая печать · новый круг, пробей Q",
             FighterClass::Mage => "Вторая печать · новый круг, прерви Q/E",
@@ -1791,7 +1793,15 @@ impl Duel {
         use Move::*;
         let phase = self.boss_phase;
         let n = self.elite_pattern % 3;
-        let pose = if distance <= 1.73 {
+        let pose = if self.executioner()
+            && n == 1
+            && distance <= 1.9
+            && matches!(self.player.pose, Move::Light(3))
+        {
+            // Astra PR#2: warn and punish the committed third light,
+            // never change a windup already in progress.
+            Cleave
+        } else if distance <= 1.73 {
             let cycle = if self.executioner() {
                 match phase {
                     1 => [Cleave, Windup, AreaWindup],
@@ -2570,7 +2580,10 @@ impl Duel {
     }
 
     fn target_action_duration(&self) -> f32 {
-        if self.mini && self.mage && self.target.pose == Move::Countered {
+        if self.mini
+            && (self.mage || self.elite && !self.chapter2)
+            && self.target.pose == Move::Countered
+        {
             return 1.8;
         }
         if self.target.pose == Move::Open {
@@ -3959,7 +3972,11 @@ impl Duel {
                 let guarded = self.shield
                     && self.target.pose == Move::Guard
                     && incoming.map_or(self.target_bearing, |(_, bearing)| bearing) >= 0.25;
-                let interrupts = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Pierce, _))
+                let interrupts = (self.mini
+                    && self.mage
+                    && self.target.pose == Move::EchoCast
+                    && matches!(cue, Cue::Dash(_)))
+                    || matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Pierce, _))
                     || (guarded
                         && self.class == FighterClass::Barbarian
                         && self.talent_combo_left > 0.0
@@ -4197,6 +4214,10 @@ impl Duel {
                     outcome = Some(
                         self.resolve_confirmed_barbarian_block(direct, self.mini || self.boss),
                     );
+                    if self.mini && self.elite && !self.chapter2 && !self.lost {
+                        self.target = Action::new(Move::Countered);
+                        self.target_wait = 0.30;
+                    }
                 } else if self.class == FighterClass::Samurai
                     && !area
                     && !spell
@@ -4292,6 +4313,18 @@ impl Duel {
                 self.target_missed = true;
                 outcome = Some(Cue::LungeMiss);
             } else if area || nova || cleave {
+                // Astra PR#2: a safe side escape within the marked blade's
+                // reach rewards pursuit, but neither a distant whiff nor a
+                // hit in its actual lane can refresh Q.
+                if cleave
+                    && self.executioner()
+                    && self.melee_boss()
+                    && bearing >= 0.0
+                    && distance <= CLEAVE_REACH
+                    && across > CLEAVE_HALF_WIDTH
+                {
+                    self.dash_left = 0.0;
+                }
                 self.target_missed = self.melee_boss();
                 outcome = Some(Cue::AreaBlast);
             }
@@ -4372,6 +4405,15 @@ impl Duel {
                     && ((state == Move::Windup && distance <= 3.2)
                         || (self.boss_phase == 3 && state == Move::Lunge && distance <= 2.0))
                     && !self.target_missed
+                {
+                    outcome.get_or_insert(Cue::CleaveWarning);
+                    Move::Cleave
+                } else if self.obsidian_knight()
+                    && self.boss_phase == 3
+                    && state == Move::CloseSlash(1)
+                    && !self.target_missed
+                    && distance <= 1.9
+                    && self.target_bearing >= 0.2
                 {
                     outcome.get_or_insert(Cue::CleaveWarning);
                     Move::Cleave
@@ -10254,5 +10296,88 @@ mod adaptive_ash_eater_tests {
             serde_json::to_string(&resumed.checkpoint_copy()).unwrap(),
             serde_json::to_string(&d.checkpoint_copy()).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod astra_pr2_complement_tests {
+    use super::*;
+    #[test]
+    fn executioner_reads_third_light_and_refunds_only_close_side_escape() {
+        let mut d = Duel::new(false).with_mini(true);
+        d.elite_pattern = 1;
+        d.target_wait = 0.0;
+        d.player = Action::new(Move::Light(3));
+        d.tick(0.01, 1.4, 1.0);
+        assert_eq!(d.target.pose, Move::Cleave);
+        for (distance, bearing, refund) in [
+            (2.0, 0.0, true),
+            (5.0, 0.0, false),
+            (2.0, 1.0, false),
+            (2.0, -0.5, false),
+        ] {
+            let mut x = Duel::new(false).with_mini(true);
+            x.dash_left = 4.0;
+            x.target_bearing = bearing;
+            x.target = Action::new(Move::Cleave);
+            x.target.elapsed = CLEAVE_CONTACT - 0.005;
+            x.tick(0.01, distance, 1.0);
+            assert_eq!(x.dash_left == 0., refund);
+        }
+    }
+    #[test]
+    fn coffin_real_block_and_parry_reward_long_opening_not_other_guards() {
+        for c in [FighterClass::Samurai, FighterClass::Barbarian] {
+            let mut d = Duel::new(false)
+                .with_elite_guard(true)
+                .with_mini(true)
+                .with_class(c);
+            d.target = Action::new(Move::Windup);
+            d.target.elapsed = 0.565;
+            d.player = Action::new(Move::Parry);
+            d.player.elapsed = 0.12;
+            let cue = d.tick(0.01, 1.4, 1.0);
+            assert!(matches!(cue, Some(Cue::Block(_) | Cue::Parry)));
+            assert_eq!(d.target.pose, Move::Countered);
+            assert_eq!(d.target_action_duration(), 1.8);
+        }
+        let mut ordinary = Duel::new(false).with_elite_guard(true);
+        ordinary.target = Action::new(Move::Countered);
+        assert_eq!(
+            ordinary.target_action_duration(),
+            ordinary.target.duration()
+        );
+    }
+    #[test]
+    fn melee_q_only_interrupts_ash_second_seal() {
+        for pose in [Move::Cast, Move::EchoCast] {
+            let mut d = Duel::new(false).with_mage(true).with_mini(true);
+            d.target = Action::new(pose);
+            d.player = Action::new(Move::Dash);
+            d.player.elapsed = 0.23;
+            let cue = d.tick(0.01, 1.2, 1.0);
+            assert_eq!(cue == Some(Cue::CastInterrupted), pose == Move::EchoCast);
+            assert_eq!(d.target.pose == Move::Countered, pose == Move::EchoCast);
+            if pose == Move::EchoCast {
+                assert_eq!(d.target_action_duration(), 1.8);
+            }
+        }
+    }
+    #[test]
+    fn obsidian_phase_three_close_chain_has_delayed_second_warning() {
+        let mut k = Duel::new(false)
+            .with_elite_guard(true)
+            .with_chapter2(true, false)
+            .with_mini(true)
+            .with_practice_phase("3");
+        k.target = Action::new(Move::CloseSlash(1));
+        k.target.elapsed = k.target.duration();
+        k.target.contact_done = true;
+        let hp = k.player_hp;
+        k.tick(0.01, 1.3, 1.0);
+        assert_eq!(k.target.pose, Move::Cleave);
+        assert_eq!(k.target.elapsed, 0.0);
+        assert_eq!(k.player_hp, hp);
+        assert_eq!(k.active_boss_warning(), Some(Cue::CleaveWarning));
     }
 }

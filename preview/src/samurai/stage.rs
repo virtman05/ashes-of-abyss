@@ -1618,6 +1618,9 @@ pub(super) fn update_view(
                 "Быстрый замах · не дай начать тяжёлую связку".to_owned()
             }
             Cue::LungeMiss if duel.executioner() => "Палач промахнулся".to_owned(),
+            Cue::CloseWarning(1) if duel.obsidian_knight() && duel.elite_phase() == 3 => {
+                "Рыцарь: первый удар · если рядом, следом клинок".to_owned()
+            }
             Cue::Windup if duel.obsidian_knight() => {
                 "Стойка рыцаря · не сбить, уклонись или защищайся".to_owned()
             }
@@ -1643,6 +1646,12 @@ pub(super) fn update_view(
         if let Some(remaining) = duel.ash_interrupt_remaining() {
             text = format!("Печать сорвана · контратака {:.1} с", remaining);
         }
+    }
+    if duel.mini && duel.elite && !duel.chapter2 && duel.target.pose == Move::Countered {
+        text = format!(
+            "Стойка стража раскрыта · {:.1} с",
+            (1.8 - duel.target.elapsed).max(0.0)
+        );
     }
     if duel.boss {
         match ongoing {

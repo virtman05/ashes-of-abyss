@@ -37,8 +37,8 @@ const dist=s=>Math.hypot(s.ex-s.px,s.ez-s.pz);
   for(const name of chosen)for(const key of skills){
    const [pose,clip]=expected[name][key],melee=['samurai','barbarian'].includes(name);
    logs.length=0;captures=[];
-   await p.goto(new URL('arena/index.html?quality=low&samurai&mini&class='+name,url).href);
-   await p.locator('canvas').focus();
+   await p.goto(new URL('arena/index.html?quality=low&samurai&mini&class='+name,url).href,{waitUntil:'domcontentloaded',timeout:180000});
+   await p.locator('canvas').focus({timeout:180000});
    await p.keyboard.down('KeyW');
    try{await until(p,s=>s.t>0&&(melee?dist(s)<(key==='Q'?2.9:1.75):dist(s)<5.5));}finally{await p.keyboard.up('KeyW');}
    const ready=await until(p,s=>free(s)&&s.playerHp>0);

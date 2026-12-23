@@ -7,7 +7,7 @@
 #![cfg_attr(not(test), allow(dead_code))]
 use super::*;
 
-const VERSION: u8 = 2;
+const VERSION: u8 = 4;
 const MAX_FLIGHTS: usize = 8;
 const HANDOFF_GRACE: f32 = 0.60;
 const BODY_SEPARATION: f32 = 1.05;
@@ -124,6 +124,8 @@ pub struct Enemy {
     pub elapsed: f32,
     recovery_for: f32,
     pub recovery_contacted: bool,
+    marks: TargetMarks,
+    rune: RuneTargetState,
 }
 impl Enemy {
     fn new(kind: EnemyKind, position: Point) -> Self {
@@ -136,12 +138,18 @@ impl Enemy {
             elapsed: 0.0,
             recovery_for: 0.0,
             recovery_contacted: false,
+            marks: TargetMarks::default(),
+            rune: RuneTargetState::default(),
         }
     }
     fn enter(&mut self, pose: EnemyPose) {
         self.pose = pose;
         self.elapsed = 0.0;
         self.recovery_contacted = false;
+        if pose == EnemyPose::Down {
+            self.marks = TargetMarks::default();
+            self.rune = RuneTargetState::default();
+        }
     }
     fn recover(&mut self, duration: f32, contacted: bool) {
         self.enter(EnemyPose::Recovery);
@@ -166,6 +174,8 @@ pub struct EnemyContact {
 pub struct FrameEvents {
     /// Actual damage, capped at remaining HP, independently for each enemy.
     pub hits: [u16; 2],
+    /// Damage from victim-local timed effects, included in hits above.
+    pub periodic_hits: [u16; 2],
     pub player_contact: Option<PlayerContact>,
     pub incoming: Option<EnemyContact>,
     pub warning: Option<usize>,
@@ -298,6 +308,12 @@ impl GroupTraining {
             next_wave: 0,
             cast_center: None,
         }
+    }
+
+    #[cfg(test)]
+    fn with_test_rune(mut self, rune: Rune) -> Self {
+        self.player.rune = rune;
+        self
     }
 
     pub fn player(&self) -> &Duel {
@@ -469,6 +485,26 @@ impl GroupTraining {
         let dt = dt.min(0.05);
         self.player.player_location = position;
         self.player.tick_player_timers(dt);
+        // Advance each victim's periodic clock once. Damage is applied after
+        // actual direct contacts, just as in Duel. A dead victim drops its
+        // queued tick, and a fresh contact cannot repeat the old tick.
+        let mut periodic_due = [0; 2];
+        for (i, enemy) in self
+            .enemies
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, e)| e.alive())
+        {
+            enemy.rune.flash = false;
+            periodic_due[i] = enemy.rune.tick_damage(self.player.rune, dt);
+        }
+        // Each live victim owns its mark clock. The sentinel Duel never
+        // receives a target mark, and its player clocks run only once.
+        if self.player.class == FighterClass::Archer {
+            for enemy in self.enemies.iter_mut().filter(|e| e.alive()) {
+                enemy.marks.advance_archer(dt);
+            }
+        }
         self.player.advance_player_action(dt);
         let release_action = self.player.player;
         self.grace = (self.grace - dt).max(0.0);
@@ -508,7 +544,8 @@ impl GroupTraining {
             if area {
                 for (i, eligible) in candidates.iter().enumerate() {
                     if eligible.is_some() {
-                        melee_hits[i] = self.damage_enemy(i, contact);
+                        let resolved = self.with_enemy_rune(i, contact);
+                        melee_hits[i] = self.damage_enemy(i, resolved);
                         events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
                     }
                 }
@@ -521,7 +558,8 @@ impl GroupTraining {
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(i, _)| i);
                 if let Some(i) = pick {
-                    melee_hits[i] = self.damage_enemy(i, contact);
+                    let resolved = self.with_enemy_rune(i, contact);
+                    melee_hits[i] = self.damage_enemy(i, resolved);
                     events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
                 }
             }
@@ -539,6 +577,14 @@ impl GroupTraining {
             } else {
                 contact.cue
             });
+        }
+
+        for (i, due) in periodic_due.iter().copied().enumerate() {
+            if due > 0 && self.enemies[i].alive() {
+                self.enemies[i].rune.flash = true;
+                events.periodic_hits[i] = self.damage_enemy_hp(i, due);
+                events.hits[i] = events.hits[i].saturating_add(events.periodic_hits[i]);
+            }
         }
 
         // Defeating/interruption happens before the enemy contact in the same
@@ -677,9 +723,15 @@ impl GroupTraining {
                     .take_player_contact(Some((wave.shot, bearing)), wave.followup)
                     .unwrap();
                 if !wave.followup {
-                    contact.damage = contact
-                        .damage
-                        .saturating_add(self.player.archer_combo_hit(contact.cue, wave.linked));
+                    contact = self.with_enemy_rune(i, contact);
+                    contact.damage =
+                        contact
+                            .damage
+                            .saturating_add(self.player.archer_combo_hit_on(
+                                contact.cue,
+                                wave.linked,
+                                &mut self.enemies[i].marks,
+                            ));
                 }
                 contact.cue = Cue::Arrow(wave.shot, contact.damage);
                 let damage = self.damage_enemy(i, contact);
@@ -706,9 +758,23 @@ impl GroupTraining {
         self.grace = self.grace.max(HANDOFF_GRACE);
     }
 
-    fn damage_enemy(&mut self, index: usize, contact: PlayerContact) -> u16 {
+    fn with_enemy_rune(&mut self, index: usize, mut contact: PlayerContact) -> PlayerContact {
+        let enemy = &mut self.enemies[index];
+        // The group model's interrupted/parried recovery is its real
+        // counter window. A completed ordinary strike is not open.
+        let open = enemy.pose == EnemyPose::Recovery && !enemy.recovery_contacted;
+        contact.damage =
+            contact
+                .damage
+                .saturating_add(enemy.rune.hit(self.player.rune, contact.cue, open));
+        contact
+    }
+
+    /// HP/contact death only. Periodic damage must not produce a stagger,
+    /// interrupt an enemy warning or trigger any player's contact resources.
+    fn damage_enemy_hp(&mut self, index: usize, damage: u8) -> u16 {
         let e = &mut self.enemies[index];
-        let damage = u16::from(contact.damage).min(e.hp);
+        let damage = u16::from(damage).min(e.hp);
         e.hp -= damage;
         let token = self.active == Some(index);
         if e.hp == 0 {
@@ -716,7 +782,17 @@ impl GroupTraining {
             if token {
                 self.release_token();
             }
-        } else if e.pose == EnemyPose::Windup
+        }
+        damage
+    }
+
+    fn damage_enemy(&mut self, index: usize, contact: PlayerContact) -> u16 {
+        let damage = self.damage_enemy_hp(index, contact.damage);
+        let e = &mut self.enemies[index];
+        if !e.alive() {
+            return damage;
+        }
+        if e.pose == EnemyPose::Windup
             && matches!(contact.cue, Cue::Heavy(_) | Cue::Arrow(Shot::Pierce, _))
         {
             // A committed ordinary jab is not stunlocked by repeated X.
@@ -758,12 +834,14 @@ impl GroupTraining {
             } else {
                 1.82
             };
-            let advance = (pursuit_speed(dist, false) * dt).min((dist - stop).max(0.0));
+            let speed_scale = e.rune.frost_walk_scale(self.player.rune);
+            let advance =
+                (pursuit_speed(dist, false) * dt * speed_scale).min((dist - stop).max(0.0));
             let mut next = add(e.position, mul(dir, advance));
             if other.alive() && length(sub(next, other.position)) < BODY_SEPARATION {
                 let side = if i == 0 { -1.0 } else { 1.0 };
                 let flank = [-dir[1] * side, dir[0] * side];
-                next = add(e.position, mul(flank, 1.65 * dt));
+                next = add(e.position, mul(flank, 1.65 * dt * speed_scale));
             }
             let next = clamp_arena(next[0], next[1]);
             if length(sub(next, p)) >= PLAYER_GAP
@@ -901,10 +979,17 @@ impl GroupTraining {
         ) && self.validates_full_training_snapshot()
     }
 
-    /// Version 2 only: V1 was an unexposed melee experiment and omitted even
-    /// the wave high-water mark. No storage or campaign path uses this codec.
+    /// V4 only: V1 omitted flights, V2 used a sentinel mark, V3 did not
+    /// contain victim-local runes. No production path uses these dev codecs.
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn validates_full_training_snapshot(&self) -> bool {
+        self.validates_snapshot_for(Rune::None)
+    }
+
+    /// Expected rune belongs to trusted configuration, not the snapshot.
+    /// The public training gate only ever accepts standard Rune::None.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_snapshot_for(&self, rune: Rune) -> bool {
         if self.version != VERSION
             || self.next_attacker >= 2
             || !(0.0..=HANDOFF_GRACE).contains(&self.grace)
@@ -918,6 +1003,10 @@ impl GroupTraining {
             || self.player.won
             || self.player.target_hp != MAX_TARGET_HP
             || self.player.target.pose != Move::Idle
+            || self.player.archer_mark_left != 0.0
+            || self.player.mark_left != 0.0
+            || self.player.rune_target_state() != RuneTargetState::default()
+            || self.player.periodic_damage != 0
             || self.player.released_shot.is_some()
             || self.won() && self.lost()
             || (self.won() || self.lost())
@@ -929,9 +1018,11 @@ impl GroupTraining {
                     && self.player.class == FighterClass::Mage
                     && self.player.player.pose == Move::Heavy)
             || !self.validates_flights()
-            || !self
-                .player
-                .validates_checkpoint(&Self::base_player().with_class(self.player.class))
+            || !self.player.validates_checkpoint(
+                &Self::base_player()
+                    .with_class(self.player.class)
+                    .with_rune(rune),
+            )
         {
             return false;
         }
@@ -949,6 +1040,11 @@ impl GroupTraining {
                 || !(0.0..=1.15).contains(&e.recovery_for)
                 || e.pose == EnemyPose::Recovery && e.recovery_for < kind.recovery()
                 || e.recovery_contacted && e.pose != EnemyPose::Recovery
+                || e.marks.crimson_left != 0.0
+                || !valid_rune_state(e.rune, if e.alive() { rune } else { Rune::None })
+                || !(0.0..=4.0).contains(&e.marks.archer_left)
+                || (!e.alive() || self.player.class != FighterClass::Archer)
+                    && e.marks.archer_left != 0.0
                 || matches!(e.pose, EnemyPose::Windup | EnemyPose::Recovery)
                     != (self.active == Some(i))
             {
@@ -1023,6 +1119,37 @@ impl GroupTraining {
             }
         }
         true
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn valid_rune_state(s: RuneTargetState, rune: Rune) -> bool {
+    if !s.left.is_finite() {
+        return false;
+    }
+    let periodic = |max| {
+        s.stacks == 0
+            && s.ticks <= max
+            && if s.ticks == 0 {
+                s.left == 0.0
+            } else {
+                s.left > 0.0 && s.left <= 1.0
+            }
+    };
+    match rune {
+        Rune::None => s == RuneTargetState::default(),
+        Rune::Blood if s.ticks > 0 => periodic(3),
+        Rune::Blood => {
+            s.stacks <= 2
+                && if s.stacks == 0 {
+                    s.left == 0.0
+                } else {
+                    s.left > 0.0 && s.left <= 5.0
+                }
+        }
+        Rune::Venom => periodic(4),
+        Rune::Ember => periodic(3),
+        Rune::Frost => s.stacks == 0 && s.ticks == 0 && (0.0..=5.0).contains(&s.left),
     }
 }
 
@@ -1308,6 +1435,313 @@ mod tests {
             assert_eq!(e.hits, [0, 0]);
         }
         assert!(g.player.heavy_left > 8.);
+    }
+
+    /// Authoritative action fixture: begin a genuine linked shot with the
+    /// existing action engine. Advance real release timing and swept geometry
+    /// at the supplied controller root, rather than injecting contact damage.
+    fn marked_shot(g: &mut GroupTraining, shot: Shot, p: Point) -> (usize, u16) {
+        g.player.player_location = p;
+        g.player.begin_action(Move::Shoot(shot), true);
+        let mut wave = None;
+        for _ in 0..35 {
+            let frame = g.resolve_after_move_with_release(DT, p, Some(p));
+            if let Some((id, s)) = frame.release {
+                assert_eq!(s, shot);
+                if wave.is_none() {
+                    wave = Some(id);
+                }
+            }
+            if let Some(&(_, i, damage)) = frame.impacts.iter().find(|(id, _, _)| Some(*id) == wave)
+            {
+                return (i, damage);
+            }
+        }
+        panic!("no actual leading impact");
+    }
+
+    fn archer_mark_fixture() -> GroupTraining {
+        let mut g = archer_fixture();
+        g.enemies[0].position = [0., -3.];
+        g.enemies[1].position = [4., -4.];
+        // Real two hits build Focus once each, then linked Q impacts A and
+        // marks only A. No fabricated mark or fake per-enemy Duel.
+        assert_eq!(marked_shot(&mut g, Shot::Normal, P), (0, 9));
+        assert_eq!(marked_shot(&mut g, Shot::Normal, P), (0, 9));
+        assert_eq!(g.player.archer_focus_hits, 2);
+        assert_eq!(marked_shot(&mut g, Shot::Pierce, P), (0, 57));
+        assert_eq!(g.player.archer_focus_hits, 0);
+        assert_eq!(g.player.archer_mark_left, 0.);
+        assert_eq!(g.enemies[0].marks.archer_left, 4.);
+        assert_eq!(g.enemies[1].marks.archer_left, 0.);
+        g
+    }
+
+    #[test]
+    fn actual_archer_group_q_marks_a_not_b_and_e_consumes_only_struck_mark() {
+        let mut g = archer_mark_fixture();
+        let mut other = g.clone();
+        let hp = g.enemies[0].hp;
+        let (target, damage) = marked_shot(&mut g, Shot::Volley, P);
+        assert_eq!(target, 0);
+        // A has 21 HP after real X/X/Q, so its boosted leading hit is capped.
+        assert_eq!(damage, hp);
+        assert_eq!(g.enemies[0].pose, EnemyPose::Down);
+        assert_eq!(g.enemies[0].marks.archer_left, 0.);
+        assert!(!g.won());
+        // The controller can move to B; committed Q already hit A. Nearest
+        // geometry changes target, not the original victim's mark.
+        let p = [4., -2.];
+        let before = other.player.combat_time;
+        let (target, damage) = marked_shot(&mut other, Shot::Volley, p);
+        assert_eq!((target, damage), (1, 14));
+        assert!(
+            (other.enemies[0].marks.archer_left - (4. - (other.player.combat_time - before))).abs()
+                < 0.0001
+        );
+        assert_eq!(other.enemies[1].marks.archer_left, 0.);
+        assert_eq!(other.player.archer_mark_left, 0.);
+        assert_eq!(other.enemies[0].hp, hp);
+        assert!(other.validates_full_training_snapshot());
+        let mark = other.enemies[0].marks.archer_left;
+        let before = other.player.combat_time;
+        let mut followups = Vec::new();
+        for _ in 0..15 {
+            let frame = other.resolve_after_move_with_release(DT, p, Some(p));
+            followups.extend(frame.impacts);
+        }
+        assert_eq!(followups.len(), 2);
+        assert!(followups.iter().all(|(_, _, d)| *d == 14));
+        assert!(
+            (other.enemies[0].marks.archer_left - (mark - (other.player.combat_time - before)))
+                .abs()
+                < 0.0001
+        );
+        assert_eq!(other.player.archer_mark_left, 0.);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn v4_archer_group_preserves_independent_mark_and_never_uses_sentinel() {
+        let g = archer_mark_fixture();
+        assert!(g.validates_full_training_snapshot());
+        let serialized = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&serialized).unwrap();
+        assert!(restored.validates_full_training_snapshot());
+        assert_eq!(restored.enemies[0].marks.archer_left, 4.);
+        assert_eq!(restored.enemies[1].marks.archer_left, 0.);
+        let p = [4., -2.];
+        let mut baseline = g.clone();
+        assert_eq!(
+            marked_shot(&mut restored, Shot::Volley, p),
+            marked_shot(&mut baseline, Shot::Volley, p)
+        );
+        assert_eq!(
+            serde_json::to_value(&restored).unwrap(),
+            serde_json::to_value(&baseline).unwrap()
+        );
+        // Explicitly reject V2, a marked sentinel, malformed target timers,
+        // and a mark assigned to a non-Archer class.
+        let mut bad = g.clone();
+        bad.version = 2;
+        assert!(!bad.validates_full_training_snapshot());
+        let mut bad = g.clone();
+        bad.player.archer_mark_left = 4.;
+        assert!(!bad.validates_full_training_snapshot());
+        let mut bad = g.clone();
+        bad.enemies[0].marks.archer_left = 4.01;
+        assert!(!bad.validates_full_training_snapshot());
+        let mut bad = g.clone();
+        bad.enemies[0].marks.archer_left = f32::NAN;
+        assert!(!bad.validates_full_training_snapshot());
+        let mut bad = GroupTraining::mage_core();
+        bad.enemies[0].marks.archer_left = 4.;
+        assert!(!bad.validates_full_training_snapshot());
+        let mut bad = g.clone();
+        bad.enemies[0].marks.crimson_left = 1.;
+        assert!(!bad.validates_full_training_snapshot());
+    }
+
+    #[test]
+    fn actual_group_e_independently_applies_frost_and_spends_one_shared_cast() {
+        let mut g = fixture().with_test_rune(Rune::Frost);
+        let mut plain = fixture();
+        let keys = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        let frost_hit = attack(&mut g, keys, FORWARD);
+        let plain_hit = attack(&mut plain, keys, FORWARD);
+        assert_eq!(frost_hit.hits, [15, 15]);
+        assert_eq!(frost_hit.hits, plain_hit.hits);
+        assert_eq!(g.player.stamina, plain.player.stamina);
+        assert_eq!(g.player.heavy_left, plain.player.heavy_left);
+        assert_eq!(g.player.combat_time, plain.player.combat_time);
+        assert_eq!(g.enemies[0].rune.left, 5.);
+        assert_eq!(g.enemies[1].rune.left, 5.);
+        assert_eq!(g.player.rune_target_state(), RuneTargetState::default());
+        assert!(g.validates_snapshot_for(Rune::Frost));
+        assert!(!g.validates_full_training_snapshot());
+        // A subsequent frame cannot apply the same E twice.
+        let next = g.step(DT, Keys::default(), P, FORWARD);
+        assert_eq!(next.hits, [0, 0]);
+        assert!((g.enemies[0].rune.left - 4.95).abs() < 0.0001);
+        assert_eq!(g.enemies[0].rune.left, g.enemies[1].rune.left);
+    }
+
+    #[test]
+    fn actual_group_ember_q_then_e_detonates_only_marked_victim() {
+        let mut g = fixture().with_test_rune(Rune::Ember);
+        let q = attack(
+            &mut g,
+            Keys {
+                dash: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(q.hits, [31, 0]);
+        assert_eq!(g.enemies[0].rune.ticks, 3);
+        assert_eq!(g.enemies[1].rune.ticks, 0);
+        // Wait just until the real Q recovery ends, then a confirmed E.
+        for _ in 0..8 {
+            if g.player.player.free() {
+                break;
+            }
+            g.step(DT, Keys::default(), P, FORWARD);
+        }
+        let mut plain = g.clone();
+        plain.player.rune = Rune::None;
+        plain
+            .enemies
+            .iter_mut()
+            .for_each(|e| e.rune = RuneTargetState::default());
+        let keys = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        let e = attack(&mut g, keys, FORWARD);
+        let baseline = attack(&mut plain, keys, FORWARD);
+        assert_eq!(e.hits, [33, 15]);
+        assert_eq!(baseline.hits, [15, 15]);
+        assert_eq!(g.enemies[0].rune.ticks, 0);
+        assert_eq!(g.enemies[1].rune.ticks, 0);
+        assert_eq!(g.player.stamina, plain.player.stamina);
+        assert_eq!(g.player.heavy_left, plain.player.heavy_left);
+        assert_eq!(g.player.combat_time, plain.player.combat_time);
+        assert_eq!(g.player.rune_target_state(), RuneTargetState::default());
+    }
+
+    fn venom_fixture() -> GroupTraining {
+        let mut g = fixture().with_test_rune(Rune::Venom);
+        // Actual X leaves one HP. A later real poison tick must kill A
+        // without applying A's pending ticks to the healthy B.
+        g.enemies[0].hp = 17;
+        let hit = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(hit.hits, [16, 0]);
+        assert_eq!(g.enemies[0].hp, 1);
+        assert_eq!(g.enemies[0].rune.ticks, 4);
+        assert_eq!(g.enemies[1].rune, RuneTargetState::default());
+        g
+    }
+
+    #[test]
+    fn actual_group_dot_kills_only_its_victim_without_transfer_or_repeat() {
+        let mut g = venom_fixture();
+        let hp = g.enemies[1].hp;
+        let mut dots = [0u16; 2];
+        for _ in 0..30 {
+            let frame = g.step(DT, Keys::default(), P, FORWARD);
+            for (i, d) in dots.iter_mut().enumerate() {
+                *d += frame.periodic_hits[i];
+            }
+        }
+        assert_eq!(dots, [1, 0]);
+        assert_eq!(g.enemies[0].pose, EnemyPose::Down);
+        assert_eq!(g.enemies[0].rune, RuneTargetState::default());
+        assert_eq!(g.enemies[1].hp, hp);
+        assert_eq!(g.enemies[1].rune, RuneTargetState::default());
+        assert_eq!(g.player.rune_target_state(), RuneTargetState::default());
+        assert!(!g.won());
+        assert!(g.validates_snapshot_for(Rune::Venom));
+    }
+
+    #[test]
+    fn group_followup_real_arrows_cannot_apply_runes_to_another_victim() {
+        let mut g = archer_fixture().with_test_rune(Rune::Frost);
+        g.enemies[0].position = [0., -3.];
+        g.enemies[1].position = [4., -4.];
+        assert_eq!(marked_shot(&mut g, Shot::Volley, P), (0, 14));
+        assert_eq!(g.enemies[0].rune.left, 5.);
+        assert_eq!(g.enemies[1].rune.left, 0.);
+        let p = [4., -2.];
+        let mut impacts = Vec::new();
+        for _ in 0..18 {
+            impacts.extend(g.resolve_after_move_with_release(DT, p, Some(p)).impacts);
+        }
+        assert_eq!(impacts.len(), 2);
+        assert!(impacts.iter().any(|(_, i, _)| *i == 1));
+        assert!(impacts.iter().all(|(_, _, d)| *d == 14));
+        assert!(g.enemies[0].rune.left > 0.);
+        assert_eq!(g.enemies[1].rune.left, 0.);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn v4_group_dot_snapshot_resumes_exactly_once_and_validates_rune_bounds() {
+        let mut g = venom_fixture();
+        assert!(g.validates_snapshot_for(Rune::Venom));
+        assert!(!g.validates_full_training_snapshot());
+        // Snapshot immediately before the scheduled tick, then compare the
+        // post-tick terminal victim and each successive complete state.
+        while g.enemies[0].rune.left > DT {
+            let frame = g.step(DT, Keys::default(), P, FORWARD);
+            assert_eq!(frame.periodic_hits, [0, 0]);
+        }
+        let mut restored: GroupTraining =
+            serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert!(restored.validates_snapshot_for(Rune::Venom));
+        let mut dots = [0u16; 2];
+        for _ in 0..25 {
+            let a = g.step(DT, Keys::default(), P, FORWARD);
+            let b = restored.step(DT, Keys::default(), P, FORWARD);
+            assert_eq!(a.periodic_hits, b.periodic_hits);
+            assert_eq!(a.hits, b.hits);
+            assert_eq!(
+                serde_json::to_value(&g).unwrap(),
+                serde_json::to_value(&restored).unwrap()
+            );
+            assert!(restored.validates_snapshot_for(Rune::Venom));
+            for (i, d) in dots.iter_mut().enumerate() {
+                *d += b.periodic_hits[i];
+            }
+        }
+        assert_eq!(dots, [1, 0]);
+
+        let good = venom_fixture();
+        let mut bad = good.clone();
+        bad.version = 3;
+        assert!(!bad.validates_snapshot_for(Rune::Venom));
+        let mut bad = good.clone();
+        bad.enemies[0].rune.ticks = 5;
+        assert!(!bad.validates_snapshot_for(Rune::Venom));
+        let mut bad = good.clone();
+        bad.enemies[0].rune.left = f32::NAN;
+        assert!(!bad.validates_snapshot_for(Rune::Venom));
+        let mut bad = good.clone();
+        bad.enemies[0].rune.stacks = 1;
+        assert!(!bad.validates_snapshot_for(Rune::Venom));
+        let mut bad = good.clone();
+        bad.player.rune_ticks = 1;
+        assert!(!bad.validates_snapshot_for(Rune::Venom));
+        assert!(!good.validates_snapshot_for(Rune::Frost));
     }
 
     #[test]
@@ -2005,7 +2439,7 @@ mod tests {
 
     #[cfg(feature = "checkpoint-codec")]
     #[test]
-    fn v2_restores_actual_ranged_contacts_and_locked_mage_e_without_replay() {
+    fn v4_restores_actual_ranged_contacts_and_locked_mage_e_without_replay() {
         for class in [FighterClass::Archer, FighterClass::Mage] {
             for keys in [
                 Keys {
@@ -2079,7 +2513,7 @@ mod tests {
 
     #[cfg(feature = "checkpoint-codec")]
     #[test]
-    fn v2_rejects_bad_wave_geometry_ids_budget_and_legacy_ranged_state() {
+    fn v4_rejects_bad_wave_geometry_ids_budget_and_legacy_ranged_state() {
         let mut g = archer_fixture();
         for i in 0..30 {
             ranged_frame(

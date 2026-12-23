@@ -934,6 +934,10 @@ impl Talents {
 /// window at contact. Neither helper knows about HP, armor or the player clock.
 /// Legacy Duel checkpoints retain their flat rune fields via the adapter below.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 struct RuneTargetState {
     stacks: u8,
     left: f32,
@@ -1027,15 +1031,23 @@ impl RuneTargetState {
     }
 }
 
-/// Mark timer attached to one victim. The player's successful combo
-/// sequence is separate. Archer mark migration is deliberately deferred.
+/// Mark timers attached to one victim. The player's combo sequence,
+/// archer Focus and Bastion counter remain shared player state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 struct TargetMarks {
     crimson_left: f32,
+    archer_left: f32,
 }
 impl TargetMarks {
-    fn advance(&mut self, dt: f32) {
+    fn advance_crimson(&mut self, dt: f32) {
         self.crimson_left = (self.crimson_left - dt).max(0.0);
+    }
+    fn advance_archer(&mut self, dt: f32) {
+        self.archer_left = (self.archer_left - dt).max(0.0);
     }
     fn crimson_marked(self) -> bool {
         self.crimson_left > 0.0
@@ -2056,11 +2068,13 @@ impl Duel {
     fn target_marks(&self) -> TargetMarks {
         TargetMarks {
             crimson_left: self.mark_left,
+            archer_left: self.archer_mark_left,
         }
     }
 
     fn set_target_marks(&mut self, marks: TargetMarks) {
         self.mark_left = marks.crimson_left;
+        self.archer_mark_left = marks.archer_left;
     }
 
     /// The caller must pass the confirmed victim only, after its damage is
@@ -2466,6 +2480,17 @@ impl Duel {
     }
 
     fn archer_combo_hit(&mut self, cue: Cue, linked: bool) -> u8 {
+        let mut marks = self.target_marks();
+        let bonus = self.archer_combo_hit_on(cue, linked, &mut marks);
+        self.set_target_marks(marks);
+        bonus
+    }
+
+    /// One actual leading projectile contact with its chosen victim.
+    /// Focus and Bastion counter are shared; only the struck victim's mark
+    /// is placed/consumed. A consumed wave cannot enter this twice, and
+    /// followup volley waves never enter (even if they hit a different victim).
+    fn archer_combo_hit_on(&mut self, cue: Cue, linked: bool, marks: &mut TargetMarks) -> u8 {
         if self.class != FighterClass::Archer {
             return 0;
         }
@@ -2486,13 +2511,13 @@ impl Duel {
                 let bonus = if self.archer_focus_hits >= 2 { 14 } else { 0 };
                 self.archer_focus_hits = 0;
                 self.archer_focus_left = 0.0;
-                self.archer_mark_left = 4.0;
+                marks.archer_left = 4.0;
                 bonus
             }
             Cue::Arrow(Shot::Volley, _)
-                if self.archer_mark_left > 0.0 && (linked || self.talents.has(1)) =>
+                if marks.archer_left > 0.0 && (linked || self.talents.has(1)) =>
             {
-                self.archer_mark_left = 0.0;
+                marks.archer_left = 0.0;
                 if self.talents.has(1) {
                     self.dash_left = (self.dash_left - 2.0).max(0.0);
                 }
@@ -3172,7 +3197,9 @@ impl Duel {
         if self.archer_focus_left == 0.0 {
             self.archer_focus_hits = 0;
         }
-        self.archer_mark_left = (self.archer_mark_left - dt).max(0.0);
+        let mut marks = self.target_marks();
+        marks.advance_archer(dt);
+        self.set_target_marks(marks);
         self.bastion_counter_left = (self.bastion_counter_left - dt).max(0.0);
         self.flow_left = (self.flow_left - dt).max(0.0);
         if self.flow_left == 0.0 {
@@ -3186,7 +3213,7 @@ impl Duel {
         self.riposte_left = (self.riposte_left - dt).max(0.0);
         self.wind_left = (self.wind_left - dt).max(0.0);
         let mut marks = self.target_marks();
-        marks.advance(dt);
+        marks.advance_crimson(dt);
         self.set_target_marks(marks);
         self.dash_left = (self.dash_left - dt).max(0.0);
         self.dodge_left = (self.dodge_left - dt).max(0.0);
@@ -5150,7 +5177,7 @@ mod new_technique_tests {
         assert_eq!(d.heavy_contact_damage(b.crimson_marked()), 17);
         // Hitting A cannot clear B's mark, which independently expires.
         d.confirmed_crimson_contact_on(Cue::Heavy(9), &mut a);
-        b.advance(0.5);
+        b.advance_crimson(0.5);
         assert_eq!(b.crimson_left, 5.5);
         d.confirmed_crimson_contact_on(Cue::Heavy(17), &mut b);
         assert!(!b.crimson_marked());
@@ -6825,6 +6852,81 @@ mod archer_mobile_tests {
         assert!(d.player.linked);
         assert!(d.parry_left > 3.0);
     }
+    #[test]
+    fn archer_focus_and_bastion_are_shared_but_mark_belongs_to_the_hit_victim() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_talents(Talents::from_query("3"));
+        let mut a = TargetMarks::default();
+        let mut b = a;
+        let x = Cue::Arrow(Shot::Normal, 9);
+        let q = Cue::Arrow(Shot::Pierce, 43);
+        let e = Cue::Arrow(Shot::Volley, 14);
+        assert_eq!(d.archer_combo_hit_on(x, false, &mut a), 0);
+        assert_eq!(d.archer_combo_hit_on(x, false, &mut b), 0);
+        assert_eq!(d.archer_focus_hits, 2);
+        // Talent0 can spend both shared Focus charges even without a link.
+        assert_eq!(d.archer_combo_hit_on(q, false, &mut b), 14);
+        assert_eq!(d.archer_focus_hits, 0);
+        assert_eq!(a.archer_left, 0.);
+        assert_eq!(b.archer_left, 4.);
+        d.dash_left = 6.;
+        assert_eq!(d.archer_combo_hit_on(e, true, &mut a), 0);
+        assert_eq!(d.dash_left, 6.);
+        // Bastion wins priority even on an already-marked victim; only the
+        // subsequent leading volley can consume that mark and refund Q.
+        d.bastion_counter_left = 4.;
+        assert_eq!(d.archer_combo_hit_on(e, true, &mut b), 22);
+        assert_eq!(d.bastion_counter_left, 0.);
+        assert_eq!(b.archer_left, 4.);
+        assert_eq!(d.dash_left, 6.);
+        assert_eq!(d.archer_combo_hit_on(e, false, &mut b), 18);
+        assert_eq!(b.archer_left, 0.);
+        assert_eq!(d.dash_left, 4.);
+        assert_eq!(d.archer_combo_hit_on(e, true, &mut b), 0);
+        // Linked Q still marks without Focus; the second victim timer can
+        // expire independently, and flat Duel marks were not touched.
+        assert_eq!(d.archer_combo_hit_on(q, true, &mut a), 0);
+        assert_eq!(d.archer_combo_hit_on(q, true, &mut b), 0);
+        a.advance_archer(4.);
+        assert_eq!(a.archer_left, 0.);
+        assert_eq!(b.archer_left, 4.);
+        assert_eq!(d.archer_mark_left, 0.);
+        assert_eq!(d.mark_left, 0.);
+    }
+
+    #[test]
+    fn archer_mark_survives_followup_and_bastion_priority_in_actual_duel() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_talents(Talents::from_query("3"));
+        d.target_wait = 10.;
+        d.target_hp = 200;
+        d.archer_mark_left = 4.;
+        d.bastion_counter_left = 4.;
+        d.dash_left = 6.;
+        d.ranged_hit = Some((Shot::Volley, 1.));
+        d.ranged_followup = true;
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 14)));
+        assert!(d.archer_mark_left > 3.);
+        assert!(d.bastion_counter_left > 3.);
+        let before = d.dash_left;
+        d.ranged_hit = Some((Shot::Volley, 1.));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 36)));
+        assert_eq!(d.bastion_counter_left, 0.);
+        assert!(d.archer_mark_left > 3.);
+        assert!((before - d.dash_left - 0.01).abs() < 0.001);
+        d.ranged_hit = Some((Shot::Volley, 1.));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 32)));
+        assert_eq!(d.archer_mark_left, 0.);
+        assert!((before - d.dash_left - 2.02).abs() < 0.001);
+        // Expiration occurs before actual hit, not after detonation.
+        d.archer_mark_left = 0.005;
+        d.ranged_hit = Some((Shot::Volley, 1.));
+        d.ranged_linked = true;
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 14)));
+    }
+
     #[test]
     fn landed_shots_charge_focus_then_q_and_volley_consume_bonuses_once() {
         let mut d = archer();

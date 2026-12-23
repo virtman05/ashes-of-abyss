@@ -20,3 +20,19 @@ malicious client data or a campaign-compatible DTO for arbitrary gear.
 
 See GROUP_CAMPAIGN_PLAN.md for separate remaining steps before real route
 entry, per-target effects, F, full equipped-player semantics and lease/reward.
+
+## Later V3/V4 developments (not published)
+
+V3 per-enemy marks replaces the inert-player sentinel mark for groups;
+actual swept leading impact selects only the victim, advances the marks
+once, and death clears its mark. Native real-input branches prove the Q
+mark on A cannot transfer to B via E and followup. V4 independently stores
+RuneTargetState and applies due ticks once, after direct contacts before
+enemy hits, without transfer, stagger, or additional player procs. The
+private test constructor exercises runes; visible group remains Rune::None.
+Restoring immediately before a real poison tick gives identical capped [1,0]
+damage, dead victim's rune cleared, surviving victim unchanged. Rejects
+old unshipped V2/V3, wrong trusted rune, malformed IDs/mark/rune/timer/flight
+state; ordinary Duel's flat serde unchanged. Combined 174 native and 182
+gated codec tests pass, actual gated group browser still required after
+these internal changes. No localStorage, reward or production route enabled.

@@ -172,3 +172,29 @@ ordering before ECHO/Mirror/forge. Pure test with separate marks demonstrates
 no cross-target consumption. Old/new 1,152 complete serialized contact cases
 byte-identical; 167 native /173 serde before final integration passed.
 Archer shared Focus/Bastion and per-target mark remain the next explicit split.
+
+Archer mark adapter: `archer_combo_hit_on` takes the real victim's target
+context while Focus/Bastion counter remain global to the player. Legacy Duel
+keeps flat serializable archer_mark_left via wrapper. 1,296 actual old/new
+serialized outcomes bit-identical (including reflection, followup, expiry,
+shared Bastion priority and linked/unlinked focus). The gated group now
+stores marks per Enemy ID and advances each live timer once; leading swept
+contact passes only the chosen victim's context, followup unchanged, death
+clears it. Version 3 rejects earlier unshipped training schema and invalid
+sentinel/non-Archer/dead-target marks. Native fixture real X/X/Q impacts
+(9+9+57) mark A; E on marked A kills 21HP (unmarked 14 would not), cloned
+branch moves normally to B and actual E deals14, two 14 followup waves, A
+retains its own mark. Roundtrip produces identical actual E and state.
+170 native /177 gated serde pass, no group campaign route/reward enabled.
+
+V4 developmental group runes: per-victim RuneTargetState with real
+confirmed leading contact and independent timed DOT; due ticks collected
+after player clocks, applied after direct impacts and before enemy attacks.
+Death clears state and drops due tick; periodic damage does not stagger,
+proc player effects or jump to surviving opponent. Frost slows only that
+victim, and interrupted/parried Recovery is the open condition. In native
+real-action fixtures E Frost on both spends one cast; Ember Q on A then E
+does [33,15] (baseline [15,15]), Venom X and DOT kills only A, Archer
+followup on B does not apply Frost. Visible group remains Rune::None; V4
+codec supports expected-rune test constructor only, rejects old unshipped
+V3, no production save or gear selector. No false campaign reward.

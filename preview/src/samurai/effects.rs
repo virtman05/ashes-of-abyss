@@ -1950,7 +1950,7 @@ pub(super) fn update_ultimates(
                         continue;
                     }
                     let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
-                    tr.translation = center + Vec3::Y * (3.6 * (1.0 - fall) + 0.4);
+                    tr.translation = center + Vec3::Y * (2.65 * (1.0 - fall) + 0.40);
                     tr.rotation = Quat::from_rotation_y(t * 2.8) * Quat::from_rotation_z(t * 0.32);
                     tr.scale = Vec3::splat(0.22 + 0.62 * (t / 1.1).min(1.0));
                 } else {
@@ -1959,7 +1959,7 @@ pub(super) fn update_ultimates(
                         let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
                         let a = n * std::f32::consts::TAU / 6.0 + t * 3.0;
                         tr.translation = center
-                            + Vec3::new(a.cos() * 0.46, 3.8 * (1.0 - fall) + 1.4, a.sin() * 0.46);
+                            + Vec3::new(a.cos() * 0.46, 2.80 * (1.0 - fall) + 1.10, a.sin() * 0.46);
                         tr.rotation = Quat::from_rotation_arc(Vec3::Z, Vec3::NEG_Y);
                         tr.scale = Vec3::new(0.12, 0.12, 1.5 + fall * 0.65);
                         continue;

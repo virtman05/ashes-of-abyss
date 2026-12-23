@@ -19,6 +19,34 @@ pub struct PlayerLoadout {
     pub ultimate_available: bool,
 }
 
+impl PlayerLoadout {
+    /// Fixed standard class kit. The group caller owns the exact entry HP;
+    /// this remains a construction primitive, not an arbitrary query parser.
+    pub fn standard(class: FighterClass, start_hp: u8) -> Self {
+        Self {
+            gear: Gear::Standard,
+            class,
+            technique: Technique::None,
+            weapon: match class {
+                FighterClass::Samurai => Weapon::Katana,
+                FighterClass::Barbarian => Weapon::Axe,
+                FighterClass::Archer => Weapon::Recurve,
+                FighterClass::Mage => Weapon::RuneStaff,
+            },
+            armor: Armor::Ronin,
+            kit: Kit::default(),
+            cards: Cards::default(),
+            boss_relic: BossRelic::None,
+            rune: Rune::None,
+            talents: Talents::default(),
+            forge_weapon: "0".into(),
+            forge_armor: "0".into(),
+            start_hp: start_hp.to_string(),
+            ultimate_available: false,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct EncounterConfig {
     pub stalker: bool,

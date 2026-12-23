@@ -379,6 +379,32 @@ pub struct GroupTraining {
     next_wave: u64,
     cast_center: Option<Point>,
 }
+/// Trusted cycle-zero, ordinary pair, standard equipment entry. Only the
+/// selected class and exact positive entry HP vary. No query parsing, arbitrary
+/// gear, shield profile, NG, ultimate or campaign route is enabled by this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StandardGroupEntry {
+    class: FighterClass,
+    start_hp: u8,
+}
+
+impl StandardGroupEntry {
+    pub fn new(class: FighterClass, start_hp: u8) -> Option<Self> {
+        let entry = Self { class, start_hp };
+        entry.player().map(|_| entry)
+    }
+
+    fn player(self) -> Option<Duel> {
+        let player = Duel::configured(
+            PlayerLoadout::standard(self.class, self.start_hp),
+            EncounterConfig::default(),
+        );
+        // Unlike the normal query adapter, a trusted entry is never quietly
+        // clamped or healed. Reject an incompatible persisted HP.
+        (self.start_hp > 0 && player.start_hp == self.start_hp).then_some(player)
+    }
+}
+
 /// Trusted development choices, not arbitrary campaign equipment. Keeping
 /// this list typed prevents an unvalidated Oath/boss relic/target stance,
 /// technique, class weapon, talent fan or NG stat from entering silently.
@@ -507,6 +533,16 @@ impl GroupTraining {
         group.enemies[0] = shield;
         group.version = ARMORED_VERSION;
         group
+    }
+
+    /// Same actual base pair and one configured player, potentially wounded.
+    /// No public renderer calls this yet; the legacy DEV training is unchanged.
+    pub fn from_standard_entry(entry: StandardGroupEntry) -> Option<Self> {
+        let mut player = entry.player()?;
+        let mut group = Self::new_class(entry.class);
+        player.player_location = group.player.player_location;
+        group.player = player;
+        Some(group)
     }
 
     pub fn new() -> Self {
@@ -1411,12 +1447,13 @@ impl GroupTraining {
         self.validates_snapshot_for(Rune::None)
     }
 
-    /// Local development checkpoint only. The selected class/profile is trusted
-    /// configuration from the fixed gate, never inferred from untrusted JSON.
+    /// Legacy DEV full-health profile remains byte-compatible. A wounded
+    /// standard entry has its own explicit trusted class/HP descriptor, not
+    /// an inferred start_hp from untrusted JSON.
     #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
-    fn valid_dev_checkpoint(&self, class: FighterClass, armored: bool) -> bool {
+    fn dev_profile(class: FighterClass, armored: bool) -> Option<(Duel, [EnemyKind; 2])> {
         if armored && class != FighterClass::Samurai {
-            return false;
+            return None;
         }
         let base = Self::base_player().with_class(class);
         let kinds = if armored {
@@ -1424,16 +1461,14 @@ impl GroupTraining {
         } else {
             [EnemyKind::Guard, EnemyKind::Sweeper]
         };
-        self.validates_snapshot_against_kinds(&base, kinds)
+        Some((base, kinds))
     }
 
-    /// Keep V4/V5 core serialization exactly as before. No map/run/lease or
-    /// rewards. The separate DEV storage slot belongs to a fixed profile.
     #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
-    pub fn encode_dev_checkpoint(&self, class: FighterClass, armored: bool) -> Option<String> {
+    fn encode_profile(&self, expected: &Duel, kinds: [EnemyKind; 2]) -> Option<String> {
         let mut copy = self.clone();
         copy.player = copy.player.checkpoint_copy();
-        if !copy.valid_dev_checkpoint(class, armored) {
+        if !copy.validates_snapshot_against_kinds(expected, kinds) {
             return None;
         }
         let raw = serde_json::to_string(&copy).ok()?;
@@ -1441,16 +1476,47 @@ impl GroupTraining {
     }
 
     #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
-    pub fn decode_dev_checkpoint(raw: &str, class: FighterClass, armored: bool) -> Option<Self> {
+    fn decode_profile(raw: &str, expected: &Duel, kinds: [EnemyKind; 2]) -> Option<Self> {
         if raw.len() > 65536 {
             return None;
         }
         let mut group: Self = serde_json::from_str(raw).ok()?;
-        if !group.valid_dev_checkpoint(class, armored) {
+        if !group.validates_snapshot_against_kinds(expected, kinds) {
             return None;
         }
         group.player = group.player.checkpoint_copy();
         Some(group)
+    }
+
+    /// Keep V4/V5 core serialization exactly as before. No map/run/lease or
+    /// rewards. The separate DEV storage slot belongs to a fixed profile.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn encode_dev_checkpoint(&self, class: FighterClass, armored: bool) -> Option<String> {
+        let (expected, kinds) = Self::dev_profile(class, armored)?;
+        self.encode_profile(&expected, kinds)
+    }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn decode_dev_checkpoint(raw: &str, class: FighterClass, armored: bool) -> Option<Self> {
+        let (expected, kinds) = Self::dev_profile(class, armored)?;
+        Self::decode_profile(raw, &expected, kinds)
+    }
+
+    /// Typed wounded-standard entry only. Same V4 structural schema; caller
+    /// must keep the original trusted entry with the visit and use it for all
+    /// future writes/restores. The old full-HP DEV decoder remains unchanged.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn encode_standard_entry_checkpoint(&self, entry: StandardGroupEntry) -> Option<String> {
+        self.encode_profile(&entry.player()?, [EnemyKind::Guard, EnemyKind::Sweeper])
+    }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn decode_standard_entry_checkpoint(raw: &str, entry: StandardGroupEntry) -> Option<Self> {
+        Self::decode_profile(
+            raw,
+            &entry.player()?,
+            [EnemyKind::Guard, EnemyKind::Sweeper],
+        )
     }
 
     /// Expected rune belongs to trusted configuration, not the snapshot.
@@ -2565,6 +2631,92 @@ mod tests {
         assert!(restored.enemies[0].marks.archer_left > 0.);
         assert!(restored.enemies[0].rune.ticks < 3);
         assert_eq!(restored.player.start_hp, 73);
+    }
+
+    #[test]
+    fn wounded_standard_entry_exact_initial_hp_and_real_incoming_contact() {
+        for (class, max) in [
+            (FighterClass::Samurai, 100),
+            (FighterClass::Barbarian, 120),
+            (FighterClass::Archer, 90),
+            (FighterClass::Mage, 85),
+        ] {
+            assert!(StandardGroupEntry::new(class, 0).is_none());
+            assert!(StandardGroupEntry::new(class, max + 1).is_none());
+            let full = StandardGroupEntry::new(class, max).unwrap();
+            let legacy = GroupTraining::new_class(class);
+            let fresh = GroupTraining::from_standard_entry(full).unwrap();
+            assert_eq!(fresh.player.start_hp, legacy.player.start_hp);
+            assert_eq!(fresh.player.player_hp, legacy.player.player_hp);
+            let entry = StandardGroupEntry::new(class, max - 19).unwrap();
+            let mut g = GroupTraining::from_standard_entry(entry).unwrap();
+            assert_eq!(g.player.start_hp, max - 19);
+            assert_eq!(g.player.player_hp, max - 19);
+            assert_eq!(g.player.target_hp, MAX_TARGET_HP);
+            assert_eq!(g.enemies.map(|e| e.hp), [96, 112]);
+            let initial = g.player.player_hp;
+            let position = g.player.player_location;
+            let mut contact = false;
+            for _ in 0..600 {
+                let frame = g.step(0.05, Keys::default(), position, [0., -1.]);
+                if frame.incoming.is_some() && g.player.player_hp < initial {
+                    contact = true;
+                    break;
+                }
+            }
+            assert!(contact);
+            assert_eq!(g.player.start_hp, initial);
+            assert!(g.validates_snapshot_against(&entry.player().unwrap()));
+            assert!(!g.validates_full_training_snapshot());
+            #[cfg(feature = "checkpoint-codec")]
+            {
+                let full_raw = fresh.encode_standard_entry_checkpoint(full).unwrap();
+                assert_eq!(
+                    legacy.encode_dev_checkpoint(class, false).unwrap(),
+                    full_raw
+                );
+                let raw = g.encode_standard_entry_checkpoint(entry).unwrap();
+                let mut restored =
+                    GroupTraining::decode_standard_entry_checkpoint(&raw, entry).unwrap();
+                assert_eq!(restored.player.player_hp, g.player.player_hp);
+                assert_eq!(
+                    restored.encode_standard_entry_checkpoint(entry).unwrap(),
+                    raw
+                );
+                assert!(GroupTraining::decode_dev_checkpoint(&raw, class, false).is_none());
+                assert!(GroupTraining::decode_standard_entry_checkpoint(&raw, full).is_none());
+                assert!(g.encode_standard_entry_checkpoint(full).is_none());
+                let wrong = if class == FighterClass::Samurai {
+                    FighterClass::Archer
+                } else {
+                    FighterClass::Samurai
+                };
+                assert!(GroupTraining::decode_standard_entry_checkpoint(
+                    &raw,
+                    StandardGroupEntry::new(wrong, 60).unwrap()
+                )
+                .is_none());
+                let mut forged: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                forged["player"]["player_hp"] = (initial + 1).into();
+                assert!(GroupTraining::decode_standard_entry_checkpoint(
+                    &forged.to_string(),
+                    entry
+                )
+                .is_none());
+                for _ in 0..20 {
+                    let a = g.step(0.05, Keys::default(), position, [0., -1.]);
+                    let b = restored.step(0.05, Keys::default(), position, [0., -1.]);
+                    assert_eq!(
+                        a.incoming.map(|c| (c.index, c.cue)),
+                        b.incoming.map(|c| (c.index, c.cue))
+                    );
+                    assert_eq!(
+                        g.encode_standard_entry_checkpoint(entry),
+                        restored.encode_standard_entry_checkpoint(entry)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

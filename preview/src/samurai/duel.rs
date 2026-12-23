@@ -103,6 +103,16 @@ impl Shot {
         }
     }
 }
+/// A held telekinetic arrow has a longer visible preparation than a
+/// physical shield reflection. Travel speed, contact and damage are equal.
+pub const fn reflected_launch_delay(magic: bool) -> f32 {
+    if magic {
+        0.55
+    } else {
+        0.32
+    }
+}
+
 /// Swept point vs circle in the arena plane; no teleporting through a target at low FPS.
 pub fn arrow_intersects(from: [f32; 2], to: [f32; 2], target: [f32; 2], radius: f32) -> bool {
     let v = [to[0] - from[0], to[1] - from[1]];
@@ -3305,6 +3315,9 @@ impl Duel {
         }
         if self.telekinetic_guard() {
             return "Телекинез · Q прерывает заклинание".into();
+        }
+        if self.mage && self.mini && self.target.pose == Move::Cast && self.target.elapsed < 0.18 {
+            return "Маг готовит телекинез · не выпускай X/E".into();
         }
         if self.bastion_counter_left > 0.0 {
             return format!("Контратака · E +22 · {:.1} с", self.bastion_counter_left);
@@ -11305,5 +11318,26 @@ mod hunter_read_tests {
         d.tick(0.01, 2.1, 1.);
         assert_eq!(d.hunter_read.normals, 0);
         assert_eq!(d.hunter_next(2.1).unwrap().0, Move::Lunge);
+    }
+}
+
+#[cfg(test)]
+mod telekinetic_tell_tests {
+    use super::*;
+    #[test]
+    fn longer_telekinetic_tell_does_not_change_guard_or_shield_delay() {
+        assert_eq!(reflected_launch_delay(false), 0.32);
+        assert_eq!(reflected_launch_delay(true), 0.55);
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_mage(true)
+            .with_mini(true);
+        d.target = Action::new(Move::Cast);
+        assert!(d.archer_status().contains("готовит телекинез"));
+        assert!(!d.reflects_arrow(Shot::Normal, 1.));
+        d.target.elapsed = 0.2;
+        assert!(d.reflects_arrow(Shot::Normal, 1.));
+        assert!(!d.reflects_arrow(Shot::Pierce, 1.));
+        assert_eq!(d.reflected_impact(), Some(Cue::Hurt(12)));
     }
 }

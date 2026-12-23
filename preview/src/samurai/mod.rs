@@ -5,6 +5,7 @@ mod effects;
 mod floor_mesh;
 #[cfg(feature = "group-core")]
 mod group_scene;
+mod impact_identity;
 #[cfg(feature = "group-core")]
 pub use group_scene::{requested as group_requested, GroupScenePlugin};
 mod stage;
@@ -852,6 +853,7 @@ fn update_duel(
     let mut reflected_hit = false;
     let mut reflected_shot = false;
     let mut released_actual = None;
+    let mut impact_direction = None;
     if ranged {
         // Projectile meshes travel along a fixed heading. Position updates use the same swept segment as hit detection.
         let mut hit_group = None;
@@ -916,6 +918,7 @@ fn update_duel(
                 // Telekinesis catches the projectile before any on-hit effects.
                 if reflection.is_none() || !telekinetic {
                     hit = Some((a.shot, bearing));
+                    impact_direction = Some(a.direction);
                 }
                 hit_group = Some(a.group);
                 commands.entity(a.entity).despawn();
@@ -980,7 +983,7 @@ fn update_duel(
                 linked: false,
                 followup: false,
                 reflected: true,
-                delay: 0.32,
+                delay: duel::reflected_launch_delay(magic),
             });
             arena.duel.reflection_left = 1.4;
             arena.duel.reflection_magic = magic;
@@ -1173,51 +1176,46 @@ fn update_duel(
                 let group = arena.shot_group;
                 let range = arena.duel.shot_range();
                 let angles = action.projectile_angles(shot);
-                let skill_arrow = if archer {
-                    effects::archer_skill_projectile(&effects, shot)
-                } else {
-                    None
-                };
+                let skill_arrow = effects::skill_projectile(&effects, arena.duel.class, shot);
                 for &angle in angles {
                     let dir = Quat::from_rotation_y(angle) * direction;
                     let rotation = Quat::from_rotation_arc(Vec3::Z, dir);
                     let entity = commands
                         .spawn((
-                            Name::new(if magician {
-                                "Arcane orb"
-                            } else {
-                                "Flying Eirin arrow"
+                            Name::new(match (arena.duel.class, shot) {
+                                (FighterClass::Mage, Shot::Pierce) => {
+                                    "Actual lightning lance Flight"
+                                }
+                                (FighterClass::Mage, _) => "Arcane orb",
+                                (FighterClass::Archer, Shot::Pierce) => {
+                                    "Actual piercing arrow Flight"
+                                }
+                                (FighterClass::Archer, Shot::Volley) => {
+                                    "Actual volley arrow Flight"
+                                }
+                                _ => "Flying Eirin arrow",
                             }),
-                            Mesh3d(if magician {
-                                magic_assets.mesh.clone()
-                            } else if let Some((mesh, _)) = &skill_arrow {
+                            Mesh3d(if let Some((mesh, _)) = &skill_arrow {
                                 mesh.clone()
+                            } else if magician {
+                                magic_assets.mesh.clone()
                             } else {
                                 arrow_assets.arrow_mesh.clone()
                             }),
-                            MeshMaterial3d(if magician {
-                                magic_assets.material.clone()
-                            } else if let Some((_, material)) = &skill_arrow {
+                            MeshMaterial3d(if let Some((_, material)) = &skill_arrow {
                                 material.clone()
+                            } else if magician {
+                                magic_assets.material.clone()
                             } else {
                                 effects::rune_arrow(&effects, arena.duel.rune)
                                     .unwrap_or_else(|| arrow_assets.arrow_material.clone())
                             }),
                             Transform::from_translation(pos)
                                 .with_rotation(rotation)
-                                .with_scale(
-                                    Vec3::splat(if magician && shot == Shot::Pierce {
-                                        1.6
-                                    } else {
-                                        1.0
-                                    }) * if magician && shot == Shot::Pierce {
-                                        Vec3::new(0.8, 0.8, 2.4)
-                                    } else if archer && shot == Shot::Pierce {
-                                        Vec3::new(1.35, 1.35, 1.25)
-                                    } else {
-                                        Vec3::ONE
-                                    },
-                                ),
+                                .with_scale(effects::projectile_visual_scale(
+                                    arena.duel.class,
+                                    shot,
+                                )),
                         ))
                         .id();
                     arena.arrows.push(Flight {
@@ -1321,31 +1319,47 @@ fn update_duel(
             false,
         );
     }
-    if hp[1].saturating_sub(arena.duel.target_hp) > u16::from(arena.duel.periodic_damage) {
-        let (power, magic) = effects::impact_class(action, arena.duel.class);
+    if let Some(kind) = impact_identity::confirmed_impact(
+        hp[1].saturating_sub(arena.duel.target_hp),
+        arena.duel.periodic_damage,
+        cue,
+        incoming,
+        action,
+        heavy_contact,
+        dash_contact,
+        arena.duel.ultimate_impacts,
+    ) {
+        let power = kind.power();
+        let magic = arena.duel.class == FighterClass::Mage;
         let armored = arena.duel.shield
             || arena.duel.elite
             || (arena.duel.boss && !arena.duel.queen)
             || (arena.duel.mini && !arena.duel.stalker && !arena.duel.mage);
-        web::duel_sound(if magic {
-            "spell-impact"
-        } else if power || hp[1].saturating_sub(arena.duel.target_hp) >= 24 {
-            if armored {
-                "heavy-impact"
+        // F already emits its authored per-pulse sound. Other hit sound
+        // identity follows the confirmed projectile, not the current pose.
+        if kind != impact_identity::ImpactKind::Ultimate {
+            web::duel_sound(if magic {
+                "spell-impact"
+            } else if power || hp[1].saturating_sub(arena.duel.target_hp) >= 24 {
+                if armored {
+                    "heavy-impact"
+                } else {
+                    "hit-flesh-heavy"
+                }
+            } else if armored {
+                "hit-target"
             } else {
-                "hit-flesh-heavy"
-            }
-        } else if armored {
-            "hit-target"
-        } else {
-            "hit-flesh"
-        });
-        effects::burst(
+                "hit-flesh"
+            });
+        }
+        effects::target_impact(
             &mut commands,
             &effects,
+            arena.duel.class,
+            kind,
             target.translation + Vec3::Y * 0.98,
-            power,
-            magic,
+            impact_direction.unwrap_or(arena.facing),
+            rich_fx,
         );
     }
     if arena.duel.rune_flash {

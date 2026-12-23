@@ -43,7 +43,12 @@ impl SavedFlight {
             && (-2.0..=4.0).contains(&p.y)
             && (0.95..=1.05).contains(&direction.length())
             && (0.0..=9.01).contains(&self.remaining)
-            && (0.0..=0.33).contains(&self.delay)
+            && (0.0..=if self.reflected && d.mage && d.mini {
+                duel::reflected_launch_delay(true) + 0.01
+            } else {
+                0.33
+            })
+                .contains(&self.delay)
             && (!self.reflected || (d.class == FighterClass::Archer && self.shot == Shot::Normal))
             && (!self.followup || (d.class == FighterClass::Archer && self.shot == Shot::Volley))
     }
@@ -63,33 +68,22 @@ impl SavedFlight {
                 effects::reflected_arrow(effects, d.mage),
                 Vec3::splat(1.25),
             )
-        } else if d.class == FighterClass::Mage {
-            (
-                magic.mesh.clone(),
-                magic.material.clone(),
-                if self.shot == Shot::Pierce {
-                    Vec3::new(0.8, 0.8, 2.4) * 1.6
-                } else {
-                    Vec3::ONE
-                },
-            )
-        } else {
-            let (mesh, material) = effects::archer_skill_projectile(effects, self.shot)
-                .unwrap_or_else(|| {
-                    (
-                        assets.arrow_mesh.clone(),
-                        effects::rune_arrow(effects, d.rune)
-                            .unwrap_or_else(|| assets.arrow_material.clone()),
-                    )
-                });
+        } else if let Some((mesh, material)) =
+            effects::skill_projectile(effects, d.class, self.shot)
+        {
             (
                 mesh,
                 material,
-                if self.shot == Shot::Pierce {
-                    Vec3::new(1.35, 1.35, 1.25)
-                } else {
-                    Vec3::ONE
-                },
+                effects::projectile_visual_scale(d.class, self.shot),
+            )
+        } else if d.class == FighterClass::Mage {
+            (magic.mesh.clone(), magic.material.clone(), Vec3::ONE)
+        } else {
+            (
+                assets.arrow_mesh.clone(),
+                effects::rune_arrow(effects, d.rune)
+                    .unwrap_or_else(|| assets.arrow_material.clone()),
+                effects::projectile_visual_scale(d.class, self.shot),
             )
         };
         let entity = commands

@@ -1466,7 +1466,7 @@ impl Arena {
                 linked: false,
                 followup: false,
                 reflected: true,
-                delay: 0.32,
+                delay: reflected_launch_delay(magic),
             });
             self.d.reflection_left = 1.4;
             self.d.reflection_magic = magic;

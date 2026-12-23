@@ -5,6 +5,7 @@ use super::{
         Action, FighterClass, Move, Shot, CLEAVE_CONTACT, CLOSE_CONTACT_1, CLOSE_CONTACT_2,
         ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT,
     },
+    impact_identity::ImpactKind,
     Actor, Arena,
 };
 use bevy::{
@@ -41,6 +42,8 @@ pub(super) struct Effects {
     ribbon_visible: [bool; 2],
     pub mage_tip: Option<Vec3>,
     skill_arrow: Handle<Mesh>,
+    skill_volley: Handle<Mesh>,
+    skill_lance: Handle<Mesh>,
     skill_arrow_material: Handle<StandardMaterial>,
     skill_arc: Handle<Mesh>,
     skill_crack: Handle<Mesh>,
@@ -147,7 +150,9 @@ pub(super) fn setup(
         );
     }
     setup_ultimate_visuals(&mut commands, &mut meshes, &mut materials, arena.duel.class);
-    let skill_arrow = meshes.add(skill_arrow_mesh());
+    let skill_arrow = meshes.add(skill_projectile_mesh(FlightArt::PiercingArrow));
+    let skill_volley = meshes.add(skill_projectile_mesh(FlightArt::VolleyArrow));
+    let skill_lance = meshes.add(skill_projectile_mesh(FlightArt::LightningLance));
     let skill_arrow_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         unlit: true,
@@ -199,6 +204,8 @@ pub(super) fn setup(
         ribbon_visible: [false; 2],
         mage_tip: None,
         skill_arrow,
+        skill_volley,
+        skill_lance,
         skill_arrow_material,
         skill_arc,
         skill_crack,
@@ -884,17 +891,102 @@ pub(super) fn skill_contact(
     }
 }
 
-pub(super) fn impact_class(a: Action, class: FighterClass) -> (bool, bool) {
-    let power = matches!(
-        a.pose,
-        Move::Heavy
-            | Move::Dash
-            | Move::Light(3)
-            | Move::Cleave
-            | Move::Nova
-            | Move::Shoot(Shot::Pierce | Shot::Volley)
+/// A short local impact signature only after an authoritative target HP
+/// decrease. Ground contact/release VFX remain independent on misses.
+/// Replace part of the old 12-particle budget, not add another shower.
+pub(super) fn target_impact(
+    commands: &mut Commands,
+    effects: &Effects,
+    class: FighterClass,
+    kind: ImpactKind,
+    center: Vec3,
+    direction: Vec3,
+    rich: bool,
+) {
+    let magic = class == FighterClass::Mage;
+    if !kind.power() || kind == ImpactKind::Ultimate {
+        burst(commands, effects, center, kind.power(), magic);
+        return;
+    }
+    // A compact edge flash along the actual incoming Flight heading (or
+    // real melee facing). Never an additional arrow, area or damage object.
+    let dir = direction.normalize_or_zero();
+    let dir = if dir == Vec3::ZERO { Vec3::Z } else { dir };
+    let tint = match class {
+        FighterClass::Samurai => 0,
+        FighterClass::Barbarian => 1,
+        FighterClass::Archer => 2,
+        FighterClass::Mage => 3,
+    };
+    let (mesh, rotation, from, to) = match (class, kind) {
+        (FighterClass::Mage, ImpactKind::Projectile(Shot::Pierce)) => (
+            effects.skill_lance.clone(),
+            Quat::from_rotation_arc(Vec3::Z, dir),
+            Vec3::splat(0.35),
+            Vec3::splat(0.62),
+        ),
+        (FighterClass::Archer, ImpactKind::Projectile(Shot::Pierce)) => (
+            effects.spark_mesh.clone(),
+            Quat::from_rotation_arc(Vec3::Z, dir),
+            Vec3::new(0.08, 0.08, 0.30),
+            Vec3::new(0.055, 0.055, 0.85),
+        ),
+        (FighterClass::Archer, ImpactKind::Projectile(Shot::Volley)) => (
+            effects.skill_ring.clone(),
+            Quat::from_rotation_arc(Vec3::Y, dir),
+            Vec3::new(0.12, 0.5, 0.12),
+            Vec3::new(0.46, 0.42, 0.46),
+        ),
+        (FighterClass::Mage, _) => (
+            effects.skill_sigil.clone(),
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            Vec3::splat(0.28),
+            Vec3::splat(0.62),
+        ),
+        (FighterClass::Barbarian, _) => (
+            effects.skill_arc.clone(),
+            Quat::from_rotation_y(dir.x.atan2(dir.z)) * Quat::from_rotation_z(1.05),
+            Vec3::splat(0.25),
+            Vec3::splat(0.67),
+        ),
+        _ => (
+            effects.skill_arc.clone(),
+            Quat::from_rotation_y(dir.x.atan2(dir.z)) * Quat::from_rotation_z(0.50),
+            Vec3::splat(0.22),
+            Vec3::splat(0.66),
+        ),
+    };
+    // Seven ordinary short sparks + one pulse on low, +one on desktop:
+    // never exceed the previous twelve-power-spark entity count.
+    burst(commands, effects, center, false, magic);
+    pulse(
+        commands,
+        "Confirmed class impact edge",
+        mesh.clone(),
+        effects.skill_tints[tint].clone(),
+        center,
+        rotation,
+        from,
+        to,
+        0.24,
+        0.0,
+        0.0,
     );
-    (power, class == FighterClass::Mage)
+    if rich {
+        pulse(
+            commands,
+            "Confirmed class impact echo",
+            mesh,
+            effects.skill_tints[tint].clone(),
+            center + Vec3::Y * 0.12,
+            rotation * Quat::from_rotation_z(-0.45),
+            from * 0.75,
+            to * 0.75,
+            0.19,
+            0.0,
+            0.0,
+        );
+    }
 }
 
 pub(super) fn area_burst(
@@ -2582,24 +2674,49 @@ fn archer_spectacle(
     }
 }
 
-// Actual traveling Q/E projectile mesh, aligned along its +Z flight axis. Its
-// gold-white tip and teal tapered wake are readable at the game's camera distance.
-fn skill_arrow_mesh() -> Mesh {
+// Distinct compact meshes on the existing authoritative Flight entity,
+// all oriented +Z. No extra projectiles, transforms or collision shape.
+#[derive(Clone, Copy)]
+enum FlightArt {
+    PiercingArrow,
+    VolleyArrow,
+    LightningLance,
+}
+fn skill_projectile_mesh(art: FlightArt) -> Mesh {
     let mut positions = Vec::new();
     let mut colors = Vec::new();
     let mut normals = Vec::new();
-    let rings = [
-        (-1.35, 0.006, [0.09, 0.70, 0.55, 1.0]),
-        (-0.85, 0.032, [0.15, 0.95, 0.74, 1.0]),
-        (0.25, 0.065, [0.65, 1.0, 0.86, 1.0]),
-        (0.52, 0.105, [1.0, 0.92, 0.38, 1.0]),
-        (0.84, 0.002, [1.0, 1.0, 0.90, 1.0]),
-    ];
+    // z, radius, centerline x, vertex color. All use five rings, six sides.
+    // Q is a long needle, E a compact feather, the lance has an angular
+    // violet-white centerline rather than a stretched basic spark-orb.
+    let rings = match art {
+        FlightArt::PiercingArrow => [
+            (-1.35, 0.006, 0.0, [0.09, 0.70, 0.55, 1.0]),
+            (-0.85, 0.025, 0.0, [0.15, 0.95, 0.74, 1.0]),
+            (0.25, 0.042, 0.0, [0.65, 1.0, 0.86, 1.0]),
+            (0.52, 0.095, 0.0, [1.0, 0.92, 0.38, 1.0]),
+            (0.84, 0.002, 0.0, [1.0, 1.0, 0.90, 1.0]),
+        ],
+        FlightArt::VolleyArrow => [
+            (-0.77, 0.008, 0.0, [0.12, 0.55, 0.52, 1.0]),
+            (-0.46, 0.105, 0.0, [0.24, 0.92, 0.75, 1.0]),
+            (0.14, 0.036, 0.0, [0.44, 1.0, 0.91, 1.0]),
+            (0.30, 0.064, 0.0, [0.70, 1.0, 0.62, 1.0]),
+            (0.53, 0.002, 0.0, [1.0, 1.0, 0.78, 1.0]),
+        ],
+        FlightArt::LightningLance => [
+            (-1.16, 0.015, -0.07, [0.29, 0.10, 0.64, 1.0]),
+            (-0.70, 0.060, 0.12, [0.57, 0.28, 1.0, 1.0]),
+            (-0.21, 0.105, -0.12, [0.83, 0.63, 1.0, 1.0]),
+            (0.38, 0.075, 0.075, [0.96, 0.88, 1.0, 1.0]),
+            (0.82, 0.002, 0.0, [1.0, 0.98, 1.0, 1.0]),
+        ],
+    };
     let vertex = |r: usize, side: usize| {
         let angle = side as f32 * std::f32::consts::TAU / 6.0;
-        let (z, width, color) = rings[r];
+        let (z, width, offset, color) = rings[r];
         (
-            [width * angle.cos(), width * angle.sin(), z],
+            [offset + width * angle.cos(), width * angle.sin(), z],
             color,
             [angle.cos(), angle.sin(), 0.0],
         )
@@ -2630,16 +2747,26 @@ fn skill_arrow_mesh() -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh
 }
-pub(super) fn archer_skill_projectile(
+/// Both new launches and restored Flight snapshots use the same visual scale.
+pub(super) fn projectile_visual_scale(class: FighterClass, shot: Shot) -> Vec3 {
+    if class == FighterClass::Archer && shot == Shot::Pierce {
+        Vec3::new(1.35, 1.35, 1.25)
+    } else {
+        Vec3::ONE
+    }
+}
+pub(super) fn skill_projectile(
     effects: &Effects,
+    class: FighterClass,
     shot: Shot,
 ) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
-    matches!(shot, Shot::Pierce | Shot::Volley).then(|| {
-        (
-            effects.skill_arrow.clone(),
-            effects.skill_arrow_material.clone(),
-        )
-    })
+    let mesh = match (class, shot) {
+        (FighterClass::Archer, Shot::Pierce) => effects.skill_arrow.clone(),
+        (FighterClass::Archer, Shot::Volley) => effects.skill_volley.clone(),
+        (FighterClass::Mage, Shot::Pierce) => effects.skill_lance.clone(),
+        _ => return None,
+    };
+    Some((mesh, effects.skill_arrow_material.clone()))
 }
 
 #[cfg(test)]
@@ -2667,6 +2794,49 @@ mod idle_change_tests {
     fn assert_clean(app: &App) {
         let d = app.world().resource::<Dirty>();
         assert_eq!((d.transforms, d.visibility, d.lamps), (0, 0, 0));
+    }
+
+    #[test]
+    fn three_projectile_meshes_are_distinct_bounded_and_finite() {
+        use bevy::render::mesh::VertexAttributeValues;
+        let mut points = Vec::new();
+        for art in [
+            FlightArt::PiercingArrow,
+            FlightArt::VolleyArrow,
+            FlightArt::LightningLance,
+        ] {
+            let mesh = skill_projectile_mesh(art);
+            let Some(VertexAttributeValues::Float32x3(verts)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            assert_eq!(verts.len(), 4 * 6 * 6);
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("colors")
+            };
+            assert_eq!(colors.len(), verts.len());
+            assert!(verts.iter().flatten().all(|v| v.is_finite()));
+            assert!(verts
+                .iter()
+                .all(|v| v[0].abs() < 0.25 && v[1].abs() < 0.12 && v[2] >= -1.35 && v[2] <= 0.84));
+            let nose = verts.iter().max_by(|a, b| a[2].total_cmp(&b[2])).unwrap();
+            assert!(nose[2] >= 0.50 && nose[0].hypot(nose[1]) < 0.003);
+            points.push(verts.clone());
+        }
+        assert_ne!(points[0], points[1]);
+        assert_ne!(points[0], points[2]);
+        assert_ne!(points[1], points[2]);
+        assert_eq!(
+            projectile_visual_scale(FighterClass::Mage, Shot::Pierce),
+            Vec3::ONE
+        );
+        assert_eq!(
+            projectile_visual_scale(FighterClass::Archer, Shot::Pierce),
+            Vec3::new(1.35, 1.35, 1.25)
+        );
     }
 
     #[test]

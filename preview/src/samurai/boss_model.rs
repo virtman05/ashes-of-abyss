@@ -835,6 +835,111 @@ struct RotGear {
     steel: Handle<StandardMaterial>,
 }
 
+/// Wedge muzzle with long snout, broad cheek and narrow nose; +Z is forward.
+fn hunter_muzzle() -> Mesh {
+    let rows = [
+        (0.025, 0.12, 0.105, 0.035),
+        (0.14, 0.112, 0.083, 0.014),
+        (0.25, 0.080, 0.056, -0.010),
+        (0.31, 0.048, 0.036, -0.018),
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let point = |i: usize, k: usize| {
+        let (z, rx, ry, shift) = rows[i];
+        let angle = TAU * k as f32 / 8.;
+        Vec3::new(rx * angle.cos(), shift + ry * angle.sin(), z)
+    };
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3| {
+        if (b - a).cross(c - a).dot(out) < 0. {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+        }
+    };
+    for r in 0..rows.len() - 1 {
+        for k in 0..8 {
+            let j = (k + 1) % 8;
+            let a = point(r, k);
+            let b = point(r, j);
+            let c = point(r + 1, j);
+            let d = point(r + 1, k);
+            let out = (a + b + c + d) * 0.25
+                - Vec3::new(
+                    0.,
+                    (rows[r].3 + rows[r + 1].3) * 0.5,
+                    (rows[r].0 + rows[r + 1].0) * 0.5,
+                );
+            tri(a, b, c, out);
+            tri(a, c, d, out);
+        }
+    }
+    for k in 0..8 {
+        tri(
+            Vec3::new(0., rows[3].3, rows[3].0),
+            point(3, k),
+            point(3, (k + 1) % 8),
+            Vec3::Z,
+        );
+    }
+    let uv = sculpture_uv(&positions, &normals);
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+}
+fn hunter_claw() -> Mesh {
+    // Same +Z socket extent as original straight cone (0.315m).
+    rot_roots(
+        &[[
+            Vec3::new(0., 0., 0.035),
+            Vec3::new(0., 0.013, 0.16),
+            Vec3::new(0., -0.007, 0.25),
+            Vec3::new(0., -0.047, 0.313),
+        ]],
+        [0.026, 0.021, 0.013, 0.002],
+    )
+}
+fn hunter_antlers() -> Mesh {
+    let v = Vec3::new;
+    rot_roots(
+        &[
+            [
+                v(-0.09, 0.13, -0.04),
+                v(-0.19, 0.26, -0.08),
+                v(-0.25, 0.38, -0.12),
+                v(-0.19, 0.47, -0.14),
+            ],
+            [
+                v(-0.19, 0.26, -0.08),
+                v(-0.25, 0.29, -0.03),
+                v(-0.31, 0.34, 0.02),
+                v(-0.37, 0.39, 0.03),
+            ],
+            [
+                v(0.10, 0.14, -0.04),
+                v(0.18, 0.27, -0.09),
+                v(0.25, 0.34, -0.14),
+                v(0.34, 0.40, -0.11),
+            ],
+        ],
+        [0.038, 0.030, 0.018, 0.003],
+    )
+}
+struct HunterGear {
+    muzzle: Handle<Mesh>,
+    rough: Handle<Mesh>,
+    claw: Handle<Mesh>,
+    antlers: Handle<Mesh>,
+    fur: Handle<StandardMaterial>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Form {
     RotKing,
@@ -915,6 +1020,7 @@ pub(super) struct Sculpt {
     bone_gear: Option<BoneGear>,
     queen_gear: Option<QueenGear>,
     ash_gear: Option<AshGear>,
+    hunter_gear: Option<HunterGear>,
     rot_gear: Option<RotGear>,
     ball: Handle<Mesh>,
     cylinder: Handle<Mesh>,
@@ -977,10 +1083,10 @@ impl Sculpt {
                 [0.56, 0.67, 1.0],
             ),
             Form::GreyHunter => (
-                [0.31, 0.36, 0.29],
-                [0.49, 0.54, 0.41],
-                [0.80, 0.79, 0.65],
-                [0.76, 1.0, 0.34],
+                [0.27, 0.29, 0.26],
+                [0.40, 0.42, 0.37],
+                [0.75, 0.71, 0.60],
+                [0.86, 0.92, 0.42],
             ),
         };
         let surface = assets.load::<Image>(match f {
@@ -1191,6 +1297,30 @@ impl Sculpt {
                 iron,
             }
         });
+        let hunter_gear = (f == Form::GreyHunter).then(|| HunterGear {
+            muzzle: meshes.add(hunter_muzzle()),
+            rough: meshes.add(queen_shell(
+                &[
+                    [0.17, 0.12, 0.13, 0.],
+                    [0.06, 0.20, 0.18, 0.],
+                    [-0.06, 0.25, 0.22, -0.015],
+                    [-0.20, 0.22, 0.19, -0.035],
+                ],
+                0.,
+                14,
+                0.24,
+                0.11,
+            )),
+            claw: meshes.add(hunter_claw()),
+            antlers: meshes.add(hunter_antlers()),
+            fur: mats.add(StandardMaterial {
+                base_color: Color::srgb(0.30, 0.33, 0.29),
+                base_color_texture: Some(assets.load("textures/arena/enemy-cloth.jpg")),
+                perceptual_roughness: 0.99,
+                cull_mode: None,
+                ..default()
+            }),
+        });
         Self {
             f,
             box_mesh: meshes.add(armor_block()),
@@ -1198,6 +1328,7 @@ impl Sculpt {
             bone_gear,
             queen_gear,
             ash_gear,
+            hunter_gear,
             rot_gear: (f == Form::RotKing).then(|| RotGear {
                 mantle: meshes.add(rot_mantle_mesh()),
                 crown: meshes.add(rot_crown()),
@@ -1297,7 +1428,7 @@ impl Sculpt {
             let bone_surface = if bone { plate } else { trim };
             match name {
                 "Head" => {
-                    if bone || f == Form::GreyHunter {
+                    if bone {
                         add(
                             "Skull cranium",
                             &self.skull,
@@ -1377,26 +1508,97 @@ impl Sculpt {
                                 id,
                             );
                         }
-                        if f == Form::GreyHunter {
+                    } else if let Some(g) = &self.hunter_gear {
+                        add(
+                            "Beast hide cranium",
+                            &self.skull,
+                            skin,
+                            v(0., 0.07, -0.02),
+                            v(0.32, 0.30, 0.30),
+                            id,
+                        );
+                        add(
+                            "Long hunter muzzle",
+                            &g.muzzle,
+                            plate,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        add(
+                            "Wolf nose",
+                            b,
+                            dark,
+                            v(0., -0.018, 0.302),
+                            v(0.112, 0.066, 0.045),
+                            id,
+                        );
+                        add(
+                            "Open jaw seam",
+                            b,
+                            dark,
+                            v(0., -0.067, 0.22),
+                            v(0.12, 0.025, 0.17),
+                            id,
+                        );
+                        for sign in [-1., 1.] {
                             add(
-                                "Beast muzzle",
+                                "Lower canine",
                                 t,
                                 trim,
-                                v(0., -0.005, 0.16),
-                                v(0.17, 0.21, 0.17),
-                                Quat::from_rotation_x(FRAC_PI_2),
+                                v(sign * 0.071, -0.071, 0.232),
+                                v(0.030, 0.067, 0.030),
+                                id,
                             );
-                            for s in [-1., 1.] {
-                                add(
-                                    "Hunter's swept antler",
-                                    t,
-                                    trim,
-                                    v(s * 0.13, 0.23, -0.01),
-                                    v(0.1, 0.30, 0.1),
-                                    Quat::from_rotation_z(-0.45 * s),
-                                );
-                            }
+                            add(
+                                "Upper fang",
+                                t,
+                                trim,
+                                v(sign * 0.076, -0.063, 0.196),
+                                v(0.034, 0.081, 0.034),
+                                Quat::from_rotation_x(std::f32::consts::PI),
+                            );
+                            add(
+                                "Predatory eye hollow",
+                                o,
+                                dark,
+                                v(sign * 0.087, 0.102, 0.129),
+                                v(0.116, 0.068, 0.064),
+                                id,
+                            );
+                            add(
+                                "Hunter's eye",
+                                b,
+                                glow,
+                                v(sign * 0.087, 0.104, 0.164),
+                                v(0.048, 0.019, 0.021),
+                                Quat::from_rotation_z(sign * 0.21),
+                            );
+                            add(
+                                "Pointed wolf ear",
+                                t,
+                                &g.fur,
+                                v(sign * 0.105, 0.186, -0.055),
+                                v(0.115, 0.22, 0.12),
+                                Quat::from_rotation_z(-sign * 0.29),
+                            );
                         }
+                        add(
+                            "Broken branching antlers",
+                            &g.antlers,
+                            trim,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        add(
+                            "Ragged neck pelt",
+                            &g.rough,
+                            &g.fur,
+                            v(0., -0.015, -0.045),
+                            v(0.73, 0.66, 0.79),
+                            id,
+                        );
                     } else if let Some(q) = &self.queen_gear {
                         add(
                             "Royal open silk hood",
@@ -1721,6 +1923,39 @@ impl Sculpt {
                                 Quat::from_rotation_z(s * 0.41),
                             );
                         }
+                    } else if let Some(g) = &self.hunter_gear {
+                        add(
+                            "Broad hunched hunter chest",
+                            o,
+                            skin,
+                            v(0., 0.065, -0.01),
+                            v(0.65, 0.47, 0.37),
+                            id,
+                        );
+                        add(
+                            "Heavy shaggy neck ruff",
+                            &g.rough,
+                            &g.fur,
+                            v(0., 0.04, -0.01),
+                            v(1.33, 1.10, 1.06),
+                            id,
+                        );
+                        add(
+                            "Raised dorsal pelt",
+                            &g.rough,
+                            &g.fur,
+                            v(0., 0.08, -0.17),
+                            v(1.0, 0.94, 0.53),
+                            Quat::from_rotation_x(0.45),
+                        );
+                        add(
+                            "Broken leather chest strap",
+                            b,
+                            skin,
+                            v(-0.025, -0.02, 0.205),
+                            v(0.068, 0.39, 0.04),
+                            Quat::from_rotation_z(-0.56),
+                        );
                     } else if let Some(g) = &self.rot_gear {
                         add(
                             "Hollow ancient trunk",
@@ -2000,6 +2235,16 @@ impl Sculpt {
                                 );
                             }
                         }
+                        if let Some(g) = &self.hunter_gear {
+                            add(
+                                "Torn waist pelt",
+                                &g.rough,
+                                &g.fur,
+                                v(0., -0.08, 0.),
+                                v(0.96, 0.68, 0.8),
+                                id,
+                            );
+                        }
                         if let Some(g) = &self.rot_gear {
                             for sign in [-1., 1.] {
                                 add(
@@ -2097,7 +2342,24 @@ impl Sculpt {
                             );
                         }
                     }
-                    if let Some(g) = &self.rot_gear {
+                    if let Some(g) = &self.hunter_gear {
+                        add(
+                            "Heavy beast shoulder",
+                            o,
+                            plate,
+                            v(0., 0.07, 0.),
+                            v(0.29, 0.32, 0.28),
+                            id,
+                        );
+                        add(
+                            "Trailing shoulder fur",
+                            &g.rough,
+                            &g.fur,
+                            v(0., 0.15, -0.005),
+                            v(0.71, 0.83, 0.72),
+                            Quat::from_rotation_x(std::f32::consts::PI),
+                        );
+                    } else if let Some(g) = &self.rot_gear {
                         let broad = if name == "upperarm_l" { 0.37 } else { 0.29 };
                         for i in 0..2 {
                             add(
@@ -2198,6 +2460,23 @@ impl Sculpt {
                             v(0.18, 0.055, 0.18),
                             id,
                         );
+                    } else if let Some(g) = &self.hunter_gear {
+                        add(
+                            "Massive sinewed forearm",
+                            o,
+                            plate,
+                            v(0., 0.13, 0.),
+                            v(0.21, 0.27, 0.22),
+                            id,
+                        );
+                        add(
+                            "Forearm fur collar",
+                            &g.rough,
+                            &g.fur,
+                            v(0., 0.12, -0.025),
+                            v(0.51, 0.48, 0.52),
+                            Quat::from_rotation_x(std::f32::consts::PI),
+                        );
                     } else if let Some(g) = &self.rot_gear {
                         add(
                             "Splintered root bracer",
@@ -2254,15 +2533,23 @@ impl Sculpt {
                             id,
                         );
                     }
-                    if f == Form::GreyHunter {
+                    if let Some(g) = &self.hunter_gear {
+                        add(
+                            "Broad hunter paw",
+                            o,
+                            plate,
+                            v(0., 0.065, 0.029),
+                            v(0.16, 0.17, 0.16),
+                            id,
+                        );
                         for i in [-1., 0., 1.] {
                             add(
-                                "Beast claws",
-                                t,
+                                "Curved beast talon",
+                                &g.claw,
                                 trim,
-                                v(0.045 * i, 0.095, 0.17),
-                                v(0.045, 0.29, 0.045),
-                                Quat::from_rotation_x(FRAC_PI_2),
+                                v(0.053 * i, 0.095, 0.0),
+                                v(1., 1., if i == 0. { 1.0 } else { 0.87 }),
+                                Quat::from_rotation_y(i * 0.10),
                             );
                         }
                     } else if name == "hand_r" {

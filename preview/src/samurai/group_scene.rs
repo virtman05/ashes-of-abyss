@@ -28,7 +28,85 @@ use std::{collections::HashMap, time::Duration};
 use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(inline_js = r#"
+// Embedded harness is a separate gated artifact and exact same-origin parent
+// page, never the main campaign iframe or arbitrary DEV query.
+const devParams=new URLSearchParams(location.search);
+const devToken=devParams.get('visit')||'',devLease=devParams.get('lease')||'';
+const devRunKey='ashes-group-campaign-dev-v1';
+const devTokenValid=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
+export function group_campaign_requested(){
+  try{
+    return self!==top && parent===top && parent.location.origin===location.origin &&
+      /\/group-campaign-dev\/(?:index\.html)?$/.test(parent.location.pathname) &&
+      devParams.get('class')==='archer' && devParams.has('group-campaign-dev') &&
+      devTokenValid(devToken)&&devTokenValid(devLease) &&
+      [...devParams.keys()].every(k=>['group-campaign-dev','class','visit','lease'].includes(k)) &&
+      ['group-campaign-dev','class','visit','lease'].every(k=>devParams.getAll(k).length===1);
+  }catch{return false;}
+}
+const devCPKey=()=> 'ashes-group-campaign-dev-cp-v1:'+devToken+':'+devLease;
+function devCurrent(){
+  if(!group_campaign_requested())return null;
+  try{
+    const r=JSON.parse(localStorage.getItem(devRunKey)||'null');
+    return r?.version===1&&r.status==='active'&&r.fighter==='archer'&&r.token===devToken&&r.lease===devLease&&typeof r.started==='boolean'?r:null;
+  }catch{return null;}
+}
+let devAccepted=false,devFailed=false,devLatest='',devLastWrite=-Infinity,devTerminalSent=false;
+function devPost(type,extra={}){
+  parent.postMessage({type,visit:devToken,lease:devLease,fighter:'archer',...extra},location.origin);
+}
+function devFail(){
+  if(!devFailed&&devCurrent())devPost('ashes-group-dev-invalid');
+  devFailed=true;return false;
+}
+export function group_campaign_read(){
+  const r=devCurrent();if(!r)return '!invalid';
+  if(!r.started)return '';
+  try{
+    const raw=localStorage.getItem(devCPKey())||'';
+    if(raw.length>100000)return '!invalid';
+    const e=JSON.parse(raw);
+    return e?.token===devToken&&e?.lease===devLease&&typeof e.state==='string'&&e.state.length>0&&e.state.length<=65536?e.state:'!invalid';
+  }catch{return '!invalid';}
+}
+function devFlush(){
+  if(devFailed||!devCurrent()||!devLatest)return false;
+  try{
+    localStorage.setItem(devCPKey(),JSON.stringify({token:devToken,lease:devLease,state:devLatest}));
+    devLastWrite=performance.now();return true;
+  }catch{return devFail();}
+}
+export function group_campaign_offer(raw){
+  if(!devCurrent()||raw.length>65536)return devFail();
+  devLatest=raw;if(!devFlush())return false;
+  devPost('ashes-group-dev-ready');return true;
+}
+export function group_campaign_can_run(){
+  if(!devCurrent())return false;
+  return !devFailed&&devAccepted&&!document.hidden;
+}
+export function group_campaign_frame(raw,terminal,hp){
+  if(!devCurrent()||devFailed||raw.length>65536)return devFail();
+  devLatest=raw;
+  if((terminal!==0||performance.now()-devLastWrite>=250)&&!devFlush())return false;
+  if(terminal!==0&&!devTerminalSent){
+    devTerminalSent=true;
+    devPost('ashes-group-dev-terminal',{outcome:terminal===1?'win':'loss',hp});
+  }
+  return true;
+}
+export function group_campaign_invalid(){devFail();}
+if(group_campaign_requested()){
+  window.addEventListener('message',e=>{
+    if(e.origin===location.origin&&e.source===parent&&e.data?.type==='ashes-group-dev-start'&&
+       e.data.visit===devToken&&e.data.lease===devLease&&devCurrent()?.started)devAccepted=true;
+  });
+  window.addEventListener('pagehide',()=>{if(devLatest)devFlush();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&devLatest)devFlush();});
+}
 export function requested() {
+  if(group_campaign_requested())return true;
   const q = new URLSearchParams(location.search);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
@@ -88,6 +166,10 @@ export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
   if(!panel)return;
   if(!group_ultimate_requested())panel.querySelector('#ashes-ultimate')?.remove();
+  if(group_campaign_requested()){
+    panel.querySelector('.duel-training-restart')?.remove();
+    panel.querySelector('#ashes-duel-actions button[data-action="128"]')?.remove();
+  }
   panel.querySelector('.duel-version')?.remove();
   panel.querySelector('#ashes-duel-gear')?.remove();
   const sound=panel.querySelector('#ashes-duel-sound');
@@ -109,6 +191,12 @@ extern "C" {
     fn group_armored_requested() -> bool;
     fn group_controls_ready();
     fn group_checkpoint_requested() -> bool;
+    fn group_campaign_requested() -> bool;
+    fn group_campaign_read() -> String;
+    fn group_campaign_offer(raw: &str) -> bool;
+    fn group_campaign_can_run() -> bool;
+    fn group_campaign_frame(raw: &str, terminal: u8, hp: u8) -> bool;
+    fn group_campaign_invalid();
     fn group_checkpoint_read() -> String;
     fn group_checkpoint_write(raw: &str) -> bool;
     fn group_checkpoint_clear() -> bool;
@@ -193,6 +281,16 @@ fn group_ultimate_requested() -> bool {
 fn group_armored_requested() -> bool {
     requested() && std::env::args().any(|a| a == "--armored")
 }
+#[cfg(not(target_arch = "wasm32"))]
+fn group_campaign_requested() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_campaign_can_run() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_campaign_invalid() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn group_checkpoint_requested() -> bool {
     false
@@ -318,6 +416,10 @@ struct GroupArena {
     armored_dev: bool,
     shield_socket_ready: bool,
     checkpoint: DevCheckpoint,
+    campaign_dev: bool,
+    campaign_failed: bool,
+    campaign_offered: bool,
+    campaign_terminal_sent: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DevCheckpoint {
@@ -360,6 +462,56 @@ fn save_dev_checkpoint(core: &GroupTraining, armored: bool) -> bool {
     }
 }
 
+fn load_campaign_core(core: GroupTraining) -> (GroupTraining, bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let raw = group_campaign_read();
+        if raw.is_empty() {
+            return (core, false);
+        }
+        if let Some(restored) =
+            GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Archer, false)
+        {
+            return (restored, false);
+        }
+    }
+    (core, true)
+}
+fn offer_campaign_core(core: &GroupTraining) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        core.encode_dev_checkpoint(FighterClass::Archer, false)
+            .is_some_and(|raw| group_campaign_offer(&raw))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = core;
+        false
+    }
+}
+fn write_campaign_core(core: &GroupTraining) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Derived only from the actual core terminal bodies/player; not the
+        // sentinel Duel.won or iframe/Dom telemetry. Terminal checkpoint must
+        // validate and persist before JS emits any terminal message.
+        let terminal = if core.won() {
+            1
+        } else if core.lost() {
+            2
+        } else {
+            0
+        };
+        core.encode_dev_checkpoint(FighterClass::Archer, false)
+            .is_some_and(|raw| group_campaign_frame(&raw, terminal, core.player().player_hp))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = core;
+        false
+    }
+}
+
 impl Default for GroupArena {
     fn default() -> Self {
         let ultimate_dev = group_ultimate_requested();
@@ -372,6 +524,12 @@ impl Default for GroupArena {
             ),
             armored_dev,
         );
+        let campaign_dev = group_campaign_requested();
+        let (core, campaign_failed) = if campaign_dev {
+            load_campaign_core(core)
+        } else {
+            (core, false)
+        };
         let started = core.player().combat_time > 0.;
         Self {
             core,
@@ -392,6 +550,10 @@ impl Default for GroupArena {
             armored_dev,
             shield_socket_ready: false,
             checkpoint,
+            campaign_dev,
+            campaign_failed,
+            campaign_offered: false,
+            campaign_terminal_sent: false,
         }
     }
 }
@@ -1444,9 +1606,47 @@ fn drive(
         group_checkpoint_take_action()
     };
     let rigs_ready = !arena.model_failed && arena.ready.iter().all(|v| *v);
-    if keyboard.just_pressed(KeyCode::KeyR)
-        || has(128)
-        || (rigs_ready && checkpoint_action == 3 && arena.checkpoint == DevCheckpoint::Invalid)
+    if arena.campaign_dev {
+        if arena.campaign_failed || arena.model_failed {
+            group_campaign_invalid();
+            return;
+        }
+        if !rigs_ready {
+            return;
+        }
+        if !arena.campaign_offered {
+            arena.campaign_offered = offer_campaign_core(&arena.core);
+            if !arena.campaign_offered {
+                arena.campaign_failed = true;
+                group_campaign_invalid();
+            }
+            return;
+        }
+        if !group_campaign_can_run() {
+            arena.events = FrameEvents::default();
+            if let Some(b) = bow.as_mut() {
+                let target = nearest(&arena.core)
+                    .map(|i| pt(arena.core.enemies()[i].position))
+                    .unwrap_or(pt(arena.core.player().player_location) + pt(arena.core.facing()));
+                **b = super::archer_bow(arena.core.player(), target);
+            }
+            return;
+        }
+        if arena.core.won() || arena.core.lost() {
+            if !arena.campaign_terminal_sent {
+                arena.campaign_terminal_sent = write_campaign_core(&arena.core);
+                if !arena.campaign_terminal_sent {
+                    arena.campaign_failed = true;
+                    group_campaign_invalid();
+                }
+            }
+            return;
+        }
+    }
+    if !arena.campaign_dev
+        && (keyboard.just_pressed(KeyCode::KeyR)
+            || has(128)
+            || (rigs_ready && checkpoint_action == 3 && arena.checkpoint == DevCheckpoint::Invalid))
     {
         if arena.checkpoint != DevCheckpoint::Off {
             if !group_checkpoint_clear() {
@@ -1717,6 +1917,16 @@ fn drive(
         }
     }
     arena.events = events;
+    if arena.campaign_dev {
+        let ok = write_campaign_core(&arena.core);
+        if !ok {
+            arena.campaign_failed = true;
+            group_campaign_invalid();
+        }
+        if ok && (arena.core.won() || arena.core.lost()) {
+            arena.campaign_terminal_sent = true;
+        }
+    }
 }
 
 fn action_phase(t: f32, duration: f32, contact: f32, at: f32) -> f32 {
@@ -2283,10 +2493,16 @@ fn update_hud(
         .core
         .active()
         .filter(|&i| enemies[i].pose == EnemyPose::Windup);
-    let text = if arena.model_failed {
+    let text = if arena.campaign_dev && arena.campaign_failed {
+        "DEV · сохранение недоступно · бой остановлен".into()
+    } else if arena.model_failed {
         "Ошибка загрузки моделей · бой не начат".into()
     } else if !arena.ready.iter().all(|v| *v) {
         "Групповая тренировка DEV · загрузка моделей".into()
+    } else if arena.core.won() && arena.campaign_dev {
+        "DEV · оба противника побеждены".into()
+    } else if arena.core.lost() && arena.campaign_dev {
+        "DEV · поражение".into()
     } else if arena.core.won() {
         "Победа над обоими · без наград · R заново".into()
     } else if arena.core.lost() {

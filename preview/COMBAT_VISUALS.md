@@ -303,3 +303,9 @@ Meteor avoidance maintained HP90. The cast capture at distant arena edge
 showed a large foreground enemy partly obscured by camera; next visual
 pass uses smooth foreground-aware elevation and focuses more on hero
 without changing fixed world-facing input or combat. Exact retest pending.
+
+Exact 2218 normal actual melee skill run: all six Q/E/F observations landed
+real damage and expected clips, Samurai CombatDash/CombatSweep/UltimateMoon
+(3 actual F pulse bits), Barbarian CombatDash/AxeSlam/UltimateQuake
+(1 actual F pulse bit), no HTTP/page errors. Software screencast repeated
+frames; do not claim precise contact screenshots or human performance.

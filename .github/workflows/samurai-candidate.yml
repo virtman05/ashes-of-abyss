@@ -41,6 +41,7 @@ jobs:
           node preview/tests/combat-audio.cjs
           node preview/tests/ui-scale.cjs
           node preview/tests/group-parent-validator.test.cjs
+          node preview/tests/group-dev-harness.test.cjs
           python3 preview/tools/check_combat_clips.py
           rustc --test preview/src/samurai/duel.rs -o "$RUNNER_TEMP/duel-tests"
           "$RUNNER_TEMP/duel-tests"
@@ -138,7 +139,12 @@ jobs:
           cp -r preview/assets group-dist/arena/assets
           cp preview/web-run/arena.html group-dist/arena/index.html
           cp preview/web-run/index.html group-dist/index.html
-          printf '%s\n' 'Gated training only. Do not deploy to Pages.' 'Serve at localhost and open arena/index.html?group-training&samurai' > group-dist/README.txt
+          mkdir -p group-dist/group-campaign-dev
+          cp preview/web-run/group-campaign-dev.html group-dist/group-campaign-dev/index.html
+          cp preview/web-run/group-dev-state.mjs group-dist/group-campaign-dev/
+          sed 's/^module.exports={checkpointSummary,parseGroupPacket,legacyV1};$/export {checkpointSummary,parseGroupPacket,legacyV1};/' preview/tests/group-parent-validator.cjs > group-dist/group-campaign-dev/validator.mjs
+          grep -q '^export {checkpointSummary,parseGroupPacket,legacyV1};' group-dist/group-campaign-dev/validator.mjs
+          printf '%s\n' 'Gated training only. Do not deploy to Pages.' 'Serve at localhost and open arena/index.html?group-training&samurai' 'Standalone gated fixture: group-campaign-dev/index.html (standard Archer, no main campaign).' > group-dist/README.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Ashes-Experimental-Group-Training

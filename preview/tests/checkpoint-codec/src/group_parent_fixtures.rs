@@ -189,4 +189,21 @@ fn parent_fixtures_from_full_health_group_contacts() {
     }
     assert!(g.lost() && g.enemies().iter().all(|e| e.alive()));
     dump(&dir, "actual-idle-loss", &g, FighterClass::Samurai, false);
+
+    let mut archer = standard(FighterClass::Archer);
+    for _ in 0..6000 {
+        let p = archer.player().player_location;
+        archer.step(0.05, Keys::default(), p, [0., -1.]);
+        if archer.lost() {
+            break;
+        }
+    }
+    assert!(archer.lost() && archer.enemies().iter().all(|e| e.alive()));
+    dump(
+        &dir,
+        "actual-archer-idle-loss",
+        &archer,
+        FighterClass::Archer,
+        false,
+    );
 }

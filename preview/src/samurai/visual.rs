@@ -1,5 +1,7 @@
 #[path = "boss_model.rs"]
 mod boss_model;
+#[path = "kit_geometry.rs"]
+mod kit_geometry;
 #[path = "run_gait.rs"]
 mod run_gait;
 
@@ -389,9 +391,16 @@ fn scene_ready(
             info!("Distinct enemy sculpture: {:?}", form);
             boss_model::Sculpt::new(form, &mut meshes, &mut materials, &assets)
         });
+    let kit_visuals = (data.actor == Actor::Player)
+        .then(|| kit_geometry::VisualKit::new(arena.duel.kit, &mut meshes, &mut materials));
     let mut storm_parts = 0;
     let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
+        if let Some(kit) = &kit_visuals {
+            if let Ok(name) = names.get(entity) {
+                kit.mount(&mut commands, entity, name.as_str());
+            }
+        }
         if let Some(sculpt) = &sculpt {
             if materials_on_mesh.get(entity).is_ok() {
                 commands.entity(entity).insert(Visibility::Hidden);

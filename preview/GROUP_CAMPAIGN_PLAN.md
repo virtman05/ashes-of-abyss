@@ -320,3 +320,17 @@ Mage real E pre-contact saved mana59.4304 t.1192/CD8.8808, locked center
 center. Mage browser does not claim full hit parity, native tests do.
 No page/resource errors, campaign saves unchanged. Manual isolated DEV
 checkpoint only, no campaign exposure/rewards.
+
+Next isolated DEV harness is a separate gated artifact-only HTML path
+`group-campaign-dev/index.html`, fixed standard Archer with genuine
+embedded GroupTraining (exact expected parent path/origin and token/lease).
+Parent uses separate run key and Web Locks transaction, child per-lease
+checkpoint and actual validated Rust snapshot + terminal `won/lost`.
+Fresh Ready requires genuine t0/HP90/96+112/no flights; resumed Ready
+requires validated saved snapshot, empty restored state invalid. Explicit
+Continue after reload, stale/duplicate reject, local one-time fixture
+reward or abandon/no payout. Existing normal map/store and production
+package remain untouched. Node unit tests actual Rust win/loss/one-dead
+fixtures pass, actual full browser harness test prepared but not yet
+verified. This is purely local/test and not server anti-cheat or actual
+player inventory, does not enable any real campaign route.

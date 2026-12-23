@@ -100,7 +100,13 @@ clips['MageArea']=[(0,idle),(.20,charge),(.47,charge),(.596,plant),(.77,plant),(
 clips['MageWard']=[(0,idle),(.10,ward),(.78,ward),(1,idle)]
 # Archer uses the real bow IK for the hands; a planted stance changes the legs and torso.
 bow=sample('Parry',.20)
-clips['BowFocus']=[(0,idle),(.18,bow),(.74,bow),(1,idle)]
+# The normal shot now has visible loading, a separated release snap and recovery,
+# not the same static aiming pose for the whole animation.
+quick_load=blend(bow,sample('Parry',.07),.35)
+quick_release=blend(bow,sample('Light1',.48),.25)
+quick_recoil=blend(bow,sample('Light1',.64),.25)
+clips['BowFocus']=[(0,idle),(.13,quick_load),(.36,bow),(.64,bow),
+ (.74,quick_release),(.82,quick_recoil),(.92,bow),(1,idle)]
 # Hand IK draws the actual bow; author distinctly larger torso/leg motion and recoil.
 bow_power=blend(sample('Parry',.20),sample('HeavyCombo',.54),.65)
 bow_loose=blend(sample('Parry',.20),sample('Light1',.50),.45)
@@ -111,17 +117,34 @@ clips['BowPierce']=[(0,idle),(.16,bow_volley),(.38,bow_power),(.69,bow_power),(.
 # three contacts piecewise so the quick-draw talent remains synchronized.
 clips['BowVolley']=[(0,idle),(.14,bow_volley),(.34,bow_power),(.422,bow_loose),(.47,bow_recoil),(.55,bow_volley),(.625,bow_loose),(.67,bow_recoil),(.75,bow_power),(.828,bow_loose),(.90,bow_recoil),(1,idle)]
 # Moving shots keep the same torso choreography and add the real locomotion legs.
-for name,source in [('BowStrafe', 'BowFocus'),('BowStrafePierce','BowPierce'),('BowStrafeVolley','BowVolley')]:
- frames=[]
- for t,p in clips[source]:
-  v=copy.deepcopy(p);legs=sample('Walk',float(t))
+def clip_pose(keys,t):
+ for (a,p),(b,q) in zip(keys,keys[1:]):
+  if t<=b:return blend(p,q,(t-a)/(b-a))
+ return keys[-1][1]
+# Preserve exact release keys and sample the legs densely. Longer skills take
+# multiple complete gait cycles rather than sliding through a single stride.
+for name,source,cycles in [('BowStrafe','BowFocus',1),('BowStrafePierce','BowPierce',2),('BowStrafeVolley','BowVolley',3)]:
+ frames=[];keys=clips[source]
+ times=sorted(set([float(t) for t,_ in keys]+[float(t) for t in np.linspace(0,1,25)]))
+ # Avoid float-rounding duplicate key times in the glTF f32 accessor.
+ times=sorted(set(float(np.float32(t)) for t in times))
+ for t in times:
+  v=clip_pose(keys,t);legs=sample('Walk',float((t*cycles)%1))
   for key in paths:
    if nodes[key[0]]['name'].startswith(('thigh','calf','foot','ball')) or nodes[key[0]]['name']=='pelvis':
     v[key]=legs[key]
   frames.append((t,v))
  clips[name]=frames
-# Retreat with a reversed walking motion, with the feet returning to the stance.
-clips['CombatBackstep']=retime('Walk',[(0,None),(.18,.85),(.44,.55),(.70,.25),(1,None)])
+# Backstep reads as a short push-off, quick foot exchange and braced landing,
+# distinct from the roll's complete pelvis rotation.
+def back_pose(walk_u, crouch):
+ p=copy.deepcopy(bow);legs=sample('Walk',walk_u);low=sample('Dodge',.10)
+ for k in paths:
+  if nodes[k[0]]['name'].startswith(('thigh','calf','foot','ball')) or k==(names['pelvis'],'translation'):
+   p[k]=blend(legs,low,crouch)[k]
+ return p
+clips['CombatBackstep']=[(0,bow),(.15,back_pose(.80,.45)),(.35,back_pose(.55,.10)),
+ (.62,back_pose(.25,.05)),(.80,back_pose(.05,.40)),(1,idle)]
 
 # New full-body choreography: contact poses line up with the exact normalized
 # gameplay contact times; no damage timed from arbitrary playback speed.

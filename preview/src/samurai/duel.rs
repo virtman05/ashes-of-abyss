@@ -262,7 +262,11 @@ impl Action {
             (current != link || self.archery && link == Link::Light)
                 && self.elapsed
                     >= if self.archery {
-                        0.05
+                        if link == Link::Light {
+                            0.05
+                        } else {
+                            0.0
+                        }
                     } else {
                         (contact - 0.12).max(0.0)
                     }
@@ -275,7 +279,9 @@ impl Action {
     pub fn can_dodge(self) -> bool {
         self.free()
             || matches!(self.pose, Move::Light(_)) && self.elapsed >= LIGHT_CONTACT + 0.06
-            || matches!(self.pose, Move::Shoot(shot) if self.elapsed >= self.shot_contact(shot)+0.06)
+            // Eirin can abandon a draw or volley at any frame. Already flying arrows
+            // remain physical; interrupted draws never create extra projectiles.
+            || matches!(self.pose, Move::Shoot(shot) if self.archery || self.elapsed >= self.shot_contact(shot)+0.06)
     }
 }
 
@@ -2303,6 +2309,19 @@ impl Duel {
             self.break_flow();
             self.buffered = false;
             self.signal(Cue::Dodge);
+            return;
+        }
+        // The defensive input has priority over a held attack. A precise C cannot
+        // wait behind a bow wind-up: the enemy contact would already have happened.
+        if self.class == FighterClass::Archer
+            && keys.parry
+            && self.parry_left <= 0.0
+            && matches!(self.player.pose, Move::Shoot(_))
+        {
+            self.ultimate_requested = false;
+            self.begin_action(Move::Backstep, false);
+            self.parry_left = 4.0;
+            self.buffered = false;
             return;
         }
         if self.ultimate_requested {
@@ -5823,13 +5842,16 @@ mod archer_mobile_tests {
             d.tick(0.01, 4., 1.);
         }
         d.input(BACK);
-        assert_eq!(d.queued_link, Some(Link::Backstep));
+        assert_eq!(d.player.pose, Move::Backstep);
+        assert_eq!(d.queued_link, None);
+        assert_eq!(d.parry_left, 4.0);
         for _ in 0..20 {
             d.input(Keys::default());
             d.tick(0.01, 4., 1.);
         }
         assert_eq!(d.player.pose, Move::Backstep);
-        assert!(d.parry_left > 3.9);
+        assert!(d.released_shot.is_none());
+        assert!(d.parry_left > 3.7);
         d.input(LIGHT);
         for _ in 0..38 {
             d.input(LIGHT);
@@ -6992,5 +7014,118 @@ mod bastion_phase_tests {
         d.tick(0.01, 4.0, 1.0);
         assert!(!d.bastion_stuck);
         assert!(!d.boss_open());
+    }
+}
+
+#[cfg(test)]
+mod archer_defensive_cancel_tests {
+    use super::*;
+    #[test]
+    fn held_shooting_can_roll_during_all_draws_without_free_arrow_or_cooldown_reset() {
+        for shot in [Shot::Normal, Shot::Pierce, Shot::Volley] {
+            let mut d = Duel::new(false).with_class(FighterClass::Archer);
+            d.begin_action(Move::Shoot(shot), false);
+            d.player.elapsed = 0.04;
+            assert!(d.player.can_dodge());
+            d.input(Keys {
+                light: true,
+                dodge: true,
+                ..Default::default()
+            });
+            assert_eq!(d.player.pose, Move::Dodge);
+            assert_eq!(d.stamina, 100.0 - DODGE_COST);
+            assert_eq!(d.dodge_left, DODGE_RECHARGE);
+            assert!(d.queued_link.is_none());
+            d.tick(0.10, 4., 1.);
+            assert!(d.released_shot.is_none());
+            let stamina = d.stamina;
+            d.input(Keys {
+                light: true,
+                dodge: true,
+                ..Default::default()
+            });
+            assert_eq!(d.player.pose, Move::Dodge);
+            assert_eq!(d.stamina, stamina);
+            d.tick(0.64, 4., 1.);
+            d.input(Keys {
+                light: true,
+                ..Default::default()
+            });
+            assert_eq!(d.player.pose, Move::Shoot(Shot::Normal));
+            assert!(d.dodge_left > 0.);
+        }
+    }
+
+    #[test]
+    fn precise_backstep_has_priority_over_held_draw_and_uses_its_own_cooldown() {
+        let mut d = Duel::new(false).with_class(FighterClass::Archer);
+        d.begin_action(Move::Shoot(Shot::Pierce), false);
+        d.player.elapsed = 0.04;
+        d.input(Keys {
+            light: true,
+            parry: true,
+            ..Default::default()
+        });
+        assert_eq!(d.player.pose, Move::Backstep);
+        assert_eq!(d.parry_left, 4.);
+        assert_eq!(d.stamina, 100.);
+        d.tick(0.44, 4., 1.);
+        d.input(Keys {
+            light: true,
+            parry: true,
+            ..Default::default()
+        });
+        assert_eq!(d.player.pose, Move::Shoot(Shot::Normal));
+        assert!(d.parry_left > 0.);
+    }
+}
+#[cfg(test)]
+mod archer_link_input_tests {
+    use super::*;
+    #[test]
+    fn one_skill_press_at_start_of_held_normal_is_buffered_once() {
+        for (key, link, shot) in [
+            (
+                Keys {
+                    light: true,
+                    dash: true,
+                    ..Default::default()
+                },
+                Link::Q,
+                Shot::Pierce,
+            ),
+            (
+                Keys {
+                    light: true,
+                    heavy: true,
+                    ..Default::default()
+                },
+                Link::E,
+                Shot::Volley,
+            ),
+        ] {
+            let mut d = Duel::new(false).with_class(FighterClass::Archer);
+            d.target_wait = 10.;
+            d.input(Keys {
+                light: true,
+                ..Default::default()
+            });
+            d.input(key); // real single edge, during the very first frame of drawing
+            assert_eq!(d.queued_link, Some(link));
+            for _ in 0..36 {
+                d.tick(0.01, 4., 1.);
+                d.input(Keys {
+                    light: true,
+                    ..Default::default()
+                });
+            }
+            assert_eq!(d.player.pose, Move::Shoot(shot));
+            assert!(d.player.linked);
+            assert!(if shot == Shot::Pierce {
+                d.dash_left > 0.
+            } else {
+                d.heavy_left > 0.
+            });
+        }
     }
 }

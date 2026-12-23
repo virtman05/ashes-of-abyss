@@ -926,8 +926,11 @@ pub(super) fn animate(
         let committed_boss = actor.actor == Actor::Target
             && (arena.duel.boss || arena.duel.mini)
             && (guard_contact.is_some() || action.pose.is_cast() || stuck_bastion);
-        let flinch =
-            arena.flinches[actor.actor.index()].filter(|_| !knife_contact && !committed_boss);
+        let flinch = arena.flinches[actor.actor.index()].filter(|_| {
+            !knife_contact
+                && !committed_boss
+                && !matches!(action.pose, Move::Dodge | Move::Backstep)
+        });
         let pose = if flinch.is_some() {
             Move::Hit
         } else {
@@ -1187,7 +1190,9 @@ pub(super) fn emphasize_pose(
         };
         let t = action.elapsed;
         let mut pose = Transform::IDENTITY;
-        if let Some(flinch) = arena.flinches[scene.actor.index()] {
+        if let Some(flinch) = arena.flinches[scene.actor.index()]
+            .filter(|_| !matches!(action.pose, Move::Dodge | Move::Backstep))
+        {
             let recoil = sample(
                 flinch.elapsed,
                 &[

@@ -336,19 +336,39 @@ fn rotate(tr: &mut Transform, facing: Vec3) {
     tr.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));
 }
 
+fn ranged_visual_kit(weapon: Weapon) -> crate::bow_visual::RangedVisualKit {
+    use crate::bow_visual::RangedVisualKit::*;
+    match weapon {
+        Weapon::Crossbow => Crossbow,
+        Weapon::ArcanePistol => ArcaneFocus,
+        _ => Bow,
+    }
+}
+fn ranged_kit_scale(kit: crate::bow_visual::RangedVisualKit, shot: Shot) -> Vec3 {
+    use crate::bow_visual::RangedVisualKit::*;
+    match (kit, shot) {
+        (Crossbow, Shot::Pierce) => Vec3::new(1.35, 1.35, 1.40),
+        (Crossbow, Shot::Volley) => Vec3::splat(0.9),
+        (ArcaneFocus, Shot::Pierce) => Vec3::splat(1.25),
+        (ArcaneFocus, Shot::Volley) => Vec3::splat(0.82),
+        _ => Vec3::ONE,
+    }
+}
 fn archer_bow(duel: &Duel, target: Vec3) -> crate::bow_visual::BowVisualInput {
     if duel.class != FighterClass::Archer {
         return Default::default();
     }
+    let kit = ranged_visual_kit(duel.weapon);
     let action = duel.player;
     if let Move::Shoot(shot) = action.pose {
         let at = action.next_shot_contact(shot);
         let start = if shot == Shot::Volley && action.volley_waves > 0 {
-            at - 0.26
+            at - (action.last_shot_contact(shot) - action.shot_contact(shot)) * 0.5
         } else {
             0.0
         };
         crate::bow_visual::BowVisualInput {
+            kit,
             aiming: true,
             nocked: action.elapsed < at && (shot != Shot::Volley || action.volley_waves < 3),
             tension: ((action.elapsed - start) / (at - start).max(0.01)).clamp(0.0, 1.0),
@@ -364,6 +384,7 @@ fn archer_bow(duel: &Duel, target: Vec3) -> crate::bow_visual::BowVisualInput {
             .map(|at| ((action.elapsed - at + 0.32) / 0.32).clamp(0.0, 1.0))
             .unwrap_or(0.0);
         crate::bow_visual::BowVisualInput {
+            kit,
             aiming: true,
             nocked: at.is_some() && windup > 0.0,
             tension: windup,
@@ -374,7 +395,10 @@ fn archer_bow(duel: &Duel, target: Vec3) -> crate::bow_visual::BowVisualInput {
             )),
         }
     } else {
-        Default::default()
+        crate::bow_visual::BowVisualInput {
+            kit,
+            ..Default::default()
+        }
     }
 }
 
@@ -445,7 +469,10 @@ fn update_duel(
         for arrow in arena.arrows.drain(..) {
             commands.entity(arrow.entity).despawn();
         }
-        *bow = Default::default();
+        *bow = crate::bow_visual::BowVisualInput {
+            kit: ranged_visual_kit(arena.duel.weapon),
+            ..Default::default()
+        };
         arena.result_posted = false;
         arena.victory_reveal = Default::default();
         arena.flash = None;
@@ -462,6 +489,9 @@ fn update_duel(
         rotate(&mut player, Vec3::NEG_Z);
         rotate(&mut target, Vec3::Z);
         return;
+    }
+    if arena.duel.class == FighterClass::Archer {
+        bow.kit = ranged_visual_kit(arena.duel.weapon);
     }
     if !arena.model_ready.iter().all(|&ready| ready) && !arena.model_problem {
         return;
@@ -554,12 +584,16 @@ fn update_duel(
         for arrow in arena.arrows.drain(..) {
             commands.entity(arrow.entity).despawn();
         }
-        *bow = Default::default();
+        *bow = crate::bow_visual::BowVisualInput {
+            kit: ranged_visual_kit(arena.duel.weapon),
+            ..Default::default()
+        };
         return;
     }
 
     let archer = arena.duel.class == FighterClass::Archer;
     let magician = arena.duel.class == FighterClass::Mage;
+    let kit_art = ranged_visual_kit(arena.duel.weapon);
     let ranged = archer || magician;
     let target_before = target.translation;
     let delta = target.translation - player.translation;
@@ -966,7 +1000,12 @@ fn update_duel(
                     } else {
                         "Reflected Eirin arrow"
                     }),
-                    Mesh3d(arrow_assets.arrow_mesh.clone()),
+                    Mesh3d(
+                        arrow_assets
+                            .alternate_projectile(kit_art)
+                            .map(|(mesh, _)| mesh)
+                            .unwrap_or_else(|| arrow_assets.arrow_mesh.clone()),
+                    ),
                     MeshMaterial3d(effects::reflected_arrow(&effects, magic)),
                     Transform::from_translation(pos)
                         .with_rotation(Quat::from_rotation_arc(Vec3::Z, direction))
@@ -1176,21 +1215,35 @@ fn update_duel(
                 let group = arena.shot_group;
                 let range = arena.duel.shot_range();
                 let angles = action.projectile_angles(shot);
-                let skill_arrow = effects::skill_projectile(&effects, arena.duel.class, shot);
+                let alternative = arrow_assets.alternate_projectile(kit_art);
+                let skill_arrow = alternative
+                    .clone()
+                    .or_else(|| effects::skill_projectile(&effects, arena.duel.class, shot));
+                let visual_scale = if alternative.is_some() {
+                    ranged_kit_scale(kit_art, shot)
+                } else {
+                    effects::projectile_visual_scale(arena.duel.class, shot)
+                };
                 for &angle in angles {
                     let dir = Quat::from_rotation_y(angle) * direction;
                     let rotation = Quat::from_rotation_arc(Vec3::Z, dir);
                     let entity = commands
                         .spawn((
-                            Name::new(match (arena.duel.class, shot) {
-                                (FighterClass::Mage, Shot::Pierce) => {
+                            Name::new(match (kit_art, arena.duel.class, shot) {
+                                (crate::bow_visual::RangedVisualKit::Crossbow, _, _) => {
+                                    "Actual fantasy crossbow dart Flight"
+                                }
+                                (crate::bow_visual::RangedVisualKit::ArcaneFocus, _, _) => {
+                                    "Actual arcane focus bolt Flight"
+                                }
+                                (_, FighterClass::Mage, Shot::Pierce) => {
                                     "Actual lightning lance Flight"
                                 }
-                                (FighterClass::Mage, _) => "Arcane orb",
-                                (FighterClass::Archer, Shot::Pierce) => {
+                                (_, FighterClass::Mage, _) => "Arcane orb",
+                                (_, FighterClass::Archer, Shot::Pierce) => {
                                     "Actual piercing arrow Flight"
                                 }
-                                (FighterClass::Archer, Shot::Volley) => {
+                                (_, FighterClass::Archer, Shot::Volley) => {
                                     "Actual volley arrow Flight"
                                 }
                                 _ => "Flying Eirin arrow",
@@ -1212,10 +1265,7 @@ fn update_duel(
                             }),
                             Transform::from_translation(pos)
                                 .with_rotation(rotation)
-                                .with_scale(effects::projectile_visual_scale(
-                                    arena.duel.class,
-                                    shot,
-                                )),
+                                .with_scale(visual_scale),
                         ))
                         .id();
                     arena.arrows.push(Flight {
@@ -1244,25 +1294,33 @@ fn update_duel(
                     &mut commands,
                     &effects,
                     arena.duel.class,
+                    kit_art,
                     shot,
                     pos,
                     direction,
                     angles,
                     rich_fx,
                 );
-                web::duel_sound(if magician {
-                    if shot == Shot::Pierce {
-                        "magic-lance"
+                web::duel_sound(
+                    if magician || kit_art == crate::bow_visual::RangedVisualKit::ArcaneFocus {
+                        if shot == Shot::Pierce {
+                            "magic-lance"
+                        } else {
+                            "magic"
+                        }
                     } else {
-                        "magic"
-                    }
-                } else {
-                    match shot {
-                        Shot::Normal => "arrow",
-                        Shot::Pierce => "arrow-pierce",
-                        Shot::Volley => "arrow-volley",
-                    }
-                });
+                        match shot {
+                            Shot::Normal
+                                if kit_art == crate::bow_visual::RangedVisualKit::Crossbow =>
+                            {
+                                "arrow-pierce"
+                            }
+                            Shot::Normal => "arrow",
+                            Shot::Pierce => "arrow-pierce",
+                            Shot::Volley => "arrow-volley",
+                        }
+                    },
+                );
                 info!(
                     "{} released {:?} ({})",
                     if magician { "Mage" } else { "Eirin" },
@@ -1539,6 +1597,37 @@ fn update_duel(
 #[cfg(test)]
 mod melee_heading_tests {
     use super::*;
+
+    #[test]
+    fn typed_ranged_art_stays_selected_when_idle_and_uses_actual_action_clock() {
+        use crate::bow_visual::RangedVisualKit;
+        let target = Vec3::Z * 4.0;
+        for (weapon, expected) in [
+            (Weapon::Recurve, RangedVisualKit::Bow),
+            (Weapon::Crossbow, RangedVisualKit::Crossbow),
+            (Weapon::ArcanePistol, RangedVisualKit::ArcaneFocus),
+        ] {
+            let mut duel = Duel::new(false).with_class(FighterClass::Archer);
+            duel.weapon = weapon;
+            assert_eq!(archer_bow(&duel, target).kit, expected);
+            duel.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            let pose = archer_bow(&duel, target);
+            assert!(pose.aiming && pose.nocked);
+            assert_eq!(pose.kit, expected);
+            assert_eq!(pose.tension, 0.0);
+        }
+        assert_ne!(
+            ranged_kit_scale(RangedVisualKit::Crossbow, Shot::Pierce),
+            ranged_kit_scale(RangedVisualKit::Crossbow, Shot::Volley)
+        );
+        assert_ne!(
+            ranged_kit_scale(RangedVisualKit::ArcaneFocus, Shot::Pierce),
+            ranged_kit_scale(RangedVisualKit::ArcaneFocus, Shot::Volley)
+        );
+    }
 
     #[test]
     fn nearby_committed_melee_aim_is_locked_at_each_attack_start() {

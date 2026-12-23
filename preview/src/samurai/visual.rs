@@ -1330,6 +1330,16 @@ pub(super) fn animate(
             Move::Shoot(_) if mage => Some("MagePower"),
             Move::Shoot(shot)
                 if player_class == Some(super::duel::FighterClass::Archer)
+                    && arena.duel.weapon == Weapon::ArcanePistol =>
+            {
+                Some(match shot {
+                    super::duel::Shot::Normal => "MageQuick",
+                    super::duel::Shot::Pierce => "MagePower",
+                    super::duel::Shot::Volley => "MageArea",
+                })
+            }
+            Move::Shoot(shot)
+                if player_class == Some(super::duel::FighterClass::Archer)
                     && arena.archer_strafe =>
             {
                 Some(match shot {
@@ -1464,16 +1474,18 @@ pub(super) fn animate(
                 )
             } else if matches!(pose, Move::Shoot(super::duel::Shot::Volley))
                 && player_class == Some(super::duel::FighterClass::Archer)
-                && action.duration() > action.shot_contact(super::duel::Shot::Volley) + 0.5
+                && action.last_shot_contact(super::duel::Shot::Volley)
+                    > action.shot_contact(super::duel::Shot::Volley)
             {
                 let at = action.shot_contact(super::duel::Shot::Volley);
+                let last = action.last_shot_contact(super::duel::Shot::Volley);
                 sample(
                     t,
                     &[
                         (0.0, 0.0),
                         (at, 0.422),
-                        (at + 0.26, 0.625),
-                        (at + 0.52, 0.828),
+                        ((at + last) * 0.5, 0.625),
+                        (last, 0.828),
                         (action.duration(), 0.999),
                     ],
                 )
@@ -1529,14 +1541,20 @@ pub(super) fn animate(
                             Some((super::duel::METEOR_FALL, 0.581))
                         }
                         Move::EchoCast => Some((super::duel::ECHO_CONTACT, 0.671)),
-                        Move::Shoot(shot) if mage => Some((
-                            action.shot_contact(shot),
-                            if shot == super::duel::Shot::Normal {
-                                0.563
-                            } else {
-                                0.671
-                            },
-                        )),
+                        Move::Shoot(shot)
+                            if mage
+                                || (player_class == Some(super::duel::FighterClass::Archer)
+                                    && arena.duel.weapon == Weapon::ArcanePistol) =>
+                        {
+                            Some((
+                                action.shot_contact(shot),
+                                if shot == super::duel::Shot::Normal {
+                                    0.563
+                                } else {
+                                    0.671
+                                },
+                            ))
+                        }
                         Move::Shoot(shot) => Some((action.shot_contact(shot), 0.74)),
                         _ => None,
                     },

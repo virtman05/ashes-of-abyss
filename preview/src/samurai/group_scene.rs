@@ -2143,6 +2143,10 @@ fn drive(
 ) {
     let mage = arena.core.player().class == FighterClass::Mage;
     let archer = arena.core.player().class == FighterClass::Archer;
+    let visual_kit = super::ranged_visual_kit(arena.core.player().weapon);
+    if let Some(b) = bow.as_mut() {
+        b.kit = visual_kit;
+    }
     let touch = web::duel_read_controls();
     let has = |mask| touch & mask != 0;
     let input = |names: [KeyCode; 2], mask| keyboard.any_pressed(names) || has(mask);
@@ -2249,7 +2253,10 @@ fn drive(
         arena.strafing = false;
         arena.spell_flash = None;
         if let Some(b) = bow.as_mut() {
-            **b = Default::default();
+            **b = crate::bow_visual::BowVisualInput {
+                kit: visual_kit,
+                ..Default::default()
+            };
         }
         arena.started = false;
         arena.events = FrameEvents::default();
@@ -2305,7 +2312,10 @@ fn drive(
     if !arena.started || arena.core.won() || arena.core.lost() {
         arena.events = FrameEvents::default();
         if let Some(b) = bow.as_mut() {
-            **b = Default::default();
+            **b = crate::bow_visual::BowVisualInput {
+                kit: visual_kit,
+                ..Default::default()
+            };
         }
         return;
     }
@@ -2382,8 +2392,22 @@ fn drive(
             arena.release_position = p;
         }
         web::duel_sound(match shot {
-            Shot::Normal if mage => "magic",
-            Shot::Pierce if mage => "magic-lance",
+            Shot::Normal
+                if mage || visual_kit == crate::bow_visual::RangedVisualKit::ArcaneFocus =>
+            {
+                "magic"
+            }
+            Shot::Pierce
+                if mage || visual_kit == crate::bow_visual::RangedVisualKit::ArcaneFocus =>
+            {
+                "magic-lance"
+            }
+            Shot::Volley if visual_kit == crate::bow_visual::RangedVisualKit::ArcaneFocus => {
+                "magic"
+            }
+            Shot::Normal if visual_kit == crate::bow_visual::RangedVisualKit::Crossbow => {
+                "arrow-pierce"
+            }
             Shot::Normal => "arrow",
             Shot::Pierce => "arrow-pierce",
             Shot::Volley => "arrow-volley",
@@ -2583,28 +2607,50 @@ fn animate(
                     ),
                 ),
                 Move::Shoot(shot) if archer => {
-                    let name = match (arena.strafing, shot) {
-                        (true, Shot::Normal) => "BowStrafe",
-                        (true, Shot::Pierce) => "BowStrafePierce",
-                        (true, Shot::Volley) => "BowStrafeVolley",
-                        (false, Shot::Normal) => "BowFocus",
-                        (false, Shot::Pierce) => "BowPierce",
-                        (false, Shot::Volley) => "BowVolley",
+                    let name = if arena.core.player().weapon == Weapon::ArcanePistol {
+                        match shot {
+                            Shot::Normal => "MageQuick",
+                            Shot::Pierce => "MagePower",
+                            Shot::Volley => "MageArea",
+                        }
+                    } else {
+                        match (arena.strafing, shot) {
+                            (true, Shot::Normal) => "BowStrafe",
+                            (true, Shot::Pierce) => "BowStrafePierce",
+                            (true, Shot::Volley) => "BowStrafeVolley",
+                            (false, Shot::Normal) => "BowFocus",
+                            (false, Shot::Pierce) => "BowPierce",
+                            (false, Shot::Volley) => "BowVolley",
+                        }
                     };
                     let at = a.shot_contact(shot);
+                    let last = a.last_shot_contact(shot);
+                    let span = (last - at).max(0.001);
                     let phase = match shot {
                         Shot::Volley => {
                             if a.elapsed <= at {
                                 0.422 * a.elapsed / at
-                            } else if a.elapsed <= at + 0.52 {
-                                0.422 + 0.406 * (a.elapsed - at) / 0.52
+                            } else if a.elapsed <= last {
+                                0.422 + 0.406 * (a.elapsed - at) / span
                             } else {
                                 0.828
-                                    + 0.171 * (a.elapsed - at - 0.52)
-                                        / (a.duration() - at - 0.52).max(0.001)
+                                    + 0.171 * (a.elapsed - last) / (a.duration() - last).max(0.001)
                             }
                         }
-                        _ => action_phase(a.elapsed, a.duration(), at, 0.74),
+                        _ => action_phase(
+                            a.elapsed,
+                            a.duration(),
+                            at,
+                            if arena.core.player().weapon == Weapon::ArcanePistol {
+                                if shot == Shot::Normal {
+                                    0.563
+                                } else {
+                                    0.671
+                                }
+                            } else {
+                                0.74
+                            },
+                        ),
                     };
                     (name, false, phase)
                 }
@@ -2870,7 +2916,11 @@ fn sync_arrows(
     mut visuals: Query<(Entity, &GroupArrow, &mut Transform)>,
 ) {
     let mage = arena.core.player().class == FighterClass::Mage;
-    let (mesh, material) = if let Some(magic) = magic.as_ref() {
+    let kit = super::ranged_visual_kit(arena.core.player().weapon);
+    let alternative = assets.as_ref().and_then(|a| a.alternate_projectile(kit));
+    let (mesh, material) = if let Some((mesh, material)) = alternative.as_ref() {
+        (mesh.clone(), material.clone())
+    } else if let Some(magic) = magic.as_ref() {
         (magic.mesh.clone(), magic.material.clone())
     } else if let Some(assets) = assets.as_ref() {
         (assets.arrow_mesh.clone(), assets.arrow_material.clone())
@@ -2900,10 +2950,15 @@ fn sync_arrows(
             // physical core is planar: rendering follows its exact XZ trajectory.
             let height = w.release_height;
             commands.spawn((
-                Name::new(if mage {
-                    "Group Mage real projectile"
-                } else {
-                    "Group Eirin real projectile"
+                Name::new(match kit {
+                    crate::bow_visual::RangedVisualKit::Crossbow => {
+                        "Group fantasy crossbow dart Flight"
+                    }
+                    crate::bow_visual::RangedVisualKit::ArcaneFocus => {
+                        "Group arcane focus bolt Flight"
+                    }
+                    _ if mage => "Group Mage real projectile",
+                    _ => "Group Eirin real projectile",
                 }),
                 GroupArrow {
                     generation: arena.generation,
@@ -2915,7 +2970,9 @@ fn sync_arrows(
                 MeshMaterial3d(material.clone()),
                 Transform::from_translation(pt(a.position) + Vec3::Y * height)
                     .with_rotation(Quat::from_rotation_arc(Vec3::Z, pt(a.heading)))
-                    .with_scale(if mage && w.shot == Shot::Pierce {
+                    .with_scale(if alternative.is_some() {
+                        super::ranged_kit_scale(kit, w.shot)
+                    } else if mage && w.shot == Shot::Pierce {
                         Vec3::new(1.28, 1.28, 3.84)
                     } else {
                         Vec3::ONE

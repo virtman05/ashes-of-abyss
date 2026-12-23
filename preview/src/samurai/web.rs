@@ -869,7 +869,10 @@ export function duel_controls_for_class(gearId, gearLabel, fighter) {
         const release=e=>{if(e.pointerId!==stickFinger)return;active.delete(e.pointerId);resetStick();recalc();};
         for(const ev of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(ev,release);
     }
-    const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===16?['Стрела','Стрела',16,'Удерж. ЛКМ/X']:a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:a[2]===64?['Пробой','Пробивная стрела',64,'Q']:a[2]===512?['Веер','Веер стрел',512,'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
+    // Actual admitted ranged kit controls. All buttons keep the existing input bits.
+    const rangedKit=archer?duel_weapon():'';
+    const rangedLabels=rangedKit==='crossbow'?{16:['Болт','Рунный болт'],64:['Печать','Печать пробоя'],512:['Каскад','Кристальный каскад']}:rangedKit==='arcane-pistol'?{16:['Искра','Арканная искра'],64:['Импульс','Импульс разлома'],512:['Россыпь','Арканная россыпь']}:{16:['Стрела','Стрела'],64:['Пробой','Пробивная стрела'],512:['Веер','Веер стрел']};
+    const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:rangedLabels[a[2]]?[...rangedLabels[a[2]],a[2],a[2]===16?'Удерж. ЛКМ/X':a[2]===64?'Q':'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
     pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);
     if(touch){
         const actionsPad=panel.querySelector('#ashes-duel-actions');

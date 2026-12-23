@@ -796,6 +796,20 @@ call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(ui.el["#camp-n
 call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"route");
 console.log("PASS: camp navigation isolated from campaign, preview never saves, Eirin static weapon numbers match Rust, locked confirmation, combat UI lock");
 
+// New fantasy ranged kits are available at camp start, not a cosmetic stat swap.
+for(const [id,expected,qCd,eCd] of [["crossbow",[8.5,.48,17,54,23,23],8.5,10],["arcane-pistol",[4.8,.16,6,34,7,7],5,6.5]]){
+ const kit=setup();call(kit,"chooseClass","archer");call(kit,"setCampPane","equipment");call(kit,"selectSlot","weapon");
+ const prior=kit.store.get(initialV4);call(kit,"compareItem",id);
+ assert.equal(kit.store.get(initialV4),prior);assert.equal(kit.el["#doll-figure"].dataset.weapon,id);assert.equal(kit.el["#compare-equip"].disabled,false);
+ kit.el["#compare-equip"].events.click();assert.equal(state(kit).weapon,id);assert.equal(state(reload(kit)).weapon,id);
+ assert.deepEqual(json(kit.value('compareStats(run).slice(-6).map(x=>x[1])')),expected);
+ const stat=name=>kit.value("compareStats(run).find(x=>x[0]=== "+JSON.stringify(name)+")[1]");
+ assert.equal(stat("Откат Q без сбросов, с"),qCd);assert.equal(stat("Откат E без сбросов, с"),eCd);
+ assert.equal(kit.value('normalize({...run,fighter:"samurai"}).weapon'),"katana");
+ call(kit,"setCampPane","route");open(kit,"north-gate");assert.equal(new URL(baseSrc(kit),origin).searchParams.get("weapon"),id);
+}
+console.log("PASS: distinct fantasy ranged kits start available, preview is read-only, save/reload and real arena query preserve weapon ID");
+
 // Visual equipment mock DOM and salvage transaction fixtures, not a played
 // campaign. The game state and confirmation path are the existing ones.
 {

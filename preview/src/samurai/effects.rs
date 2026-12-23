@@ -686,16 +686,29 @@ pub(super) fn projectile_release(
     commands: &mut Commands,
     effects: &Effects,
     class: FighterClass,
+    kit: crate::bow_visual::RangedVisualKit,
     shot: Shot,
     origin: Vec3,
     direction: Vec3,
     angles: &[f32],
     rich: bool,
 ) {
-    if !matches!(shot, Shot::Pierce | Shot::Volley) || direction.length_squared() < 0.5 {
+    use crate::bow_visual::RangedVisualKit;
+    if (kit == RangedVisualKit::Bow && !matches!(shot, Shot::Pierce | Shot::Volley))
+        || direction.length_squared() < 0.5
+    {
         return;
     }
-    let i = if class == FighterClass::Mage { 3 } else { 2 };
+    let i = match (class, kit) {
+        (FighterClass::Mage, _) | (_, RangedVisualKit::ArcaneFocus) => 3,
+        (_, RangedVisualKit::Crossbow) => 1,
+        _ => 2,
+    };
+    let extent = match shot {
+        Shot::Pierce => 0.60,
+        Shot::Volley => 0.42,
+        Shot::Normal => 0.26,
+    };
     let tint = effects.skill_tints[i].clone();
     let rot = Quat::from_rotation_arc(Vec3::Y, direction);
     pulse(
@@ -706,12 +719,8 @@ pub(super) fn projectile_release(
         origin + direction * 0.10,
         rot,
         Vec3::new(0.16, 0.65, 0.16),
-        Vec3::new(
-            if shot == Shot::Pierce { 0.60 } else { 0.42 },
-            0.55,
-            if shot == Shot::Pierce { 0.60 } else { 0.42 },
-        ),
-        0.22,
+        Vec3::new(extent, 0.55, extent),
+        if shot == Shot::Normal { 0.12 } else { 0.22 },
         0.0,
         0.0,
     );
@@ -2525,7 +2534,7 @@ fn archer_spectacle(
                 return false;
             }
             let start = if shot == Shot::Volley && action.volley_waves > 0 {
-                at - 0.26
+                at - (action.last_shot_contact(shot) - action.shot_contact(shot)) * 0.5
             } else {
                 0.0
             };

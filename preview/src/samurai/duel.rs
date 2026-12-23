@@ -190,6 +190,65 @@ pub struct Action {
         serde(default)
     )]
     heavy_draw: bool,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "RangedCadence::is_bow")
+    )]
+    ranged_cadence: RangedCadence,
+}
+
+/// Abstract animation/release rhythm for the fantasy archer kits. Existing
+/// bows keep their original packed action and legacy checkpoint bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+enum RangedCadence {
+    #[default]
+    Bow,
+    Crossbow,
+    ArcanePistol,
+}
+impl RangedCadence {
+    #[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
+    fn is_bow(&self) -> bool {
+        *self == Self::Bow
+    }
+    fn for_weapon(weapon: Weapon) -> Self {
+        match weapon {
+            Weapon::Crossbow => Self::Crossbow,
+            Weapon::ArcanePistol => Self::ArcanePistol,
+            _ => Self::Bow,
+        }
+    }
+    const fn contact(self, shot: Shot) -> f32 {
+        match (self, shot) {
+            (Self::Bow, Shot::Normal) => 0.24,
+            (Self::Bow, Shot::Pierce) => 0.62,
+            (Self::Bow, Shot::Volley) => 0.54,
+            (Self::Crossbow, Shot::Normal) => 0.48,
+            (Self::Crossbow, Shot::Pierce) => 0.82,
+            (Self::Crossbow, Shot::Volley) => 0.72,
+            (Self::ArcanePistol, Shot::Normal) => 0.16,
+            (Self::ArcanePistol, Shot::Pierce) => 0.38,
+            (Self::ArcanePistol, Shot::Volley) => 0.31,
+        }
+    }
+    const fn interval(self) -> f32 {
+        match self {
+            Self::Bow => 0.26,
+            Self::Crossbow => 0.34,
+            Self::ArcanePistol => 0.16,
+        }
+    }
+    const fn recovery(self) -> f32 {
+        match self {
+            Self::Bow => 0.22,
+            Self::Crossbow => 0.36,
+            Self::ArcanePistol => 0.16,
+        }
+    }
 }
 
 impl Action {
@@ -205,16 +264,13 @@ impl Action {
             volley_waves: 0,
             quick_draw: false,
             heavy_draw: false,
+            ranged_cadence: RangedCadence::Bow,
         }
     }
 
     pub const fn shot_contact(self, shot: Shot) -> f32 {
         if self.archery {
-            let time = match shot {
-                Shot::Normal => 0.24,
-                Shot::Pierce => 0.62,
-                Shot::Volley => 0.54,
-            };
+            let time = self.ranged_cadence.contact(shot);
             let time = time + if self.heavy_draw { 0.10 } else { 0.0 };
             if self.quick_draw {
                 time - 0.10
@@ -229,7 +285,7 @@ impl Action {
     pub const fn last_shot_contact(self, shot: Shot) -> f32 {
         self.shot_contact(shot)
             + if self.archery && matches!(shot, Shot::Volley) {
-                0.52
+                self.ranged_cadence.interval() * 2.0
             } else {
                 0.0
             }
@@ -238,13 +294,25 @@ impl Action {
     pub fn next_shot_contact(self, shot: Shot) -> f32 {
         self.shot_contact(shot)
             + if self.archery && shot == Shot::Volley {
-                0.26 * f32::from(self.volley_waves.min(2))
+                self.ranged_cadence.interval() * f32::from(self.volley_waves.min(2))
             } else {
                 0.0
             }
     }
 
     pub fn projectile_angles(self, shot: Shot) -> &'static [f32] {
+        // Every angle belongs to the same actual wave/group, whose
+        // physical impact identity permits only one damage event per victim.
+        match (self.ranged_cadence, self.arrow_fan, shot) {
+            (RangedCadence::Crossbow, 5, Shot::Volley) => return &[-0.28, -0.14, 0.0, 0.14, 0.28],
+            (RangedCadence::Crossbow, _, Shot::Volley) => return &[0.0],
+            (RangedCadence::ArcanePistol, _, Shot::Pierce) => return &[-0.15, 0.0, 0.15],
+            (RangedCadence::ArcanePistol, 5, Shot::Volley) => {
+                return &[-0.72, -0.36, 0.0, 0.36, 0.72]
+            }
+            (RangedCadence::ArcanePistol, _, Shot::Volley) => return &[-0.44, 0.0, 0.44],
+            _ => {}
+        }
         match (self.arrow_fan, shot) {
             (5, Shot::Volley) => &[-0.48, -0.24, 0.0, 0.24, 0.48],
             (3, Shot::Normal) => &[-0.22, 0.0, 0.22],
@@ -265,7 +333,7 @@ impl Action {
             Move::Shoot(shot) => {
                 self.last_shot_contact(shot)
                     + if self.archery {
-                        0.22 + if self.heavy_draw { 0.04 } else { 0.0 }
+                        self.ranged_cadence.recovery() + if self.heavy_draw { 0.04 } else { 0.0 }
                     } else {
                         0.28
                     }
@@ -697,6 +765,8 @@ pub enum Weapon {
     Maul,
     Recurve,
     Longbow,
+    Crossbow,
+    ArcanePistol,
     RuneStaff,
     Orb,
 }
@@ -708,6 +778,8 @@ impl Weapon {
             "maul" => Self::Maul,
             "recurve" => Self::Recurve,
             "longbow" => Self::Longbow,
+            "crossbow" => Self::Crossbow,
+            "arcane-pistol" => Self::ArcanePistol,
             "staff" => Self::RuneStaff,
             "orb" => Self::Orb,
             _ => Self::Katana,
@@ -2328,7 +2400,10 @@ impl Duel {
         self.weapon = match (self.class, weapon) {
             (FighterClass::Barbarian, Weapon::Axe | Weapon::Maul)
             | (FighterClass::Samurai, Weapon::Katana | Weapon::Storm) => weapon,
-            (FighterClass::Archer, Weapon::Recurve | Weapon::Longbow) => weapon,
+            (
+                FighterClass::Archer,
+                Weapon::Recurve | Weapon::Longbow | Weapon::Crossbow | Weapon::ArcanePistol,
+            ) => weapon,
             (FighterClass::Archer, _) => Weapon::Recurve,
             (FighterClass::Mage, Weapon::RuneStaff | Weapon::Orb) => weapon,
             (FighterClass::Mage, _) => Weapon::RuneStaff,
@@ -2631,6 +2706,8 @@ impl Duel {
     pub fn shot_range(&self) -> f32 {
         let base = match self.weapon {
             Weapon::Longbow => 9.0,
+            Weapon::Crossbow => 8.5,
+            Weapon::ArcanePistol => 4.8,
             Weapon::RuneStaff => 8.0,
             _ => 7.0,
         };
@@ -2652,18 +2729,27 @@ impl Duel {
         }
         match shot {
             Shot::Normal => self.basic_card_damage(
-                (if self.weapon == Weapon::Longbow {
-                    12
-                } else {
-                    9
+                (match self.weapon {
+                    Weapon::Longbow => 12,
+                    Weapon::Crossbow => 17,
+                    Weapon::ArcanePistol => 6,
+                    _ => 9,
                 }) + self.normal_bonus(),
             ),
-            Shot::Pierce => self.q_card_damage(if self.weapon == Weapon::Longbow {
-                48
-            } else {
-                43
+            Shot::Pierce => self.q_card_damage(match self.weapon {
+                Weapon::Longbow => 48,
+                Weapon::Crossbow => 54,
+                Weapon::ArcanePistol => 34,
+                _ => 43,
             }),
-            Shot::Volley => self.e_card_damage(14),
+            Shot::Volley => self.e_card_damage(self.archer_volley_base()),
+        }
+    }
+    fn archer_volley_base(&self) -> u8 {
+        match self.weapon {
+            Weapon::Crossbow => 23,
+            Weapon::ArcanePistol => 7,
+            _ => 14,
         }
     }
     pub fn heavy_radius(&self) -> f32 {
@@ -3757,6 +3843,7 @@ impl Duel {
         self.player.archery = self.class == FighterClass::Archer;
         if self.player.archery && matches!(pose, Move::Shoot(_)) {
             self.player.heavy_draw = self.weapon == Weapon::Longbow;
+            self.player.ranged_cadence = RangedCadence::for_weapon(self.weapon);
             if linked && previous == Move::Backstep {
                 self.player.arrow_fan = match pose {
                     Move::Shoot(Shot::Normal) if self.talents.has(2) => 3,
@@ -3926,14 +4013,24 @@ impl Duel {
         if self.class == FighterClass::Archer {
             if keys.heavy && self.heavy_left <= 0.0 {
                 self.begin_action(Move::Shoot(Shot::Volley), linked);
-                self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 8.0 };
+                let base = match self.weapon {
+                    Weapon::Crossbow => 10.0,
+                    Weapon::ArcanePistol => 6.5,
+                    _ => 8.0,
+                };
+                self.heavy_left = base - if self.gear == Gear::Ash { 1.5 } else { 0.0 };
             } else if keys.parry && self.parry_left <= 0.0 {
                 self.begin_action(Move::Backstep, linked);
                 self.parry_left = self.defense_recharge();
             } else if keys.dash && self.dash_left <= 0.0 {
                 self.begin_action(Move::Shoot(Shot::Pierce), linked);
+                let base = match self.weapon {
+                    Weapon::Crossbow => 8.5,
+                    Weapon::ArcanePistol => 5.0,
+                    _ => 6.5,
+                };
                 self.dash_left =
-                    self.q_card_cooldown(if self.gear == Gear::Ash { 8.0 } else { 6.5 });
+                    self.q_card_cooldown(base + if self.gear == Gear::Ash { 1.5 } else { 0.0 });
             } else if keys.light {
                 self.begin_action(Move::Shoot(Shot::Normal), linked);
             }
@@ -4405,7 +4502,8 @@ impl Duel {
     ) -> Option<PlayerContact> {
         let attack = if let Some((shot, _)) = incoming {
             let damage = if ranged_followup && shot == Shot::Volley {
-                14_u8.saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
+                self.archer_volley_base()
+                    .saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
             } else {
                 self.shot_damage(shot)
             };
@@ -10413,7 +10511,18 @@ impl Duel {
                 && matches!(a.arrow_fan, 0 | 3 | 5)
                 && a.volley_waves <= 3
         };
-        action(self.player, true) && action(self.target, false)
+        let expected_cadence =
+            if self.class == FighterClass::Archer && matches!(self.player.pose, Move::Shoot(_)) {
+                RangedCadence::for_weapon(self.weapon)
+            } else {
+                RangedCadence::Bow
+            };
+        action(self.player, true)
+            && action(self.target, false)
+            && self.target.ranged_cadence == RangedCadence::Bow
+            && self.player.ranged_cadence == expected_cadence
+            && (expected_cadence == RangedCadence::Bow
+                || self.player.archery && !self.player.heavy_draw)
     }
 
     /// End-of-frame snapshots already applied contacts and emitted flight groups.
@@ -12688,5 +12797,287 @@ mod class_oath_tests {
         assert!(seal.target_hp < before);
         near(seal.heavy_radius(), 3.2);
         near(seal.mana_cost_e(), 42.);
+    }
+}
+
+#[cfg(test)]
+mod fantasy_ranged_kit_tests {
+    use super::*;
+    fn kit(weapon: Weapon) -> Duel {
+        Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_equipment(weapon, Armor::Ronin)
+    }
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.025, "{a} != {b}", a = a, b = b);
+    }
+    #[test]
+    fn fantasy_kit_queries_are_class_valid_and_distinct() {
+        for (id, weapon, range) in [
+            ("crossbow", Weapon::Crossbow, 8.5),
+            ("arcane-pistol", Weapon::ArcanePistol, 4.8),
+        ] {
+            assert_eq!(Weapon::from_query(id), weapon);
+            let d = kit(weapon);
+            assert_eq!(d.weapon, weapon);
+            near(d.shot_range(), range);
+            assert_eq!(
+                Duel::new(false)
+                    .with_class(FighterClass::Mage)
+                    .with_equipment(weapon, Armor::Ronin)
+                    .weapon,
+                Weapon::RuneStaff
+            );
+            // Real swept range gate: each game projectile is limited to the
+            // selected kit range, not a cosmetic stat or damage-on-input.
+            assert!(arrow_intersects(
+                [0., 0.],
+                [range, 0.],
+                [range - 0.1, 0.],
+                0.44
+            ));
+            assert!(!arrow_intersects(
+                [0., 0.],
+                [range, 0.],
+                [range + 0.6, 0.],
+                0.44
+            ));
+        }
+    }
+    #[test]
+    fn actual_x_q_release_contact_and_unique_fan_per_committed_action() {
+        for (weapon, x, q, xc, qc, qcd, qfan) in [
+            (Weapon::Recurve, 9, 43, 0.24, 0.62, 6.5, 1),
+            (Weapon::Longbow, 12, 48, 0.34, 0.72, 6.5, 1),
+            (Weapon::Crossbow, 17, 54, 0.48, 0.82, 8.5, 1),
+            (Weapon::ArcanePistol, 6, 34, 0.16, 0.38, 5.0, 3),
+        ] {
+            for (shot, contact, damage, fan) in
+                [(Shot::Normal, xc, x, 1), (Shot::Pierce, qc, q, qfan)]
+            {
+                let mut d = kit(weapon);
+                let hp = d.target_hp;
+                d.target_wait = 100.0;
+                let keys = Keys {
+                    light: shot == Shot::Normal,
+                    dash: shot == Shot::Pierce,
+                    ..Default::default()
+                };
+                d.input(keys);
+                assert_eq!(d.player.pose, Move::Shoot(shot));
+                near(d.player.shot_contact(shot), contact);
+                assert_eq!(d.player.projectile_angles(shot).len(), fan);
+                if shot == Shot::Pierce {
+                    near(d.dash_left, qcd);
+                }
+                d.tick(contact - 0.03, 4.0, 1.0);
+                assert_eq!(d.released_shot, None);
+                d.tick(0.04, 4.0, 1.0);
+                assert_eq!(d.released_shot.take(), Some(shot));
+                assert_eq!(d.target_hp, hp, "release alone never damages");
+                // The scene submits exactly one accepted swept contact for
+                // a wave, regardless of how many rays intersect its victim.
+                d.ranged_hit = Some((shot, 1.0));
+                assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(shot, damage)));
+                assert_eq!(d.target_hp, hp - u16::from(damage));
+                d.tick(0.04, 4.0, 1.0);
+                assert_eq!(d.released_shot, None);
+                assert_eq!(d.target_hp, hp - u16::from(damage));
+            }
+        }
+    }
+    #[test]
+    fn actual_e_waves_different_patterns_intervals_damage_and_one_proc() {
+        for (weapon, base, first, interval, cd, fan) in [
+            (Weapon::Recurve, 14, 0.54, 0.26, 8.0, 3),
+            (Weapon::Crossbow, 23, 0.72, 0.34, 10.0, 1),
+            (Weapon::ArcanePistol, 7, 0.31, 0.16, 6.5, 3),
+        ] {
+            let mut d = kit(weapon).with_cards(Cards::from_query("echo"));
+            d.target_wait = 100.0;
+            d.target_hp = 500;
+            d.dash_left = 6.0;
+            d.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            near(d.heavy_left, cd);
+            let a = d.player;
+            assert_eq!(a.projectile_angles(Shot::Volley).len(), fan);
+            if weapon == Weapon::ArcanePistol {
+                assert_eq!(a.projectile_angles(Shot::Volley), &[-0.44, 0.0, 0.44]);
+            }
+            if weapon == Weapon::Crossbow {
+                assert_eq!(a.projectile_angles(Shot::Volley), &[0.0]);
+            }
+            let mut wave = 0;
+            for i in 0..200 {
+                d.tick(0.01, 4.0, 1.0);
+                if d.released_shot.take() == Some(Shot::Volley) {
+                    near((i + 1) as f32 * 0.01, first + wave as f32 * interval);
+                    wave += 1;
+                    d.ranged_hit = Some((Shot::Volley, 1.0));
+                    d.ranged_followup = wave > 1;
+                }
+            }
+            assert_eq!(wave, 3);
+            assert_eq!(d.target_hp, 500 - 3 * u16::from(base - 3u8));
+            // Echo's actual leading contact cooldown refund once, identical
+            // to the old bow. Each E wave is real but no repeated proc.
+            near(d.dash_left, 2.5);
+            near(d.heavy_left, cd - 2.0);
+        }
+    }
+    #[test]
+    fn fantasy_kit_misses_still_consume_cooldowns_and_mirror_has_real_fan() {
+        for (weapon, qcd, ecd, fan) in [
+            (
+                Weapon::Crossbow,
+                10.0,
+                8.5,
+                &[-0.28, -0.14, 0.0, 0.14, 0.28][..],
+            ),
+            (
+                Weapon::ArcanePistol,
+                6.5,
+                5.0,
+                &[-0.72, -0.36, 0.0, 0.36, 0.72][..],
+            ),
+        ] {
+            let mut q = kit(weapon).with_cards(Cards::from_query("edge"));
+            q.gear = Gear::Ash;
+            q.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            near(q.dash_left, qcd + 1.5);
+            for _ in 0..200 {
+                q.tick(0.01, 5.0, 1.0);
+                q.released_shot.take();
+            }
+            assert_eq!(q.target_hp, MAX_TARGET_HP);
+            q.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            assert!(q.player.free());
+            let mut e = kit(weapon);
+            e.gear = Gear::Ash;
+            e.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            near(e.heavy_left, ecd);
+            let mut mirror = kit(weapon);
+            mirror.gear = Gear::Mirror;
+            mirror.relic_ready = true;
+            mirror.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            assert_eq!(mirror.player.projectile_angles(Shot::Volley), fan);
+        }
+    }
+    #[test]
+    fn selected_skills_outperform_normal_spam_for_each_new_kit() {
+        let trial = |weapon: Weapon, skills: bool| {
+            let mut d = kit(weapon);
+            d.target_hp = 3000;
+            d.target_wait = 100.0;
+            for _ in 0..2000 {
+                d.input(Keys {
+                    light: true,
+                    dash: skills && d.dash_left <= 0.0,
+                    heavy: skills && d.heavy_left <= 0.0,
+                    ..Default::default()
+                });
+                d.tick(0.01, 4.0, 1.0);
+                if let Some(shot) = d.released_shot.take() {
+                    d.ranged_hit = Some((shot, 1.0));
+                    d.ranged_linked = d.player.linked;
+                    d.ranged_followup = shot == Shot::Volley && d.player.volley_waves > 1;
+                }
+            }
+            3000 - d.target_hp
+        };
+        for weapon in [Weapon::Crossbow, Weapon::ArcanePistol] {
+            let normals = trial(weapon, false);
+            let skills = trial(weapon, true);
+            assert!(
+                skills > normals,
+                "{:?}: skills {} vs normals {}",
+                weapon,
+                skills,
+                normals
+            );
+            println!("{:?}: skills {} vs normals {}", weapon, skills, normals);
+        }
+    }
+    #[test]
+    fn group_entry_rejects_new_kit_without_silent_bow_downgrade() {
+        for weapon in [Weapon::Crossbow, Weapon::ArcanePistol] {
+            let mut loadout = PlayerLoadout::standard(FighterClass::Archer, 90);
+            loadout.weapon = weapon;
+            assert_eq!(
+                Duel::configured(loadout, EncounterConfig::default()).weapon,
+                weapon
+            );
+            let mut loadout = PlayerLoadout::standard(FighterClass::Archer, 90);
+            loadout.weapon = weapon;
+            assert!(matches!(
+                group_core::ConfiguredGroupEntry::new(loadout, 0),
+                Err(group_core::ConfiguredGroupError::IncompatibleLoadout)
+            ));
+        }
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn new_action_cadence_restores_exactly_and_rejects_missing_or_bow_markers() {
+        for (weapon, cadence) in [
+            (Weapon::Crossbow, "Crossbow"),
+            (Weapon::ArcanePistol, "ArcanePistol"),
+        ] {
+            let base = kit(weapon);
+            let mut d = base.clone();
+            d.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            d.tick(0.1, 4.0, 1.0);
+            let saved = serde_json::to_value(d.checkpoint_copy()).unwrap();
+            assert_eq!(saved["player"]["ranged_cadence"], cadence);
+            let mut restored: Duel = serde_json::from_value(saved.clone()).unwrap();
+            assert!(restored.validates_checkpoint(&base));
+            for _ in 0..90 {
+                d.tick(0.01, 4.0, 1.0);
+                restored.tick(0.01, 4.0, 1.0);
+                assert_eq!(d.released_shot.take(), restored.released_shot.take());
+                assert_eq!(
+                    serde_json::to_value(d.checkpoint_copy()).unwrap(),
+                    serde_json::to_value(restored.checkpoint_copy()).unwrap()
+                );
+            }
+            let mut missing = saved.clone();
+            missing["player"]
+                .as_object_mut()
+                .unwrap()
+                .remove("ranged_cadence");
+            assert!(!serde_json::from_value::<Duel>(missing)
+                .unwrap()
+                .validates_checkpoint(&base));
+            let mut forged = saved;
+            forged["player"]["ranged_cadence"] = serde_json::json!("Bow");
+            assert!(!serde_json::from_value::<Duel>(forged)
+                .unwrap()
+                .validates_checkpoint(&base));
+        }
+        let mut bow = kit(Weapon::Recurve);
+        bow.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        assert!(serde_json::to_value(bow).unwrap()["player"]
+            .get("ranged_cadence")
+            .is_none());
     }
 }

@@ -28,8 +28,27 @@ impl Plugin for BowVisualPlugin {
     }
 }
 
+/// Presentation kits only. No weapon, timing or collision rules live here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RangedVisualKit {
+    #[default]
+    Bow,
+    Crossbow,
+    ArcaneFocus,
+}
+impl RangedVisualKit {
+    fn alternate_index(self) -> Option<usize> {
+        match self {
+            Self::Bow => None,
+            Self::Crossbow => Some(0),
+            Self::ArcaneFocus => Some(1),
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct BowVisualInput {
+    pub kit: RangedVisualKit,
     pub aiming: bool,
     pub nocked: bool,
     /// Visual draw, 0 to 1. This module never triggers a shot.
@@ -54,12 +73,29 @@ pub struct BowVisualPose {
 pub struct BowVisualAssets {
     pub arrow_mesh: Handle<Mesh>,
     pub arrow_material: Handle<StandardMaterial>,
+    alternate_projectiles: [Handle<Mesh>; 2],
+    alternate_material: Handle<StandardMaterial>,
+}
+impl BowVisualAssets {
+    /// Same visual asset for newly released and restored authoritative flights.
+    pub fn alternate_projectile(
+        &self,
+        kit: RangedVisualKit,
+    ) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
+        kit.alternate_index().map(|i| {
+            (
+                self.alternate_projectiles[i].clone(),
+                self.alternate_material.clone(),
+            )
+        })
+    }
 }
 
 #[derive(Resource)]
 struct VisualEntities {
     arrow: Entity,
     cord: [Entity; 2],
+    kit_props: [Entity; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -134,11 +170,40 @@ fn prepare_visuals(
             ))
             .id()
     });
+    let art_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    let kits = [RangedVisualKit::Crossbow, RangedVisualKit::ArcaneFocus];
+    let kit_props = kits.map(|kit| {
+        let mesh = meshes.add(kit_art(kit, false));
+        commands
+            .spawn((
+                Name::new(match kit {
+                    RangedVisualKit::Crossbow => "Eirin fantasy crossbow ornament",
+                    _ => "Eirin arcane hand-focus ornament",
+                }),
+                Mesh3d(mesh),
+                MeshMaterial3d(art_material.clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+            ))
+            .id()
+    });
+    let alternate_projectiles = kits.map(|kit| meshes.add(kit_art(kit, true)));
     commands.insert_resource(BowVisualAssets {
         arrow_mesh,
         arrow_material,
+        alternate_projectiles,
+        alternate_material: art_material,
     });
-    commands.insert_resource(VisualEntities { arrow, cord });
+    commands.insert_resource(VisualEntities {
+        arrow,
+        cord,
+        kit_props,
+    });
 }
 
 fn bind_eirin_rig(
@@ -221,7 +286,31 @@ fn pose_bow(
     for &cord in &visual.cord {
         set_visibility(&mut visibility, cord, false);
     }
-    set_visibility(&mut visibility, rig.static_cord, true);
+    set_visibility(
+        &mut visibility,
+        rig.static_cord,
+        input.kit == RangedVisualKit::Bow,
+    );
+    set_visibility(&mut visibility, rig.bow, input.kit == RangedVisualKit::Bow);
+    for (i, &prop) in visual.kit_props.iter().enumerate() {
+        set_visibility(
+            &mut visibility,
+            prop,
+            input.kit.alternate_index() == Some(i),
+        );
+    }
+    if let Some(i) = input.kit.alternate_index() {
+        pose_alternate(
+            &input,
+            &mut pose,
+            &rig,
+            visual.kit_props[i],
+            &mut transforms,
+            *blend,
+            tension,
+        );
+        return;
+    }
 
     if *blend > 0.0 {
         let (actor, shoulder, bow, left_hand) = {
@@ -315,6 +404,111 @@ fn pose_bow(
                 orientation,
             });
         }
+    }
+}
+
+/// Procedural upper-body presentation layered on the existing animated rig:
+/// the ornate crossbow is visibly braced with two hands; the arcane focus uses
+/// a one-handed casting posture with a free offhand. No bow/string is drawn.
+fn pose_alternate(
+    input: &BowVisualInput,
+    pose: &mut BowVisualPose,
+    rig: &EirinBow,
+    prop: Entity,
+    transforms: &mut VisualTransforms,
+    blend: f32,
+    tension: f32,
+) {
+    let (actor, right_shoulder, left_shoulder, right_hand, left_hand) = {
+        let h = transforms.p0();
+        let data = [
+            rig.player,
+            rig.right.shoulder,
+            rig.left.shoulder,
+            rig.right.wrist,
+            rig.left.wrist,
+        ]
+        .map(|e| h.compute_global_transform(e).map(|t| t.compute_transform()));
+        let [Ok(actor), Ok(rs), Ok(ls), Ok(rh), Ok(lh)] = data else {
+            return;
+        };
+        (actor, rs.translation, ls.translation, rh, lh)
+    };
+    let forward = actor.rotation * Vec3::Z;
+    let side = actor.rotation * Vec3::X;
+    let aim = direction_to(input.aim_point, right_shoulder, forward);
+    let crossbow = input.kit == RangedVisualKit::Crossbow;
+    if blend > 0.0 {
+        // A brief artistic recoil and repose, synchronized with the real
+        // pre-release draw and recovery rather than simulating a mechanism.
+        let reach = if crossbow {
+            0.30 + 0.10 * tension - if input.nocked { 0.0 } else { 0.09 }
+        } else {
+            0.44 + 0.04 * tension - if input.nocked { 0.0 } else { 0.15 }
+        };
+        let right_target =
+            right_shoulder + aim * reach - Vec3::Y * if crossbow { 0.10 } else { 0.05 };
+        let rr = Quat::from_rotation_arc(right_hand.rotation * Vec3::Y, aim) * right_hand.rotation;
+        solve_arm(
+            transforms,
+            rig.right,
+            right_target,
+            rr,
+            -Vec3::Y - side * 0.24,
+            blend,
+        );
+        let (left_target, left_axis) = if crossbow {
+            (
+                right_target + aim * 0.22 + side * 0.12 - Vec3::Y * 0.08,
+                aim,
+            )
+        } else {
+            (
+                left_shoulder + aim * (0.13 + 0.10 * tension) - Vec3::Y * 0.28 + side * 0.13,
+                (aim * 0.25 - Vec3::Y).normalize(),
+            )
+        };
+        let lr =
+            Quat::from_rotation_arc(left_hand.rotation * Vec3::Y, left_axis) * left_hand.rotation;
+        solve_arm(
+            transforms,
+            rig.left,
+            left_target,
+            lr,
+            -Vec3::Y + side * 0.34,
+            blend,
+        );
+    }
+    let wrist = {
+        let h = transforms.p0();
+        let Ok(wrist) = h.compute_global_transform(rig.right.wrist) else {
+            return;
+        };
+        wrist.translation()
+    };
+    let relaxed = (forward - Vec3::Y * 0.85).normalize();
+    let dir = direction_to(input.aim_point, wrist, forward);
+    let shown = relaxed.lerp(dir, blend).normalize_or_zero();
+    let shown = if shown == Vec3::ZERO { forward } else { shown };
+    let orientation = aim_rotation(shown);
+    let center = wrist + shown * 0.065;
+    if let Ok(mut tr) = transforms.p1().get_mut(prop) {
+        tr.translation = center;
+        tr.rotation = orientation;
+    }
+    if input.aiming && input.nocked {
+        // The visible magical crest at the tip of this decorative prop is
+        // the exact gameplay Flight origin. No invisible fallback.
+        let crest_local = if crossbow {
+            Vec3::new(0.0, 0.03, 0.54)
+        } else {
+            Vec3::new(0.0, 0.04, 0.39)
+        };
+        let crest = center + orientation * crest_local;
+        pose.release = Some(BowReleasePose {
+            position: crest,
+            orientation: aim_rotation(direction_to(input.aim_point, crest, shown)),
+        });
     }
 }
 
@@ -434,6 +628,136 @@ fn two_bone(origin: Vec3, target: Vec3, a: f32, b: f32, hint: Vec3) -> Option<(V
     Some((elbow, origin + axis * t))
 }
 
+/// UV-less original fantasy ornament; all coordinates are cosmetic mesh
+/// vertices, not a functional weapon design. Deliberately simple faceted
+/// shapes and luminous gems read at the game's normal camera distance.
+fn kit_art(kit: RangedVisualKit, projectile: bool) -> Mesh {
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let mut normals = Vec::new();
+    let mut triangle = |a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]| {
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+            colors.push(color);
+        }
+    };
+    let dark = [0.19, 0.16, 0.23, 1.0];
+    let brass = [0.91, 0.64, 0.28, 1.0];
+    let teal = [0.23, 0.91, 0.77, 1.0];
+    let violet = [0.75, 0.43, 1.0, 1.0];
+    let white = [1.0, 0.94, 0.86, 1.0];
+    // Faceted closed gem: broad sparkling silhouette rather than a real
+    // mechanical part. The decorative props share this low-poly vocabulary.
+    let mut gem = |center: Vec3, radii: Vec3, color: [f32; 4]| {
+        let axis = [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z];
+        let top = center + Vec3::Y * radii.y;
+        let bottom = center - Vec3::Y * radii.y;
+        for i in 0..4 {
+            let a = center + axis[i] * radii;
+            let b = center + axis[(i + 1) % 4] * radii;
+            triangle(top, a, b, color);
+            triangle(bottom, b, a, color);
+        }
+    };
+    if projectile {
+        match kit {
+            RangedVisualKit::Crossbow => {
+                gem(
+                    Vec3::new(0.0, 0.0, 0.03),
+                    Vec3::new(0.055, 0.055, 0.51),
+                    brass,
+                );
+                gem(Vec3::new(0.0, 0.0, 0.33), Vec3::new(0.08, 0.08, 0.19), teal);
+                gem(
+                    Vec3::new(0.0, 0.0, -0.39),
+                    Vec3::new(0.10, 0.035, 0.18),
+                    teal,
+                );
+            }
+            RangedVisualKit::ArcaneFocus => {
+                gem(Vec3::ZERO, Vec3::new(0.105, 0.105, 0.22), violet);
+                gem(
+                    Vec3::new(0.0, 0.0, 0.10),
+                    Vec3::new(0.06, 0.06, 0.20),
+                    white,
+                );
+                gem(
+                    Vec3::new(0.0, 0.0, -0.23),
+                    Vec3::new(0.047, 0.047, 0.27),
+                    violet,
+                );
+            }
+            _ => {}
+        }
+    } else {
+        match kit {
+            RangedVisualKit::Crossbow => {
+                // Dark crest, broad gilded crescent and floating teal seals.
+                gem(Vec3::new(0.0, 0.0, 0.10), Vec3::new(0.11, 0.09, 0.35), dark);
+                gem(
+                    Vec3::new(0.0, -0.035, 0.18),
+                    Vec3::new(0.08, 0.055, 0.30),
+                    brass,
+                );
+                for sign in [-1.0, 1.0] {
+                    gem(
+                        Vec3::new(sign * 0.23, 0.0, 0.27),
+                        Vec3::new(0.29, 0.07, 0.15),
+                        brass,
+                    );
+                    gem(
+                        Vec3::new(sign * 0.43, 0.0, 0.20),
+                        Vec3::new(0.15, 0.08, 0.12),
+                        teal,
+                    );
+                }
+                gem(
+                    Vec3::new(0.0, 0.03, 0.44),
+                    Vec3::new(0.095, 0.09, 0.10),
+                    teal,
+                );
+            }
+            RangedVisualKit::ArcaneFocus => {
+                // Compact one-handed arcane talisman. No realistic moving
+                // parts, just a violet crystal inside an ornate hand crest.
+                gem(
+                    Vec3::new(0.0, -0.09, 0.015),
+                    Vec3::new(0.085, 0.19, 0.11),
+                    dark,
+                );
+                gem(
+                    Vec3::new(0.0, 0.025, 0.13),
+                    Vec3::new(0.13, 0.11, 0.21),
+                    brass,
+                );
+                for sign in [-1.0, 1.0] {
+                    gem(
+                        Vec3::new(sign * 0.105, 0.035, 0.18),
+                        Vec3::new(0.065, 0.14, 0.13),
+                        violet,
+                    );
+                }
+                gem(
+                    Vec3::new(0.0, 0.04, 0.30),
+                    Vec3::new(0.095, 0.10, 0.09),
+                    white,
+                );
+            }
+            _ => {}
+        }
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
+
 fn arrow_model() -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();
@@ -506,6 +830,34 @@ fn arrow_model() -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fantasy_kit_meshes_are_distinct_bounded_and_finite() {
+        use bevy::render::mesh::VertexAttributeValues;
+        let bounds = |kit, projectile| {
+            let mesh = kit_art(kit, projectile);
+            let Some(VertexAttributeValues::Float32x3(vertices)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            assert!(!vertices.is_empty() && vertices.len() <= 7 * 8 * 3);
+            assert!(vertices
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite() && v.abs() < 0.75));
+            let x = vertices.iter().map(|v| v[0].abs()).fold(0., f32::max);
+            let z = vertices.iter().map(|v| v[2].abs()).fold(0., f32::max);
+            (x, z)
+        };
+        let crossbow = bounds(RangedVisualKit::Crossbow, false);
+        let focus = bounds(RangedVisualKit::ArcaneFocus, false);
+        let dart = bounds(RangedVisualKit::Crossbow, true);
+        let bolt = bounds(RangedVisualKit::ArcaneFocus, true);
+        assert!(crossbow.0 > focus.0 * 2.0);
+        assert!(dart.1 > bolt.1);
+        assert_ne!(dart, bolt);
+        assert_eq!(RangedVisualKit::Bow.alternate_index(), None);
+    }
     #[test]
     fn procedural_pose_keeps_arm_segments_and_limits_reach() {
         let (elbow, wrist) = two_bone(Vec3::ZERO, Vec3::Z * 2.0, 0.29, 0.25, -Vec3::Y).unwrap();

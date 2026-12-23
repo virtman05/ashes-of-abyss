@@ -329,6 +329,7 @@ fn update_draw(
     }
     state.charge = state.draw.map_or(0., |t| t / cfg.full_draw);
     *visual = BowVisualInput {
+        kit: Default::default(),
         aiming: input.aiming,
         nocked: state.draw.is_some(),
         tension: state.charge,

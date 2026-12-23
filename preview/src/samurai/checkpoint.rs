@@ -62,12 +62,19 @@ impl SavedFlight {
     ) -> Flight {
         let pos = Vec3::from_array(self.pos);
         let direction = Vec3::from_array(self.direction);
+        let kit = super::ranged_visual_kit(d.weapon);
+        let alternate = assets.alternate_projectile(kit);
         let (mesh, material, scale) = if self.reflected {
             (
-                assets.arrow_mesh.clone(),
+                alternate
+                    .as_ref()
+                    .map(|(mesh, _)| mesh.clone())
+                    .unwrap_or_else(|| assets.arrow_mesh.clone()),
                 effects::reflected_arrow(effects, d.mage),
                 Vec3::splat(1.25),
             )
+        } else if let Some((mesh, material)) = alternate {
+            (mesh, material, super::ranged_kit_scale(kit, self.shot))
         } else if let Some((mesh, material)) =
             effects::skill_projectile(effects, d.class, self.shot)
         {

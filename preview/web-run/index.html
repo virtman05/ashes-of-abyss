@@ -50,7 +50,8 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 .doll-figure[data-fighter=mage] .blade,.doll-figure[data-fighter=mage] .hat{display:none}
 .doll-figure[data-fighter=mage] .armor-plate{fill:#4c386c;stroke:#a392d5}
 .doll-figure[data-fighter=mage]:not([data-head=plain]) .hat{display:block}
-.doll-figure[data-fighter=archer] .bow,.doll-figure[data-fighter=archer] .hood{display:block}
+.doll-figure .crossbow,.doll-figure .arcane-pistol{display:none}
+.doll-figure[data-fighter=archer] .hood,.doll-figure[data-fighter=archer][data-weapon=recurve] .bow,.doll-figure[data-fighter=archer][data-weapon=longbow] .bow,.doll-figure[data-fighter=archer][data-weapon=crossbow] .crossbow,.doll-figure[data-fighter=archer][data-weapon=arcane-pistol] .arcane-pistol{display:block}
 .doll-figure[data-fighter=archer] .blade,.doll-figure[data-fighter=archer] .hat{display:none}
 .doll-figure[data-fighter=archer] .armor-plate{fill:#405b42;stroke:#9b925d}
 .paper-doll{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(74px,.95fr) minmax(0,1fr);grid-template-rows:repeat(3,minmax(75px,auto));gap:7px;align-items:stretch;padding:9px 5px;background:radial-gradient(ellipse at center,#3d423486,transparent 70%),#151c1b;border:1px solid #525447;border-radius:12px}
@@ -437,6 +438,8 @@ main.arena #arena-fullscreen{position:absolute;z-index:6;top:calc(max(0px,env(sa
       <path class="hood" d="M37 38Q39 12 60 10Q81 12 83 38L76 54 69 36Q60 28 51 36L44 54Z" fill="#46634a" stroke="#ad9e69" stroke-width="2"/>
       <path class="mage-hood" d="M35 42Q37 12 60 10Q83 12 85 42L76 56 70 35Q60 28 50 35L44 56Z" fill="#493067" stroke="#a392d5" stroke-width="2"/>
       <g class="bow"><path class="bow-limb" d="M9 112Q45 143 9 181" fill="none" stroke="#c49756" stroke-width="4"/><path d="M9 112 9 181" stroke="#f1dbc0" stroke-width="1"/></g>
+      <g class="crossbow"><path d="M17 141 6 169 10 173 24 145Z" fill="#654c2b" stroke="#b69156" stroke-width="2"/><path d="M3 145Q15 124 30 147" fill="none" stroke="#adc0bd" stroke-width="3"/><path d="M2 145 30 147" stroke="#e1e9da"/><path d="M12 142 21 135 25 144 18 153Z" fill="#b2e8fa" stroke="#e4faff" stroke-width="1.5"/></g>
+      <g class="arcane-pistol"><path d="M14 137 24 144 20 154 12 148Z M10 136 2 139 5 146 16 145Z" fill="#62447c" stroke="#c6a9ec" stroke-width="2"/><path d="M1 139 7 132 12 139 6 147Z" fill="#d5b9ff" stroke="#fff0ff" stroke-width="1.5"/><path d="M2 136 -1 132M3 148 0 151" stroke="#d5b9ff" stroke-width="2"/></g>
       <g class="staff"><path d="M13 68 19 218" stroke="#9b7545" stroke-width="4"/><circle cx="13" cy="68" r="7" fill="#bda0ff" stroke="#eee5ff" stroke-width="2"/></g>
       <g class="orb"><path d="M12 109 19 155" stroke="#9b7545" stroke-width="4"/><circle cx="12" cy="109" r="10" fill="#bda0ff" stroke="#eee5ff" stroke-width="2"/><path d="M6 105 13 102 17 111 11 116Z" fill="#e2d2ff"/></g>
       <path class="blade" d="M13 149 5 216 0 224 3 227 11 222 21 152Z"/>
@@ -618,6 +621,8 @@ const equipment={
   orb:{fighter:"mage",name:"Сфера пепла",effect:"Копьё 29, Буря 13 (радиус 4 м); дальность 7 м.",unlock:1},
   recurve:{fighter:"archer",name:"Лук следопыта",effect:"Дальность 7 м; стрелы 9, пробивная 43, три веера по 14 урона.",unlock:0},
   longbow:{fighter:"archer",name:"Янтарный лук",effect:"Дальность 9 м; стрелы 12, пробивная 48, три веера по 14 урона. Натяжение +0,10 с, восстановление +0,04 с.",unlock:1},
+  crossbow:{fighter:"archer",name:"Рунный арбалет",effect:"X · Рунный болт; Q · Печать пробоя; E · Кристальный каскад. Три узких тяжёлых импульса, сильный удар, но медленная подготовка и долгий откат.",unlock:0},
+  "arcane-pistol":{fighter:"archer",name:"Арканный пистолет",effect:"X · Искра; Q · Импульс разлома; E · Арканная россыпь. Быстрые широкие магические залпы вблизи, малый урон и короткая дальность.",unlock:0},
   katana:{fighter:"samurai",name:"Катана ронина",effect:"Обычная стойка: круговой взмах 15 урона, 3,2 м.",unlock:0},
   storm:{fighter:"samurai",name:"Клинок шквала",effect:"Взмах: 12 урона, радиус 3,8 м. Попадание сокращает откат рывка на 2 с.",unlock:1},
   axe:{fighter:"barbarian",name:"Боевой топор",effect:"Раскол: 18 урона, радиус 3,5 м. За 60 ярости — ещё +10.",unlock:0},
@@ -1761,7 +1766,7 @@ function combat(){
  const postureAdvice=s.mini&&(s.kind==="elite"&&s.region!==2||!["mage","shield","stalker","elite"].includes(s.kind))?" Попадания Q/E и точная защита накапливают надлом стойки; при 100 следующий точный Q/E в течение 2,4 с наносит ×1,5 урона.":" ";
  const chainHelp=(s.mini||boss)?(run.fighter==="samurai"?" Боевые связки: два попадания X подряд, затем E (дополнительное давление на стойку Палача/Стража, иначе до 10 выносливости).":run.fighter==="barbarian"?" Боевые связки: поймай удар блоком, попади Q, затем E (до 10 выносливости).":archer?" Боевые связки: точно увернись от удара, попади X, затем Q (до 10 выносливости).":" Боевые связки: прими удар в барьер, попади искрой X, затем бурей E (до 10 маны).")+" Между подтверждёнными действиями не больше 4 с. Откаты не сбрасываются.":"";
  const hints=s.mini?miniAdvice+postureAdvice+" Награда: "+gearList[s.mini].name+".":mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание "+(archer?"пробивной стрелой Q.":magician?"бурей E.":"взмахом E."):shield?"Щитоносец блокирует удары спереди. Сбей защиту "+(archer?"пробивной стрелой Q":magician?"бурей E":"взмахом E")+" или обойди противника.":boss?(s.queen?"Кольцо пепла: безопасны центр и пространство за краем. Со второй фазы печать повторяется на новом месте и появляются лунное затмение: кольцо, затем опасное ядро, затем кольцо. Каждая зона фиксируется отдельно; из ядра нужно уйти. Прерывай её сильным ударом или уходи из круга.":"Тяжёлый замах нельзя парировать: уходи вбок из отмеченной полосы или кувыркайся у момента удара. Со второй фазы Король создаёт три последовательных полосы разлома гнили, меняя направление; уходи поперёк полосы. В третьей фазе за первым ударом следует задержанный замах. Атакуй в окнах восстановления."):forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":magician?"Держи дистанцию, используй барьер в момент попадания и следи за маной.":archer?"Держи дистанцию. При замахе отступай или уворачивайся.":run.fighter==="barbarian"?"Блокируй обычный замах. Из красного круга лучше выйти заранее.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
- page("combat",s.name,'<p>'+hints+((s.mini||boss)?' Защитная стойка уменьшает урон клинков и стрел; магия проходит. После атаки открывается окно уязвимости (+10–25% урона). Противники ускоряют атаки от фазы к фазе, но метеориты падают с прежним предупреждением. При переходе фазы восстанавливается 1/6 максимального здоровья (не выше здоровья при входе в бой).':'')+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(magician?"ЛКМ/X — искра, ПКМ/C — барьер, Пробел — кувырок, Q — Копьё молнии, E — Буря пепла. Мана восстанавливается 12/с.":archer?"Удерживай ЛКМ/X или кнопку стрелы для серии; двигайся во время стрельбы, цель выбирается автоматически. ПКМ/C — отскок назад (точное окно защиты от прямого удара, связка с выстрелами), Пробел — кувырок, Q — пробивная стрела, E — три последовательных веера стрел. Два обычных попадания заряжают связку Q (+14); связка Q→E отмечает врага и даёт первому вееру E +18. Эйрин быстрее, но имеет меньше здоровья; точный отскок вместо парирования.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол.")+chainHelp+' Связки: после начала замаха нажми другой готовый приём (удар → Q → E или навык → удар). Следующий приём начинается после контакта, до конца восстановления; откаты и расход ресурсов сохраняются. На телефоне веди левый джойстик и нажимай действия правой рукой. F / кнопка УЛЬТА — '+classUltimate[run.fighter][0]+'. При активации заряд расходуется, даже если промахнёшься или получишь удар. Следующий бой недоступна, после победы снова готова. Перезапуск боя в забеге отключён.</p></details>',
+ page("combat",s.name,'<p>'+hints+((s.mini||boss)?' Защитная стойка уменьшает урон клинков и стрел; магия проходит. После атаки открывается окно уязвимости (+10–25% урона). Противники ускоряют атаки от фазы к фазе, но метеориты падают с прежним предупреждением. При переходе фазы восстанавливается 1/6 максимального здоровья (не выше здоровья при входе в бой).':'')+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(magician?"ЛКМ/X — искра, ПКМ/C — барьер, Пробел — кувырок, Q — Копьё молнии, E — Буря пепла. Мана восстанавливается 12/с.":archer?"Удерживай ЛКМ/X для серии, цель выбирается автоматически. ПКМ/C — точный отскок от прямых ударов, Пробел — кувырок. "+(run.weapon==="crossbow"?"X — Рунный болт, Q — Печать пробоя, E — Кристальный каскад (три узких импульса). Мощные удары, долгая подготовка.":run.weapon==="arcane-pistol"?"X — Искра, Q — Импульс разлома, E — Арканная россыпь (быстрые широкие залпы). Малая дальность.":"Q — пробивная стрела, E — три веера стрел.")+" Два попадания X заряжают Q; попадание Q отмечает цель для E. Эйрин быстрее, но имеет меньше здоровья; точный отскок вместо парирования.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол.")+chainHelp+' Связки: после начала замаха нажми другой готовый приём (удар → Q → E или навык → удар). Следующий приём начинается после контакта, до конца восстановления; откаты и расход ресурсов сохраняются. На телефоне веди левый джойстик и нажимай действия правой рукой. F / кнопка УЛЬТА — '+classUltimate[run.fighter][0]+'. При активации заряд расходуется, даже если промахнёшься или получишь удар. Следующий бой недоступна, после победы снова готова. Перезапуск боя в забеге отключён.</p></details>',
  []);
  const exitButton=action(visit.started?"Выйти из боя…":"Назад к карте",confirmAbandon);
  exitButton.id="combat-exit";view.append(exitButton);arenaFullscreenControl();
@@ -1858,10 +1863,12 @@ function renderRunes(){
  }
  panel.append(list);
 }
+// Display-only mirror of the authoritative ranged kit numbers in Duel.
+const archerKits={recurve:{range:7,draw:.24,x:9,q:43,e:14,qCd:6.5,eCd:8},longbow:{range:9,draw:.34,x:12,q:48,e:14,qCd:6.5,eCd:8},crossbow:{range:8.5,draw:.48,x:17,q:54,e:23,qCd:8.5,eCd:10},"arcane-pistol":{range:4.8,draw:.16,x:6,q:34,e:7,qCd:5,eCd:6.5}};
 function compareStats(r){
  const forge=2*rankOf(r,"weapon"),normal=(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0),ash=r.equipped==="ash";
  const ranged=["mage","archer"].includes(r.fighter),mage=r.fighter==="mage";
- const qBase=mage?7:ranged?6.5:5,eBase=mage?9:8,oathA=!!(r.talents&(1<<14)),oathB=!!(r.talents&(1<<15));
+ const kit=archerKits[r.weapon]||archerKits.recurve,qBase=mage?7:ranged?kit.qCd:5,eBase=mage?9:ranged?kit.eCd:8,oathA=!!(r.talents&(1<<14)),oathB=!!(r.talents&(1<<15));
  const rollExtra=oathA?(r.fighter==="samurai"?8:r.fighter==="barbarian"?10:0):0;
  return [
   ["Здоровье, текущее / макс.",hp(r)+"/"+maxHp(r),maxHp(r)],
@@ -1871,17 +1878,17 @@ function compareStats(r){
   ["Бонус обычного попадания",(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0),1],
   ["Бонус ковки ведущему попаданию X / Q / E",forge,1],
   ["Откат Q без сбросов, с",qBase+(ash?1.5:0)+(r.cards.includes("edge")?1.5:0),-1],
-  ["Откат E без сбросов, с",ash?6.5:eBase,-1],
+  ["Откат E без сбросов, с",ash?(r.fighter==="archer"?eBase-1.5:6.5):eBase,-1],
   ["Откат кувырка, с",1.8,-1],
   ["Откат C, с",mage?5:r.fighter==="archer"?(oathA?6:4):r.fighter==="samurai"&&oathB?1.21:0.66,-1],
   ...(mage?[["Мана C",oathA?10:oathB?30:20,-1],["Базовая мана Q",oathA?40:30,-1],["Базовая мана E",42,-1]]:[]),
   ...(["mage","archer"].includes(r.fighter)?[
-   ["Дальность выстрела, м",(r.weapon==="longbow"?9:r.weapon==="staff"?8:7)-(r.fighter==="archer"&&oathB?1.5:0),1],
-   ...(r.fighter==="archer"?[["Натяжение X, с",Number(((r.weapon==="longbow"?0.34:0.24)-(oathB?0.10:0)).toFixed(2)),-1]]:[]),
-   ["Базовый урон X",Math.max(1,(r.fighter==="mage"?13:r.weapon==="longbow"?12:9)+(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0))+2*rankOf(r,"weapon"),1],
-   ["Базовый урон Q",(r.fighter==="mage"?(r.weapon==="orb"?29:34):r.weapon==="longbow"?48:43)+(r.cards.includes("edge")?7:0)+2*rankOf(r,"weapon"),1],
-   ["Базовый урон E"+(r.fighter==="archer"?" (ведущий залп)":""),Math.max(1,(r.fighter==="mage"?(r.weapon==="orb"?13:17):14)-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1],
-   ...(r.fighter==="archer"?[["Базовый урон E (2-й и 3-й залпы)",14-(r.cards.includes("echo")?3:0),1]]:[])
+   ["Дальность выстрела, м",(r.fighter==="archer"?kit.range:r.weapon==="staff"?8:7)-(r.fighter==="archer"&&oathB?1.5:0),1],
+   ...(r.fighter==="archer"?[["Натяжение X, с",Number((kit.draw-(oathB?0.10:0)).toFixed(2)),-1]]:[]),
+   ["Базовый урон X",Math.max(1,(r.fighter==="mage"?13:kit.x)+(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0))+2*rankOf(r,"weapon"),1],
+   ["Базовый урон Q",(r.fighter==="mage"?(r.weapon==="orb"?29:34):kit.q)+(r.cards.includes("edge")?7:0)+2*rankOf(r,"weapon"),1],
+   ["Базовый урон E"+(r.fighter==="archer"?" (ведущий залп)":""),Math.max(1,(r.fighter==="mage"?(r.weapon==="orb"?13:17):kit.e)-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1],
+   ...(r.fighter==="archer"?[["Базовый урон E (2-й и 3-й залпы)",kit.e-(r.cards.includes("echo")?3:0),1]]:[])
   ]:[]),
   ...(["samurai","barbarian"].includes(r.fighter)?[
    ...(r.fighter==="barbarian"?[22,24,38]:[16,20,32]).map((damage,i)=>["Базовый урон X · удар "+(i+1),Math.max(1,damage+normal)+forge,1]),
@@ -1941,7 +1948,7 @@ function gearCard(card,id,name,effect,active,locked=false){
  const title=document.createElement("strong"),desc=document.createElement("span"),tag=document.createElement("small"),icon=document.createElement("span");
  const shapes={bow:'M4 3 Q19 12 4 21 M4 3 L4 21 M2 12H20 M16 9l4 3-4 3',staff:'M7 21L15 5 M12 2l4 1 4 4-5 4-4-4Z',axe:'M5 22L15 3 M13 5Q17 2 21 5L19 12L12 9',blade:'M4 20L19 3 21 2 20 6 8 20 M4 14l6 6',head:'M3 16v-6a9 9 0 0 1 18 0v6H3 M7 16v4 M17 16v4',armor:'M4 4l5 2h6l5-2 2 7-5 3v8H7v-8l-5-3Z',hands:'M6 3H18L20 21H4Z M5 10H19 M5 16H19',feet:'M6 3H15v11l6 3v4H3v-6l3-3Z',talisman:'M4 2Q12 15 20 2 M12 11l5 5-5 6-5-6Z'};
  // Distinct glyphs for distinct equipped 3D weapon shapes, not just class.
- const weaponGlyphs={maul:'M5 22L15 9 M11 3L22 7 19 14 8 10Z M10 5l11 4',orb:'M7 21l5-8 M18 3a6 6 0 1 0-5 11 6 6 0 1 0 5-11Z M12 6l4-1 2 4',longbow:'M4 1Q22 12 4 23 M4 1L4 23 M2 12H20 M16 9l4 3-4 3'};
+ const weaponGlyphs={maul:'M5 22L15 9 M11 3L22 7 19 14 8 10Z M10 5l11 4',orb:'M7 21l5-8 M18 3a6 6 0 1 0-5 11 6 6 0 1 0 5-11Z M12 6l4-1 2 4',longbow:'M4 1Q22 12 4 23 M4 1L4 23 M2 12H20 M16 9l4 3-4 3',crossbow:'M12 3V22 M2 8Q12 1 22 8 M2 8H22 M9 10L12 6 15 10 12 14Z',"arcane-pistol":'M5 5L18 5 22 10 18 14 12 14 9 21 5 18 8 12 3 12Z M15 8l3 2-3 2-3-2Z'};
  const type=selectedSlot==="weapon"?({archer:"bow",mage:"staff",barbarian:"axe"})[run.fighter]||"blade":selectedSlot;
  const glyph=selectedSlot==="weapon"&&weaponGlyphs[id]||artifactGlyphs[id]||shapes[type];
  icon.className="gear-icon";icon.setAttribute("aria-hidden","true");icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+glyph+'"/></svg>';
@@ -1986,7 +1993,7 @@ function renderLoadout(refocus="",talentRefocus=-1){
  for(const [id,b] of Object.entries(classButtons)){
   b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=classLocked;
  }
- document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q "+(run.talents&(1<<14)?40:30)+", E 42, C "+(run.talents&(1<<14)?10:run.talents&(1<<15)?30:20)+". Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E три веера. Слабость: точный отскок C заменяет парирование только против прямых ударов; опасны атаки по площади и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Против босса точная защита заряжает следующий Q/E (+25 до брони, пробитие стойки, 4 с). Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+((run.talents&(1<<14))?" "+oathBranches[run.fighter].nodes[0][1]:(run.talents&(1<<15))?" "+oathBranches[run.fighter].nodes[1][1]:"")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
+ document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q "+(run.talents&(1<<14)?40:30)+", E 42, C "+(run.talents&(1<<14)?10:run.talents&(1<<15)?30:20)+". Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP; Q пробивает щит, E три залпа. Лук держит дальность, арбалет медленнее и сильнее, арканный пистолет быстр и опасен вблизи. C заменяет парирование только против прямых ударов; опасны зоны и возврат снарядов.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Против босса точная защита заряжает следующий Q/E (+25 до брони, пробитие стойки, 4 с). Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+((run.talents&(1<<14))?" "+oathBranches[run.fighter].nodes[0][1]:(run.talents&(1<<15))?" "+oathBranches[run.fighter].nodes[1][1]:"")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
  document.querySelector("#class-note").textContent+=" Ульта F: "+classUltimate[run.fighter].join(" · ")+" "+(run.ultimateRest?"Откат: одна победа в следующем бою.":"Готова; после применения пропускает следующий бой.");
  // When class selection is no longer possible, compact screens prioritize
  // the silhouette and gear. The full explanation is still one native tap,

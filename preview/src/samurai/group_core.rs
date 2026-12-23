@@ -740,6 +740,12 @@ impl ConfiguredGroupEntry {
     pub(crate) fn new(loadout: PlayerLoadout, cycle: u8) -> Result<Self, ConfiguredGroupError> {
         use self::ConfiguredGroupError::*;
         let cycle = GroupCycle::new(cycle).ok_or(InvalidCycle)?;
+        // New fantasy archer kits have real normal-duel patterns but not
+        // yet the typed multi-target wave codec/renderer. Do not silently
+        // substitute a bow or trust an unsupported group checkpoint.
+        if matches!(loadout.weapon, Weapon::Crossbow | Weapon::ArcanePistol) {
+            return Err(IncompatibleLoadout);
+        }
         let rank = |value: &str| {
             value
                 .parse::<u8>()

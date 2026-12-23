@@ -1097,6 +1097,22 @@ pub(super) fn responsive_hud(
     }
 }
 
+fn alternate_ranged_label(
+    weapon: super::duel::Weapon,
+    shot: super::duel::Shot,
+) -> Option<&'static str> {
+    use super::duel::{Shot, Weapon};
+    match (weapon, shot) {
+        (Weapon::Crossbow, Shot::Normal) => Some("Рунный болт"),
+        (Weapon::Crossbow, Shot::Pierce) => Some("Печать пробоя"),
+        (Weapon::Crossbow, Shot::Volley) => Some("Кристальный каскад"),
+        (Weapon::ArcanePistol, Shot::Normal) => Some("Арканная искра"),
+        (Weapon::ArcanePistol, Shot::Pierce) => Some("Импульс разлома"),
+        (Weapon::ArcanePistol, Shot::Volley) => Some("Арканная россыпь"),
+        _ => None,
+    }
+}
+
 fn cue_text(cue: Cue) -> (String, Color) {
     match cue {
         Cue::Ready => ("Зал клинков".to_owned(), GOLD),
@@ -1831,6 +1847,13 @@ pub(super) fn update_view(
             _ => text,
         };
     }
+    if duel.class == super::duel::FighterClass::Archer {
+        if let Cue::Arrow(shot, damage) = ongoing {
+            if let Some(label) = alternate_ranged_label(duel.weapon, shot) {
+                text = format!("{label} · -{damage} HP");
+            }
+        }
+    }
     if duel.class == super::duel::FighterClass::Archer && ongoing == Cue::Windup {
         text = "Замах! Отступи или увернись".to_owned();
     }
@@ -2093,6 +2116,8 @@ pub(super) fn update_view(
                     } else {
                         "Копьё молнии · подготовка"
                     }
+                } else if let Some(label) = alternate_ranged_label(duel.weapon, shot) {
+                    label
                 } else {
                     match shot {
                         super::duel::Shot::Normal => "Натяжение",

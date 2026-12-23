@@ -261,6 +261,10 @@ mod v3_duel {
         entry: serde_json::Value,
         #[serde(rename = "ultimateUsed")]
         ultimate_used: bool,
+        started: bool,
+        // A Value requires the field to be present even when JSON null.
+        #[serde(rename = "pendingLease")]
+        pending_lease: serde_json::Value,
     }
     #[derive(Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -298,13 +302,34 @@ mod v3_duel {
             && v.bytes()
                 .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
     }
+    fn parse_authority(raw: &str, lease: &str, new_lease: &str) -> Option<Authority> {
+        let authority: Authority = serde_json::from_str(raw).ok()?;
+        if authority.ultimate_used && !authority.started {
+            return None;
+        }
+        let pending = match &authority.pending_lease {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(p) if authority.started && token(p) && p != lease => {
+                Some(p.as_str())
+            }
+            _ => return None,
+        };
+        // Old-lease validation is also used during rotation, but rebind itself
+        // requires the exact persisted proposal for an already started duel.
+        if !new_lease.is_empty() && pending != Some(new_lease) {
+            return None;
+        }
+        Some(authority)
+    }
     fn decode(raw: &str, visit: &str, lease: &str, new_lease: &str) -> Option<(Packet, Snapshot)> {
         if raw.len() > MAX_PACKET || !token(visit) || !token(lease) {
             return None;
         }
-        let authority: Authority =
-            serde_json::from_str(&web::route_v3_duel_descriptor_read(visit, lease, new_lease))
-                .ok()?;
+        let authority = parse_authority(
+            &web::route_v3_duel_descriptor_read(visit, lease, new_lease),
+            lease,
+            new_lease,
+        )?;
         let bridge = FrozenDuelBridge::parse_route_v3(
             &serde_json::to_string(&authority.entry).ok()?,
             visit,
@@ -366,5 +391,44 @@ mod v3_duel {
                 .ok()
             })
             .unwrap_or_default()
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use serde_json::json;
+
+        #[test]
+        fn authority_matches_exact_child_wire_and_rotation_proposal() {
+            let lease = "11111111111111111111111111111111";
+            let next = "22222222222222222222222222222222";
+            let mut wire =
+                json!({"entry":{},"ultimateUsed":false,"started":false,"pendingLease":null});
+            assert!(parse_authority(&wire.to_string(), lease, "").is_some());
+            assert!(parse_authority(&wire.to_string(), lease, next).is_none());
+            wire["started"] = json!(true);
+            wire["pendingLease"] = json!(next);
+            wire["ultimateUsed"] = json!(true);
+            assert!(parse_authority(&wire.to_string(), lease, "").is_some());
+            assert!(parse_authority(&wire.to_string(), lease, next).is_some());
+            assert!(
+                parse_authority(&wire.to_string(), lease, "33333333333333333333333333333333")
+                    .is_none()
+            );
+            for bad in [json!(false), json!(lease), json!("bad")] {
+                let mut wrong = wire.clone();
+                wrong["pendingLease"] = bad;
+                assert!(parse_authority(&wrong.to_string(), lease, "").is_none());
+            }
+            let mut wrong = wire.clone();
+            wrong["started"] = json!(false);
+            assert!(parse_authority(&wrong.to_string(), lease, "").is_none());
+            for key in ["started", "pendingLease"] {
+                let mut wrong = wire.clone();
+                wrong.as_object_mut().unwrap().remove(key);
+                assert!(parse_authority(&wrong.to_string(), lease, "").is_none());
+            }
+            wire["unknown"] = json!(1);
+            assert!(parse_authority(&wire.to_string(), lease, "").is_none());
+        }
     }
 }

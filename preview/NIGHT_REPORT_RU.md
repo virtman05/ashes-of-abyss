@@ -1048,3 +1048,8 @@ canonical once payout/save-first/abandon. VM generated parent transport
 fixture passes natural map choices, failed saves, exact physical string rebind,
 wrong family, terminal/loss guard, once reward +30 and wounds29/F recharged.
 Actual Rust/browser mixed V1 still pending; group→market real evidence above.
+Exact914c CI both success; actual Gate Q/rebind/one-down/both-down at2.3628,
++30 Seal, natural merchant Amber25/gold5/reload/leave passed. Found strict V1
+Rust authority startup mismatch (JS started/pendingLease omitted from Rust
+struct); fixed exact required fields/proposal, deny_unknown_fields unchanged,
+gated WASM tests check PASS. Not a real V1 admission claim; next exact rerun.

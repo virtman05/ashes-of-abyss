@@ -27,3 +27,9 @@ exercise canonical Gate→market→shield-watch admission, one family-specific
 lease/key/codec per visit, exact frozen/Continue rebind, failure/stale-event
 rejection and canonical durable settlement. Decoder/physical packet fixtures
 are not browser evidence. Gated exact artifact browser run remains pending.
+
+Exact 914c genuine group and merchant accepted; shield-watch Rust authority
+startup rejected because JS supplies started and pendingLease, which the
+strict Rust struct omitted. Added those required fields, typed null/exact
+proposal and monotonic started/F checks, preserved deny_unknown_fields and
+old lease validation; gated WASM tests compile. Actual next exact rerun needed.

@@ -30,8 +30,14 @@ fn use_portal_scene() -> bool {
 }
 
 fn main() {
+    #[cfg(feature = "group-core")]
+    let group = samurai::group_requested();
+    #[cfg(not(feature = "group-core"))]
+    let group = false;
     let duel = samurai::is_samurai();
-    let title = if duel {
+    let title = if group {
+        "Пепел Бездны · Групповая тренировка DEV"
+    } else if duel {
         "Пепел Бездны · Зал клинков"
     } else {
         "Пепел Бездны · Забытые руины"
@@ -53,6 +59,11 @@ fn main() {
                 ..default()
             }),
     );
+    #[cfg(feature = "group-core")]
+    if group {
+        app.add_plugins(samurai::GroupScenePlugin).run();
+        return;
+    }
     if duel {
         app.add_plugins(samurai::SamuraiPlugin).run();
         return;

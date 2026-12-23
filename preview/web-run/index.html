@@ -299,6 +299,39 @@ main.arena #camp-audio-settings,main.arena #camp-feedback{display:none!important
 .ng-preview strong{display:block;color:#ecd1a3;font-size:.84rem;margin-bottom:.3rem}
 .ng-preview p{font-size:.78rem;color:#c8b9a2;margin:0}
 @media(max-width:520px){.ng-preview{grid-template-columns:1fr}.route[data-risk]{padding:.75rem .75rem .75rem 44px}.route-seed{display:block}.route-seed strong{display:inline-block;margin-right:.45rem}}
+/* Build planning stays optional and does not obstruct the equipment slots. */
+#build-guide{margin:.65rem 0 1rem;border:1px solid #73573d;background:#211b18;border-radius:8px;padding:.3rem .6rem}
+#build-guide > summary{color:#eac48f;font-size:.88rem}
+#loadout:has(#build-guide[open]) #equipment-pane,#loadout:has(#build-guide[open]) #talents-pane{display:none!important}
+#build-guide-content{display:grid;gap:.65rem;padding:.45rem 0 .65rem}
+.build-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem}
+.build-tabs button{min-width:0;text-align:left;background:#2c231e;border-color:#785d42;padding:.65rem}
+.build-tabs button strong,.build-tabs button small{display:block}
+.build-tabs button strong{color:#eac48f;font-size:.87rem}
+.build-tabs button small{font-size:.73rem;line-height:1.35}
+.build-tabs button[aria-pressed=true]{border-color:#e4b96e;background:#423122;box-shadow:inset 0 -2px #e4b96e}
+.build-summary{border:1px solid #8e6e45;background:linear-gradient(145deg,#392c22,#1a1718 85%);border-radius:8px;padding:.7rem;overflow-wrap:anywhere}
+.build-summary h3{margin:.1rem 0 .4rem;color:#f2d3a2;font-size:1.1rem}
+.build-summary p{margin:.3rem 0;font-size:.82rem;color:#d0c2ae}
+.build-summary .build-strength{color:#b7d2a9}.build-summary .build-weakness{color:#edb7a4}
+.build-ready{display:flex;flex-wrap:wrap;gap:.35rem;margin:.5rem 0}
+.build-ready span{font-size:.73rem;border:1px solid #71563e;background:#231d18;padding:.22rem .45rem;border-radius:4px;color:#e4c69b}
+.build-rotation{margin:.5rem 0 .1rem;padding-left:1.15rem;font-size:.82rem;color:#e4d3b9}
+.build-rotation li{padding:.1rem 0}
+.build-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;align-items:start}
+.build-grid > section{min-width:0;border:1px solid #60503c;border-radius:6px;padding:.55rem;background:#1f1b18}
+.build-grid h4{font-family:Georgia,serif;color:#e5c187;margin:.15rem 0 .5rem;font-size:.92rem}
+.build-row{padding:.45rem 0;border-bottom:1px solid #64503b66;overflow-wrap:anywhere}
+.build-row:last-child{border-bottom:0}
+.build-row strong{display:block;font-size:.84rem;color:#e7d5b9;line-height:1.35}
+.build-row small{display:block;line-height:1.35;font-size:.73rem}
+.build-row[data-state=ready] .build-state{color:#b1d5a5}.build-row[data-state=available] .build-state{color:#e3c18f}.build-row[data-state=locked] .build-state{color:#eeaa96}
+.build-row p{font-size:.76rem;color:#b8ad99;margin:.25rem 0}
+.build-stat{font-size:.78rem;display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;border-bottom:1px solid #644f3b55;padding:.3rem 0}
+.build-stat span:last-child{text-align:right;font-weight:650;color:#ead0a7}
+.build-jumps{display:flex;gap:.45rem;flex-wrap:wrap}
+.build-jumps button{flex:1;min-width:min(100%,140px)}
+@media(max-width:680px){.build-grid{grid-template-columns:1fr}.build-tabs button{padding:.5rem}.build-tabs button strong{font-size:.78rem}}
 </style></head>
 <body><main id="app">
 <div class="chapter"><span>Пепел Бездны · Alpha 0.63-dev · Проклятый лес</span><div id="camp-audio-settings"><button type="button" id="camp-sound" aria-pressed="true" aria-label="Звук игры">Звук: вкл.</button></div></div>
@@ -321,7 +354,7 @@ main.arena #camp-audio-settings,main.arena #camp-feedback{display:none!important
   <button type="button" id="class-barbarian" aria-pressed="false">Варвар</button>
   <button type="button" id="class-archer" aria-pressed="false">Эйрин</button>
   <button type="button" id="class-mage" aria-pressed="false">Маг</button>
-  </div><p id="class-note"></p>
+  </div><p id="class-note"></p><details id="build-guide" aria-label="Рекомендуемые пути класса"><summary id="build-guide-summary">Сборки класса · два пути</summary><div id="build-guide-content"></div></details>
   <section id="equipment-pane"><div class="equipment-layout"><section>
   <div class="paper-doll" aria-label="Расположение экипировки персонажа">
     <button class="doll-slot head" type="button" data-slot="head" aria-controls="equipment"><strong>Голова</strong><span id="doll-head"></span></button>
@@ -382,7 +415,7 @@ main.arena #camp-audio-settings,main.arena #camp-feedback{display:none!important
 const view=document.querySelector("#view"), summary=document.querySelector("#summary"), title=document.querySelector("#screenTitle"), app=document.querySelector("#app"), notices=document.querySelector("#notices");
 const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items"), techniquesPanel=document.querySelector("#techniques"), equipmentPanel=document.querySelector("#equipment");
 const wide=matchMedia("(min-width: 781px) and (hover: hover) and (pointer: fine)");
-let selectedSlot="weapon",campPane="route",routeTitle="Карта забега",comparison=null,showLocked=false;
+let selectedSlot="weapon",campPane="route",routeTitle="Карта забега",comparison=null,showLocked=false,buildChoice=0;
 // Same persisted preference as the arena; no autoplay request before a trusted
 // gesture. The camp bus stays silent when the browser denies audio activation.
 const CAMP_AUDIO_PREF="ashes-duel-audio",CAMP_FX_PREF="ashes-duel-fx-v1";
@@ -476,6 +509,7 @@ function setCampPane(id){
  if(loadout.hidden||!Object.hasOwn(campButtons,id)||id==="smith"&&!canSmith())return;
  if(id==="smith"&&screen!=="smith"){smith();return;}
  if(id==="route"&&screen==="smith"){returned();return;}
+ if(id==="equipment"||id==="talents")document.querySelector("#build-guide").open=false;
  campPane=id;loadout.open=true;syncCampNav();campCue("select");
 }
 const classButtons={samurai:document.querySelector("#class-samurai"),barbarian:document.querySelector("#class-barbarian"),archer:document.querySelector("#class-archer"),mage:document.querySelector("#class-mage")};
@@ -508,7 +542,7 @@ const equipment={
   staff:{fighter:"mage",name:"Посох рун",effect:"Искра 13, Копьё 34, Буря 17 (радиус 3,2 м); дальность 8 м.",unlock:0},
   orb:{fighter:"mage",name:"Сфера пепла",effect:"Копьё 29, Буря 13 (радиус 4 м); дальность 7 м.",unlock:1},
   recurve:{fighter:"archer",name:"Лук следопыта",effect:"Дальность 7 м; стрелы 9, пробивная 43, три веера по 14 урона.",unlock:0},
-  longbow:{fighter:"archer",name:"Янтарный лук",effect:"Дальность 9 м; стрелы 12, пробивная 48, три веера по 14 урона.",unlock:1},
+  longbow:{fighter:"archer",name:"Янтарный лук",effect:"Дальность 9 м; стрелы 12, пробивная 48, три веера по 14 урона. Натяжение +0,10 с, восстановление +0,04 с.",unlock:1},
   katana:{fighter:"samurai",name:"Катана ронина",effect:"Обычная стойка: круговой взмах 15 урона, 3,2 м.",unlock:0},
   storm:{fighter:"samurai",name:"Клинок шквала",effect:"Взмах: 12 урона, радиус 3,8 м. Попадание сокращает откат рывка на 2 с.",unlock:1},
   axe:{fighter:"barbarian",name:"Боевой топор",effect:"Раскол: 18 урона, радиус 3,5 м. За 60 ярости — ещё +10.",unlock:0},
@@ -753,6 +787,153 @@ const ultBranches={
  mage:{name:"Падение солнца",icon:"✷",nodes:[["Раскрытая звезда","Ульта F: радиус обеих волн +0,9 м, урон каждой −20%."],["Корона затмения","Первая ударная волна ещё на 1,4 м шире. Урон обеих волн −30% вместо −20%."]]}
 };
 for(const [id,tree] of Object.entries(talentTrees))tree.push(...defenses,ultBranches[id]);
+const buildPlans={
+ samurai:[
+  {name:"Ответ стража",role:"Контратака · точное парирование",kit:{weapon:"katana",armor:"guard",head:"guard",hands:"guard",feet:"guard",equipped:"oath",rune:"frost",technique:"riposte"},starter:"fang",talents:[0,1],boss:"crown",cards:["shell","aftershock"],
+   strength:"Парирование открывает противника: Ответ клинка даёт +12 к следующему обычному попаданию, Чёрный обет усиливает попадания по открытому/парированному врагу на 50%. Страж восстанавливает выносливость и снижает прямой урон.",
+   weakness:"Обет штрафует урон на 20% вне окна. Тяжёлые зоны не парируются; броня Стража делает кувырок дороже.",
+   rotation:["C в окно обычного удара → X: воспользуйся открытой стойкой.","Q в течение 3 с после парирования снимает 2,5 с с E, если изучен Клинок отклика.","E охлаждает врага руной; X по открытому/парированному врагу разбивает лёд. Не трать C против красной зоны."]},
+  {name:"Шквал стали",role:"Чередование Q/E · широкие дуги",kit:{weapon:"storm",armor:"wind",head:"wind",hands:"wind",feet:"wind",equipped:"ash",rune:"ember",technique:"follow-through"},starter:"amber",talents:[2,3],boss:"eclipse",cards:["aftershock","echo"],
+   strength:"Попавшее Q ускоряет E на 3 с и на 4 с раскрывает радиус E на 0,8 м; попавшее расширенное E ускоряет Q, сам Клинок шквала снимает ещё 2 с с Q. Пламя превращает остаток горения в урон при E.",
+   weakness:"Взмах Шквала слабее базовой катаны (12 против 15), Печать пепла удлиняет Q на 1,5 с. Промах разрывает цепочку откатов.",
+   rotation:["Q по открытому врагу → E пока действует раскрытая дуга и горение.","X между навыками: наручи Ветра дополнительно снимают 0,35 с с E за попадание.","Точный кувырок с четырьмя частями Ветра ускоряет E; возобновляй Q/E только когда готовы."]}
+ ],
+ barbarian:[
+  {name:"Каменный бастион",role:"Блок · ярость · тяжёлый раскол",kit:{weapon:"axe",armor:"guard",head:"guard",hands:"guard",feet:"guard",equipped:"bastion",rune:"blood",technique:"berserk"},starter:"seal",talents:[0,1],boss:"crown",cards:["shell","breath"],
+   strength:"Ярость стража даёт 40 ярости за успешный блок вместо 25. Кровь камня позволяет усилить E за 45 ярости в течение 3 с после блока; обычное попадание добавляет 15 ярости. Сердце бастиона после попавшего E даёт одноразовый щит.",
+   weakness:"Даже успешный блок пропускает часть урона; красные зоны требуют ухода. Сразу после одного блока с нулевой яростью ещё не хватает до 45.",
+   rotation:["C в обычный прямой удар → X: 40 +15 ярости при попадании.","E в течение 3 с после блока: усиленный раскол за 45 ярости при изученном таланте.","Три обычных попадания активируют кровь. Береги щит от E для следующего удара, а не для стояния в зоне."]},
+  {name:"Громовой раскол",role:"Уворот · накопление ярости · площадь",kit:{weapon:"maul",armor:"wind",head:"wind",hands:"wind",feet:"wind",equipped:"mirror",rune:"ember",technique:"wind-step"},starter:"amber",talents:[4,5,2,3],boss:"eclipse",cards:["breath","echo"],
+   strength:"Точный кувырок с Боевой яростью даёт 25 ярости; Зеркало заряжает E на +12 урона и +0,8 м. Усиленный E расширяется ещё на 0,8 м с Землетрясением; после него Пробой бастиона открывает Q против щита.",
+   weakness:"Молот имеет больший радиус, но меньший базовый урон E (16 против 18). Без 60 ярости усиленного раскола нет; нужен рискованный своевременный уворот.",
+   rotation:["Точный кувырок → готовый X или Q в конце переката. Шаг ветра заряжает Q.","Накопи 60 ярости попаданиями, блоком и точными уворотами → E по открытой цели.","Поймав усиленный E, попади Q в 4-секундное окно Пробоя; пламя Q можно затем сорвать готовым E."]}
+ ],
+ archer:[
+  {name:"Снайпер дозора",role:"Дальняя серия · метка · пробой щита",kit:{weapon:"longbow",armor:"wind",head:"wind",hands:"guard",feet:"wind",equipped:"execution",rune:"blood",technique:"eagle-eye"},starter:"fang",talents:[0,1],boss:"eclipse",cards:["edge","aftershock"],
+   strength:"Янтарный лук даёт дальность 9 м и базовый урон X 12/Q 48, но медленнее натягивается и восстанавливается. Наручи Стража добавляют 2 к X. Обычные попадания ускоряют Q на 0,8 с; три попадания заряжают Клеймо на +18 к Q, а два быстрых попадания с Верным глазом — ещё +14 и метку.",
+   weakness:"Три части Ветра дают порог 2, но не полный четырёхчастный откат E. Отражающие щиты и телекинез опасны для обычных стрел; заряды требуют именно попаданий.",
+   rotation:["Держи дистанцию и попади 2–3 обычными стрелами, не теряя трёхсекундное окно фокуса.","Q по цели: пробивная стрела проходит щит, заряженная серия ставит метку на 4 с.","E по метке с Разрывом метки: +18 ведущему попаданию и −2 с к Q. Уклоняйся от возвращённых стрел."]},
+  {name:"Танец стрел",role:"Отскок · веер · подвижное окно",kit:{weapon:"longbow",armor:"wind",head:"wind",hands:"wind",feet:"wind",equipped:"mirror",rune:"frost",technique:"arrow-chain"},starter:"amber",talents:[2,3,4,5],boss:"crown",cards:["echo","focus"],
+   strength:"Связка C→X выпускает три стрелы, C→E — пять; точный отскок или точный кувырок заряжает Зеркало на +12 к E и веер из пяти стрел. Оба эффекта пяти стрел не суммируются. Попавшее Q ускоряет E на 3 с; четыре части Ветра дополнительно ускоряют E за точный уворот.",
+   weakness:"В каждом веере цель получает урон не более одного раза, поэтому ширина даёт покрытие, а не пятикратный урон. C защищает только при точном ответе на прямой удар; против зон нужен кувырок/уход.",
+   rotation:["C на прямой удар → X или E в связке; используй точное окно, а не спам отскока.","Q по готовности и при защитной стойке врага → E: попадание Q уменьшает откат E.","E с инеем охлаждает врага, X по открытой цели разбивает лёд. Не стреляй обычными стрелами в отражение."]}
+ ],
+ mage:[
+  {name:"Барьер резонанса",role:"Мана · ответ из защиты",kit:{weapon:"staff",armor:"guard",head:"guard",hands:"wind",feet:"wind",equipped:"bastion",rune:"ember",technique:"resonance"},starter:"seal",talents:[0,1],boss:"crown",cards:["aftershock","edge"],
+   strength:"Печать щита после успешного барьера снижает стоимость Q с 30 до 10 маны на 3 с; Резонанс возвращает 10 за попадание Q. Посох имеет дальность 8 м и Q 34. Попавшее E с Сердцем бастиона создаёт щит на один удар.",
+   weakness:"Сам барьер тратит 20 маны и пропускает часть урона. Без точного ответа Q стоит 30, E — 42; посох даёт меньшую область E, чем сфера.",
+   rotation:["C в прямой удар → Q в трёхсекундном окне: попадание возвращает затраченные 10 маны.","Попади E, пока действует горение Q: сорвёшь остаток пламени и создашь одноразовый щит.","X — бесплатная Искра между заклинаниями; не трать последние ресурсы вне дистанции."]},
+  {name:"Пепельная буря",role:"Контроль зоны · уворот · цикл Q/E",kit:{weapon:"orb",armor:"wind",head:"wind",hands:"wind",feet:"wind",equipped:"ash",rune:"frost",technique:"ash-circle"},starter:"scout",talents:[2,3,4,5],boss:"eclipse",cards:["echo","focus"],
+   strength:"Сфера даёт базовый радиус E 4 м; попадание Q расширяет его до 4,8 м на 4 с. Попавшее расширенное E возвращает 20 маны и Круг пепла снимает 2 с с Q. Точный кувырок с Искрой в пустоте возвращает ещё 18 маны.",
+   weakness:"Сфера уменьшает дальность до 7 м и Q до 29 вместо 34. Печать пепла ускоряет E до 6,5 с, но удлиняет Q; без попаданий и ресурса связка не работает.",
+   rotation:["Q по цели → E в четырёхсекундном окне расширения: верни 20 маны, если оба попадания успешны.","Охлаждение E замедляет ходьбу; X по открытому врагу разбивает лёд. Замахи не замедляются.","Точный кувырок возвращает ману; подготовь следующий готовый навык на выходе из переката."]}
+ ]
+};
+const buildSlotNames={weapon:"Оружие",armor:"Броня",head:"Головной убор",hands:"Наручи",feet:"Сапоги",equipped:"Талисман",rune:"Руна",technique:"Техника"};
+function buildStatus(r,key,id){
+ if(r[key]===id)return ["ready","Выбрано сейчас"];
+ if(key==="equipped")return r.inventory.includes(id)?["available","В сумке · надеть бесплатно"]:["locked","Ещё не получен"];
+ if(key==="rune"||key==="technique")return ["available","Доступно бесплатно"];
+ const piece=equipment[key][id];
+ return unlocked(r,piece)?["available","Доступно · сменить бесплатно"]:["locked","После "+(["","первого","второго","третьего"][piece.unlock])+" узла (или в NG+)"];
+}
+function buildLootSource(id,r){
+ const nodes=new Set([...mapLayers(r,false).flat(),...(r.campaign===2?mapLayers(r,true).flat():[])]);
+ const names=Object.entries(stops).filter(([key,node])=>nodes.has(key)&&(node.mini===id||node.reward===id)).map(([,node])=>node.name);
+ const sources=names.length?"Добыча: "+names.slice(0,2).join("; ")+(names.length>2?" и другие узлы.":"."):"";
+ const craftable=["seal","fang","amber","scout","ash"].includes(id);
+ const offers=Object.entries(stops).filter(([k,node])=>nodes.has(k)&&node.kind==="shop"&&shopStock(r,k).includes(id)).map(([,node])=>node.name);
+ const costs=craftable?{dust:artifactMeta[id].dust*2,gold:30}:null;
+ const lack=costs?[r.dust<costs.dust?(costs.dust-r.dust)+" оскол.":null,r.gold<costs.gold?(costs.gold-r.gold)+" монет":null].filter(Boolean).join(" и "):"";
+ return [sources,offers.length?"В продаже: "+offers.slice(0,2).join("; ")+" · 25 монет за лот.":"",costs?"Ковка: "+costs.dust+" оскол. + "+costs.gold+" монет после первой победы."+(lack?" Сейчас не хватает "+lack+".":""):""].filter(Boolean).join(" ");
+}
+function buildAnalysis(r,plan){
+ const gear=Object.entries(plan.kit).map(([key,id])=>({key,id,state:buildStatus(r,key,id)}));
+ const learned=plan.talents.filter(i=>!!(r.talents&(1<<i)));
+ const free=Math.max(0,talentBudget(r)-talentCount(r.talents));
+ return {gear,learned,missing:plan.talents.length-learned.length,free,ready:gear.filter(x=>x.state[0]==="ready").length+learned.length,total:gear.length+plan.talents.length,blocked:gear.filter(x=>x.state[0]==="locked").length};
+}
+function selectBuild(index){
+ if(index!==0&&index!==1)return;
+ buildChoice=index;renderBuildGuide();campCue("select");document.querySelector('[data-build="'+index+'"]').focus({preventScroll:true});
+}
+function buildSection(title){
+ const section=document.createElement("section"),heading=document.createElement("h4");heading.textContent=title;section.append(heading);return section;
+}
+function buildRow(section,name,state,effect,source=""){
+ const row=document.createElement("div"),title=document.createElement("strong"),status=document.createElement("small"),desc=document.createElement("p");
+ row.className="build-row";row.dataset.state=state[0];title.textContent=name;status.className="build-state";status.textContent=state[1];desc.textContent=effect;row.append(title,status,desc);
+ if(source){const hint=document.createElement("small");hint.textContent=source;row.append(hint);}section.append(row);
+}
+function jumpBuild(target){
+ if(loadout.hidden)return;
+ document.querySelector("#build-guide").open=false;setCampPane(target==="talents"?"talents":"equipment");
+ const el=document.querySelector(target==="talents"?"#talent-tree":"#equipment-pane");
+ el.scrollIntoView?.({block:"start"});
+}
+function renderBuildGuide(){
+ const root=document.querySelector("#build-guide-content"),plans=buildPlans[run.fighter],plan=plans[buildChoice],analysis=buildAnalysis(run,plan);
+ document.querySelector("#build-guide-summary").textContent="Сборки · "+className(run.fighter)+" · "+analysis.ready+"/"+analysis.total+" готово в выбранном плане";
+ root.replaceChildren();
+ const tabs=document.createElement("div");tabs.className="build-tabs";
+ for(const [index,data] of plans.entries()){
+  const b=action("",()=>selectBuild(index));b.dataset.build=String(index);b.setAttribute("aria-pressed",String(index===buildChoice));
+  const name=document.createElement("strong"),kind=document.createElement("small");name.textContent=data.name;kind.textContent=data.role;b.append(name,kind);tabs.append(b);
+ }
+ root.append(tabs);
+ const hero=document.createElement("section");hero.className="build-summary";
+ const head=document.createElement("h3");head.textContent=plan.name;
+ const strength=document.createElement("p");strength.className="build-strength";strength.textContent="Сильная сторона: "+plan.strength;
+ const weakness=document.createElement("p");weakness.className="build-weakness";weakness.textContent="Цена билда: "+plan.weakness;
+ const readiness=document.createElement("div");readiness.className="build-ready";
+ for(const label of ["Готово "+analysis.ready+"/"+analysis.total,"Вещи закрыты/не получены: "+analysis.blocked,"Таланты: "+analysis.learned.length+"/"+plan.talents.length,"Свободно очков: "+analysis.free]){
+  const chip=document.createElement("span");chip.textContent=label;readiness.append(chip);
+ }
+ const sequence=document.createElement("ol");sequence.className="build-rotation";
+ for(const text of plan.rotation){const li=document.createElement("li");li.textContent=text;sequence.append(li);}
+ const note=document.createElement("p");note.className="dim";note.textContent="Это план, не комплект в подарок. Просмотр не меняет снаряжение, таланты и сохранение. "+(canEquip()?"Меняй доступные вещи вручную между боями.":"Сейчас обычные вещи изменить нельзя; план пригодится в следующем забеге.");
+ hero.append(head,readiness,strength,weakness,sequence,note);root.append(hero);
+ const jump=document.createElement("div");jump.className="build-jumps";jump.append(action("К слотам снаряжения",()=>jumpBuild("equipment")),action("К древу талантов",()=>jumpBuild("talents")));root.append(jump);
+ const grid=document.createElement("div");grid.className="build-grid";
+ const gear=buildSection("Снаряжение и техника");
+ for(const {key,id,state} of analysis.gear){
+  const piece=key==="equipped"?gearList[id]:key==="rune"?runes[id]:key==="technique"?techniques[id]:equipment[key][id];
+  const rank=rankOf(run,key,id),cost=rankCost[rank];
+  let source=key==="equipped"&&!run.inventory.includes(id)?buildLootSource(id,run):"";
+  if(key==="equipped"&&!run.inventory.includes(id))source+=" Временно: "+gearList[plan.starter].name+(run.inventory.includes(plan.starter)?" (уже в сумке).":" (если получишь).");
+  if((key==="weapon"||key==="armor")&&cost){
+   const lack=[run.dust<cost.dust?(cost.dust-run.dust)+" оскол.":null,run.gold<cost.gold?(cost.gold-run.gold)+" монет":null].filter(Boolean).join(" и ");
+   source+=" Ковка необязательна: следующая ступень "+cost.dust+" оскол. / "+cost.gold+" монет после надевания в кузнице."+(lack?" Сейчас не хватает "+lack+".":"");
+  }
+  buildRow(gear,buildSlotNames[key]+" · "+piece.name+(rank?" +"+rank:""),state,piece.effect,source);
+ }
+ grid.append(gear);
+ const talent=buildSection("Таланты · по порядку");
+ for(const index of plan.talents){
+  const branch=talentTrees[run.fighter][Math.floor(index/2)],node=branch.nodes[index%2],learned=!!(run.talents&(1<<index));
+  const prerequisite=index%2?branch.nodes[0][0]:null;
+  const ready=!learned&&(!prerequisite||!!(run.talents&(1<<(index-1))))&&analysis.free>0;
+  buildRow(talent,node[0],learned?["ready","Изучен"]:ready?["available","1 очко"]:["locked","Нужно 1 очко"+(prerequisite?" · сначала "+prerequisite:"")],node[1],prerequisite?"Требуется ступень «"+prerequisite+"».":"");
+ }
+ const points=document.createElement("p");points.className="build-note";points.textContent="Нужно ещё "+analysis.missing+" очк., свободно "+analysis.free+". "+(analysis.missing>analysis.free?"Не хватает "+(analysis.missing-analysis.free)+" очк.; победы в сюжетных боях дают по одному (лимит 10). Если лимит потрачен иначе, перераспредели в начале следующего NG+.":"Хватает текущего бюджета, соблюдай порядок ступеней.");
+ talent.append(points);
+ const optional=document.createElement("h4");optional.textContent="Если выпадут · необязательно";talent.append(optional);
+ for(const id of plan.cards)buildRow(talent,cardList[id].name,run.cards.includes(id)?["ready","Уже выбрана"]:["locked","Предложение после боя · не гарантировано"],cardList[id].effect);
+ const relic=plan.boss;
+ buildRow(talent,bossRelics[relic].name,run.bossRelic===relic?["ready","Уже надета"]:run.bossLoot.includes(relic)?["available","В реликвиях"]:["locked","Награда: "+(relic==="crown"?"Король гнили":"Королева пепла"+(run.campaign===1?" (глава 2 в новом забеге)":""))],bossRelics[relic].effect,"Дополнительный слот реликвии босса; не заменяет талисман.");
+ grid.append(talent);root.append(grid);
+ const preview=buildSection("Примерка полного плана · не применена");
+ const hypothetical={...run,...plan.kit};
+ const old=compareStats(run),future=compareStats(hypothetical);
+ for(const [i,[name,v]] of old.entries()){
+  const n=future[i][1];if(v===n)continue;const line=document.createElement("div"),label=document.createElement("span"),value=document.createElement("span");
+  line.className="build-stat";label.textContent=name;value.textContent=v+" → "+n;line.append(label,value);preview.append(line);
+ }
+ const sets=document.createElement("p");sets.className="build-note";sets.textContent="Страж: "+setCount(run,"guard")+"/4 → "+setCount(hypothetical,"guard")+"/4 · Ветер: "+setCount(run,"wind")+"/4 → "+setCount(hypothetical,"wind")+"/4.";
+ const detail=document.createElement("small");detail.textContent="Только постоянные показатели с текущими ранами, ковкой выбранных вещей и картами. Ситуационные заряды, криты, таланты и стойка врага не входят в эти числа.";
+ preview.append(sets,detail);root.append(preview);
+}
+
 const talentCount=mask=>Array.from({length:14},(_,i)=>i).filter(i=>mask&(1<<i)).length;
 const talentAllowed=(mask,i)=>!(i===6&&mask&(1<<8)||i===8&&mask&(1<<6));
 function talentBudget(r){
@@ -767,11 +948,11 @@ function normalizeTalents(raw,budget){
 function learnTalent(index){
  if(!canEquip()||!Number.isInteger(index)||index<0||index>=14||!talentAllowed(run.talents,index)||run.talents&(1<<index)||
   talentCount(run.talents)>=talentBudget(run)||(index%2===1&&!(run.talents&(1<<(index-1)))))return;
- run.talents|=1<<index;save();renderTalents(index);syncCampNav();campCue("equip","Талант изучен");notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
+ run.talents|=1<<index;save();renderTalents(index);renderBuildGuide();syncCampNav();campCue("equip","Талант изучен");notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
 }
 function resetTalents(){
  if(!canEquip()||run.path.length||run.visit||run.cycle===0||!run.talents)return;
- run.talents=0;save();renderTalents();syncCampNav();notice("Таланты перераспределены перед началом NG+.");
+ run.talents=0;save();renderTalents();renderBuildGuide();syncCampNav();notice("Таланты перераспределены перед началом NG+.");
 }
 function renderTalents(refocus=-1){
  const panel=document.querySelector("#talent-tree");panel.replaceChildren();
@@ -1402,7 +1583,7 @@ function equip(id){
 }
 function chooseClass(fighter){
  if(!canEquip()||!isOwn(classButtons,fighter)||run.path.length||run.visit||run.cycle!==0||run.fighter===fighter)return;
- run.fighter=fighter;run.weapon=defaultWeapon(fighter);run.technique=null;run.talents=0;run.armor="ronin";run.head=run.hands=run.feet="plain";selectedSlot="weapon";comparison=null;showLocked=false;save();status();renderLoadout();classButtons[fighter].focus();
+ run.fighter=fighter;run.weapon=defaultWeapon(fighter);run.technique=null;run.talents=0;buildChoice=0;run.armor="ronin";run.head=run.hands=run.feet="plain";selectedSlot="weapon";comparison=null;showLocked=false;save();status();renderLoadout();classButtons[fighter].focus();
 }
 function chooseTechnique(id){
  if(!canEquip()||!isOwn(techniques,id)||!allowedClass(run.fighter,techniques[id]))return;
@@ -1462,6 +1643,7 @@ function compareStats(r){
   ["Бонус ковки X / Q / E",rankOf(r,"weapon")*2,1],
   ...(["mage","archer"].includes(r.fighter)?[
    ["Дальность выстрела, м",r.weapon==="longbow"?9:r.weapon==="staff"?8:7,1],
+   ...(r.fighter==="archer"?[["Натяжение X, с",r.weapon==="longbow"?0.34:0.24,-1]]:[]),
    ["Базовый урон X",Math.max(1,(r.fighter==="mage"?13:r.weapon==="longbow"?12:9)+(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0))+2*rankOf(r,"weapon"),1],
    ["Базовый урон Q",(r.fighter==="mage"?(r.weapon==="orb"?29:34):r.weapon==="longbow"?48:43)+(r.cards.includes("edge")?7:0)+2*rankOf(r,"weapon"),1],
    ["Базовый урон E"+(r.fighter==="archer"?" (стрела)":""),Math.max(1,(r.fighter==="mage"?(r.weapon==="orb"?13:17):14)-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1]
@@ -1557,7 +1739,7 @@ function renderLoadout(refocus=""){
  for(const [id,b] of Object.entries(classButtons)){
   b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=!!(run.path.length||run.visit||run.outcome||run.cycle!==0);
  }
- document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q 30, E 42, C 20. Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E три веера. Слабость: точный отскок C заменяет парирование только против прямых ударов; опасны атаки по площади и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
+ document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q 30, E 42, C 20. Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E три веера. Слабость: точный отскок C заменяет парирование только против прямых ударов; опасны атаки по площади и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Против босса точная защита заряжает следующий Q/E (+25 до брони, пробитие стойки, 4 с). Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
  document.querySelector("#class-note").textContent+=" Ульта F: "+classUltimate[run.fighter].join(" · ")+" "+(run.ultimateRest?"Откат: одна победа в следующем бою.":"Готова; после применения пропускает следующий бой.");
  for(const [name,b] of Object.entries(slotButtons))b.setAttribute("aria-pressed",String(name===kind));
  document.querySelector("#equipment-choice-title").textContent={weapon:"Оружие · выбор",armor:"Броня · выбор",talisman:"Артефакты · уровень ↓",head:"Головной убор · выбор",hands:"Наручи · выбор",feet:"Сапоги · выбор"}[kind];
@@ -1624,7 +1806,7 @@ function renderLoadout(refocus=""){
   list.append(card);
  }
  techniquesPanel.append(list);
- renderComparison();
+ renderComparison();renderBuildGuide();
  if(refocus){if(nextFocus&&!nextFocus.disabled)nextFocus.focus({preventScroll:true});else slotButtons[selectedSlot].focus({preventScroll:true});}
 }
 window.addEventListener("message",e=>{

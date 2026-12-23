@@ -106,6 +106,21 @@ pub fn arrow_intersects(from: [f32; 2], to: [f32; 2], target: [f32; 2], radius: 
     (w[0] - v[0] * t).powi(2) + (w[1] - v[1] * t).powi(2) <= radius * radius
 }
 
+/// A consumed player contact, independent of any particular target. The
+/// single-target Duel and later group routing share this descriptor.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerContact {
+    pub reach: f32,
+    pub arc: f32,
+    pub damage: u8,
+    pub cue: Cue,
+}
+impl PlayerContact {
+    pub fn hits(self, distance: f32, facing: f32) -> bool {
+        distance <= self.reach && facing >= self.arc
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Keys {
     pub light: bool,
@@ -154,6 +169,11 @@ pub struct Action {
     pub arrow_fan: u8,
     pub volley_waves: u8,
     quick_draw: bool,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default)
+    )]
+    heavy_draw: bool,
 }
 
 impl Action {
@@ -168,6 +188,7 @@ impl Action {
             arrow_fan: 0,
             volley_waves: 0,
             quick_draw: false,
+            heavy_draw: false,
         }
     }
 
@@ -178,6 +199,7 @@ impl Action {
                 Shot::Pierce => 0.62,
                 Shot::Volley => 0.54,
             };
+            let time = time + if self.heavy_draw { 0.10 } else { 0.0 };
             if self.quick_draw {
                 time - 0.10
             } else {
@@ -225,7 +247,12 @@ impl Action {
             Move::Cast => 1.42,
             Move::Dash => 0.42,
             Move::Shoot(shot) => {
-                self.last_shot_contact(shot) + if self.archery { 0.22 } else { 0.28 }
+                self.last_shot_contact(shot)
+                    + if self.archery {
+                        0.22 + if self.heavy_draw { 0.04 } else { 0.0 }
+                    } else {
+                        0.28
+                    }
             }
             Move::Backstep => 0.44,
             Move::Dodge => 0.72,
@@ -1674,6 +1701,9 @@ impl Duel {
     }
 
     fn boss_defense(&mut self) {
+        if self.class == FighterClass::Barbarian && (self.mini || self.boss) {
+            self.riposte_left = 4.0;
+        }
         if self.boss_relic == BossRelic::Crown {
             self.boss_relic_left = 5.0;
         }
@@ -1710,6 +1740,21 @@ impl Duel {
                 bonus
             }
             _ => 0,
+        }
+    }
+
+    pub fn counter_status(&self) -> String {
+        if self.class == FighterClass::Barbarian
+            && self.riposte_left > 0.0
+            && !self.won
+            && !self.lost
+        {
+            format!(
+                "Ответный раскол · следующий Q/E +25 и пробитие стойки · {:.0} с",
+                self.riposte_left.ceil()
+            )
+        } else {
+            String::new()
         }
     }
 
@@ -1922,7 +1967,7 @@ impl Duel {
                 }
                 _ => {}
             }
-            if self.riposte_left > 0.0 {
+            if self.riposte_left > 0.0 && self.class == FighterClass::Samurai {
                 return format!(
                     "Ответ клинка готов: обычный удар · {:.0} с",
                     self.riposte_left.ceil()
@@ -2040,7 +2085,7 @@ impl Duel {
         match self.class {
             FighterClass::Samurai => 45,
             FighterClass::Barbarian => 30,
-            FighterClass::Archer => 65,
+            FighterClass::Archer => 35,
             FighterClass::Mage => 100,
         }
     }
@@ -2058,11 +2103,31 @@ impl Duel {
     }
 
     fn armored_damage(&self, damage: u8) -> u8 {
+        self.armored_contact_damage(damage, Cue::Ready)
+    }
+
+    fn armored_contact_damage(&self, damage: u8, cue: Cue) -> u8 {
         if !(self.mini || self.boss) || damage == 0 {
             return damage;
         }
         let factor = if self.boss_open() {
             self.boss_open_percent()
+        } else if self.class == FighterClass::Barbarian
+            && self.riposte_left > 0.0
+            && matches!(cue, Cue::Dash(_) | Cue::Heavy(_))
+        {
+            100
+        } else if self.class == FighterClass::Archer {
+            match cue {
+                Cue::Arrow(Shot::Pierce, _)
+                    if self.target.pose == Move::Guard || self.target.pose.is_cast() =>
+                {
+                    65
+                }
+                Cue::Arrow(Shot::Pierce, _) => 45,
+                Cue::Arrow(Shot::Volley, _) => 42,
+                _ => self.boss_armor_percent(),
+            }
         } else {
             self.boss_armor_percent()
         };
@@ -2416,6 +2481,7 @@ impl Duel {
         self.player.linked = linked;
         self.player.archery = self.class == FighterClass::Archer;
         if self.player.archery && matches!(pose, Move::Shoot(_)) {
+            self.player.heavy_draw = self.weapon == Weapon::Longbow;
             if linked && previous == Move::Backstep {
                 self.player.arrow_fan = match pose {
                     Move::Shoot(Shot::Normal) if self.talents.has(2) => 3,
@@ -2935,19 +3001,8 @@ impl Duel {
         Some(Cue::Hurt(damage))
     }
 
-    pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
-        self.meteor_impacts = 0;
-        self.ultimate_impacts = 0;
-        self.bastion_impact = false;
-        self.crit_flash = (self.crit_flash - dt).max(0.0);
-        if self.target.pose != Move::MeteorRain {
-            self.clear_meteors();
-        }
-        self.rune_flash = false;
-        self.periodic_damage = 0;
-        if self.won || self.lost {
-            return None;
-        }
+    /// One authoritative advancement regardless of enemy count.
+    fn tick_player_timers(&mut self, dt: f32) {
         self.combat_time += dt;
         self.cue_left = (self.cue_left - dt).max(0.0);
         self.reflection_left = (self.reflection_left - dt).max(0.0);
@@ -2980,15 +3035,10 @@ impl Duel {
             self.stamina = (self.stamina + self.regen() * dt).min(100.0);
         }
         self.parry_left = (self.parry_left - dt).max(0.0);
-        let recovery_rate = if (self.boss || self.mini) && self.target.free() {
-            1.25
-        } else {
-            1.0
-        };
-        self.target_wait = (self.target_wait - dt * recovery_rate).max(0.0);
-        let periodic_damage = self.rune_tick_damage(dt);
+    }
+
+    fn advance_player_action(&mut self, dt: f32) {
         self.player.elapsed += dt;
-        self.target.elapsed += dt * self.enemy_action_rate();
         if let Move::Shoot(shot) = self.player.pose {
             if self.class == FighterClass::Archer && shot == Shot::Volley {
                 if self.player.volley_waves < 3
@@ -3002,9 +3052,13 @@ impl Duel {
                 self.released_shot = Some(shot);
             }
         }
-        let incoming = self.ranged_hit.take();
-        let ranged_linked = std::mem::take(&mut self.ranged_linked);
-        let ranged_followup = std::mem::take(&mut self.ranged_followup);
+    }
+
+    fn take_player_contact(
+        &mut self,
+        incoming: Option<(Shot, f32)>,
+        ranged_followup: bool,
+    ) -> Option<PlayerContact> {
         let attack = if let Some((shot, _)) = incoming {
             let damage = if ranged_followup && shot == Shot::Volley {
                 14_u8.saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
@@ -3023,7 +3077,11 @@ impl Duel {
                     let damage = self.basic_card_damage(
                         base[i.saturating_sub(1).min(2) as usize]
                             + self.normal_bonus()
-                            + if self.riposte_left > 0.0 { 12 } else { 0 },
+                            + if self.riposte_left > 0.0 && self.class == FighterClass::Samurai {
+                                12
+                            } else {
+                                0
+                            },
                     );
                     (1.72, 0.37, damage, Cue::Light(i, damage))
                 }),
@@ -3059,15 +3117,68 @@ impl Duel {
                 _ => None,
             }
         };
+        attack.map(|(reach, arc, damage, cue)| PlayerContact {
+            reach,
+            arc,
+            damage,
+            cue,
+        })
+    }
+
+    fn finish_player_action(&mut self) {
+        if !self.player.free() && self.player.elapsed >= self.player.duration() {
+            let next = match self.player.pose {
+                Move::Light(i) if i < 3 && self.buffered => Move::Light(i + 1),
+                _ => Move::Idle,
+            };
+            self.buffered = false;
+            self.queued_link = None;
+            self.player = Action::new(next);
+        }
+    }
+
+    pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
+        self.meteor_impacts = 0;
+        self.ultimate_impacts = 0;
+        self.bastion_impact = false;
+        self.crit_flash = (self.crit_flash - dt).max(0.0);
+        if self.target.pose != Move::MeteorRain {
+            self.clear_meteors();
+        }
+        self.rune_flash = false;
+        self.periodic_damage = 0;
+        if self.won || self.lost {
+            return None;
+        }
+        self.tick_player_timers(dt);
+        let recovery_rate = if (self.boss || self.mini) && self.target.free() {
+            1.25
+        } else {
+            1.0
+        };
+        self.target_wait = (self.target_wait - dt * recovery_rate).max(0.0);
+        let periodic_damage = self.rune_tick_damage(dt);
+        self.advance_player_action(dt);
+        self.target.elapsed += dt * self.enemy_action_rate();
+        let incoming = self.ranged_hit.take();
+        let ranged_linked = std::mem::take(&mut self.ranged_linked);
+        let ranged_followup = std::mem::take(&mut self.ranged_followup);
+        let attack = self.take_player_contact(incoming, ranged_followup);
         let mut outcome = std::mem::take(&mut self.ranged_missed).then_some(Cue::Miss);
-        if let Some((reach, arc, damage, cue)) = attack {
+        if let Some(contact) = attack {
+            let PlayerContact {
+                reach: _,
+                arc: _,
+                damage,
+                cue,
+            } = contact;
             let reach_distance = if self.class == FighterClass::Mage && matches!(cue, Cue::Heavy(_))
             {
                 self.player_spell_distance
             } else {
                 distance
             };
-            if reach_distance <= reach && facing >= arc {
+            if contact.hits(reach_distance, facing) {
                 let casting = (self.mage || self.queen) && self.target.pose.is_cast();
                 let guarded = self.shield
                     && self.target.pose == Move::Guard
@@ -3085,7 +3196,7 @@ impl Duel {
                 } else if ranged_followup && matches!(cue, Cue::Arrow(Shot::Volley, _)) {
                     // Each wave can hit, miss or reflect separately. Only the leading
                     // wave activates cooldown/rune/critical/relic effects for this cast.
-                    let damage = self.armored_damage(damage);
+                    let damage = self.armored_contact_damage(damage, cue);
                     outcome = Some(
                         self.damage_target(damage)
                             .unwrap_or(Cue::Arrow(Shot::Volley, damage)),
@@ -3106,7 +3217,20 @@ impl Duel {
                         .saturating_add(self.rune_hit(cue))
                         .saturating_add(self.archer_combo_hit(cue, ranged_linked));
                     let damage = self.talent_critical(damage, cue);
-                    let damage = self.armored_damage(damage);
+                    let counter = self.class == FighterClass::Barbarian
+                        && self.riposte_left > 0.0
+                        && matches!(cue, Cue::Dash(_) | Cue::Heavy(_));
+                    let damage = self.armored_contact_damage(
+                        if counter {
+                            damage.saturating_add(25)
+                        } else {
+                            damage
+                        },
+                        cue,
+                    );
+                    if counter {
+                        self.riposte_left = 0.0;
+                    }
                     let cue = match cue {
                         Cue::Light(n, _) => Cue::Light(n, damage),
                         Cue::Dash(_) => Cue::Dash(damage),
@@ -3538,15 +3662,7 @@ impl Duel {
             outcome = Some(meteor);
         }
         if !self.won && !self.lost {
-            if !self.player.free() && self.player.elapsed >= self.player.duration() {
-                let next = match self.player.pose {
-                    Move::Light(i) if i < 3 && self.buffered => Move::Light(i + 1),
-                    _ => Move::Idle,
-                };
-                self.buffered = false;
-                self.queued_link = None;
-                self.player = Action::new(next);
-            }
+            self.finish_player_action();
             let target_duration = if self.king_core && self.target.pose == Move::Open {
                 KING_CORE_WINDOW
             } else if self.bastion_stuck && self.target.pose == Move::Open {
@@ -5202,6 +5318,12 @@ mod archer_tests {
         d.tick(0.20, 4., 1.);
         assert_eq!(d.released_shot, None);
         d.tick(0.05, 4., 1.);
+        assert_eq!(
+            d.released_shot, None,
+            "Longbow trades a longer draw for reach and damage"
+        );
+        assert!((d.player.shot_contact(Shot::Normal) - 0.34).abs() < 0.001);
+        d.tick(0.10, 4., 1.);
         assert_eq!(d.released_shot.take(), Some(Shot::Normal));
         assert_eq!(d.target_hp, MAX_TARGET_HP);
         d.dash_left = 6.0;
@@ -6919,6 +7041,76 @@ mod endurance_balance_tests {
     }
 
     #[test]
+    fn barbarian_counter_requires_real_defense_and_one_landed_skill() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Barbarian)
+            .with_mini(true);
+        assert!(d.counter_status().is_empty());
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.56;
+        d.player = Action::new(Move::Parry);
+        d.player.elapsed = 0.14;
+        assert!(matches!(d.tick(0.02, 1.4, 1.0), Some(Cue::Block(_))));
+        assert!(d.riposte_left >= 3.9);
+        let mut ordinary = d.clone();
+        ordinary.riposte_left = 0.0;
+        d.target = Action::new(Move::Idle);
+        ordinary.target = d.target;
+        for fighter in [&mut d, &mut ordinary] {
+            fighter.player = Action::new(Move::Dash);
+            fighter.tick(0.25, 1.5, 1.0);
+        }
+        assert!(
+            d.target_hp < ordinary.target_hp,
+            "defense counter must improve real skill contact"
+        );
+        assert_eq!(d.riposte_left, 0.0);
+        let mut miss = Duel::new(false)
+            .with_class(FighterClass::Barbarian)
+            .with_mini(true);
+        miss.target = Action::new(Move::Windup);
+        miss.target.elapsed = 0.56;
+        miss.player = Action::new(Move::Parry);
+        miss.player.elapsed = 0.14;
+        miss.tick(0.02, 1.4, 1.0);
+        miss.player = Action::new(Move::Dash);
+        let before = miss.target_hp;
+        miss.tick(0.25, 12.0, 1.0);
+        assert_eq!(miss.target_hp, before);
+        assert!(miss.riposte_left > 0.0);
+    }
+
+    #[test]
+    fn archer_skill_specific_armor_and_guard_break() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_mini(true)
+            .with_shield(true);
+        assert_eq!(
+            d.armored_contact_damage(100, Cue::Arrow(Shot::Normal, 100)),
+            35
+        );
+        assert_eq!(
+            d.armored_contact_damage(100, Cue::Arrow(Shot::Pierce, 100)),
+            45
+        );
+        assert_eq!(
+            d.armored_contact_damage(100, Cue::Arrow(Shot::Volley, 100)),
+            42
+        );
+        d.target = Action::new(Move::Guard);
+        assert_eq!(
+            d.armored_contact_damage(100, Cue::Arrow(Shot::Pierce, 100)),
+            65
+        );
+        d.target = Action::new(Move::Open);
+        assert_eq!(
+            d.armored_contact_damage(100, Cue::Arrow(Shot::Normal, 100)),
+            125
+        );
+    }
+
+    #[test]
     fn boss_swing_contact_accelerates_by_phase_without_shortening_meteor_or_opening() {
         for phase in 1..=3 {
             let mut d = Duel::new(false).with_mini(true);
@@ -7788,6 +7980,40 @@ mod checkpoint_tests {
 
     #[cfg(feature = "checkpoint-codec")]
     #[test]
+    fn longbow_draw_marker_roundtrips_and_legacy_action_defaults() {
+        let base = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_equipment(Weapon::Longbow, Armor::Ronin);
+        let mut d = base.clone();
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        d.tick(0.20, 4.0, 1.0);
+        let encoded = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        let mut resumed: Duel = serde_json::from_value(encoded.clone()).unwrap();
+        assert!(resumed.validates_checkpoint(&base));
+        assert!(resumed.player.heavy_draw);
+        resumed.tick(0.10, 4.0, 1.0);
+        assert!(resumed.released_shot.is_none());
+        resumed.tick(0.05, 4.0, 1.0);
+        assert_eq!(resumed.released_shot, Some(Shot::Normal));
+        let mut legacy = encoded;
+        legacy["player"]
+            .as_object_mut()
+            .unwrap()
+            .remove("heavy_draw");
+        legacy["target"]
+            .as_object_mut()
+            .unwrap()
+            .remove("heavy_draw");
+        let older: Duel = serde_json::from_value(legacy).unwrap();
+        assert!(older.validates_checkpoint(&base));
+        assert!(!older.player.heavy_draw);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
     fn actual_json_round_trip_preserves_cooldowns_and_contact_flags() {
         let base = Duel::new(false)
             .with_class(FighterClass::Archer)
@@ -7929,3 +8155,7 @@ mod king_corruption_tests {
         assert!(d.validates_checkpoint(&base));
     }
 }
+
+#[cfg(any(test, feature = "group-core"))]
+#[path = "group_core.rs"]
+pub mod group_core;

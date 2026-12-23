@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ashes NG+3 Echo draft protocol v1 (structural, not a proof of server authority)",
+  "$defs": {
+    "publish_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "run_ref"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "run_ref": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "minLength": 32,
+          "maxLength": 32,
+          "not": {
+            "const": "00000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    "encounter_request": {
+      "$ref": "#/$defs/publish_request"
+    },
+    "consent_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "consent_revision",
+        "allow"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "consent_revision": {
+          "const": 1
+        },
+        "allow": {
+          "type": "boolean"
+        }
+      }
+    },
+    "loadout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "class",
+        "weapon",
+        "armor",
+        "head",
+        "hands",
+        "feet",
+        "talisman",
+        "boss_relic",
+        "rune",
+        "technique",
+        "cards",
+        "talents",
+        "forge_weapon",
+        "forge_armor"
+      ],
+      "properties": {
+        "class": {
+          "enum": [
+            "samurai",
+            "barbarian",
+            "archer",
+            "mage"
+          ]
+        },
+        "weapon": {
+          "enum": [
+            "katana",
+            "storm",
+            "axe",
+            "maul",
+            "recurve",
+            "longbow",
+            "staff",
+            "orb"
+          ]
+        },
+        "armor": {
+          "enum": [
+            "ronin",
+            "guard",
+            "wind"
+          ]
+        },
+        "head": {
+          "enum": [
+            "plain",
+            "guard",
+            "wind"
+          ]
+        },
+        "hands": {
+          "enum": [
+            "plain",
+            "guard",
+            "wind"
+          ]
+        },
+        "feet": {
+          "enum": [
+            "plain",
+            "guard",
+            "wind"
+          ]
+        },
+        "talisman": {
+          "enum": [
+            "seal",
+            "fang",
+            "amber",
+            "scout",
+            "ash",
+            "execution",
+            "mirror",
+            "bastion",
+            "oath",
+            null
+          ]
+        },
+        "boss_relic": {
+          "enum": [
+            "crown",
+            "eclipse",
+            null
+          ]
+        },
+        "rune": {
+          "enum": [
+            "blood",
+            "ember",
+            "frost",
+            "venom",
+            null
+          ]
+        },
+        "technique": {
+          "enum": [
+            "riposte",
+            "follow-through",
+            "wind-step",
+            "crimson-mark",
+            "berserk",
+            "eagle-eye",
+            "arrow-chain",
+            "resonance",
+            "ash-circle",
+            null
+          ]
+        },
+        "cards": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "edge",
+              "echo",
+              "focus",
+              "aftershock",
+              "breath",
+              "shell"
+            ]
+          }
+        },
+        "talents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16383
+        },
+        "forge_weapon": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "forge_armor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "samurai"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "weapon": {
+                "enum": [
+                  "katana",
+                  "storm"
+                ]
+              },
+              "technique": {
+                "enum": [
+                  "riposte",
+                  "follow-through",
+                  "wind-step",
+                  "crimson-mark",
+                  null
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "barbarian"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "weapon": {
+                "enum": [
+                  "axe",
+                  "maul"
+                ]
+              },
+              "technique": {
+                "enum": [
+                  "follow-through",
+                  "wind-step",
+                  "crimson-mark",
+                  "berserk",
+                  null
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "archer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "weapon": {
+                "enum": [
+                  "recurve",
+                  "longbow"
+                ]
+              },
+              "technique": {
+                "enum": [
+                  "eagle-eye",
+                  "arrow-chain",
+                  null
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "class": {
+                "const": "mage"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "weapon": {
+                "enum": [
+                  "staff",
+                  "orb"
+                ]
+              },
+              "technique": {
+                "enum": [
+                  "resonance",
+                  "ash-circle",
+                  null
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "echo_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "ruleset",
+        "echo_id",
+        "loadout"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "ruleset": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "minLength": 64,
+          "maxLength": 64,
+          "not": {
+            "const": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        },
+        "echo_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "minLength": 32,
+          "maxLength": 32,
+          "not": {
+            "const": "00000000000000000000000000000000"
+          }
+        },
+        "loadout": {
+          "$ref": "#/$defs/loadout"
+        }
+      }
+    }
+  }
+}

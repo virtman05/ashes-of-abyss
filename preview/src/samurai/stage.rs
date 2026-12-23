@@ -179,6 +179,28 @@ pub(super) fn setup(
         Color::srgb(0.53, 0.12, 0.15)
     });
     let dark = materials.add(Color::srgb(0.127, 0.138, 0.17));
+    let masonry = materials.add(StandardMaterial {
+        base_color: if arena.duel.chapter2 {
+            Color::srgb(0.49, 0.43, 0.62)
+        } else {
+            Color::srgb(0.60, 0.58, 0.53)
+        },
+        base_color_texture: Some(assets.load("textures/arena/wall-masonry.jpg")),
+        perceptual_roughness: 0.94,
+        ..default()
+    });
+    let banner = materials.add(StandardMaterial {
+        base_color: if arena.duel.chapter2 {
+            Color::srgb(0.46, 0.25, 0.70)
+        } else if arena.duel.boss {
+            Color::srgb(0.30, 0.43, 0.18)
+        } else {
+            Color::srgb(0.68, 0.20, 0.19)
+        },
+        base_color_texture: Some(assets.load("textures/arena/banner-woven.jpg")),
+        perceptual_roughness: 0.97,
+        ..default()
+    });
     let brass = materials.add(Color::srgb(0.49, 0.32, 0.18));
     let glow = materials.add(StandardMaterial {
         base_color: if arena.duel.chapter2 {
@@ -272,7 +294,7 @@ pub(super) fn setup(
         );
         for x in [-SIDE_WALL_X, SIDE_WALL_X] {
             block(
-                &dark,
+                &masonry,
                 Vec3::new(x, 0.54, FLOOR_CENTER_Z),
                 Vec3::new(0.46, 1.1, ROOM_LENGTH),
             );
@@ -308,7 +330,7 @@ pub(super) fn setup(
             );
         }
         block(
-            &dark,
+            &masonry,
             Vec3::new(0., 1.54, BACK_WALL_Z),
             Vec3::new(ROOM_WIDTH, 3.24, 0.48),
         );
@@ -319,7 +341,7 @@ pub(super) fn setup(
         );
         for x in [-5.0, -2.05, 2.05, 5.0] {
             block(
-                &red,
+                &banner,
                 Vec3::new(x, 2.08, BACK_WALL_Z + 0.34),
                 Vec3::new(1.36, 1.91, 0.035),
             );
@@ -1642,6 +1664,13 @@ pub(super) fn update_view(
         build.push_str(" · ");
         build.push_str(&technique);
     }
+    let counter = duel.counter_status();
+    if !counter.is_empty() {
+        if !build.is_empty() {
+            build.push_str(" · ");
+        }
+        build.push_str(&counter);
+    }
     if duel.mini || duel.boss {
         if !build.is_empty() {
             build.push_str(" · ");
@@ -1651,6 +1680,8 @@ pub(super) fn update_view(
                 "ОКНО УЯЗВИМОСТИ · урон +{}%",
                 duel.boss_open_percent() - 100
             )
+        } else if duel.class == super::duel::FighterClass::Archer {
+            "Стойка: X −65% · Q −55% · E −58% · Q ломает защиту".into()
         } else {
             let reduction = 100 - duel.boss_armor_percent();
             if reduction == 0 {

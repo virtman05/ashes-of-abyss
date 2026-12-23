@@ -86,3 +86,17 @@ NG+ summary shows what carries, resets and changes; no local fake leaderboard.
 Node tests and real Chromium UI fixtures at 1366×900, 360×800, 800×360
 passed. The variations are economy/route presentation only, not a fully
 randomized combat hazard system or server-verified echoes.
+
+### Further implemented foundations (unpublished)
+- Eight class-specific build guides: two per class, actual equipment/rune/talent
+  prerequisites, costs, strengths and weaknesses; read-only, no auto grants.
+  Existing build choices and inventory compare remain independent.
+- Tactical balance: real counter after Barbarian defense, differentiated arrow
+  contacts and longbow draw tradeoff. 22/24 successful revised-policy rotation
+  scenarios were at least 300/600s, all 19 paired wins faster than X-only.
+  Mage starter/synergy King not cleared; no full human/device claim.
+- `group-core` optional separate two-enemy Samurai training scene, no normal
+  campaign entry/rewards; see GROUP_SCENE.md. Actual browser acceptance in
+  progress; default builds omit the scene.
+- `echo-protocol/` strict anonymous NG+3 snapshot schema and authority boundary,
+  no server, matching, rating or user data. No claim of online echoes.

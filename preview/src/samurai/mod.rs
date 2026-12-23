@@ -3,6 +3,10 @@ mod checkpoint;
 mod duel;
 mod effects;
 mod floor_mesh;
+#[cfg(feature = "group-core")]
+mod group_scene;
+#[cfg(feature = "group-core")]
+pub use group_scene::{requested as group_requested, GroupScenePlugin};
 mod stage;
 mod visual;
 mod web;

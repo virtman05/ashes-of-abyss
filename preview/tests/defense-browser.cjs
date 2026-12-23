@@ -51,7 +51,7 @@ async function wait(p,fn,ms=120000){
    if(out)await p.screenshot({path:out+'/'+name+'-defense.png'});
    assert(logs.some(m=>m.includes('Playing authored clip '+clips[name][0]+' (player)')),'expected authored roll: '+logs.join(';'));
    assert(logs.some(m=>m.includes('Playing authored clip '+clips[name][1]+' (player)')),'expected authored defense: '+logs.join(';'));
-   console.log(name,'actual held X → roll → resumed X → C',JSON.stringify({attack:attack.t,roll:roll.t,after:after.t,defense:defense.t,stamina:roll.stamina,playerHp:defense.playerHp,logs:logs.filter(x=>x.includes('(player)'))}));
+   console.log(name,name==='archer'?'actual held X → roll → resumed X → C':'actual attack → roll → next attack → C',JSON.stringify({attack:attack.t,roll:roll.t,after:after.t,defense:defense.t,stamina:roll.stamina,playerHp:defense.playerHp,logs:logs.filter(x=>x.includes('(player)'))}));
   }
   assert.deepEqual(errors,[]);
   console.log('PASS real browser attack cancel, resource spend and movement for '+chosen.join(','));

@@ -1,0 +1,1191 @@
+//! Feature-gated direct-entry two-opponent training. This plugin never starts
+//! the normal Duel Arena, checkpoint bridge, campaign or reward systems.
+#[allow(dead_code)] // Same sculpt asset code, only two forms used by this lab.
+#[path = "boss_model.rs"]
+mod group_sculpt;
+
+use super::{
+    duel::{
+        dodge_heading,
+        group_core::{EnemyKind, EnemyPose, FrameEvents, GroupTraining},
+        Cue, Keys, Move, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN, HEAVY_CONTACT, LIGHT_CONTACT,
+    },
+    floor_mesh, web,
+};
+use bevy::{
+    animation::{graph::AnimationNodeIndex, transition::AnimationTransitions, RepeatAnimation},
+    asset::LoadState,
+    core_pipeline::tonemapping::Tonemapping,
+    gltf::Gltf,
+    prelude::*,
+    render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
+    scene::SceneInstanceReady,
+};
+use std::{collections::HashMap, time::Duration};
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::*;
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(inline_js = r#"
+export function requested() {
+  const q = new URLSearchParams(location.search);
+  // Direct local development entry only; never let a campaign iframe select it.
+  return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
+    !q.has('lease') && (!q.has('class') || q.get('class')==='samurai');
+}
+export function group_controls_ready(){
+  const panel=document.getElementById('ashes-duel-overlay');
+  if(!panel)return;
+  panel.querySelector('#ashes-ultimate')?.remove();
+  panel.querySelector('.duel-version')?.remove();
+  panel.querySelector('#ashes-duel-gear')?.remove();
+  const sound=panel.querySelector('#ashes-duel-sound');
+  if(sound)sound.style.top='95px';
+}
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1) {
+  const statusEl=document.getElementById('ashes-duel-status');
+  if(statusEl)statusEl.textContent=status;
+  const panel=document.getElementById('ashes-duel-overlay');
+  if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);}
+  if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1
+  }}));
+}
+"#)]
+extern "C" {
+    pub fn requested() -> bool;
+    fn group_controls_ready();
+    fn group_status(
+        status: &str,
+        hp: u8,
+        hp0: u16,
+        hp1: u16,
+        stamina: f32,
+        q: f32,
+        e: f32,
+        dodge: f32,
+        clock: f32,
+        active: i32,
+        pose: &str,
+        x: f32,
+        z: f32,
+        x0: f32,
+        z0: f32,
+        x1: f32,
+        z1: f32,
+        hit0: u16,
+        hit1: u16,
+        incoming: &str,
+        model_ready: bool,
+        target0: &str,
+        target1: &str,
+    );
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn requested() -> bool {
+    std::env::args().any(|a| a == "--group-training")
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_controls_ready() {}
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn group_status(
+    _: &str,
+    _: u8,
+    _: u16,
+    _: u16,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: i32,
+    _: &str,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: u16,
+    _: u16,
+    _: &str,
+    _: bool,
+    _: &str,
+    _: &str,
+) {
+}
+
+pub struct GroupScenePlugin;
+impl Plugin for GroupScenePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<GroupArena>()
+            .add_systems(Startup, setup)
+            .add_systems(
+                Update,
+                (load_rigs, drive, animate, update_visuals, update_hud).chain(),
+            );
+    }
+}
+
+#[derive(Resource)]
+struct GroupArena {
+    core: GroupTraining,
+    started: bool,
+    ready: [bool; 3],
+    model_failed: bool,
+    mobile: bool,
+    moved: [bool; 2],
+    flash: [f32; 2],
+    events: FrameEvents,
+    message: String,
+    message_left: f32,
+}
+impl Default for GroupArena {
+    fn default() -> Self {
+        Self {
+            core: GroupTraining::new(),
+            started: false,
+            ready: [false; 3],
+            model_failed: false,
+            mobile: false,
+            moved: [false; 2],
+            flash: [0.; 2],
+            events: FrameEvents::default(),
+            message: String::new(),
+            message_left: 0.,
+        }
+    }
+}
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+struct GroupActor(u8); // 0 player; enemy IDs 1 and 2, never query order.
+#[derive(Component)]
+struct Marker(u8);
+#[derive(Component)]
+struct Threat(u8);
+#[derive(Component)]
+struct SweepPreview;
+#[derive(Component)]
+struct GroupCamera;
+#[derive(Component)]
+struct Stat(u8);
+#[derive(Component)]
+struct HpFill(u8);
+#[derive(Component)]
+struct Message;
+#[derive(Component)]
+struct NativeControls;
+#[derive(Resource)]
+struct LoadRigs(Handle<Gltf>, Handle<Gltf>);
+#[derive(Clone)]
+struct Binding {
+    graph: Handle<AnimationGraph>,
+    indices: HashMap<&'static str, (AnimationNodeIndex, Handle<AnimationClip>)>,
+}
+#[derive(Component)]
+struct PendingRig {
+    id: u8,
+    binding: Binding,
+}
+#[derive(Component)]
+struct GroupRig {
+    id: u8,
+    binding: Binding,
+    current: &'static str,
+    looping: bool,
+}
+#[derive(Resource)]
+struct MarkerMaterials {
+    normal: [Handle<StandardMaterial>; 3],
+    hit: Handle<StandardMaterial>,
+}
+
+fn color(id: u8) -> Color {
+    match id {
+        0 => Color::srgb(0.28, 0.84, 0.77),
+        1 => Color::srgb(1.0, 0.47, 0.19),
+        _ => Color::srgb(0.76, 0.48, 1.0),
+    }
+}
+fn pt(p: [f32; 2]) -> Vec3 {
+    Vec3::new(p[0], 0., p[1])
+}
+fn xy(v: Vec3) -> [f32; 2] {
+    [v.x, v.z]
+}
+fn heading_rotation(p: [f32; 2]) -> Quat {
+    Quat::from_rotation_y(p[0].atan2(p[1]))
+}
+fn world_material(
+    materials: &mut Assets<StandardMaterial>,
+    col: Color,
+    alpha: bool,
+) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: col,
+        unlit: true,
+        alpha_mode: if alpha {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        },
+        cull_mode: None,
+        ..default()
+    })
+}
+// This filled fan is the exact mathematical guard contact arc, not a generic
+// line that disagrees with EnemyKind::hits. Wide edge is real danger.
+fn guard_sector() -> Mesh {
+    let radius = EnemyKind::Guard.radius();
+    let half = 0.35_f32.acos();
+    let mut positions = vec![[0., 0., 0.]];
+    let mut indices = Vec::new();
+    for i in 0..=32 {
+        let a = -half + 2. * half * i as f32 / 32.;
+        positions.push([a.sin() * radius, 0., a.cos() * radius]);
+        if i > 0 {
+            indices.extend([0, i as u32, (i + 1) as u32]);
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; positions.len()])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    assets: Res<AssetServer>,
+    mut arena: ResMut<GroupArena>,
+) {
+    arena.mobile = web::duel_controls("standard", "Групповая тренировка · без наград");
+    group_controls_ready();
+    commands.insert_resource(ClearColor(Color::srgb(0.095, 0.10, 0.13)));
+    commands.insert_resource(AmbientLight {
+        color: Color::srgb(0.83, 0.87, 1.),
+        brightness: 170.,
+        ..default()
+    });
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 4800.,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-4., 8., 5.).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    commands.spawn((
+        GroupCamera,
+        Camera3d::default(),
+        Msaa::Off,
+        Tonemapping::None,
+        Transform::from_xyz(0., 6.2, 12.).looking_at(Vec3::new(0., 0.7, 1.4), Vec3::Y),
+    ));
+    let floor = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.67, 0.68, 0.74),
+        base_color_texture: Some(assets.load("textures/arena/stone-slabs.jpg")),
+        perceptual_roughness: 0.94,
+        ..default()
+    });
+    commands.spawn((
+        Name::new("Group training arena stone slabs"),
+        Mesh3d(meshes.add(floor_mesh::slab_mesh())),
+        MeshMaterial3d(floor),
+        Transform::IDENTITY,
+    ));
+    // Four low boundaries exactly outside the collision clamp, no hidden obstacles.
+    let trim = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.21, 0.17, 0.14),
+        metallic: 0.12,
+        perceptual_roughness: 0.8,
+        ..default()
+    });
+    let cube = meshes.add(Cuboid::new(1., 1., 1.));
+    let depth = ARENA_Z_MAX - ARENA_Z_MIN;
+    for (x, z, sx, sz) in [
+        (
+            -ARENA_HALF_WIDTH - 0.12,
+            (ARENA_Z_MAX + ARENA_Z_MIN) * 0.5,
+            0.19,
+            depth + 0.38,
+        ),
+        (
+            ARENA_HALF_WIDTH + 0.12,
+            (ARENA_Z_MAX + ARENA_Z_MIN) * 0.5,
+            0.19,
+            depth + 0.38,
+        ),
+        (0., ARENA_Z_MIN - 0.12, ARENA_HALF_WIDTH * 2. + 0.38, 0.19),
+        (0., ARENA_Z_MAX + 0.12, ARENA_HALF_WIDTH * 2. + 0.38, 0.19),
+    ] {
+        commands.spawn((
+            Mesh3d(cube.clone()),
+            MeshMaterial3d(trim.clone()),
+            Transform::from_xyz(x, 0.03, z).with_scale(Vec3::new(sx, 0.12, sz)),
+        ));
+    }
+
+    let ring = meshes.add(Torus::new(0.46, 0.51));
+    let normal = std::array::from_fn(|i| world_material(&mut mats, color(i as u8), false));
+    let hit = world_material(&mut mats, Color::srgb(1., 0.91, 0.57), false);
+    for id in 0..3 {
+        let p = if id == 0 {
+            arena.core.player().player_location
+        } else {
+            arena.core.enemies()[id as usize - 1].position
+        };
+        let aim = if id == 0 {
+            arena.core.facing()
+        } else {
+            arena.core.enemies()[id as usize - 1].heading
+        };
+        commands.spawn((
+            GroupActor(id),
+            Name::new(match id {
+                0 => "Authoritative Samurai player",
+                1 => "Enemy 1: thrust guard",
+                _ => "Enemy 2: sweeper",
+            }),
+            Transform::from_translation(pt(p)).with_rotation(heading_rotation(aim)),
+            Visibility::Inherited,
+        ));
+        commands.spawn((
+            Marker(id),
+            Mesh3d(ring.clone()),
+            MeshMaterial3d(normal[id as usize].clone()),
+            Transform::from_translation(pt(p) + Vec3::Y * 0.055),
+            Visibility::Inherited,
+        ));
+    }
+    commands.insert_resource(MarkerMaterials { normal, hit });
+    let danger = world_material(&mut mats, Color::srgba(1., 0.19, 0.05, 0.48), true);
+    let sweep_disk = meshes.add(Cylinder::new(EnemyKind::Sweeper.radius(), 0.016));
+    commands.spawn((
+        Threat(1),
+        Name::new("Guard exact locked directional warning"),
+        Mesh3d(meshes.add(guard_sector())),
+        MeshMaterial3d(danger.clone()),
+        Transform::IDENTITY,
+        Visibility::Hidden,
+    ));
+    commands.spawn((
+        Threat(2),
+        Name::new("Sweeper exact radial warning"),
+        Mesh3d(sweep_disk),
+        MeshMaterial3d(danger),
+        Transform::IDENTITY,
+        Visibility::Hidden,
+    ));
+    let friendly = world_material(&mut mats, Color::srgba(0.34, 0.83, 0.78, 0.84), true);
+    let e_radius = arena.core.player().heavy_radius();
+    commands.spawn((
+        SweepPreview,
+        Mesh3d(meshes.add(Torus::new(e_radius - 0.08, e_radius))),
+        MeshMaterial3d(friendly),
+        Transform::IDENTITY,
+        Visibility::Hidden,
+    ));
+
+    commands.insert_resource(LoadRigs(
+        assets.load("models/characters/samurai/samurai.glb"),
+        assets.load("models/characters/samurai/combat-clips.glb"),
+    ));
+    let font = assets.load::<Font>("fonts/Carlito-Regular.ttf");
+    let font_at = |size| TextFont {
+        font: font.clone(),
+        font_size: size,
+        ..default()
+    };
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                padding: UiRect::all(Val::Px(7.)),
+                column_gap: Val::Px(7.),
+                justify_content: JustifyContent::SpaceBetween,
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+            GlobalZIndex(2),
+        ))
+        .with_children(|row| {
+            for id in 0..3 {
+                row.spawn((
+                    Node {
+                        flex_grow: 1.,
+                        flex_basis: Val::Percent(31.),
+                        max_width: Val::Percent(32.),
+                        padding: UiRect::all(Val::Px(7.)),
+                        row_gap: Val::Px(4.),
+                        flex_direction: FlexDirection::Column,
+                        border: UiRect::all(Val::Px(1.)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.06, 0.08, 0.10, 0.93)),
+                    BorderColor(color(id)),
+                    BorderRadius::all(Val::Px(7.)),
+                ))
+                .with_children(|card| {
+                    card.spawn((
+                        Stat(id),
+                        Text::new(""),
+                        font_at(if arena.mobile { 13. } else { 18. }),
+                        TextColor(color(id)),
+                        TextLayout::new_with_justify(JustifyText::Center),
+                    ));
+                    card.spawn((
+                        Node {
+                            width: Val::Percent(100.),
+                            height: Val::Px(7.),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.20, 0.19, 0.22)),
+                    ))
+                    .with_children(|back| {
+                        back.spawn((
+                            HpFill(id),
+                            Node {
+                                width: Val::Percent(100.),
+                                height: Val::Px(7.),
+                                ..default()
+                            },
+                            BackgroundColor(color(id)),
+                        ));
+                    });
+                });
+            }
+        });
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.),
+                top: Val::Px(if arena.mobile { 69. } else { 78. }),
+                position_type: PositionType::Absolute,
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            GlobalZIndex(2),
+        ))
+        .with_children(|col| {
+            col.spawn((
+                Message,
+                Text::new("Групповая тренировка DEV · загрузка моделей"),
+                font_at(if arena.mobile { 16. } else { 24. }),
+                TextColor(Color::srgb(1., 0.83, 0.53)),
+                TextLayout::new_with_justify(JustifyText::Center),
+                Node {
+                    max_width: Val::Percent(95.),
+                    padding: UiRect::axes(Val::Px(12.), Val::Px(4.)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.06, 0.07, 0.09, 0.9)),
+            ));
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    commands.spawn((
+        NativeControls,
+        Text::new("WASD · X удар · Q рывок · E круг · C парирование · Space уворот · R заново"),
+        font_at(17.),
+        TextColor(Color::srgb(0.95, 0.85, 0.65)),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(16.),
+            left: Val::Px(16.),
+            ..default()
+        },
+    ));
+}
+
+fn load_rigs(
+    mut commands: Commands,
+    pending: Option<Res<LoadRigs>>,
+    assets: Res<AssetServer>,
+    gltfs: Res<Assets<Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    roots: Query<(Entity, &GroupActor)>,
+    mut arena: ResMut<GroupArena>,
+) {
+    let Some(pending) = pending else {
+        return;
+    };
+    for handle in [&pending.0, &pending.1] {
+        if matches!(assets.load_state(handle.id()), LoadState::Failed(_)) {
+            arena.model_failed = true;
+            commands.remove_resource::<LoadRigs>();
+            return;
+        }
+        if !assets.is_loaded_with_dependencies(handle.id()) {
+            return;
+        }
+    }
+    let (Some(model), Some(combat)) = (gltfs.get(&pending.0), gltfs.get(&pending.1)) else {
+        return;
+    };
+    let Some(scene) = model
+        .default_scene
+        .as_ref()
+        .or_else(|| model.scenes.first())
+    else {
+        arena.model_failed = true;
+        commands.remove_resource::<LoadRigs>();
+        return;
+    };
+    const BASE: [&str; 5] = ["Idle", "Walk", "Run", "Death", "HitReaction"];
+    const ACT: [&str; 10] = [
+        "CombatSlash1",
+        "CombatSlash2",
+        "CombatSlash3",
+        "CombatDash",
+        "CombatSweep",
+        "BladeRoll",
+        "BladeGuard",
+        "HeavyRecoil",
+        "AxeSlash1",
+        "AxeSlam",
+    ];
+    let mut names: Vec<_> = BASE
+        .into_iter()
+        .filter_map(|n| model.named_animations.get(n).map(|h| (n, h.clone())))
+        .collect();
+    names.extend(
+        ACT.into_iter()
+            .filter_map(|n| combat.named_animations.get(n).map(|h| (n, h.clone()))),
+    );
+    if names.len() != BASE.len() + ACT.len() {
+        arena.model_failed = true;
+        commands.remove_resource::<LoadRigs>();
+        return;
+    }
+    let (graph, nodes) = AnimationGraph::from_clips(names.iter().map(|(_, h)| h.clone()));
+    let binding = Binding {
+        graph: graphs.add(graph),
+        indices: names
+            .into_iter()
+            .zip(nodes)
+            .map(|((n, h), node)| (n, (node, h)))
+            .collect(),
+    };
+    for (root, actor) in &roots {
+        let child = commands
+            .spawn((
+                PendingRig {
+                    id: actor.0,
+                    binding: binding.clone(),
+                },
+                SceneRoot(scene.clone()),
+                Visibility::Hidden,
+            ))
+            .observe(rig_ready)
+            .id();
+        commands.entity(root).add_child(child);
+    }
+    commands.remove_resource::<LoadRigs>();
+}
+
+fn rig_ready(
+    trigger: Trigger<SceneInstanceReady>,
+    mut commands: Commands,
+    pending: Query<&PendingRig>,
+    scene_spawner: Res<SceneSpawner>,
+    mut players: Query<&mut AnimationPlayer>,
+    names: Query<&Name>,
+    mesh_materials: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut arena: ResMut<GroupArena>,
+) {
+    let scene = trigger.entity();
+    let Ok(data) = pending.get(scene) else {
+        return;
+    };
+    let sculpt = match data.id {
+        1 => Some(group_sculpt::Sculpt::new(
+            group_sculpt::Form::CoffinGuard,
+            &mut meshes,
+            &mut mats,
+        )),
+        2 => Some(group_sculpt::Sculpt::new(
+            group_sculpt::Form::BoneExecutioner,
+            &mut meshes,
+            &mut mats,
+        )),
+        _ => None,
+    };
+    let mut count = 0;
+    for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
+        if let Some(sculpt) = &sculpt {
+            if mesh_materials.get(entity).is_ok() {
+                commands.entity(entity).insert(Visibility::Hidden);
+            } else if let Ok(name) = names.get(entity) {
+                sculpt.mount(&mut commands, entity, name.as_str());
+            }
+        }
+        let Ok(mut anim) = players.get_mut(entity) else {
+            continue;
+        };
+        let idle = data.binding.indices["Idle"].0;
+        anim.stop_all();
+        let mut transitions = AnimationTransitions::new();
+        transitions.play(&mut anim, idle, Duration::ZERO).repeat();
+        commands.entity(entity).insert((
+            AnimationGraphHandle(data.binding.graph.clone()),
+            transitions,
+            GroupRig {
+                id: data.id,
+                binding: data.binding.clone(),
+                current: "Idle",
+                looping: true,
+            },
+        ));
+        count += 1;
+    }
+    if count == 0 {
+        arena.model_failed = true;
+        return;
+    }
+    arena.ready[data.id as usize] = true;
+    commands.entity(scene).insert(Visibility::Inherited);
+    info!(
+        "Group rig {} ready ({} animation player{})",
+        data.id,
+        count,
+        if count == 1 { "" } else { "s" }
+    );
+}
+
+fn nearest(core: &GroupTraining) -> Option<usize> {
+    let p = pt(core.player().player_location);
+    core.enemies()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.alive())
+        .min_by(|(_, a), (_, b)| {
+            p.distance_squared(pt(a.position))
+                .total_cmp(&p.distance_squared(pt(b.position)))
+        })
+        .map(|(i, _)| i)
+}
+fn drive(
+    time: Res<Time>,
+    mut arena: ResMut<GroupArena>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    camera: Query<&Transform, With<GroupCamera>>,
+) {
+    let touch = web::duel_read_controls();
+    let has = |mask| touch & mask != 0;
+    let input = |names: [KeyCode; 2], mask| keyboard.any_pressed(names) || has(mask);
+    let walk = Vec3::new(
+        i32::from(input([KeyCode::KeyD, KeyCode::ArrowRight], 8)) as f32
+            - i32::from(input([KeyCode::KeyA, KeyCode::ArrowLeft], 4)) as f32,
+        0.,
+        i32::from(input([KeyCode::KeyS, KeyCode::ArrowDown], 2)) as f32
+            - i32::from(input([KeyCode::KeyW, KeyCode::ArrowUp], 1)) as f32,
+    );
+    let mut stick = Vec3::new(web::duel_move_x(), 0., web::duel_move_y());
+    if stick != Vec3::ZERO {
+        if let Ok(cam) = camera.get_single() {
+            let right = cam.right();
+            let forward = cam.forward();
+            let right = Vec3::new(right.x, 0., right.z).normalize_or_zero();
+            let forward = Vec3::new(forward.x, 0., forward.z).normalize_or_zero();
+            stick = right * stick.x - forward * stick.z;
+        }
+    }
+    let walk = if stick != Vec3::ZERO { stick } else { walk }.normalize_or_zero();
+    let keys = Keys {
+        light: keyboard.just_pressed(KeyCode::KeyX)
+            || mouse.just_pressed(MouseButton::Left)
+            || has(16),
+        dash: keyboard.just_pressed(KeyCode::KeyQ) || has(64),
+        heavy: keyboard.just_pressed(KeyCode::KeyE) || has(512),
+        parry: keyboard.just_pressed(KeyCode::KeyC)
+            || mouse.just_pressed(MouseButton::Right)
+            || has(32),
+        dodge: keyboard.just_pressed(KeyCode::Space) || has(256),
+    };
+    if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
+        arena.core = GroupTraining::new();
+        arena.started = false;
+        arena.events = FrameEvents::default();
+        arena.flash = [0.; 2];
+        arena.moved = [false; 2];
+        arena.message.clear();
+        arena.message_left = 0.;
+        return;
+    }
+    if arena.model_failed || !arena.ready.iter().all(|v| *v) {
+        return;
+    }
+    arena.started |=
+        walk != Vec3::ZERO || keys.light || keys.dash || keys.heavy || keys.parry || keys.dodge;
+    if !arena.started || arena.core.won() || arena.core.lost() {
+        arena.events = FrameEvents::default();
+        return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    if dt <= 0. {
+        return;
+    }
+    for f in &mut arena.flash {
+        *f = (*f - dt).max(0.);
+    }
+    arena.message_left = (arena.message_left - dt).max(0.);
+    let p = pt(arena.core.player().player_location);
+    let old_pose = arena.core.player().player.pose;
+    let enemy_dir = nearest(&arena.core)
+        .map(|i| (pt(arena.core.enemies()[i].position) - p).normalize_or_zero())
+        .unwrap_or(Vec3::NEG_Z);
+    let old_facing = pt(arena.core.facing());
+    let aim = if keys.dodge
+        && arena.core.player().dodge_left <= 0.
+        && arena.core.player().player.can_dodge()
+    {
+        pt(dodge_heading(xy(walk), xy(enemy_dir), xy(old_facing)))
+    } else if walk != Vec3::ZERO {
+        walk
+    } else if keys.light || keys.dash || keys.heavy || keys.parry {
+        enemy_dir
+    } else {
+        old_facing
+    };
+    arena.core.locomotion(walk != Vec3::ZERO);
+    arena.core.begin_input(keys, xy(aim));
+    let action = arena.core.player().player;
+    let position = arena.core.controller_position(xy(walk), dt);
+    let previous = [
+        arena.core.enemies()[0].position,
+        arena.core.enemies()[1].position,
+    ];
+    let events = arena.core.resolve_after_move(dt, position);
+    let moved = std::array::from_fn(|i| {
+        pt(previous[i]).distance_squared(pt(arena.core.enemies()[i].position)) > 0.000001
+    });
+    arena.moved = moved;
+    if action.pose != old_pose {
+        match action.pose {
+            Move::Light(_) => web::duel_sound("slash"),
+            Move::Dash => web::duel_sound("dash"),
+            Move::Dodge => web::duel_sound("dodge"),
+            Move::Heavy => web::duel_sound("sweep"),
+            Move::Parry => web::duel_sound("warning"),
+            _ => {}
+        }
+    }
+    if events.warning.is_some() {
+        web::duel_sound("warning");
+    }
+    if events.hits != [0, 0] {
+        for i in 0..2 {
+            if events.hits[i] > 0 {
+                arena.flash[i] = 0.22;
+            }
+        }
+        web::duel_sound(if events.hits.iter().any(|d| *d >= 25) {
+            "heavy-impact"
+        } else {
+            "hit-target"
+        });
+        arena.message = format!("Урон: Страж {} · Палач {}", events.hits[0], events.hits[1]);
+        arena.message_left = 1.1;
+    } else if events.player_contact.is_some() {
+        arena.message = "Промах".into();
+        arena.message_left = 0.6;
+        web::duel_sound("miss");
+    }
+    if let Some(c) = events.incoming {
+        arena.message = match c.cue {
+            Cue::DodgeAvoided => "Уклонение!".into(),
+            Cue::Parry => "Парирование!".into(),
+            Cue::Hurt(d) => format!(
+                "{} · получен урон {d}",
+                if c.index == 0 {
+                    "Страж"
+                } else {
+                    "Палач"
+                }
+            ),
+            Cue::Loss => "Поражение".into(),
+            _ => "Атака прошла мимо".into(),
+        };
+        arena.message_left = 1.15;
+        match c.cue {
+            Cue::Parry => web::duel_sound("parry"),
+            Cue::Hurt(_) | Cue::Loss => web::duel_sound("hit-player"),
+            _ => {}
+        }
+    }
+    arena.events = events;
+}
+
+fn action_phase(t: f32, duration: f32, contact: f32, at: f32) -> f32 {
+    if t <= contact {
+        t / contact.max(0.001) * at
+    } else {
+        at + (t - contact) / (duration - contact).max(0.001) * (1. - at)
+    }
+}
+fn animate(
+    arena: Res<GroupArena>,
+    clips: Res<Assets<AnimationClip>>,
+    mut rigs: Query<(
+        &mut GroupRig,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+    )>,
+) {
+    for (mut rig, mut player, mut transitions) in &mut rigs {
+        let (name, looping, phase) = if rig.id == 0 {
+            let a = arena.core.player().player;
+            match a.pose {
+                Move::Idle | Move::Walk | Move::Run => {
+                    (if a.pose == Move::Idle { "Idle" } else { "Run" }, true, 0.)
+                }
+                Move::Light(i) => {
+                    let (n, c) = match i {
+                        1 => ("CombatSlash1", 0.41),
+                        2 => ("CombatSlash2", 0.391),
+                        _ => ("CombatSlash3", 0.347),
+                    };
+                    (
+                        n,
+                        false,
+                        action_phase(a.elapsed, a.duration(), LIGHT_CONTACT, c),
+                    )
+                }
+                Move::Dash => (
+                    "CombatDash",
+                    false,
+                    action_phase(a.elapsed, a.duration(), 0.235, 0.56),
+                ),
+                Move::Heavy => (
+                    "CombatSweep",
+                    false,
+                    action_phase(a.elapsed, a.duration(), HEAVY_CONTACT, 0.596),
+                ),
+                Move::Dodge => ("BladeRoll", false, a.elapsed / a.duration()),
+                Move::Parry => ("BladeGuard", false, a.elapsed / a.duration()),
+                Move::Hit => ("HeavyRecoil", false, a.elapsed / a.duration()),
+                Move::Down => ("Death", false, 0.92),
+                _ => ("Idle", true, 0.),
+            }
+        } else {
+            let i = rig.id as usize - 1;
+            let e = arena.core.enemies()[i];
+            let (n, at) = if e.kind == EnemyKind::Guard {
+                ("CombatSlash1", 0.41)
+            } else {
+                ("AxeSlam", 0.596)
+            };
+            match e.pose {
+                EnemyPose::Approach => (if arena.moved[i] { "Walk" } else { "Idle" }, true, 0.),
+                EnemyPose::Windup => (n, false, e.elapsed / e.kind.warning() * at),
+                EnemyPose::Recovery if e.recovery_contacted => (
+                    n,
+                    false,
+                    at + (1. - at) * e.elapsed / e.recovery_for().max(0.001),
+                ),
+                EnemyPose::Recovery => (
+                    "HitReaction",
+                    false,
+                    e.elapsed / e.recovery_for().max(0.001),
+                ),
+                EnemyPose::Stagger => ("HeavyRecoil", false, e.elapsed / 0.38),
+                EnemyPose::Down => ("Death", false, 0.92),
+            }
+        };
+        let (node, asset) = &rig.binding.indices[name];
+        let node = *node;
+        let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.);
+        if rig.current != name || rig.looping != looping {
+            let active = transitions
+                .play(
+                    &mut player,
+                    node,
+                    Duration::from_millis(if looping { 100 } else { 65 }),
+                )
+                .set_weight(1.);
+            if looping {
+                active.repeat().set_speed(1.0);
+            } else {
+                active
+                    .set_repeat(RepeatAnimation::Never)
+                    .set_speed(if name == "Death" { 1.0 } else { 0. });
+            }
+            rig.current = name;
+            rig.looping = looping;
+        }
+        if !looping && name != "Death" {
+            if let Some(active) = player.animation_mut(node) {
+                active.set_seek_time(phase.clamp(0., 0.999) * duration);
+            }
+        }
+    }
+}
+
+fn update_visuals(
+    arena: Res<GroupArena>,
+    time: Res<Time>,
+    marker_materials: Res<MarkerMaterials>,
+    mut actors: Query<
+        (&GroupActor, &mut Transform),
+        (
+            Without<GroupCamera>,
+            Without<Marker>,
+            Without<Threat>,
+            Without<SweepPreview>,
+        ),
+    >,
+    mut markers: Query<
+        (
+            &Marker,
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        (
+            Without<GroupActor>,
+            Without<Threat>,
+            Without<SweepPreview>,
+            Without<GroupCamera>,
+        ),
+    >,
+    mut threats: Query<
+        (&Threat, &mut Transform, &mut Visibility),
+        (
+            Without<GroupActor>,
+            Without<Marker>,
+            Without<SweepPreview>,
+            Without<GroupCamera>,
+        ),
+    >,
+    mut sweep: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<SweepPreview>,
+            Without<GroupActor>,
+            Without<Marker>,
+            Without<Threat>,
+            Without<GroupCamera>,
+        ),
+    >,
+    mut camera: Query<
+        &mut Transform,
+        (
+            With<GroupCamera>,
+            Without<GroupActor>,
+            Without<Marker>,
+            Without<Threat>,
+            Without<SweepPreview>,
+        ),
+    >,
+) {
+    let p = pt(arena.core.player().player_location);
+    let selected = nearest(&arena.core);
+    for (actor, mut tr) in &mut actors {
+        let (position, heading, scale) = if actor.0 == 0 {
+            (p, arena.core.facing(), Vec3::ONE)
+        } else {
+            let enemy = arena.core.enemies()[actor.0 as usize - 1];
+            (
+                pt(enemy.position),
+                enemy.heading,
+                if actor.0 == 1 {
+                    Vec3::new(1.07, 1.08, 1.07)
+                } else {
+                    Vec3::new(1.08, 1.15, 1.08)
+                },
+            )
+        };
+        tr.translation = position;
+        tr.rotation = heading_rotation(heading);
+        tr.scale = scale;
+    }
+    for (id, mut tr, mut vis, mut mat) in &mut markers {
+        let i = id.0 as usize;
+        let (position, alive) = if i == 0 {
+            (p, !arena.core.lost())
+        } else {
+            (
+                pt(arena.core.enemies()[i - 1].position),
+                arena.core.enemies()[i - 1].alive(),
+            )
+        };
+        tr.translation = position + Vec3::Y * 0.055;
+        *vis = if alive {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        let active = i > 0 && arena.core.active() == Some(i - 1);
+        let lock = i > 0 && selected == Some(i - 1);
+        tr.scale = Vec3::new(
+            if active || lock { 1.22 } else { 1. },
+            0.55,
+            if active || lock { 1.22 } else { 1. },
+        );
+        mat.0 = if i > 0 && arena.flash[i - 1] > 0. {
+            marker_materials.hit.clone()
+        } else {
+            marker_materials.normal[i].clone()
+        };
+    }
+    for (id, mut tr, mut vis) in &mut threats {
+        let i = id.0 as usize - 1;
+        let enemy = arena.core.enemies()[i];
+        let active = enemy.pose == EnemyPose::Windup && !arena.core.won() && !arena.core.lost();
+        *vis = if active {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        tr.translation = pt(enemy.position) + Vec3::Y * 0.028;
+        tr.rotation = heading_rotation(enemy.heading);
+    }
+    if let Ok((mut tr, mut vis)) = sweep.get_single_mut() {
+        let a = arena.core.player().player;
+        *vis = if a.pose == Move::Heavy
+            && a.elapsed < HEAVY_CONTACT
+            && !arena.core.won()
+            && !arena.core.lost()
+        {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        tr.translation = p + Vec3::Y * 0.067;
+        tr.scale = Vec3::new(1., 0.45, 1.);
+    }
+    if let Ok(mut cam) = camera.get_single_mut() {
+        let mut sum = Vec3::ZERO;
+        let mut total = 0.;
+        let mut spread = 0_f32;
+        for e in arena.core.enemies().iter().filter(|e| e.alive()) {
+            let d = pt(e.position) - p;
+            sum += d.clamp_length_max(6.);
+            total += 1.;
+            spread = spread.max(d.length());
+        }
+        let focus = p + sum * (if total > 0. { 0.30 / total } else { 0. });
+        let zoom = ((spread - 3.) / 7.).clamp(0., 1.);
+        let desired = focus + Vec3::new(0.0, 6.2 + zoom * 1.6, 8.1 + zoom * 1.5);
+        let dt = time.delta_secs().min(0.1);
+        cam.translation = cam.translation.lerp(desired, 1. - (-6. * dt).exp());
+        let target = Transform::from_translation(cam.translation)
+            .looking_at(focus + Vec3::Y * 0.8, Vec3::Y)
+            .rotation;
+        cam.rotation = cam.rotation.slerp(target, 1. - (-7. * dt).exp());
+    }
+}
+
+fn update_hud(
+    arena: Res<GroupArena>,
+    mut stats: Query<(&Stat, &mut Text), (Without<Message>, Without<NativeControls>)>,
+    mut bars: Query<(&HpFill, &mut Node)>,
+    mut message: Query<&mut Text, (With<Message>, Without<Stat>, Without<NativeControls>)>,
+    mut controls: Query<&mut Text, (With<NativeControls>, Without<Stat>, Without<Message>)>,
+) {
+    let player = arena.core.player();
+    let enemies = arena.core.enemies();
+    let hp = [u16::from(player.player_hp), enemies[0].hp, enemies[1].hp];
+    let max = [
+        u16::from(player.max_hp()),
+        enemies[0].kind.max_hp(),
+        enemies[1].kind.max_hp(),
+    ];
+    for (id, mut label) in &mut stats {
+        let i = id.0 as usize;
+        let name = match i {
+            0 => "Самурай",
+            1 => "Страж",
+            _ => "Палач",
+        };
+        let value = format!("{name}\n{}/{}", hp[i], max[i]);
+        if label.0 != value {
+            label.0 = value;
+        }
+    }
+    for (id, mut bar) in &mut bars {
+        let i = id.0 as usize;
+        bar.width = Val::Percent(100. * hp[i] as f32 / max[i] as f32);
+    }
+    let warning = arena
+        .core
+        .active()
+        .filter(|&i| enemies[i].pose == EnemyPose::Windup);
+    let text = if arena.model_failed {
+        "Ошибка загрузки моделей · бой не начат".into()
+    } else if !arena.ready.iter().all(|v| *v) {
+        "Групповая тренировка DEV · загрузка моделей".into()
+    } else if arena.core.won() {
+        "Победа над обоими · без наград · R заново".into()
+    } else if arena.core.lost() {
+        "Поражение · R заново".into()
+    } else if !arena.started {
+        "Тренировка DEV · начни движение или атаку".into()
+    } else if warning == Some(0) {
+        "Страж · выпад по сектору · вбок или C".into()
+    } else if warning == Some(1) {
+        "Палач · круговая атака · выйди или уворот".into()
+    } else if arena.message_left > 0. {
+        arena.message.clone()
+    } else {
+        "X / Q — одна цель · E — круг по обеим".into()
+    };
+    if let Ok(mut label) = message.get_single_mut() {
+        if label.0 != text {
+            label.0 = text.clone();
+        }
+    }
+    if let Ok(mut label) = controls.get_single_mut() {
+        label.0=format!("WASD · X удар · Q {:.1}с · E {:.1}с · C {:.1}с · Space {:.1}с · Выносл. {:.0} · R заново",
+        player.dash_left,player.heavy_left,player.parry_left,player.dodge_left,player.stamina);
+    }
+    web::duel_hud(
+        player.stamina / 100.,
+        player.dodge_left,
+        player.dash_left,
+        player.heavy_left,
+        0,
+        player.parry_left,
+        0.,
+    );
+    let [x, z] = player.player_location;
+    let [x0, z0] = enemies[0].position;
+    let [x1, z1] = enemies[1].position;
+    group_status(
+        &text,
+        player.player_hp,
+        enemies[0].hp,
+        enemies[1].hp,
+        player.stamina,
+        player.dash_left,
+        player.heavy_left,
+        player.dodge_left,
+        player.combat_time,
+        arena.core.active().map_or(-1, |i| i as i32),
+        &format!("{:?}", player.player.pose),
+        x,
+        z,
+        x0,
+        z0,
+        x1,
+        z1,
+        arena.events.hits[0],
+        arena.events.hits[1],
+        &arena
+            .events
+            .incoming
+            .map(|c| format!("{}:{:?}", c.index, c.cue))
+            .unwrap_or_default(),
+        arena.ready.iter().all(|v| *v),
+        &format!("{:?}", enemies[0].pose),
+        &format!("{:?}", enemies[1].pose),
+    );
+}

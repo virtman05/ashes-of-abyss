@@ -725,7 +725,31 @@ impl Arena {
         if threat {
             walk = escape;
         }
-        if archer && d.reflection_left > 0. {
+        let reflecting = archer && (front_guard || d.telekinetic_guard());
+        // Detect the currently visible returning arrow's lane, not hidden RNG.
+        // Steer laterally to clear it; if the next contact is near, use a legal
+        // defensive action rather than holding bow release in that direction.
+        let return_flight = if archer {
+            self.arrows
+                .iter()
+                .filter(|a| a.reflected)
+                .filter_map(|a| {
+                    let v = self.p - a.pos;
+                    let along = v.dot(a.direction);
+                    let side = (v - a.direction * along).len();
+                    (along >= 0.0 && side < 0.7 && along < a.remaining + 0.5)
+                        .then_some((a, a.delay + along / 11.0))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        } else {
+            None
+        };
+        if let Some((a, _)) = return_flight {
+            let side = V(-a.direction.1, a.direction.0);
+            let d1 = (self.p + side * 1.6).inside().dist(self.p);
+            let d2 = (self.p - side * 1.6).inside().dist(self.p);
+            walk = if d1 > d2 { side } else { -side };
+        } else if archer && d.reflection_left > 0. {
             walk = (tangent + toward * (dist - 3.8).clamp(-0.6, 0.6)).unit();
         }
         if !pool_danger {
@@ -739,7 +763,7 @@ impl Arena {
             dist <= 1.65 && walk.zero()
         };
         let mut keys = Keys {
-            light: able_to_attack && !threat,
+            light: able_to_attack && !threat && !reflecting && return_flight.is_none(),
             ..Keys::default()
         };
         let new_defense = self.defense_for != Some((pose, self.pose_instance));
@@ -782,9 +806,32 @@ impl Arena {
             keys.light = false;
             walk = self.escape(pose, DODGE_DISTANCE);
         }
+        if let Some((_, arrival)) = return_flight {
+            if arrival <= 0.20
+                && d.player.can_dodge()
+                && d.dodge_left <= 0.0
+                && d.stamina >= d.dodge_cost()
+            {
+                keys.dodge = true;
+                keys.parry = false;
+                keys.light = false;
+            } else if arrival <= 0.15
+                && d.parry_left <= 0.0
+                && (d.player.free() || d.can_cancel_parry())
+            {
+                keys.parry = true;
+                keys.dodge = false;
+                keys.light = false;
+            }
+        }
         // Enemy threat owns priority even if the current action cannot cancel.
         let mut ultimate = false;
-        if !threat && !keys.parry && !keys.dodge && self.tactic == Tactic::Rotation {
+        if !threat
+            && return_flight.is_none()
+            && !keys.parry
+            && !keys.dodge
+            && self.tactic == Tactic::Rotation
+        {
             let open = d.boss_open();
             let qready = d.dash_left <= 0.
                 && ready(d.player, Link::Q)
@@ -809,6 +856,7 @@ impl Arena {
                 walk = V(0., 0.);
                 keys.light = false;
             } else if eready
+                && !reflecting
                 && (open
                     || front_guard && !archer
                     || marked
@@ -1587,10 +1635,16 @@ mod harness_tests {
             build(FighterClass::Archer, Tier::Starter)
                 .create(FighterClass::Archer, Encounter::Bastion),
             Tactic::Basic,
-            Controller::Revised,
+            Controller::Initial,
         );
-        for _ in 0..(60 * 245) {
-            a.step();
+        // A stationary, unguarded opponent at melee range must actually die.
+        // Do not assume a smarter diagnostic controller will still lose.
+        for _ in 0..(60 * 90) {
+            a.d.input(Keys::default());
+            a.d.tick(DT, 1.4, 1.0);
+            if a.d.lost {
+                break;
+            }
         }
         assert!(a.d.lost && !a.d.won);
         assert_eq!(a.d.player_hp, 0);

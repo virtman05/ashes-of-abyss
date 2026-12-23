@@ -6,6 +6,7 @@ edition = "2021"
 [features]
 # Also compile the exact checkpoint serde codec in the tiny native test crate.
 checkpoint-codec = []
+group-core = []
 
 [dependencies]
 

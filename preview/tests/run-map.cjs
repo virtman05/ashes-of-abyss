@@ -756,8 +756,8 @@ call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"equipment"
 call(ui,"chooseClass","archer");assert.equal(state(ui).weapon,"recurve");
 const beforePreview=state(ui);call(ui,"compareItem","longbow");
 assert.deepEqual(state(ui),beforePreview);assert.equal(ui.el["#compare-equip"].disabled,true);
-assert.deepEqual(json(ui.value('compareStats({...run,weapon:"longbow"}).slice(-4).map(x=>x[1])')),[9,12,48,14]);
-assert.deepEqual(json(ui.value('compareStats(run).slice(-4).map(x=>x[1])')),[7,9,43,14]);
+assert.deepEqual(json(ui.value('compareStats({...run,weapon:"longbow"}).slice(-5).map(x=>x[1])')),[9,0.34,12,48,14]);
+assert.deepEqual(json(ui.value('compareStats(run).slice(-5).map(x=>x[1])')),[7,0.24,9,43,14]);
 call(ui,"setCampPane","talents");assert.equal(ui.value("screen"),"map");
 call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(ui.el["#camp-nav"].hidden,true);
 call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"route");
@@ -843,3 +843,40 @@ console.log("PASS: verified reward metadata and rare/equip/dismantle feedback, r
  assert.equal(resume.value('enemyHpFor("north-gate",run)'),108);
 }
 console.log("PASS: 32 seeds span all cache bonuses and rare merchant variants; preview matches actual accrual, no reroll/replay, old fixed saves and NG+/checkpoint preserve contracts");
+
+// Eight build guides only preview actual gear/technique/talent identifiers.
+// They never grant loot, change route or spend points; test fixtures represent
+// an already-earned progression state for each class, not played victories.
+{
+ const fresh=setup([]);
+ const plans=json(fresh.value("buildPlans"));
+ assert.equal(Object.keys(plans).length,4);
+ for(const fighter of Object.keys(plans)){
+  call(fresh,"chooseClass",fighter);
+  const original=state(fresh),persisted=fresh.store.get(initialV4);
+  assert.equal(plans[fighter].length,2);
+  assert.notDeepEqual(plans[fighter][0].kit,plans[fighter][1].kit);
+  for(const [index,plan] of plans[fighter].entries()){
+   call(fresh,"selectBuild",index);
+   assert.deepEqual(state(fresh),original);
+   assert.equal(fresh.store.get(initialV4),persisted);
+   assert.equal(plan.rotation.length,3);assert(plan.strength.length&&plan.weakness.length);
+   for(const kind of ["weapon","armor","head","hands","feet"]){
+    assert.equal(fresh.value('allowedClass(run.fighter,equipment['+JSON.stringify(kind)+']['+JSON.stringify(plan.kit[kind])+'])'),true);
+   }
+   assert.equal(fresh.value('allowedClass(run.fighter,techniques['+JSON.stringify(plan.kit.technique)+'])'),true);
+   const ids=new Set();
+   for(const node of plan.talents){if(node%2)assert(ids.has(node-1));ids.add(node);}
+   assert(plan.talents.length<=10);
+   const fixture={campaign:2,routeVersion:2,routeSeed:"12345678",fighter,path:["north-gate","risk-ash-duelist","marsh-ambush","risk-iron-guardian","ruin-elite"],inventory:[plan.kit.equipped],...plan.kit,talents:plan.talents.reduce((mask,node)=>mask|(1<<node),0)};
+   const equipped=setup([[initialV4,JSON.stringify(fixture)]]);
+   const analysis=json(equipped.value('buildAnalysis(run,buildPlans[run.fighter]['+index+'])'));
+   assert.equal(analysis.ready,analysis.total,"canonical normalization accepts every recommended kit");
+   assert.equal(analysis.missing,0);assert.equal(analysis.blocked,0);
+   assert.equal(state(equipped).equipped,plan.kit.equipped);
+  }
+  call(fresh,"setCampPane","equipment");call(fresh,"jumpBuild","talents");
+  assert.equal(fresh.value("campPane"),"talents");assert.deepEqual(state(fresh),original);
+ }
+}
+console.log("PASS: eight distinct read-only build plans, valid class/slot/technique and talent prerequisites, complete kit normalization, no gear/point/save mutation");

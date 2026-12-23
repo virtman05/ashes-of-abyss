@@ -53,3 +53,7 @@ Starter Eirin Bastion still dies to returned arrows; upgraded Eirin wins mini in
 140 native tests passed including held shooting Normal/Pierce/Volley into roll (same stamina/CD; no phantom arrow; no reset on repeated hold), independent C backstep cooldown; both C class cost and roll cancel tests; real dodge timing/immunity; no cooldown spam; death terminal with actual reflected Archer damage. Two 48-case control policies repeat byte-identically at 900s. Native regression log final-tests.log. Raw paired baseline-final.csv, final.csv, extended.csv; replay CSV in repro/. No actual browser claimed for this candidate.
 
 Raw CSV: tests/combat-matrix-data/baseline-final.csv, final.csv, extended.csv. Earlier checkpoint-only cases are retained with the e1a54adce prefix.
+
+**Later tactical pass:** see TACTICAL_BALANCE.md; new paired results use a
+reflect-aware controller and actual counter/weapon adjustments. Values
+above are retained as historical evidence, not the current combat numbers.

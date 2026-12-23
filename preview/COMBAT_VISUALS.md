@@ -67,3 +67,19 @@ animation event or encounter rule changes. Runtime acceptance pending.
 - Skill FX are tied to real attack contacts/actual projectile release;
   see SKILL_FX_REPORT.md. New ground fractures, glyphs and bow wake are
   bounded effects with low/mobile budgets. Combined WASM typecheck passed.
+
+## Browser acceptance for the defensive follow-up
+Exact CI 04a1087f, run 51223486093, artifact 17616652788 SHA-256
+d40a8a43984c8f734e3cd3aa62d83591d2a92cca168c8651f41277219299dd4d:
+real Chromium keyboard attack → roll → next attack → C for every class,
+Eirin X held throughout the roll. All four spent 26 stamina, displaced
+over 1.9m, and activated their own authored roll and defense clips.
+Attack-to-roll delay in game time 0.020–0.099s, then next attack-to-C 0.050s.
+Samurai, Barbarian, Eirin, Mage preserved full HP in this brief practice.
+This is real input/animation evidence, not boss endurance or device FPS.
+
+## Environment refinement
+Two original small architecture textures (masonry and cloth sigil) replace
+plain wall/banner faces, using no external artwork. Shared chamfered armor
+block gives boss plates and weapons beveled edges with 44 triangles rather
+than adding per-part meshes/entities; original rig and collision unchanged.

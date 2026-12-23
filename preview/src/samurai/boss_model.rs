@@ -1,8 +1,99 @@
 //! Original low-poly enemy bodies built around the existing animated skeleton.
 //! No player meshes are reused: each encounter has its own silhouette and attachments.
 use super::super::duel::Duel;
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    render::{render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
+};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+
+/// A single reusable chamfered unit block for armor, jaw and weapon pieces.
+/// 44 flat-shaded triangles, no extra entities, no gameplay/collider changes.
+/// Face orientation is checked against the actual outward direction.
+fn armor_block() -> Mesh {
+    let outer = 0.5;
+    let inner = 0.415;
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let mut poly = |mut points: Vec<Vec3>, outward: Vec3| {
+        if (points[1] - points[0])
+            .cross(points[2] - points[0])
+            .dot(outward)
+            < 0.0
+        {
+            points.reverse();
+        }
+        let n = outward.normalize_or_zero().to_array();
+        for j in 1..points.len() - 1 {
+            for p in [points[0], points[j], points[j + 1]] {
+                positions.push(p.to_array());
+                normals.push(n);
+            }
+        }
+    };
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+    let signs = [-1.0, 1.0];
+    for a in 0..3 {
+        let b = (a + 1) % 3;
+        let c = (a + 2) % 3;
+        for sign in signs {
+            let face = axes[a] * sign;
+            let center = face * outer;
+            poly(
+                vec![
+                    center - axes[b] * inner - axes[c] * inner,
+                    center + axes[b] * inner - axes[c] * inner,
+                    center + axes[b] * inner + axes[c] * inner,
+                    center - axes[b] * inner + axes[c] * inner,
+                ],
+                face,
+            );
+        }
+    }
+    for a in 0..3 {
+        for b in a + 1..3 {
+            let c = 3 - a - b;
+            for sa in signs {
+                for sb in signs {
+                    let va = axes[a] * sa;
+                    let vb = axes[b] * sb;
+                    let p = va * outer + vb * inner;
+                    let q = va * inner + vb * outer;
+                    poly(
+                        vec![
+                            p - axes[c] * inner,
+                            q - axes[c] * inner,
+                            q + axes[c] * inner,
+                            p + axes[c] * inner,
+                        ],
+                        va + vb,
+                    );
+                }
+            }
+        }
+    }
+    for x in signs {
+        for y in signs {
+            for z in signs {
+                poly(
+                    vec![
+                        Vec3::new(x * outer, y * inner, z * inner),
+                        Vec3::new(x * inner, y * outer, z * inner),
+                        Vec3::new(x * inner, y * inner, z * outer),
+                    ],
+                    Vec3::new(x, y, z),
+                );
+            }
+        }
+    }
+    debug_assert_eq!(positions.len(), 44 * 3);
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Form {
@@ -116,7 +207,7 @@ impl Sculpt {
             mats.add(StandardMaterial {
                 base_color: Color::srgb(c[0], c[1], c[2]),
                 metallic,
-                perceptual_roughness: 0.73,
+                perceptual_roughness: if metallic > 0.2 { 0.56 } else { 0.80 },
                 emissive: if emissive {
                     Color::srgb(c[0], c[1], c[2]).to_linear() * 1.4
                 } else {
@@ -127,7 +218,7 @@ impl Sculpt {
         };
         Self {
             f,
-            box_mesh: meshes.add(Cuboid::new(1., 1., 1.)),
+            box_mesh: meshes.add(armor_block()),
             ball: meshes.add(Sphere::new(0.5).mesh().uv(10, 6)),
             cylinder: meshes.add(Cylinder::new(0.5, 1.).mesh().resolution(8)),
             cone: meshes.add(

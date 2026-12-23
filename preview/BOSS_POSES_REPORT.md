@@ -11,3 +11,12 @@ Integrated 0.63-dev snapshot; isolated implementation, no publication. Changes o
 Rust maps normalized impact frames to the existing action contacts; three Queen/Eater contacts at 1.15, 1.75, 2.35 over 2.73s use exact authored fractions. No combat timings, inputs, damage, HP, progression, pathing or collision changed. No additional mesh data in GLB; size 1,269,176 bytes.
 
 Verification: existing and new standard library clip checker passed, including exported bone world-space FK, shield normal toward +Z and center in front, grounded maul/stuck head, Queen meteor staff direction and Nova, Hunter claw sockets. Old curves bit-identical. Cargo check offline wasm32 wasm-release passed (one pre-existing Surface::Metal dead-code warning). tests/boss-pose-browser.cjs has syntax check and is intended for final integrated build; no local actual browser run / screenshot because root requested no separate production rebuild. Actual browser and physical mobile visual acceptance not claimed.
+
+Combined local build (49 clips, preceding later contact FX changes) real
+Chromium training smoke passed: BastionBrace phase II at t=.991s,
+BastionCharge phase III at .820s, QueenSeal phase I at .956s,
+QueenMeteor phase II at 1.459s. All were actual selected enemy clips
+with the real practice loop; no damage or phase injection. Browser screen
+capture latency means several screenshots present a subsequent pose;
+QueenMeteor screenshot remained in MeteorRain. This proves clip selection
+and actual rendering, not full campaign phase transitions or phone FPS.

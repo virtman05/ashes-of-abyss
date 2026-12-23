@@ -849,7 +849,7 @@ pub(super) fn alternate_heavy_contact(
     radius: f32,
     rich: bool,
 ) -> bool {
-    use super::duel::Technique::*;
+    use super::duel::Technique::{ForwardFracture, LunarCleave, VoidNova};
     let yaw = facing.x.atan2(facing.z);
     let floor = center.with_y(0.065);
     match technique {

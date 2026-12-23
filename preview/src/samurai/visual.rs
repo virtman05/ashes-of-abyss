@@ -1167,7 +1167,7 @@ fn attach_talisman(
 // Retimed existing full-body authored actions. Contact fractions come
 // from tools/author_combat_clips.py and remain tied to the real 0.59s hit.
 fn alternate_heavy_clip(technique: super::duel::Technique) -> Option<(&'static str, f32)> {
-    use super::duel::Technique::*;
+    use super::duel::Technique::{ForwardFracture, LunarCleave, VoidNova};
     match technique {
         LunarCleave => Some(("ObsidianCleave", 0.63)),
         ForwardFracture => Some(("CoffinChop", 0.60)),

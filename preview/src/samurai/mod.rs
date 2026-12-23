@@ -1395,6 +1395,8 @@ fn update_duel(
             ax,
             az,
             d.bastion_stuck,
+            d.posture_value(),
+            d.posture_broken(),
         );
     }
     if music_battle {
@@ -1433,7 +1435,7 @@ fn update_duel(
             // Phase III warnings are emitted once on pose entry below, even
             // when the frame's outcome cue is a simultaneous player hit.
             Cue::CloseWarning(1) | Cue::CleaveWarning if king_chain_owns_warning => {}
-            Cue::Parry | Cue::ShieldBreak => web::duel_sound("parry"),
+            Cue::StanceBreak | Cue::Parry | Cue::ShieldBreak => web::duel_sound("parry"),
             Cue::Block(_) | Cue::ShieldBlock => web::duel_sound("block"),
             Cue::ShieldRaise => web::duel_sound("bastion-guard"),
             Cue::CastWarning => web::duel_sound("cast-warning"),

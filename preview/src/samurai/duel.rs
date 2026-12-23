@@ -57,6 +57,8 @@ pub enum Cue {
     StalkerOpen,
     EliteOpen,
     ElitePhase,
+    StanceBreak,
+    StanceFinisher(u8),
     Miss,
     Light(u8, u8),
     Dash(u8),
@@ -1087,6 +1089,22 @@ enum DamageKind {
     Fire,
 }
 
+/// Earned pressure on an individual opponent, never shared between fights.
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+struct Posture {
+    strain: u8,
+    rest: f32,
+}
+impl Posture {
+    fn is_empty(&self) -> bool {
+        self.strain == 0 && self.rest == 0.0
+    }
+}
+
 #[derive(Clone)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
@@ -1139,6 +1157,11 @@ pub struct Duel {
     combo_hits: u8,
     pub player_hp: u8,
     pub target_hp: u16,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "Posture::is_empty")
+    )]
+    posture: Posture,
     pub practice_phase: u8,
     pub combat_time: f32,
     pub stalker: bool,
@@ -1261,6 +1284,7 @@ impl Default for Duel {
             combo_hits: 0,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
+            posture: Posture::default(),
             practice_phase: 1,
             combat_time: 0.0,
             stalker: false,
@@ -2579,7 +2603,59 @@ impl Duel {
             .then(|| (self.target_action_duration() - self.target.elapsed).max(0.0))
     }
 
+    /// Pilot for Bone Executioner and Grave Warden; ordinary enemies,
+    /// other boss identities and the group sentinel retain existing rules.
+    pub fn posture_enabled(&self) -> bool {
+        self.executioner() || self.mini && self.elite && !self.chapter2
+    }
+    pub fn posture_value(&self) -> u8 {
+        self.posture.strain
+    }
+    pub fn posture_broken(&self) -> bool {
+        self.posture.strain == 100 && self.target.pose == Move::Countered
+    }
+    pub fn posture_remaining(&self) -> Option<f32> {
+        self.posture_broken()
+            .then(|| (2.4 - self.target.elapsed).max(0.0))
+    }
+    fn posture_skill(cue: Cue) -> bool {
+        matches!(
+            cue,
+            Cue::Dash(_) | Cue::Heavy(_) | Cue::Arrow(Shot::Pierce | Shot::Volley, _)
+        )
+    }
+    fn tick_posture(&mut self, dt: f32) {
+        if self.posture.strain == 0 || self.posture_broken() {
+            return;
+        }
+        self.posture.rest = (self.posture.rest - dt).max(0.0);
+        if self.posture.rest == 0.0 {
+            self.posture.strain = self.posture.strain.saturating_sub(3);
+            if self.posture.strain > 0 {
+                self.posture.rest = 0.30;
+            }
+        }
+    }
+    fn earn_posture(&mut self, gain: u8) -> bool {
+        if !self.posture_enabled() || gain == 0 || self.won || self.lost || self.posture_broken() {
+            return false;
+        }
+        self.posture.strain = self.posture.strain.saturating_add(gain).min(100);
+        self.posture.rest = 4.0;
+        if self.posture.strain == 100 {
+            self.posture.rest = 0.0;
+            self.target = Action::new(Move::Countered);
+            self.target_wait = 0.40;
+            self.target_missed = false;
+            return true;
+        }
+        false
+    }
+
     fn target_action_duration(&self) -> f32 {
+        if self.posture_broken() {
+            return 2.4;
+        }
         if self.mini
             && (self.mage || self.elite && !self.chapter2)
             && self.target.pose == Move::Countered
@@ -3527,6 +3603,7 @@ impl Duel {
     fn damage_target(&mut self, damage: u8) -> Option<Cue> {
         self.target_hp = self.target_hp.saturating_sub(u16::from(damage));
         if self.target_hp == 0 {
+            self.posture = Posture::default();
             self.won = true;
             self.king_core = false;
             self.rot_pools = [RotPool::default(); 3];
@@ -3549,6 +3626,7 @@ impl Duel {
             }
             self.elite_phase_two = true;
             self.elite_pattern = 0;
+            self.posture = Posture::default();
             if self.mini || self.boss {
                 self.player_hp = self
                     .player_hp
@@ -3936,6 +4014,9 @@ impl Duel {
             return None;
         }
         self.tick_player_timers(dt);
+        self.tick_posture(dt);
+        let phase_before = self.boss_phase;
+        let mut posture_gain = 0_u8;
         let recovery_rate = if (self.boss || self.mini) && self.target.free() {
             1.25
         } else {
@@ -4019,6 +4100,12 @@ impl Duel {
                     if counter {
                         self.riposte_left = 0.0;
                     }
+                    let finisher = self.posture_broken() && Self::posture_skill(cue);
+                    let damage = if finisher {
+                        (u16::from(damage) * 3 / 2).min(255) as u8
+                    } else {
+                        damage
+                    };
                     let cue = match cue {
                         Cue::Light(n, _) => Cue::Light(n, damage),
                         Cue::Dash(_) => Cue::Dash(damage),
@@ -4030,7 +4117,25 @@ impl Duel {
                     self.apply_confirmed_player_contact(cue);
                     if let Some(result) = self.damage_target(damage) {
                         outcome = Some(result);
+                    } else if finisher {
+                        // One actual Q/E hit spends the earned window. Use the
+                        // existing authored skill; a unique execution clip is
+                        // a later visual milestone, not fabricated here.
+                        self.posture = Posture::default();
+                        self.target = Action::new(Move::Open);
+                        self.target_wait = 0.40;
+                        self.target_missed = false;
+                        outcome = Some(Cue::StanceFinisher(damage));
                     } else {
+                        if Self::posture_skill(cue) {
+                            posture_gain = posture_gain.saturating_add(
+                                if matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _)) {
+                                    12
+                                } else {
+                                    7
+                                },
+                            );
+                        }
                         // King's stance absorbs ordinary stagger; the player must respect attacks.
                         // Phase transitions, parries, and a timed heavy interrupt remain real openings.
                         if (!(self.boss || self.mini)
@@ -4189,6 +4294,7 @@ impl Duel {
                     // Geometric escapes and parries still end the close chain.
                     self.target_missed = (self.stalker || self.elite || self.mini) && close != 1;
                     self.apply_confirmed_evade();
+                    posture_gain = posture_gain.saturating_add(20);
                     outcome = Some(Cue::DodgeAvoided);
                 } else if self.class == FighterClass::Barbarian
                     && !area
@@ -4214,6 +4320,9 @@ impl Duel {
                     outcome = Some(
                         self.resolve_confirmed_barbarian_block(direct, self.mini || self.boss),
                     );
+                    if !self.lost {
+                        posture_gain = posture_gain.saturating_add(25);
+                    }
                     if self.mini && self.elite && !self.chapter2 && !self.lost {
                         self.target = Action::new(Move::Countered);
                         self.target_wait = 0.30;
@@ -4230,6 +4339,7 @@ impl Duel {
                     self.target = Action::new(Move::Countered);
                     self.target_wait = 0.30;
                     self.apply_confirmed_samurai_parry(self.mini || self.boss);
+                    posture_gain = posture_gain.saturating_add(30);
                     outcome = Some(Cue::Parry);
                 } else {
                     let damage = if cleave {
@@ -4282,6 +4392,9 @@ impl Duel {
                         ward,
                         self.mini || self.boss,
                     ));
+                    if ward && !self.lost {
+                        posture_gain = posture_gain.saturating_add(16);
+                    }
                 }
             } else if lunge || close != 0 {
                 self.target_missed = true;
@@ -4324,6 +4437,16 @@ impl Duel {
                     && across > CLEAVE_HALF_WIDTH
                 {
                     self.dash_left = 0.0;
+                    posture_gain = posture_gain.saturating_add(22);
+                } else if area
+                    && self.mini
+                    && self.elite
+                    && !self.chapter2
+                    && hit_distance > reach
+                    && hit_distance <= reach + 0.30
+                {
+                    // A measured edge escape is a positional counter.
+                    posture_gain = posture_gain.saturating_add(18);
                 }
                 self.target_missed = self.melee_boss();
                 outcome = Some(Cue::AreaBlast);
@@ -4346,6 +4469,9 @@ impl Duel {
                     self.target_wait = if self.elite_phase_two { 0.60 } else { 0.88 };
                 }
                 let state = self.target.pose;
+                if self.posture_broken() {
+                    self.posture = Posture::default();
+                }
                 if state == Move::Retreat || state == Move::Open {
                     self.target_wait = if (self.boss || self.mini) && self.boss_phase == 3 {
                         0.20
@@ -4603,6 +4729,11 @@ impl Duel {
                     });
                 }
             }
+        }
+        if self.won || self.lost {
+            self.posture = Posture::default();
+        } else if self.boss_phase == phase_before && self.earn_posture(posture_gain) {
+            outcome = Some(Cue::StanceBreak);
         }
         if self.player.pose != Move::Heavy {
             self.rage_surge = false;
@@ -9335,6 +9466,12 @@ impl Duel {
             || !(0.0..=172800.0).contains(&self.combat_time)
             || !(1..=3).contains(&self.boss_phase)
             || self.elite_pattern > 3
+            || self.posture.strain > 100
+            || !(0.0..=4.0).contains(&self.posture.rest)
+            || (!self.posture_enabled() && !self.posture.is_empty())
+            || (self.posture.strain == 100 && (!self.posture_broken() || self.posture.rest != 0.0))
+            || (self.posture.strain == 0 && self.posture.rest != 0.0)
+            || ((self.won || self.lost) && !self.posture.is_empty())
             || self.shield_pattern > 2
             || self.rage > 100
             || !(0.0..=100.0).contains(&self.mana)
@@ -10379,5 +10516,121 @@ mod astra_pr2_complement_tests {
         assert_eq!(k.target.elapsed, 0.0);
         assert_eq!(k.player_hp, hp);
         assert_eq!(k.active_boss_warning(), Some(Cue::CleaveWarning));
+    }
+}
+
+#[cfg(test)]
+mod posture_tests {
+    use super::*;
+    fn bone() -> Duel {
+        let mut d = Duel::new(false).with_mini(true);
+        assert!(d.posture_enabled());
+        d.target_wait = 100.;
+        d
+    }
+    fn contact(d: &mut Duel, pose: Move, t: f32, distance: f32) -> Option<Cue> {
+        d.player = Action::new(pose);
+        d.player.elapsed = t - 0.005;
+        d.tick(0.01, distance, 1.)
+    }
+    #[test]
+    fn only_confirmed_skill_and_defense_build_posture() {
+        let mut d = bone();
+        contact(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        assert_eq!(d.posture_value(), 0);
+        contact(&mut d, Move::Heavy, HEAVY_CONTACT, 9.0);
+        assert_eq!(d.posture_value(), 0);
+        contact(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(d.posture_value(), 12);
+        contact(&mut d, Move::Dash, 0.235, 1.3);
+        assert_eq!(d.posture_value(), 19);
+        let mut coffin = Duel::new(false).with_elite_guard(true).with_mini(true);
+        coffin.target = Action::new(Move::Windup);
+        coffin.target.elapsed = 0.565;
+        coffin.player = Action::new(Move::Parry);
+        coffin.player.elapsed = 0.12;
+        assert_eq!(coffin.tick(0.01, 1.4, 1.), Some(Cue::Parry));
+        assert_eq!(coffin.posture_value(), 30);
+        assert!(!Duel::new(false).posture_enabled());
+    }
+    #[test]
+    fn break_is_earned_and_miss_does_not_spend_finisher() {
+        let mut d = bone();
+        for _ in 0..8 {
+            contact(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        }
+        assert_eq!(d.posture_value(), 96);
+        assert_eq!(
+            contact(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3),
+            Some(Cue::StanceBreak)
+        );
+        assert!(d.posture_broken());
+        assert_eq!(d.posture_remaining(), Some(2.4));
+        assert_eq!(contact(&mut d, Move::Dash, 0.235, 9.), Some(Cue::Miss));
+        assert!(d.posture_broken());
+        let mut normal = d.clone();
+        normal.posture = Posture::default();
+        let hp = d.target_hp;
+        contact(&mut normal, Move::Dash, 0.235, 1.3);
+        let normal_damage = hp - normal.target_hp;
+        let cue = contact(&mut d, Move::Dash, 0.235, 1.3);
+        assert!(matches!(cue, Some(Cue::StanceFinisher(_))));
+        assert_eq!(hp - d.target_hp, normal_damage * 3 / 2);
+        assert_eq!(d.posture_value(), 0);
+        assert!(!d.posture_broken());
+    }
+    #[test]
+    fn projectile_ordinary_and_secondary_volley_do_not_stack_posture() {
+        let mut d = bone().with_class(FighterClass::Archer);
+        d.ranged_hit = Some((Shot::Normal, 1.));
+        d.tick(0.01, 4., 1.);
+        assert_eq!(d.posture_value(), 0);
+        d.ranged_hit = Some((Shot::Pierce, 1.));
+        d.tick(0.01, 4., 1.);
+        assert_eq!(d.posture_value(), 7);
+        d.ranged_hit = Some((Shot::Volley, 1.));
+        d.tick(0.01, 4., 1.);
+        assert_eq!(d.posture_value(), 19);
+        d.ranged_hit = Some((Shot::Volley, 1.));
+        d.ranged_followup = true;
+        d.tick(0.01, 4., 1.);
+        assert_eq!(d.posture_value(), 19);
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn broken_posture_roundtrip_and_legacy_zero_are_valid() {
+        let base = Duel::new(false).with_mini(true);
+        let mut d = base.clone();
+        let legacy = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        assert!(legacy.get("posture").is_none());
+        assert!(serde_json::from_value::<Duel>(legacy)
+            .unwrap()
+            .validates_checkpoint(&base));
+        d.earn_posture(100);
+        for _ in 0..15 {
+            d.tick(0.1, 4., 1.);
+        }
+        assert!(d.posture_broken());
+        assert!(d.validates_checkpoint(&base));
+        let raw = serde_json::to_string(&d.checkpoint_copy()).unwrap();
+        let mut restored: Duel = serde_json::from_str(&raw).unwrap();
+        assert!(restored.validates_checkpoint(&base));
+        assert_eq!(restored.posture_remaining(), d.posture_remaining());
+        for _ in 0..12 {
+            assert_eq!(restored.tick(0.1, 4., 1.), d.tick(0.1, 4., 1.));
+        }
+        assert_eq!(restored.posture_value(), 0);
+        assert!(restored.validates_checkpoint(&base));
+    }
+    #[test]
+    fn posture_decays_and_expired_window_cannot_be_spent() {
+        let mut d = bone();
+        d.earn_posture(25);
+        d.tick(4.1, 10., 1.);
+        assert_eq!(d.posture_value(), 22);
+        d.earn_posture(100);
+        d.tick(2.41, 10., 1.);
+        assert_eq!(d.posture_value(), 0);
+        assert!(!d.posture_broken());
     }
 }

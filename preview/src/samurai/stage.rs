@@ -26,6 +26,7 @@ pub(super) struct AreaRing {
 pub(super) enum Readout {
     Player,
     Target,
+    Posture,
     Cue,
     EnemyLocator,
     #[cfg(not(target_arch = "wasm32"))]
@@ -35,6 +36,7 @@ pub(super) enum Readout {
 pub(super) enum HealthBar {
     Player,
     Target,
+    Posture,
 }
 
 #[derive(Component)]
@@ -743,11 +745,12 @@ pub(super) fn setup(
         } else {
             1
         },
+        arena.duel.posture_enabled(),
         &assets.load("fonts/Carlito-Regular.ttf"),
     );
 }
 
-fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, font: &Handle<Font>) {
+fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font: &Handle<Font>) {
     let font_at = |font_size| TextFont {
         font: font.clone(),
         font_size,
@@ -843,6 +846,33 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, font: &Handle<Font>
                             }
                         }
                     });
+                    if !left && posture {
+                        col.spawn((
+                            Readout::Posture,
+                            Text::new(""),
+                            font_at(if mobile { 11. } else { 14. }),
+                            TextColor(Color::srgb(0.90, 0.79, 0.42)),
+                        ));
+                        col.spawn((
+                            Node {
+                                width: Val::Percent(100.),
+                                height: Val::Px(5.),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.21, 0.18, 0.21)),
+                        ))
+                        .with_children(|back| {
+                            back.spawn((
+                                HealthBar::Posture,
+                                Node {
+                                    width: Val::Percent(0.),
+                                    height: Val::Percent(100.),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.98, 0.76, 0.27)),
+                            ));
+                        });
+                    }
                 });
             }
         });
@@ -850,7 +880,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, font: &Handle<Font>
         .spawn((
             Node {
                 width: Val::Percent(100.),
-                top: Val::Px(if mobile { 78. } else { 68. }),
+                top: Val::Px((if mobile { 78. } else { 68. }) + if posture { 26. } else { 0. }),
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -913,6 +943,14 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, font: &Handle<Font>
 fn cue_text(cue: Cue) -> (String, Color) {
     match cue {
         Cue::Ready => ("Зал клинков".to_owned(), GOLD),
+        Cue::StanceBreak => (
+            "Стойка сломана · Q/E".to_owned(),
+            Color::srgb(1., 0.85, 0.35),
+        ),
+        Cue::StanceFinisher(hit) => (
+            format!("Контрудар · −{hit} HP"),
+            Color::srgb(1., 0.85, 0.35),
+        ),
         Cue::Windup => (
             "Замах! Парируй у вспышки".to_owned(),
             Color::srgb(1.0, 0.72, 0.32),
@@ -1458,6 +1496,10 @@ pub(super) fn update_view(
         Cue::Win
     } else if duel.lost {
         Cue::Loss
+    } else if duel.posture_broken() {
+        Cue::StanceBreak
+    } else if duel.cue_left > 0. && matches!(duel.cue, Cue::StanceFinisher(_)) {
+        duel.cue
     } else if let Some(warning) = duel.active_boss_warning() {
         warning
     } else if duel.target.pose == Move::Open {
@@ -1647,7 +1689,12 @@ pub(super) fn update_view(
             text = format!("Печать сорвана · контратака {:.1} с", remaining);
         }
     }
-    if duel.mini && duel.elite && !duel.chapter2 && duel.target.pose == Move::Countered {
+    if duel.mini
+        && duel.elite
+        && !duel.chapter2
+        && duel.target.pose == Move::Countered
+        && !duel.posture_broken()
+    {
         text = format!(
             "Стойка стража раскрыта · {:.1} с",
             (1.8 - duel.target.elapsed).max(0.0)
@@ -1732,6 +1779,9 @@ pub(super) fn update_view(
             text = format!("Уворот успешен · контратака {:.1} с", remaining);
         }
     }
+    if let Some(remaining) = duel.posture_remaining() {
+        text = format!("Стойка сломана · Q/E {:.1} с", remaining);
+    }
     if arena.campaign && ongoing == Cue::Loss {
         text = "Поражение · забег окончен".to_owned();
     }
@@ -1739,7 +1789,9 @@ pub(super) fn update_view(
         && !duel.lost
         && !matches!(
             ongoing,
-            Cue::AreaWindup
+            Cue::StanceBreak
+                | Cue::StanceFinisher(_)
+                | Cue::AreaWindup
                 | Cue::CleaveWarning
                 | Cue::NovaWarning
                 | Cue::EchoWarning
@@ -1878,6 +1930,13 @@ pub(super) fn update_view(
                 duel.max_hp()
             ),
             Readout::Target => format!("{enemy_name}{phase}  {}/{}", duel.target_hp, enemy_hp_max),
+            Readout::Posture => {
+                if duel.posture_broken() {
+                    "Стойка сломана".to_owned()
+                } else {
+                    format!("Стойкость {}/100", duel.posture_value())
+                }
+            }
             Readout::Cue => {
                 tint.0 = color;
                 text.clone()
@@ -2055,6 +2114,7 @@ pub(super) fn update_view(
         let (hp, max) = match kind {
             HealthBar::Player => (u16::from(duel.player_hp), u16::from(duel.max_hp())),
             HealthBar::Target => (duel.target_hp, enemy_hp_max),
+            HealthBar::Posture => (u16::from(duel.posture_value()), 100),
         };
         let width = Val::Percent(f32::from(hp) * 100. / f32::from(max));
         if node.width != width {

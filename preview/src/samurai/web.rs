@@ -918,8 +918,8 @@ export function duel_ultimate_hud(state) {
 }
 // Explicitly opt-in, read-only browser diagnostic stream. No game state is writable.
 export function duel_telemetry_enabled() { return window.__ashesTelemetry === true; }
-export function duel_telemetry(t,phase,playerHp,enemyHp,px,pz,ex,ez,stamina,playerPose,enemyPose,cue,incoming,miss,reflected,returnedHit,released,ultimateBits,periodic,anchorX,anchorZ,stuck) {
-    window.dispatchEvent(new CustomEvent("ashes-combat-telemetry",{detail:{t,phase,playerHp,enemyHp,px,pz,ex,ez,stamina,playerPose,enemyPose,cue,incoming,miss,reflected,returnedHit,released,ultimateBits,periodic,anchorX:Number.isFinite(anchorX)?anchorX:null,anchorZ:Number.isFinite(anchorZ)?anchorZ:null,stuck}}));
+export function duel_telemetry(t,phase,playerHp,enemyHp,px,pz,ex,ez,stamina,playerPose,enemyPose,cue,incoming,miss,reflected,returnedHit,released,ultimateBits,periodic,anchorX,anchorZ,stuck,posture,postureBroken) {
+    window.dispatchEvent(new CustomEvent("ashes-combat-telemetry",{detail:{t,phase,playerHp,enemyHp,px,pz,ex,ez,stamina,playerPose,enemyPose,cue,incoming,miss,reflected,returnedHit,released,ultimateBits,periodic,anchorX:Number.isFinite(anchorX)?anchorX:null,anchorZ:Number.isFinite(anchorZ)?anchorZ:null,stuck,posture,postureBroken}}));
 }
 export function duel_move_x() { return stickX; }
 export function duel_move_y() { return stickY; }
@@ -1013,6 +1013,8 @@ extern "C" {
         anchor_x: f32,
         anchor_z: f32,
         stuck: bool,
+        posture: u8,
+        posture_broken: bool,
     );
     pub fn duel_read_controls() -> u32;
     pub fn duel_move_x() -> f32;
@@ -1113,6 +1115,8 @@ pub fn duel_telemetry(
     _: u8,
     _: f32,
     _: f32,
+    _: bool,
+    _: u8,
     _: bool,
 ) {
 }

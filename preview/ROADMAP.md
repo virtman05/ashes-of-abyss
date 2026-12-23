@@ -101,8 +101,9 @@ randomized combat hazard system or server-verified echoes.
   entry/rewards; see GROUP_SCENE.md. Actual Samurai victory and Barbarian
   independent contacts, directional block and rage are verified in exact CI
   artifacts. Archer real projectile release, two-target E, C and held-fire
-  dodge verified in exact gated Chromium. Mage core 158 native tests; no
-  Mage renderer or group campaign accepted yet. Default
+  dodge verified in exact gated Chromium. Mage X/Q/E and C barrier verified in actual gated Chromium too.
+  All four standard classes tested; group campaign remains gated,
+  configured loadout factory and V2 structural codec now prepared. Default
   release builds omit the scene.
 - `echo-protocol/` strict anonymous NG+3 snapshot schema and authority boundary,
   no server, matching, rating or user data. No claim of online echoes.

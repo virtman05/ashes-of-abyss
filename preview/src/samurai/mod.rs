@@ -13,8 +13,8 @@ mod web;
 
 use bevy::{app::Animation, prelude::*, transform::TransformSystem};
 use duel::{
-    roll_distance, Armor, BossRelic, Cards, Cue, Duel, FighterClass, Gear, Keys, Kit, Move, Rune,
-    SetPiece, Shot, Talents, Technique, Weapon, DODGE_MOVEMENT,
+    roll_distance, Armor, BossRelic, Cards, Cue, Duel, EncounterConfig, FighterClass, Gear, Keys,
+    Kit, Move, PlayerLoadout, Rune, SetPiece, Shot, Talents, Technique, Weapon, DODGE_MOVEMENT,
 };
 
 pub use web::is_samurai;
@@ -108,6 +108,31 @@ struct Arena {
     reached_edges: u8,
 }
 
+/// Parse the same real class, gear and entry state for future encounter
+/// adapters. Only normal duels call this today; group training stays standard.
+fn player_loadout_from_web() -> PlayerLoadout {
+    PlayerLoadout {
+        gear: Gear::from_query(&web::duel_gear()),
+        class: FighterClass::from_query(&web::duel_class()),
+        technique: Technique::from_query(&web::duel_technique()),
+        weapon: Weapon::from_query(&web::duel_weapon()),
+        armor: Armor::from_query(&web::duel_armor()),
+        kit: Kit {
+            head: SetPiece::from_query(&web::duel_piece("head")),
+            hands: SetPiece::from_query(&web::duel_piece("hands")),
+            feet: SetPiece::from_query(&web::duel_piece("feet")),
+        },
+        cards: Cards::from_query(&web::duel_cards()),
+        boss_relic: BossRelic::from_query(&web::duel_piece("bossrelic")),
+        rune: Rune::from_query(&web::duel_piece("rune")),
+        talents: Talents::from_query(&web::duel_piece("talents")),
+        forge_weapon: web::duel_piece("forgeWeapon"),
+        forge_armor: web::duel_piece("forgeArmor"),
+        start_hp: web::duel_hp(),
+        ultimate_available: web::duel_ultimate_available(),
+    }
+}
+
 impl Default for Arena {
     fn default() -> Self {
         let practice = if web::is_campaign() {
@@ -116,36 +141,21 @@ impl Default for Arena {
             web::duel_piece("phase")
         };
         Self {
-            duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear()))
-                .with_class(FighterClass::from_query(&web::duel_class()))
-                .with_technique(Technique::from_query(&web::duel_technique()))
-                .with_equipment(
-                    Weapon::from_query(&web::duel_weapon()),
-                    Armor::from_query(&web::duel_armor()),
-                )
-                .with_kit(Kit {
-                    head: SetPiece::from_query(&web::duel_piece("head")),
-                    hands: SetPiece::from_query(&web::duel_piece("hands")),
-                    feet: SetPiece::from_query(&web::duel_piece("feet")),
-                })
-                .with_cards(Cards::from_query(&web::duel_cards()))
-                .with_boss_relic(BossRelic::from_query(&web::duel_piece("bossrelic")))
-                .with_rune(Rune::from_query(&web::duel_piece("rune")))
-                .with_talents(Talents::from_query(&web::duel_piece("talents")))
-                .with_forge(
-                    &web::duel_piece("forgeWeapon"),
-                    &web::duel_piece("forgeArmor"),
-                )
-                .with_elite_guard(web::is_elite())
-                .with_boss(web::is_boss())
-                .with_shield(web::is_shield())
-                .with_mage(web::is_mage())
-                .with_chapter2(web::is_chapter2(), web::is_queen())
-                .with_mini(web::is_mini())
-                .with_cycle(web::duel_ng())
-                .with_start_hp(&web::duel_hp())
-                .with_ultimate_available(web::duel_ultimate_available())
-                .with_practice_phase(&practice),
+            duel: Duel::configured(
+                player_loadout_from_web(),
+                EncounterConfig {
+                    stalker: web::is_stalker(),
+                    elite: web::is_elite(),
+                    boss: web::is_boss(),
+                    shield: web::is_shield(),
+                    mage: web::is_mage(),
+                    chapter2: web::is_chapter2(),
+                    queen: web::is_queen(),
+                    mini: web::is_mini(),
+                    cycle: web::duel_ng(),
+                    practice_phase: practice,
+                },
+            ),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,

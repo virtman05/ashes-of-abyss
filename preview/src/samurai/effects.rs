@@ -1530,6 +1530,48 @@ fn moon_crescent(blue: bool) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
 }
+/// A tapered cross-shaped trail rather than a solid fluorescent bar.
+/// +Z is the bright leading tip; the tail has zero alpha. Shared by the
+/// Archer charge specks and the actual timed sky-volley presentation.
+fn sky_streak_mesh() -> Mesh {
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let stops = [
+        (-0.50, 0.02, 0.0),
+        (-0.20, 0.27, 0.24),
+        (0.18, 0.50, 0.74),
+        (0.37, 0.30, 1.0),
+        (0.50, 0.012, 0.96),
+    ];
+    for axis in [Vec3::X, Vec3::Y] {
+        let n = axis.cross(Vec3::Z).normalize_or_zero().to_array();
+        for r in 0..stops.len() - 1 {
+            for (j, side) in [
+                (r, -1.0),
+                (r, 1.0),
+                (r + 1, 1.0),
+                (r, -1.0),
+                (r + 1, 1.0),
+                (r + 1, -1.0),
+            ] {
+                let (z, width, alpha) = stops[j];
+                positions.push((axis * width * side + Vec3::Z * z).to_array());
+                let gold = 0.76 + 0.24 * (z + 0.5);
+                colors.push([1.0, gold, 0.84 + 0.16 * (z + 0.5), alpha]);
+                normals.push(n);
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
 fn setup_ultimate_visuals(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -1538,7 +1580,12 @@ fn setup_ultimate_visuals(
 ) {
     let ring = meshes.add(Torus::new(0.94, 1.0));
     let core = meshes.add(Sphere::new(1.0).mesh().uv(14, 7));
-    let shards = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let shards = if class == FighterClass::Archer {
+        meshes.add(sky_streak_mesh())
+    } else {
+        meshes.add(Cuboid::new(1.0, 1.0, 1.0))
+    };
+    let thin_ring = (class == FighterClass::Archer).then(|| meshes.add(Torus::new(0.974, 1.0)));
     let crescent = if class == FighterClass::Samurai {
         Some(meshes.add(moon_crescent(true)))
     } else {
@@ -1569,6 +1616,24 @@ fn setup_ultimate_visuals(
         },
         Transform::IDENTITY,
     ));
+    let trail = (class == FighterClass::Archer).then(|| {
+        [
+            materials.add(StandardMaterial {
+                base_color: Color::srgba(0.25, 0.91, 0.66, 0.87),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            }),
+            materials.add(StandardMaterial {
+                base_color: Color::srgba(1.0, 0.86, 0.48, 0.90),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            }),
+        ]
+    });
     let main = make(materials, main);
     let accent = make(materials, accent);
     let shadow_mesh = (class == FighterClass::Archer).then(|| meshes.add(Circle::new(1.0)));
@@ -1590,7 +1655,9 @@ fn setup_ultimate_visuals(
             shadow_mesh.as_ref().unwrap().clone()
         } else if i < 2 && crescent.is_some() {
             crescent.as_ref().unwrap().clone()
-        } else if i < 2 || (class == FighterClass::Archer && i >= 28) {
+        } else if class == FighterClass::Archer && (i == 1 || i >= 28) {
+            thin_ring.as_ref().unwrap().clone()
+        } else if i < 2 {
             ring.clone()
         } else if i == 2 {
             core.clone()
@@ -1603,6 +1670,8 @@ fn setup_ultimate_visuals(
             Mesh3d(mesh),
             MeshMaterial3d(if i >= 32 {
                 shadow_material.as_ref().unwrap().clone()
+            } else if class == FighterClass::Archer && (3..28).contains(&i) {
+                trail.as_ref().unwrap()[i % 2].clone()
             } else if i % 2 == 0 {
                 main.clone()
             } else {
@@ -1947,7 +2016,7 @@ fn archer_spectacle(
             }
             if i == 2 {
                 tr.translation = target + Vec3::Y * (3.25 + 0.35 * (t * 4.0).sin());
-                tr.scale = Vec3::splat(0.48 + 0.20 * (t * 11.0).sin().abs());
+                tr.scale = Vec3::splat(0.28 + 0.12 * (t * 11.0).sin().abs());
                 return t < times.last().unwrap().0;
             }
             if i >= 28 {
@@ -1955,7 +2024,7 @@ fn archer_spectacle(
                     tr.translation = target + Vec3::Y * (3.5 + (i - 28) as f32 * 0.35);
                     tr.rotation = Quat::from_rotation_y(t * 4.0)
                         * Quat::from_rotation_z(0.32 * ((i - 28) as f32 * 2.0 - 1.0));
-                    tr.scale = Vec3::new(radius * 0.84, 1.4, radius * 0.84);
+                    tr.scale = Vec3::new(radius * 0.68, 0.9, radius * 0.68);
                     return t < times.last().unwrap().0 + 0.12;
                 }
                 if age < 0.0 || age > 0.29 {
@@ -1988,7 +2057,7 @@ fn archer_spectacle(
                             + radial * r * (0.75 + 0.25 * p)
                             + Vec3::Y * (0.22 + 3.45 * (1.0 - p).powf(1.2)),
                         dir,
-                        if i % 3 == 0 { 0.13 } else { 0.065 },
+                        if i % 3 == 0 { 0.12 } else { 0.075 },
                         length,
                     );
                     return true;

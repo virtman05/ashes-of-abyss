@@ -1,0 +1,137 @@
+# First real group campaign encounter: prerequisites, not shipped
+
+Current normal campaign owns one target. The optional group training proves a
+separate two-target scene; it has no campaign entry or reward. Do not expose it
+by changing the iframe query alone.
+
+## 1. Player setup
+
+`Duel::configured(PlayerLoadout, EncounterConfig)` moves the normal arena's
+initial construction into a pure helper. `samurai::player_loadout_from_web`
+collects the existing query fields without changing their meaning or the
+builder order. The group scene remains standard training. Later it can reuse
+the configured player with an inert ordinary target. NG and chapter-specific
+enemy HP/damage must be explicit per real group enemy; the inert target is
+never damaged or used to decide the result.
+
+## 2. One contact transaction
+
+Extract from `duel.rs::tick` the real confirmed-hit logic, not the entire
+single-target Duel per enemy. `take_player_contact` still consumes one attack
+contact. First determine actual qualified targets and each target's stance,
+defense or reflection. For confirmed leading contacts calculate the player
+transaction once (forge, crit, Execution, Mirror, Bastion, Crown/Eclipse,
+card cooldowns, technique/rage/mana/talent, combo, charge consumption). Apply
+its actual resulting damage to each qualified enemy with its local armor,
+guard/open and status effects. A miss or fully blocked cast must not proc.
+Subsequent arrow volley waves retain the single-target rule: no additional
+leading proc; each wave may hit/miss independently and one nearest actual body
+across its siblings receives damage. A group E may legitimately hurt two
+opponents, but cannot spend or refund its resources twice.
+
+Extract enemy-local rune stacks/ticks/timers, target marks, armor and recovery
+rather than letting `rune_hit`/`armored_contact_damage` read the sentinel
+Duel target. Each target has stable ID and independent effects. Ember can
+detonate one target's own burn without consuming another's; periodic damage
+must cease on that target's death, not jump to the remaining target.
+`advance_active` must use production defensive triggers (talent, gear,
+technique, stamina/mana/rage, typed damage and unblocked damage) once per
+actual enemy contact. Reuse shared movement amounts (normal and group have
+matching base rates today, but normal has Samurai F motion); retain stable
+body spacing and real warnings. Distinguish NG scaling from player setup.
+
+## 3. F and checkpoint
+
+Split `ultimate_tick` into one timed impact-bit consumption and target
+geometry checks. F uses one activation and one locked center/facing per cast.
+Once spent, even a miss or interrupt persists until the existing campaign
+cooldown rule clears it. Add actual F input/anim/hit evidence for each class
+before using loaded player gear. Never set the sentinel's `won` flag.
+
+Group snapshot version distinct from normal v1 (e.g. version 2 plus
+`encounterKind:"group"`). Include an immutable initial encounter descriptor,
+the one configured player, both stable enemy IDs/kinds/current and maximum
+HP/poses/locked headings/timers/attack token, next attacker and handoff grace,
+one shared facing/direction, locked spell and F centers/contact bits, and
+started/terminal state. Current `GroupTraining::validates_training_snapshot`
+intentionally accepts melee only; `flights` and `next_wave` are skipped by
+serde. Persist bounded flight waves with stable unique wave ID and original
+arrow index, shot, position and unit heading, remaining range, actual release
+socket Y (render-only), linked/followup/leading contact budget and any
+reflection identity. Persist next monotonically increasing wave ID. No Bevy
+Entity IDs. Rebuild visuals from saved waves by (wave,index), with the actual
+saved height, not `GroupArena.release_position.y` (which currently belongs to
+the newest launch). Validate count/range/IDs/bounds/finiteness, supported class,
+player and enemy immutable configuration versus initial, HP bounds and all
+contact/terminal invariants. Derive group victory from both enemies dead and
+player alive, defeat from player HP zero; sentinel target remains inert.
+
+Share existing child bridge functions:
+`duel_checkpoint_active/read/write/pause/can_run/entry_ready`,
+`duel_ultimate_used`, and `duel_result`. Before acknowledging initial ready,
+write validated snapshot; wait for parent start ack after all three rigs and
+canvas load. Force checkpoint at F activation, incoming/landed contact or
+terminal; ordinary frames use existing throttle. Terminal snapshot must
+persist before result post; emit exactly one result per live iframe. On
+resume verify base+spent F, freeze until Continue, restore active flight
+positions/timers, rebuild VFX and hide/reset transient presentation as needed.
+The training R reset remains only for direct training; hide/disable restart
+and R in campaign. Honor hidden-tab pause and storage/lease failure.
+
+## 4. Map integration only after previous stages pass
+
+Create one development `kind:"group"` encounter, e.g.
+`risk-gate-pair` on first risk lane replacing the initial north-gate only in
+new routeVersion 3. Preserve v1 and v2 paths, active visits and existing
+four-miniboss risk guarantee (new node is an ordinary group, not a fake
+mini-boss). Fresh routes may load version 3 after its tests; existing routes
+retain their original graph and checkpoints. Extend `emptyRun`,
+`normalize`, `modern/mapGraph/mapLayers`, `isCombat`, `routeRisk`,
+`countermeasure`, `combat/resumeVisit` and any graph/reward validation
+accordingly. Set expected encounter kind from node/graph, not arbitrary URL.
+
+Enable a group scene in a campaign iframe only when explicitly built with
+campaign support and same-origin run/group/node/visit/lease match active
+visit/fighter/NG; direct top-level `group-training` remains isolated.
+Add stable encounter kind/node to `web::context()` and parent message
+validation. `readCombatCheckpoint` currently V1 assumes
+`duel.won==(target_hp===0)`; discriminate normal vs group schema based on
+expected visit and derive group terminal from both recognized enemy HPs plus
+player state. Never fabricate target HP/won on sentinel to satisfy it.
+Reconcile spent F and carried wounds with the accepted terminal snapshot.
+Use existing `clearVisit`, reward, card and +30 gold transaction once only
+after actual terminal success; defeat yields no rewards; duplicate/stale
+messages do not advance. Before accepted start, back/startup failure can
+return safely; after start, abandon ends run (no repeat/reward).
+
+Local storage is structural recovery, not server anti-cheat. Existing bridge
+checks lease before writes, but multiple-tab check-then-set isn't atomic;
+if strengthening the group path, scope snapshot storage by lease (retain the
+prior snapshot until new lease has successfully claimed it), or use an
+explicit per-run lock where available. Always reject old lease messages.
+Don't claim security against malicious local scripts.
+
+## Test gate (separate test artifact, no Pages publication)
+
+- Native single-target parity: all four classes, normal and proc-heavy
+  builds, same real hits/resources/timers as Duel; prior single-target tests
+  unchanged. Two-target E both/one/neither in geometry, first death only not
+  terminal, one cost and regen clock, stable nearest tie-break. Leading volley
+  and followup independently contact/expire. Check all player-side procs once
+  and none on miss/blocked: Focus/Aftershock/Echo, Resonance/AshCircle, rage,
+  Execution, Mirror, Bastion, Crown/Eclipse, crit, talents/sets. Test enemy-local
+  Frost/Ember/death and simultaneous DOT death/reward once.
+- F all classes/bits/center/facing; miss/interrupt commits one charge. Snapshot
+  before/after each impact, active projectile, windup and recovery, dodge/C,
+  only one target dead, both-dead terminal. Restore frame-by-frame versus
+  uninterrupted simulation. Reject duplicate/unknown IDs, out-of-bounds or
+  non-finite flight data, overlong range, invalid action/contact or F bitmask,
+  inconsistent attack token, class/build/HP and terminal mismatch.
+- Exact gated browser with three real rigs, real inputs/contacts, reload
+  during active arrow/spell/one dead/partial HP/F spent, pause-resume and no
+  reward, desktop + mobile portrait/landscape (no physical FPS claim).
+- Finally real map browser: new v3 run → risk group → both dead → one reward →
+  next node carried HP/F rest. Wrong source/origin/encounter/schema/lease/class/
+  NG, first kill only, duplicate result, terminal reload, old v1/v2 active
+  visit, new lease stale write, startup error, pre-start exit vs started
+  abandon, unavailable storage. Keep old route exhaustive checks passing.

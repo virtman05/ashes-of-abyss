@@ -369,6 +369,7 @@ fn scene_ready(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut arena: ResMut<Arena>,
+    assets: Res<AssetServer>,
 ) {
     let scene = trigger.entity();
     let Ok(data) = pending.get(scene) else {
@@ -381,7 +382,7 @@ fn scene_ready(
         .flatten()
         .map(|form| {
             info!("Distinct enemy sculpture: {:?}", form);
-            boss_model::Sculpt::new(form, &mut meshes, &mut materials)
+            boss_model::Sculpt::new(form, &mut meshes, &mut materials, &assets)
         });
     let mut storm_parts = 0;
     let mut guard_parts = 0;

@@ -2,12 +2,13 @@
 //! created. The one standard fighter uses the existing input, contact and
 //! cooldown clock; separate enemy records own only their own geometry/HP/AI.
 //! This feature stays out of normal builds and is not connected to rewards,
-//! the map, equipment, talents or campaign saves. Archer flights are core-only.
-// Bevy exposes only gated standard melee training.
+//! the map, equipment, talents or campaign saves. Versioned core snapshots
+//! support all four standard training classes; no production persistence.
 #![cfg_attr(not(test), allow(dead_code))]
 use super::*;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+const MAX_FLIGHTS: usize = 8;
 const HANDOFF_GRACE: f32 = 0.60;
 const BODY_SEPARATION: f32 = 1.05;
 const STAGGER_TIME: f32 = 0.38;
@@ -179,6 +180,10 @@ pub struct FrameEvents {
 
 /// One rendered arrow. Siblings in a wave share a single damage budget.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct ArrowFlight {
     pub index: u8,
     pub position: Point,
@@ -186,8 +191,15 @@ pub struct ArrowFlight {
     pub remaining: f32,
 }
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct ArrowWave {
     pub id: u64,
+    pub origin: Point,
+    pub release_height: f32,
+    pub direction: Point,
     pub shot: Shot,
     pub linked: bool,
     pub followup: bool,
@@ -231,12 +243,10 @@ pub struct GroupTraining {
     active: Option<usize>,
     next_attacker: usize,
     grace: f32,
-    // Not serializable: current group training checkpoints are melee-only.
-    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
+    // A live wave owns one remaining contact budget; it is removed entirely on
+    // impact or expiry. next_wave is the monotonic high-water mark, not a cursor.
     flights: Vec<ArrowWave>,
-    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
     next_wave: u64,
-    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
     cast_center: Option<Point>,
 }
 impl Default for GroupTraining {
@@ -441,6 +451,17 @@ impl GroupTraining {
         position: Point,
         nock: Option<Point>,
     ) -> FrameEvents {
+        self.resolve_after_move_with_socket(dt, position, nock.map(|p| (p, 0.0)))
+    }
+
+    /// The height is presentation-only but belongs to each wave, not the last
+    /// release in the scene. The core-only planar caller supplies zero above.
+    pub fn resolve_after_move_with_socket(
+        &mut self,
+        dt: f32,
+        position: Point,
+        nock: Option<(Point, f32)>,
+    ) -> FrameEvents {
         let mut events = FrameEvents::default();
         if self.won() || self.lost() || !dt.is_finite() || dt <= 0.0 || !point_valid(position) {
             return events;
@@ -538,6 +559,9 @@ impl GroupTraining {
             }
             self.player.finish_player_action();
         }
+        if self.player.player.pose != Move::Heavy {
+            self.cast_center = None;
+        }
         if self.won() || self.lost() {
             self.flights.clear();
             self.player.released_shot = None;
@@ -550,11 +574,12 @@ impl GroupTraining {
         &mut self,
         shot: Shot,
         action: Action,
-        nock: Option<Point>,
+        nock: Option<(Point, f32)>,
         events: &mut FrameEvents,
     ) {
-        let Some(nock) = nock.filter(|p| {
+        let Some((nock, height)) = nock.filter(|(p, height)| {
             projectile_in_arena(p[0], p[1])
+                && (-1.0..=4.0).contains(height)
                 && length(sub(*p, self.player.player_location))
                     <= if self.player.class == FighterClass::Mage {
                         2.0
@@ -586,6 +611,9 @@ impl GroupTraining {
         let id = self.next_wave;
         self.flights.push(ArrowWave {
             id,
+            origin: nock,
+            release_height: height,
+            direction,
             shot,
             linked: action.linked,
             followup: shot == Shot::Volley && action.volley_waves > 1,
@@ -853,6 +881,16 @@ impl GroupTraining {
     /// and all enemy-local status effects are wired.
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn validates_training_snapshot(&self) -> bool {
+        matches!(
+            self.player.class,
+            FighterClass::Samurai | FighterClass::Barbarian
+        ) && self.validates_full_training_snapshot()
+    }
+
+    /// Version 2 only: V1 was an unexposed melee experiment and omitted even
+    /// the wave high-water mark. No storage or campaign path uses this codec.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn validates_full_training_snapshot(&self) -> bool {
         if self.version != VERSION
             || self.next_attacker >= 2
             || !(0.0..=HANDOFF_GRACE).contains(&self.grace)
@@ -866,10 +904,17 @@ impl GroupTraining {
             || self.player.won
             || self.player.target_hp != MAX_TARGET_HP
             || self.player.target.pose != Move::Idle
-            || !matches!(
-                self.player.class,
-                FighterClass::Samurai | FighterClass::Barbarian
-            )
+            || self.player.released_shot.is_some()
+            || self.won() && self.lost()
+            || (self.won() || self.lost())
+                && (!self.flights.is_empty() || self.cast_center.is_some())
+            || self.cast_center.is_some_and(|p| !point_valid(p))
+            || self.cast_center.is_some()
+                != (!self.won()
+                    && !self.lost()
+                    && self.player.class == FighterClass::Mage
+                    && self.player.player.pose == Move::Heavy)
+            || !self.validates_flights()
             || !self
                 .player
                 .validates_checkpoint(&Self::base_player().with_class(self.player.class))
@@ -889,6 +934,7 @@ impl GroupTraining {
                 || (e.hp == 0) != (e.pose == EnemyPose::Down)
                 || !(0.0..=1.15).contains(&e.recovery_for)
                 || e.pose == EnemyPose::Recovery && e.recovery_for < kind.recovery()
+                || e.recovery_contacted && e.pose != EnemyPose::Recovery
                 || matches!(e.pose, EnemyPose::Windup | EnemyPose::Recovery)
                     != (self.active == Some(i))
             {
@@ -902,6 +948,64 @@ impl GroupTraining {
             };
             if !(0.0..=limit).contains(&e.elapsed) {
                 return false;
+            }
+        }
+        true
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_flights(&self) -> bool {
+        if !matches!(self.player.class, FighterClass::Archer | FighterClass::Mage) {
+            return self.flights.is_empty() && self.next_wave == 0;
+        }
+        // Standard training only: no talent/gear fans, 1 or 3 siblings.
+        // Bound both allocation and IDs before a future caller accepts a save.
+        if self.flights.len() > MAX_FLIGHTS || self.next_wave > 2_000_000 {
+            return false;
+        }
+        let mut previous = 0;
+        let range = self.player.shot_range();
+        for w in &self.flights {
+            if w.id <= previous
+                || w.id > self.next_wave
+                || !projectile_in_arena(w.origin[0], w.origin[1])
+                || !(-1.0..=4.0).contains(&w.release_height)
+                || !unit_valid(w.direction)
+                || self.player.class == FighterClass::Mage && w.shot == Shot::Volley
+                || w.followup && w.shot != Shot::Volley
+            {
+                return false;
+            }
+            previous = w.id;
+            let angles: &[f32] = if w.shot == Shot::Volley {
+                &[-0.28, 0., 0.28]
+            } else {
+                &[0.]
+            };
+            if w.arrows.is_empty() || w.arrows.len() > angles.len() {
+                return false;
+            }
+            let mut last_index = None;
+            let remaining = w.arrows[0].remaining;
+            for a in &w.arrows {
+                let Some(angle) = angles.get(a.index as usize) else {
+                    return false;
+                };
+                if last_index.is_some_and(|i| a.index <= i)
+                    || !(0.0..=range).contains(&a.remaining)
+                    || a.remaining == 0.0
+                    || (a.remaining - remaining).abs() > 0.001
+                    || !projectile_in_arena(a.position[0], a.position[1])
+                    || !unit_valid(a.heading)
+                    || length(sub(a.heading, rotate_heading(w.direction, *angle))) > 0.001
+                    || length(sub(
+                        a.position,
+                        add(w.origin, mul(a.heading, range - a.remaining)),
+                    )) > 0.003
+                {
+                    return false;
+                }
+                last_index = Some(a.index);
             }
         }
         true
@@ -1316,6 +1420,9 @@ mod tests {
         };
         g.flights.push(ArrowWave {
             id: 1,
+            origin: a.position,
+            release_height: 0.,
+            direction: FORWARD,
             shot: Shot::Volley,
             linked: false,
             followup: false,
@@ -1674,6 +1781,7 @@ mod tests {
         assert_eq!(hit.hits, [0, 9]);
         assert!(g.won());
         assert_eq!(g.enemies[1].pose, EnemyPose::Down);
+        assert!(g.validates_full_training_snapshot());
         let time = g.player.combat_time;
         g.step(
             DT,
@@ -1815,6 +1923,149 @@ mod tests {
         }
         assert!(parried);
         assert_eq!(g.player.player_hp, 100);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn v2_restores_actual_ranged_contacts_and_locked_mage_e_without_replay() {
+        for class in [FighterClass::Archer, FighterClass::Mage] {
+            for keys in [
+                Keys {
+                    light: true,
+                    ..Default::default()
+                },
+                Keys {
+                    dash: true,
+                    ..Default::default()
+                },
+                Keys {
+                    heavy: true,
+                    ..Default::default()
+                },
+            ] {
+                let mut g = if class == FighterClass::Archer {
+                    archer_fixture()
+                } else {
+                    mage_fixture()
+                };
+                // Both targets still real; Mage E locks the closest and hits only valid geometry.
+                let mut saw_flight = false;
+                let mut saw_cast = false;
+                let mut saw_contact = false;
+                let mut seen_ids = std::collections::BTreeSet::new();
+                for i in 0..55 {
+                    let keys = if i == 0 { keys } else { Keys::default() };
+                    let snapshot = serde_json::to_string(&g).unwrap();
+                    let mut restore: GroupTraining = serde_json::from_str(&snapshot).unwrap();
+                    assert!(
+                        restore.validates_full_training_snapshot(),
+                        "{class:?} {i}: {snapshot}"
+                    );
+                    assert!(g.validates_full_training_snapshot());
+                    let socket = Some((P, 1.2 + i as f32 * 0.01));
+                    g.begin_input(keys, FORWARD);
+                    restore.begin_input(keys, FORWARD);
+                    let a = g.resolve_after_move_with_socket(DT, P, socket);
+                    let b = restore.resolve_after_move_with_socket(DT, P, socket);
+                    assert_eq!(a.release, b.release);
+                    assert_eq!(a.impacts, b.impacts);
+                    assert_eq!(a.hits, b.hits);
+                    assert_eq!(a.spell_impact, b.spell_impact);
+                    assert_eq!(a.spell_hits, b.spell_hits);
+                    assert_eq!(
+                        a.incoming.map(|c| (c.index, c.cue)),
+                        b.incoming.map(|c| (c.index, c.cue))
+                    );
+                    assert_eq!(
+                        serde_json::to_value(&g).unwrap(),
+                        serde_json::to_value(&restore).unwrap()
+                    );
+                    for (id, _, _) in a.impacts {
+                        assert!(seen_ids.insert(id), "same wave budget consumed twice");
+                    }
+                    saw_flight |= !g.flights.is_empty();
+                    saw_cast |= g.cast_center.is_some();
+                    saw_contact |= a.hits != [0, 0];
+                    // Continue from the restored state on every frame.
+                    g = restore;
+                }
+                if class == FighterClass::Mage && keys.heavy {
+                    assert!(saw_cast);
+                } else {
+                    assert!(saw_flight);
+                }
+                assert!(saw_contact);
+            }
+        }
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn v2_rejects_bad_wave_geometry_ids_budget_and_legacy_ranged_state() {
+        let mut g = archer_fixture();
+        for i in 0..30 {
+            ranged_frame(
+                &mut g,
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if !g.flights.is_empty() {
+                break;
+            }
+        }
+        assert!(g.validates_full_training_snapshot());
+        let mut cases = Vec::new();
+        let mut bad = g.clone();
+        bad.version = 1;
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.next_wave = 0;
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights.push(bad.flights[0].clone());
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights[0].arrows.clear();
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights[0].arrows[0].remaining = -1.;
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights[0].arrows[0].heading = [0., 0.];
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights[0].arrows[0].position[0] += 0.5;
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights[0].release_height = f32::NAN;
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights[0].arrows[0].index = 127;
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.flights[0].direction = [f32::INFINITY, 0.];
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.enemies.swap(0, 1);
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.cast_center = Some(P);
+        cases.push(bad);
+        let mut bad = g.clone();
+        bad.enemies.iter_mut().for_each(|e| {
+            e.hp = 0;
+            e.enter(EnemyPose::Down);
+        });
+        cases.push(bad);
+        for bad in cases {
+            assert!(!bad.validates_full_training_snapshot());
+        }
+        let mut v = serde_json::to_value(&g).unwrap();
+        v.as_object_mut().unwrap().remove("flights");
+        assert!(serde_json::from_value::<GroupTraining>(v).is_err());
     }
 
     #[cfg(feature = "checkpoint-codec")]

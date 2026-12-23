@@ -7,6 +7,25 @@ use bevy::{
 };
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
+/// Stable planar projection for the small authored flat-shaded meshes.
+fn sculpture_uv(positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Vec<[f32; 2]> {
+    positions
+        .iter()
+        .zip(normals)
+        .map(|(p, n)| {
+            let n = Vec3::from_array(*n).abs();
+            let uv = if n.x >= n.y && n.x >= n.z {
+                [p[2], p[1]]
+            } else if n.y >= n.z {
+                [p[0], p[2]]
+            } else {
+                [p[0], p[1]]
+            };
+            [(uv[0] + 0.5).clamp(0.0, 1.0), (uv[1] + 0.5).clamp(0.0, 1.0)]
+        })
+        .collect()
+}
+
 /// A single reusable chamfered unit block for armor, jaw and weapon pieces.
 /// 44 flat-shaded triangles, no extra entities, no gameplay/collider changes.
 /// Face orientation is checked against the actual outward direction.
@@ -87,12 +106,14 @@ fn armor_block() -> Mesh {
         }
     }
     debug_assert_eq!(positions.len(), 44 * 3);
+    let uv = sculpture_uv(&positions, &normals);
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
 }
 
 /// Stylized bone head with a broad brow, narrow cheek and squared rear.
@@ -144,12 +165,14 @@ fn skull_mesh() -> Mesh {
             );
         }
     }
+    let uv = sculpture_uv(&positions, &normals);
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
 }
 
 /// Original broad-bearded executioner's axe, a single low-poly art mesh.
@@ -214,12 +237,14 @@ fn executioner_blade() -> Mesh {
         tri(a, b, c, out);
         tri(a, c, d, out);
     }
+    let uv = sculpture_uv(&positions, &normals);
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
 }
 
 /// Organic root mantle of the Rot King: fused tapered growths, one mesh,
@@ -306,12 +331,14 @@ fn rot_mantle_mesh() -> Mesh {
             tri(path[3], point(3, k), point(3, (k + 1) % 7), cap_axis, 0.69);
         }
     }
+    let uv = sculpture_uv(&positions, &normals);
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
@@ -375,6 +402,7 @@ impl Sculpt {
         f: Form,
         meshes: &mut Assets<Mesh>,
         mats: &mut Assets<StandardMaterial>,
+        assets: &AssetServer,
     ) -> Self {
         let (body, armor, trim, glow) = match f {
             Form::RotKing => (
@@ -426,9 +454,16 @@ impl Sculpt {
                 [0.76, 1.0, 0.34],
             ),
         };
+        let surface = assets.load::<Image>(match f {
+            Form::RotKing => "textures/arena/enemy-rot.jpg",
+            Form::BoneExecutioner | Form::GreyHunter => "textures/arena/enemy-bone.jpg",
+            Form::AshQueen | Form::AshEater => "textures/arena/enemy-cloth.jpg",
+            _ => "textures/arena/enemy-iron.jpg",
+        });
         let mut mat = |c: [f32; 3], metallic: f32, emissive: bool| {
             mats.add(StandardMaterial {
                 base_color: Color::srgb(c[0], c[1], c[2]),
+                base_color_texture: (!emissive && c[0] > 0.035).then(|| surface.clone()),
                 metallic,
                 perceptual_roughness: if metallic > 0.2 { 0.56 } else { 0.80 },
                 emissive: if emissive {

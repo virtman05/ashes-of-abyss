@@ -15,6 +15,10 @@ async function shot(p,name){if(shots){fs.mkdirSync(shots,{recursive:true});await
 async function reset(p){
  await p.keyboard.down('KeyR');
  try{await until(p,async()=>{const s=await last(p);return s?.clock===0&&s.hp===85&&s.hp0===96&&s.hp1===112&&s.q===0&&s.e===0&&s.defense===0&&s.flights===0&&s.mana===100;});}finally{await p.keyboard.up('KeyR');}
+ // Reset may already have clock=0. Wait for actual rendered frames after R keyup
+ // before a just_pressed attack, preventing R and X in the same Bevy update.
+ const n=(await samples(p)).length;
+ await until(p,async()=>(await samples(p)).length>=n+3,30000);
  return (await samples(p)).length;
 }
 async function pulse(p,key,sim=0.07){

@@ -1,3 +1,7 @@
+#[path = "configured.rs"]
+mod configured;
+pub use configured::{EncounterConfig, PlayerLoadout};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),

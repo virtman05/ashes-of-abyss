@@ -809,6 +809,7 @@ fn rig_ready(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut arena: ResMut<GroupArena>,
+    assets: Res<AssetServer>,
 ) {
     let scene = trigger.entity();
     let Ok(data) = pending.get(scene) else {
@@ -819,11 +820,13 @@ fn rig_ready(
             group_sculpt::Form::CoffinGuard,
             &mut meshes,
             &mut mats,
+            &assets,
         )),
         2 => Some(group_sculpt::Sculpt::new(
             group_sculpt::Form::BoneExecutioner,
             &mut meshes,
             &mut mats,
+            &assets,
         )),
         _ => None,
     };
@@ -1165,7 +1168,7 @@ fn drive(
     let events = if archer || mage {
         arena
             .core
-            .resolve_after_move_with_release(dt, position, actual_nock.map(xy))
+            .resolve_after_move_with_socket(dt, position, actual_nock.map(|p| (xy(p), p.y)))
     } else {
         arena.core.resolve_after_move(dt, position)
     };
@@ -1647,7 +1650,7 @@ fn sync_arrows(
             }
             // The released arrow starts at the actual sampled socket height. The
             // physical core is planar: rendering follows its exact XZ trajectory.
-            let height = arena.release_position.y;
+            let height = w.release_height;
             commands.spawn((
                 Name::new(if mage {
                     "Group Mage real projectile"

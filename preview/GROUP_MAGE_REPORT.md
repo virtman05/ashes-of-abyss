@@ -35,3 +35,16 @@ Metal warning), new JS syntax PASS. No exact group Mage artifact runtime
 tested yet. Keep gate off public builds. Next run browser tests and inspect
 all visuals; if real staff origin causes misses, adjust aim at cast release
 without homing or assumed hit, never weaken test to count fake projectile.
+
+## Exact browser acceptance
+
+Commit 1c4f6c8f8a4d45d2d58fb91953bb4b41460395e7, CI 51233367843 gated
+artifact 17620323131 SHA256 9d1f1cee3f87415ab4aa575ec4722410796e7d82f58545072250f77c923728b6.
+Real Chromium input after frame-paced training reset. Actual staff nock:
+X release .400, contact .569, damage13, mana100; Q release .600, contact .750,
+damage34, mana77.20 after cost/regeneration; E locked center (-1.2,-.5),
+actual contact .627, each enemy received17, mana65.53. C Guard Block(9),
+HP85→76, mana83 after cost/regeneration, CD4.75. No missing socket, HTTP or
+page errors; all separate saves unchanged. Initial test reset at already-zero
+clock swallowed X in the same frame; test pacing corrected, no game change.
+Full group campaign, gear and F still not enabled.

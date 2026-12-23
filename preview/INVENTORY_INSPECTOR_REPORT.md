@@ -19,3 +19,9 @@ Mobile inspector scrolls to y0, fixed bar y734/294 and 48px buttons. Cancel
 keeps save bytes identical and restores card focus; equip survives reload.
 Not played victories, fixture-only UI data; exact artifact acceptance pending.
 Test: tests/equipment-inspector-browser.cjs.
+
+Exact normal artifact 1c4f6c8 CI 51233367843 / 17621406647 verified
+all four configurations again, unmodified published-candidate HTML, identical
+geometry and save/focus behavior. Engine gzip SHA256
+2432ebb820b755fe794774795933310de7268bf703ec00ebabfe955890c72b8a.
+Not a deployed Pages artifact.

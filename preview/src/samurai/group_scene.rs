@@ -1306,6 +1306,7 @@ fn rig_ready(
     scene_spawner: Res<SceneSpawner>,
     mut players: Query<&mut AnimationPlayer>,
     names: Query<&Name>,
+    rig_joints: Query<(), super::visual::RigJointFilter>,
     mesh_materials: Query<&MeshMaterial3d<StandardMaterial>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1486,7 +1487,9 @@ fn rig_ready(
                     }
                 }
             }
-            if name == "Head" {
+            // A glTF render primitive is also named Head, but it is
+            // not an animated bone and its origin is at the feet.
+            if name == "Head" && rig_joints.contains(entity) {
                 let cloth = mats.add(StandardMaterial {
                     base_color: Color::srgb(0.24, 0.12, 0.34),
                     cull_mode: None,
@@ -1501,6 +1504,7 @@ fn rig_ready(
                         Transform::IDENTITY,
                     ));
                 });
+                info!("Mage open hood mounted on animated Head (group)");
             }
             if matches!(name, "thigh_l" | "thigh_r") {
                 let cloth = mats.add(StandardMaterial {

@@ -2,6 +2,8 @@
 mod boss_model;
 #[path = "kit_geometry.rs"]
 mod kit_geometry;
+#[cfg(feature = "group-core")]
+pub(super) use kit_geometry::RigJointFilter;
 #[path = "run_gait.rs"]
 mod run_gait;
 
@@ -646,7 +648,13 @@ fn scene_ready(
                     }
                 }
             }
-            if name == "Head" && arena.duel.kit.head == SetPiece::Plain {
+            // The GLB has both a Head animation node and a Head render
+            // primitive. Only the former owns the mage hood; the latter
+            // has a mesh-local origin at the feet.
+            if name == "Head"
+                && arena.duel.kit.head == SetPiece::Plain
+                && rig_joints.contains(entity)
+            {
                 let cloth = materials.add(StandardMaterial {
                     base_color: Color::srgb(0.24, 0.12, 0.34),
                     cull_mode: None,
@@ -661,6 +669,7 @@ fn scene_ready(
                         Transform::IDENTITY,
                     ));
                 });
+                info!("Mage open hood mounted on animated Head (normal)");
             }
             if matches!(name, "thigh_l" | "thigh_r") {
                 let cloth = materials.add(StandardMaterial {

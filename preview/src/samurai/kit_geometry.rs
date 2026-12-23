@@ -11,7 +11,8 @@ use super::super::duel::{Kit, SetPiece};
 // glTF loader assigns AnimationTarget to actual animated nodes and creates
 // separate named Mesh3d primitive children (both can be named "Head").
 // Only mount equipment onto the animation target, never a render primitive.
-pub(super) type RigJointFilter = (With<bevy::animation::AnimationTarget>, Without<Mesh3d>);
+pub(in crate::samurai) type RigJointFilter =
+    (With<bevy::animation::AnimationTarget>, Without<Mesh3d>);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {

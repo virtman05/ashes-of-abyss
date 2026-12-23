@@ -457,7 +457,6 @@ fn entry_distance(from: Point, to: Point, center: Point, radius: f32) -> Option<
 )]
 struct GroupCycle(u8);
 impl GroupCycle {
-    #[cfg(test)]
     fn new(cycle: u8) -> Option<Self> {
         (cycle <= MAX_NG).then_some(Self(cycle))
     }
@@ -566,6 +565,92 @@ impl ScaledGroupEntry {
             entry: StandardGroupEntry::new(class, start_hp)?,
             cycle: GroupCycle::new(cycle)?,
         })
+    }
+}
+
+/// Internal ordinary-pair admission for a fully specified, already authorized
+/// normal loadout. This is not a request parser or campaign/renderer gate.
+/// Keep the initialized expected player private; every restore compares all
+/// immutable normal fields against it, not data inferred from a checkpoint.
+#[derive(Clone)]
+pub(crate) struct ConfiguredGroupEntry {
+    expected: Duel,
+    cycle: GroupCycle,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConfiguredGroupError {
+    InvalidCycle,
+    InvalidEntryHp,
+    InvalidForgeRank,
+    InvalidCards,
+    InvalidTalents,
+    IncompatibleLoadout,
+}
+impl ConfiguredGroupEntry {
+    pub(crate) fn new(loadout: PlayerLoadout, cycle: u8) -> Result<Self, ConfiguredGroupError> {
+        use self::ConfiguredGroupError::*;
+        let cycle = GroupCycle::new(cycle).ok_or(InvalidCycle)?;
+        let rank = |value: &str| {
+            value
+                .parse::<u8>()
+                .ok()
+                .filter(|&v| v <= 3)
+                .ok_or(InvalidForgeRank)
+        };
+        let forge_weapon = rank(&loadout.forge_weapon)?;
+        let forge_armor = rank(&loadout.forge_armor)?;
+        let start_hp = loadout
+            .start_hp
+            .parse::<u8>()
+            .ok()
+            .filter(|&hp| hp > 0)
+            .ok_or(InvalidEntryHp)?;
+        if loadout.cards.0 & !0b11_1111 != 0 || loadout.cards.count() > 3 {
+            return Err(InvalidCards);
+        }
+        if Talents::from_query(&loadout.talents.0.to_string()) != loadout.talents {
+            return Err(InvalidTalents);
+        }
+        let (class, gear, technique, weapon, armor, kit, cards, boss_relic, rune, talents, f) = (
+            loadout.class,
+            loadout.gear,
+            loadout.technique,
+            loadout.weapon,
+            loadout.armor,
+            loadout.kit,
+            loadout.cards,
+            loadout.boss_relic,
+            loadout.rune,
+            loadout.talents,
+            loadout.ultimate_available,
+        );
+        // Use the real normal initialization order but never put group NG,
+        // armor profile or boss flags into the compatibility sentinel Duel.
+        let expected = Duel::configured(loadout, EncounterConfig::default());
+        if expected.start_hp != start_hp || expected.player_hp != start_hp {
+            return Err(InvalidEntryHp);
+        }
+        if expected.class != class
+            || expected.gear != gear
+            || expected.technique != technique
+            || expected.weapon != weapon
+            || expected.armor != armor
+            || expected.kit != kit
+            || expected.cards != cards
+            || expected.boss_relic != boss_relic
+            || expected.rune != rune
+            || expected.talents != talents
+            || expected.forge_weapon != forge_weapon
+            || expected.forge_armor != forge_armor
+            || expected.ultimate_available != f
+        {
+            return Err(IncompatibleLoadout);
+        }
+        // Class-compatible alternate weapons now keep the same core action,
+        // draw/range/damage/radius values as the normal Duel. This internal
+        // entry is not a renderer gate: actual alternate weapon rigs/sockets
+        // must be separately admitted, never shown as a default weapon.
+        Ok(Self { expected, cycle })
     }
 }
 
@@ -820,15 +905,28 @@ impl GroupTraining {
     }
 
     pub fn from_scaled_entry(entry: ScaledGroupEntry) -> Option<Self> {
-        let mut group = Self::from_standard_entry(entry.entry)?;
-        group.cycle = entry.cycle;
-        if !group.cycle.is_zero() {
-            group.version = CYCLE_VERSION;
+        Some(Self::from_standard_entry(entry.entry)?.with_entry_cycle(entry.cycle))
+    }
+
+    fn with_entry_cycle(mut self, cycle: GroupCycle) -> Self {
+        self.cycle = cycle;
+        if !cycle.is_zero() {
+            self.version = CYCLE_VERSION;
         }
-        for enemy in &mut group.enemies {
-            enemy.hp = group.cycle.max_hp(enemy.kind);
+        for enemy in &mut self.enemies {
+            enemy.hp = cycle.max_hp(enemy.kind);
         }
-        Some(group)
+        self
+    }
+
+    /// Construct exactly the validated configured ordinary player. No public
+    /// query/scene/map currently calls this internal admission primitive.
+    pub(crate) fn from_configured_entry(entry: &ConfiguredGroupEntry) -> Self {
+        let mut group = Self::new_class(entry.expected.class);
+        let location = group.player.player_location;
+        group.player = entry.expected.clone();
+        group.player.player_location = location;
+        group.with_entry_cycle(entry.cycle)
     }
 
     pub fn new() -> Self {
@@ -1922,6 +2020,30 @@ impl GroupTraining {
         )
     }
 
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub(crate) fn encode_configured_checkpoint(
+        &self,
+        entry: &ConfiguredGroupEntry,
+    ) -> Option<String> {
+        self.encode_profile_cycle(
+            &entry.expected,
+            [EnemyKind::Guard, EnemyKind::Sweeper],
+            entry.cycle,
+        )
+    }
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub(crate) fn decode_configured_checkpoint(
+        raw: &str,
+        entry: &ConfiguredGroupEntry,
+    ) -> Option<Self> {
+        Self::decode_profile_cycle(
+            raw,
+            &entry.expected,
+            [EnemyKind::Guard, EnemyKind::Sweeper],
+            entry.cycle,
+        )
+    }
+
     /// Expected rune belongs to trusted configuration, not the snapshot.
     /// The public training gate only ever accepts standard Rune::None.
     #[cfg(any(target_arch = "wasm32", test))]
@@ -2116,6 +2238,16 @@ impl GroupTraining {
     #[cfg(any(target_arch = "wasm32", test))]
     fn validates_action_pattern(&self, expected: &Duel) -> bool {
         let a = self.player.player;
+        // Longbow draw is committed by the production action. Existing normal
+        // Duel accepts historical missing markers; this new configured group
+        // profile cannot restore a Longbow shot at a Recurve's shorter draw.
+        if matches!(a.pose, Move::Shoot(_))
+            && (a.heavy_draw
+                != (expected.class == FighterClass::Archer && expected.weapon == Weapon::Longbow)
+                || expected.weapon == Weapon::Longbow && !a.archery)
+        {
+            return false;
+        }
         if Self::combined_volley_profile(expected) && Self::wide_action(a) {
             // Exact source is captured at commitment, evaluated against
             // trusted loadout and (before release) actual charge status.
@@ -4942,6 +5074,711 @@ mod tests {
         assert!(restored.enemies[0].marks.archer_left > 0.);
         assert!(restored.enemies[0].rune.ticks < 3);
         assert_eq!(restored.player.start_hp, 73);
+    }
+
+    fn rich_normal_loadout(class: FighterClass, available: bool) -> PlayerLoadout {
+        let mut l = PlayerLoadout::standard(class, 71);
+        l.gear = match class {
+            FighterClass::Samurai => Gear::Seal,
+            FighterClass::Barbarian => Gear::Execution,
+            FighterClass::Archer => Gear::Mirror,
+            FighterClass::Mage => Gear::Oath,
+        };
+        l.technique = match class {
+            FighterClass::Samurai => Technique::CrimsonMark,
+            FighterClass::Barbarian => Technique::Berserk,
+            FighterClass::Archer => Technique::ArrowChain,
+            FighterClass::Mage => Technique::Resonance,
+        };
+        l.armor = if class == FighterClass::Archer {
+            Armor::Wind
+        } else {
+            Armor::Guard
+        };
+        l.kit = Kit {
+            head: SetPiece::Guard,
+            hands: SetPiece::Wind,
+            feet: SetPiece::Guard,
+        };
+        l.cards = Cards::from_query("focus,echo,aftershock");
+        l.boss_relic = if class == FighterClass::Samurai {
+            BossRelic::Crown
+        } else {
+            BossRelic::Eclipse
+        };
+        l.rune = match class {
+            FighterClass::Samurai => Rune::Frost,
+            FighterClass::Barbarian => Rune::Ember,
+            FighterClass::Archer => Rune::Venom,
+            FighterClass::Mage => Rune::Blood,
+        };
+        l.talents = Talents::from_query("12300"); // class talent 2/3 and F 12/13
+        l.forge_weapon = "2".into();
+        l.forge_armor = "1".into();
+        l.ultimate_available = available;
+        l
+    }
+
+    fn weapon_entry(class: FighterClass, weapon: Weapon) -> ConfiguredGroupEntry {
+        let mut l = PlayerLoadout::standard(class, 71);
+        l.weapon = weapon;
+        ConfiguredGroupEntry::new(l, 0).unwrap()
+    }
+
+    fn socket_weapon_setup(
+        entry: &ConfiguredGroupEntry,
+        distance: f32,
+    ) -> (GroupTraining, Point, Point) {
+        let mut g = GroupTraining::from_configured_entry(entry);
+        let p = [0., 3.8];
+        let target = [0., 3.8 - distance];
+        g.player.player_location = p;
+        g.enemies[0].position = target;
+        g.enemies[1].position = [6.5, -6.5];
+        g.grace = HANDOFF_GRACE;
+        (g, p, target)
+    }
+
+    // Real group input/release/socket and swept collision; feed only its
+    // actual impact back through the normal single-target resolver as a
+    // parity oracle. No group damage or release is injected.
+    fn actual_weapon_shot(
+        class: FighterClass,
+        weapon: Weapon,
+        shot: Shot,
+        distance: f32,
+    ) -> (Vec<u16>, u8) {
+        let entry = weapon_entry(class, weapon);
+        let (mut g, p, target) = socket_weapon_setup(&entry, distance);
+        let mut normal = entry.expected.clone();
+        normal.target_wait = 10.;
+        let keys = match shot {
+            Shot::Normal => Keys {
+                light: true,
+                ..Default::default()
+            },
+            Shot::Pierce => Keys {
+                dash: true,
+                ..Default::default()
+            },
+            Shot::Volley => Keys {
+                heavy: true,
+                ..Default::default()
+            },
+        };
+        normal.input(keys);
+        let muzzle = [p[0] + 0.12, p[1] - 0.08];
+        let mut actual = Vec::new();
+        let mut missed = 0;
+        let mut releases = 0;
+        for i in 0..80 {
+            g.enemies[0].position = target;
+            g.enemies[1].position = [6.5, -6.5];
+            if g.active.is_none() {
+                g.grace = HANDOFF_GRACE;
+            }
+            assert!(g.begin_input(if i == 0 { keys } else { Keys::default() }, FORWARD));
+            let f = g.resolve_after_move_with_socket(DT, p, Some((muzzle, 1.35)));
+            let before = normal.target_hp;
+            if let Some(&(id, victim, damage)) = f.impacts.first() {
+                assert_eq!(victim, 0);
+                assert_eq!(f.impacts.len(), 1);
+                normal.ranged_hit = Some((shot, 1.));
+                normal.ranged_followup = shot == Shot::Volley && id > 1;
+                actual.push(damage);
+            }
+            normal.tick(DT, distance, 1.);
+            if let Some((id, s)) = f.release {
+                releases += 1;
+                assert_eq!(s, shot);
+                let w = g.flights.iter().find(|w| w.id == id).unwrap();
+                assert_eq!(w.origin, muzzle);
+                assert_eq!(w.release_height, 1.35);
+                assert_eq!(w.arrows[0].remaining, entry.expected.shot_range());
+            }
+            assert_eq!(f.release.map(|(_, s)| s), normal.released_shot.take());
+            assert_eq!(before - normal.target_hp, f.hits[0]);
+            assert_eq!(f.hits[1], 0);
+            missed += f.missed_waves;
+            assert!(g.validates_snapshot_cycle(
+                &entry.expected,
+                [EnemyKind::Guard, EnemyKind::Sweeper],
+                entry.cycle
+            ));
+        }
+        assert_eq!(releases, if shot == Shot::Volley { 3 } else { 1 });
+        assert_eq!(g.enemies[1].hp, 112);
+        (actual, missed)
+    }
+
+    #[test]
+    fn longbow_actual_normal_q_e_draw_range_socket_damage_and_motion_match_normal() {
+        let class = FighterClass::Archer;
+        for (shot, expected) in [
+            (Shot::Normal, vec![12]),
+            (Shot::Pierce, vec![48]),
+            (Shot::Volley, vec![14, 14, 14]),
+        ] {
+            assert_eq!(
+                actual_weapon_shot(class, Weapon::Longbow, shot, 8.4),
+                (expected, 0)
+            );
+            let (hits, misses) = actual_weapon_shot(class, Weapon::Recurve, shot, 8.4);
+            assert!(hits.is_empty());
+            assert_eq!(misses, if shot == Shot::Volley { 3 } else { 1 });
+        }
+        for (shot, keys, speed) in [
+            (
+                Shot::Normal,
+                Keys {
+                    light: true,
+                    ..Default::default()
+                },
+                3.9,
+            ),
+            (
+                Shot::Pierce,
+                Keys {
+                    dash: true,
+                    ..Default::default()
+                },
+                2.7,
+            ),
+            (
+                Shot::Volley,
+                Keys {
+                    heavy: true,
+                    ..Default::default()
+                },
+                3.2,
+            ),
+        ] {
+            let e = weapon_entry(class, Weapon::Longbow);
+            let (mut g, p, _) = socket_weapon_setup(&e, 8.4);
+            assert!(g.begin_input(keys, FORWARD));
+            assert_eq!(g.player.player.pose, Move::Shoot(shot));
+            assert!(g.player.player.heavy_draw);
+            let moved = g.controller_position([1., 0.], DT);
+            assert!((moved[0] - p[0] - speed * DT).abs() < 0.0001);
+            assert_eq!(moved[1], p[1]);
+        }
+    }
+
+    #[test]
+    fn orb_actual_staff_socket_shot_range_and_damage_match_normal() {
+        let class = FighterClass::Mage;
+        assert_eq!(
+            actual_weapon_shot(class, Weapon::Orb, Shot::Pierce, 4.),
+            (vec![29], 0)
+        );
+        assert_eq!(
+            actual_weapon_shot(class, Weapon::RuneStaff, Shot::Pierce, 4.),
+            (vec![34], 0)
+        );
+        assert_eq!(
+            actual_weapon_shot(class, Weapon::Orb, Shot::Pierce, 8.2),
+            (vec![], 1)
+        );
+        assert_eq!(
+            actual_weapon_shot(class, Weapon::RuneStaff, Shot::Pierce, 8.2),
+            (vec![34], 0)
+        );
+        assert_eq!(
+            actual_weapon_shot(class, Weapon::Orb, Shot::Normal, 4.),
+            (vec![13], 0)
+        );
+    }
+
+    fn alternate_e_contact(
+        class: FighterClass,
+        weapon: Weapon,
+        positions: [Point; 2],
+    ) -> (GroupTraining, FrameEvents) {
+        let entry = weapon_entry(class, weapon);
+        let mut g = GroupTraining::from_configured_entry(&entry);
+        g.player.player_location = P;
+        g.grace = HANDOFF_GRACE;
+        for i in 0..30 {
+            for (e, p) in g.enemies.iter_mut().zip(positions.iter().copied()) {
+                e.position = p;
+            }
+            if g.active.is_none() {
+                g.grace = HANDOFF_GRACE;
+            }
+            let f = g.step(
+                DT,
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            if f.player_contact.is_some() {
+                assert!(g.validates_snapshot_cycle(
+                    &entry.expected,
+                    [EnemyKind::Guard, EnemyKind::Sweeper],
+                    entry.cycle
+                ));
+                return (g, f);
+            }
+        }
+        panic!("real alternate weapon E contact not reached");
+    }
+
+    #[test]
+    fn storm_maul_orb_actual_e_radius_and_damage_are_not_default_weapon() {
+        for (class, alternate, default, positions, damage, normal_damage) in [
+            (
+                FighterClass::Samurai,
+                Weapon::Storm,
+                Weapon::Katana,
+                [[0., -1.3], [0., 3.65]],
+                12,
+                15,
+            ),
+            (
+                FighterClass::Barbarian,
+                Weapon::Maul,
+                Weapon::Axe,
+                [[0., -1.3], [0., 3.95]],
+                16,
+                18,
+            ),
+            (
+                FighterClass::Mage,
+                Weapon::Orb,
+                Weapon::RuneStaff,
+                [[0., -1.3], [0., 2.4]],
+                13,
+                17,
+            ),
+        ] {
+            let (g, a) = alternate_e_contact(class, alternate, positions);
+            let (_, b) = alternate_e_contact(class, default, positions);
+            assert_eq!(a.hits, [damage, damage]);
+            assert_eq!(b.hits, [normal_damage, 0]);
+            assert_eq!(g.player.weapon, alternate);
+            assert_eq!(g.player.heavy_damage(), damage as u8);
+            let normal = weapon_entry(class, alternate).expected;
+            assert_eq!(g.player.heavy_radius(), normal.heavy_radius());
+            if class == FighterClass::Mage {
+                assert_eq!(a.spell_hits, [13, 13]);
+                assert_eq!(a.spell_impact.unwrap().1, 4.0);
+                assert_eq!(b.spell_impact.unwrap().1, 3.2);
+            }
+        }
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn longbow_actual_predraw_and_live_socket_flight_restore_strict_weapon_marker() {
+        let entry = weapon_entry(FighterClass::Archer, Weapon::Longbow);
+        let (mut g, p, target) = socket_weapon_setup(&entry, 8.4);
+        let socket = [p[0] + 0.12, p[1] - 0.08];
+        for i in 0..4 {
+            g.enemies[0].position = target;
+            g.begin_input(
+                Keys {
+                    light: i == 0,
+                    ..Default::default()
+                },
+                FORWARD,
+            );
+            let f = g.resolve_after_move_with_socket(DT, p, Some((socket, 1.35)));
+            assert!(f.release.is_none());
+        }
+        assert!(g.player.player.heavy_draw);
+        assert!(g.flights.is_empty());
+        let raw = g.encode_configured_checkpoint(&entry).unwrap();
+        let mut restored = GroupTraining::decode_configured_checkpoint(&raw, &entry).unwrap();
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.player.player.heavy_draw = false;
+        assert!(bad.encode_configured_checkpoint(&entry).is_none());
+        assert!(GroupTraining::decode_configured_checkpoint(
+            &raw,
+            &weapon_entry(FighterClass::Archer, Weapon::Recurve)
+        )
+        .is_none());
+        let mut live_restored = false;
+        let mut hits = Vec::new();
+        for _ in 0..45 {
+            for v in [&mut g, &mut restored] {
+                v.enemies[0].position = target;
+                if v.active.is_none() {
+                    v.grace = HANDOFF_GRACE;
+                }
+            }
+            let a = g.resolve_after_move_with_socket(DT, p, Some((socket, 1.35)));
+            let b = restored.resolve_after_move_with_socket(DT, p, Some((socket, 1.35)));
+            assert_eq!(a.release, b.release);
+            assert_eq!(a.impacts, b.impacts);
+            hits.extend(b.impacts);
+            assert_eq!(
+                g.encode_configured_checkpoint(&entry).unwrap(),
+                restored.encode_configured_checkpoint(&entry).unwrap()
+            );
+            if !live_restored && !restored.flights.is_empty() {
+                let live = restored.encode_configured_checkpoint(&entry).unwrap();
+                let mut bad: GroupTraining = serde_json::from_str(&live).unwrap();
+                bad.flights[0].arrows[0].remaining = 9.01;
+                assert!(bad.encode_configured_checkpoint(&entry).is_none());
+                restored = GroupTraining::decode_configured_checkpoint(&live, &entry).unwrap();
+                assert_eq!(restored.flights[0].origin, socket);
+                live_restored = true;
+            }
+            if !hits.is_empty() {
+                break;
+            }
+        }
+        assert!(live_restored);
+        assert_eq!(
+            hits.iter().map(|(_, i, d)| (*i, *d)).collect::<Vec<_>>(),
+            vec![(0, 12)]
+        );
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn alternate_melee_and_orb_configured_e_restore_before_contact_matches_exactly() {
+        for (class, weapon) in [
+            (FighterClass::Samurai, Weapon::Storm),
+            (FighterClass::Barbarian, Weapon::Maul),
+            (FighterClass::Mage, Weapon::Orb),
+        ] {
+            let entry = weapon_entry(class, weapon);
+            let mut g = GroupTraining::from_configured_entry(&entry);
+            g.player.player_location = P;
+            g.enemies[0].position = [0., -1.3];
+            g.enemies[1].position = [0., 2.4];
+            g.grace = HANDOFF_GRACE;
+            let f = g.step(
+                DT,
+                Keys {
+                    heavy: true,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            assert_eq!(f.hits, [0, 0]);
+            let raw = g.encode_configured_checkpoint(&entry).unwrap();
+            let mut restored = GroupTraining::decode_configured_checkpoint(&raw, &entry).unwrap();
+            let default = ConfiguredGroupEntry::new(PlayerLoadout::standard(class, 71), 0).unwrap();
+            assert!(GroupTraining::decode_configured_checkpoint(&raw, &default).is_none());
+            let mut hits = [0, 0];
+            for _ in 0..25 {
+                let a = g.step(DT, Keys::default(), P, FORWARD);
+                let b = restored.step(DT, Keys::default(), P, FORWARD);
+                assert_eq!(a.hits, b.hits);
+                for j in 0..2 {
+                    hits[j] += b.hits[j];
+                }
+                assert_eq!(
+                    g.encode_configured_checkpoint(&entry).unwrap(),
+                    restored.encode_configured_checkpoint(&entry).unwrap()
+                );
+            }
+            assert!(hits.iter().any(|&v| v > 0));
+            assert_eq!(restored.player.weapon, weapon);
+        }
+    }
+
+    #[test]
+    fn configured_ordinary_entry_preserves_actual_normal_build_all_fields_and_real_contacts() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let normal =
+                Duel::configured(rich_normal_loadout(class, true), EncounterConfig::default());
+            let entry = ConfiguredGroupEntry::new(rich_normal_loadout(class, true), 3).unwrap();
+            let mut g = GroupTraining::from_configured_entry(&entry);
+            let d = &g.player;
+            assert_eq!(
+                (d.class, d.gear, d.technique, d.weapon, d.armor, d.kit),
+                (
+                    normal.class,
+                    normal.gear,
+                    normal.technique,
+                    normal.weapon,
+                    normal.armor,
+                    normal.kit
+                )
+            );
+            assert_eq!(
+                (
+                    d.cards,
+                    d.boss_relic,
+                    d.rune,
+                    d.talents,
+                    d.forge_weapon,
+                    d.forge_armor
+                ),
+                (
+                    normal.cards,
+                    normal.boss_relic,
+                    normal.rune,
+                    normal.talents,
+                    normal.forge_weapon,
+                    normal.forge_armor
+                )
+            );
+            assert_eq!(
+                (
+                    d.start_hp,
+                    d.player_hp,
+                    d.ultimate_available,
+                    d.cycle,
+                    d.target_hp
+                ),
+                (71, 71, true, 0, 96)
+            );
+            assert_eq!(g.enemies.map(|e| e.hp), [132, 148]);
+            assert_eq!(g.version, CYCLE_VERSION);
+            assert!(g.validates_snapshot_cycle(
+                &entry.expected,
+                [EnemyKind::Guard, EnemyKind::Sweeper],
+                entry.cycle
+            ));
+            // Actual contact with configured cards/rune/forge and local geometry,
+            // never a fabricated damage or modified HP fixture.
+            g.player.player_location = P;
+            g.enemies[0].position = [-0.7, -1.7];
+            g.enemies[1].position = [0.7, -1.7];
+            g.grace = HANDOFF_GRACE;
+            let hits = if class == FighterClass::Archer {
+                let mut h = [0, 0];
+                for i in 0..45 {
+                    let f = ranged_frame(
+                        &mut g,
+                        Keys {
+                            heavy: i == 0,
+                            ..Default::default()
+                        },
+                        Some(P),
+                    );
+                    for j in 0..2 {
+                        h[j] += f.hits[j];
+                    }
+                }
+                h
+            } else {
+                attack(
+                    &mut g,
+                    Keys {
+                        heavy: true,
+                        ..Default::default()
+                    },
+                    FORWARD,
+                )
+                .hits
+            };
+            assert!(
+                hits.iter().any(|&v| v > 0),
+                "{:?} actual configured E contact",
+                class
+            );
+            assert!(g.validates_snapshot_cycle(
+                &entry.expected,
+                [EnemyKind::Guard, EnemyKind::Sweeper],
+                entry.cycle
+            ));
+            assert_eq!(g.player.target_hp, 96);
+            assert_eq!(g.player.cycle, 0);
+            assert!(g.player.ultimate_available);
+            // Separate fresh configured F activation, one charge, real pulse.
+            let mut f = GroupTraining::from_configured_entry(&entry);
+            f.player.player_location = P;
+            f.enemies[0].position = [-0.7, -1.7];
+            f.enemies[1].position = [0.7, -1.7];
+            f.enemies[0].recover(f.enemies[0].kind.recovery(), true);
+            f.active = Some(0);
+            f.next_attacker = 1;
+            f.grace = 0.;
+            assert!(f.activate_test_ultimate());
+            assert!(!f.activate_test_ultimate());
+            let pulse = first_armored_f_pulse(&mut f);
+            assert_eq!(pulse.ultimate_pulses, 1);
+            assert!(pulse.ultimate_hits.iter().any(|&v| v > 0));
+            assert!(f.player.ultimate_used);
+            assert!(f.validates_snapshot_cycle(
+                &entry.expected,
+                [EnemyKind::Guard, EnemyKind::Sweeper],
+                entry.cycle
+            ));
+            let blocked = ConfiguredGroupEntry::new(rich_normal_loadout(class, false), 3).unwrap();
+            let mut fresh = GroupTraining::from_configured_entry(&blocked);
+            assert!(!fresh.activate_test_ultimate());
+        }
+    }
+
+    #[test]
+    fn configured_group_explicitly_rejects_normal_coercion() {
+        use self::ConfiguredGroupError::*;
+        let class = FighterClass::Samurai;
+        let make = || PlayerLoadout::standard(class, 71);
+        assert_eq!(
+            ConfiguredGroupEntry::new(make(), MAX_NG + 1).err(),
+            Some(InvalidCycle)
+        );
+        for hp in ["0", "101", "bad", ""] {
+            let mut l = make();
+            l.start_hp = hp.into();
+            assert_eq!(ConfiguredGroupEntry::new(l, 0).err(), Some(InvalidEntryHp));
+        }
+        for rank in ["4", "99", "bad", ""] {
+            let mut l = make();
+            l.forge_weapon = rank.into();
+            assert_eq!(
+                ConfiguredGroupEntry::new(l, 0).err(),
+                Some(InvalidForgeRank)
+            );
+            let mut l = make();
+            l.forge_armor = rank.into();
+            assert_eq!(
+                ConfiguredGroupEntry::new(l, 0).err(),
+                Some(InvalidForgeRank)
+            );
+        }
+        let mut l = make();
+        l.cards = Cards(0b1111);
+        assert_eq!(ConfiguredGroupEntry::new(l, 0).err(), Some(InvalidCards));
+        let mut l = make();
+        l.cards = Cards(128);
+        assert_eq!(ConfiguredGroupEntry::new(l, 0).err(), Some(InvalidCards));
+        let mut l = make();
+        l.talents = Talents(8);
+        assert_eq!(ConfiguredGroupEntry::new(l, 0).err(), Some(InvalidTalents));
+        let mut l = make();
+        l.talents = Talents(65535);
+        assert_eq!(ConfiguredGroupEntry::new(l, 0).err(), Some(InvalidTalents));
+        let mut l = make();
+        l.technique = Technique::ArrowChain;
+        assert_eq!(
+            ConfiguredGroupEntry::new(l, 0).err(),
+            Some(IncompatibleLoadout)
+        );
+        let mut l = make();
+        l.weapon = Weapon::Axe;
+        assert_eq!(
+            ConfiguredGroupEntry::new(l, 0).err(),
+            Some(IncompatibleLoadout)
+        );
+        for (c, w) in [
+            (FighterClass::Samurai, Weapon::Storm),
+            (FighterClass::Barbarian, Weapon::Maul),
+            (FighterClass::Archer, Weapon::Longbow),
+            (FighterClass::Mage, Weapon::Orb),
+        ] {
+            let mut l = PlayerLoadout::standard(c, 71);
+            l.weapon = w;
+            let entry = ConfiguredGroupEntry::new(l, 0).unwrap();
+            assert_eq!(entry.expected.weapon, w);
+            assert_eq!(
+                GroupTraining::from_configured_entry(&entry).player.weapon,
+                w
+            );
+        }
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn configured_entry_checkpoint_exact_frozen_loadout_cycle_and_f_availability() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let entry = ConfiguredGroupEntry::new(rich_normal_loadout(class, true), 3).unwrap();
+            let mut g = GroupTraining::from_configured_entry(&entry);
+            let mut normal =
+                Duel::configured(rich_normal_loadout(class, true), EncounterConfig::default());
+            normal.player_location = g.player.player_location;
+            assert_eq!(
+                serde_json::to_string(&g.player).unwrap(),
+                serde_json::to_string(&normal).unwrap()
+            );
+            let initial = g.encode_configured_checkpoint(&entry).unwrap();
+            assert!(GroupTraining::decode_configured_checkpoint(&initial, &entry).is_some());
+            assert!(GroupTraining::decode_dev_checkpoint(&initial, class, false).is_none());
+            // Every immutable field and original F entitlement must match the
+            // trusted external descriptor, not the snapshot's claimed values.
+            let other = ConfiguredGroupEntry::new(rich_normal_loadout(class, false), 3).unwrap();
+            assert!(GroupTraining::decode_configured_checkpoint(&initial, &other).is_none());
+            let other = ConfiguredGroupEntry::new(rich_normal_loadout(class, true), 2).unwrap();
+            assert!(GroupTraining::decode_configured_checkpoint(&initial, &other).is_none());
+            for i in 0..12 {
+                let mut l = rich_normal_loadout(class, true);
+                match i {
+                    0 => l.gear = Gear::Amber,
+                    1 => l.technique = Technique::None,
+                    2 => l.armor = Armor::Ronin,
+                    3 => l.kit = Kit::default(),
+                    4 => l.cards = Cards::default(),
+                    5 => l.boss_relic = BossRelic::None,
+                    6 => l.rune = Rune::None,
+                    7 => l.talents = Talents::default(),
+                    8 => l.forge_weapon = "1".into(),
+                    9 => l.forge_armor = "0".into(),
+                    10 => l.start_hp = "72".into(),
+                    _ => l.ultimate_available = false,
+                }
+                let wrong = ConfiguredGroupEntry::new(l, 3).unwrap();
+                assert!(
+                    GroupTraining::decode_configured_checkpoint(&initial, &wrong).is_none(),
+                    "{class:?} changed field {i}"
+                );
+            }
+            // Real F with this exact build, restore after first pulse, then
+            // every frame/remaining pulse and actual damage must match.
+            g.player.player_location = P;
+            g.enemies[0].position = [-0.7, -1.7];
+            g.enemies[1].position = [0.7, -1.7];
+            g.enemies[0].recover(g.enemies[0].kind.recovery(), true);
+            g.active = Some(0);
+            g.next_attacker = 1;
+            g.grace = 0.;
+            assert!(g.activate_test_ultimate());
+            let first = first_armored_f_pulse(&mut g);
+            assert_eq!(first.ultimate_pulses, 1);
+            let raw = g.encode_configured_checkpoint(&entry).unwrap();
+            let mut restored = GroupTraining::decode_configured_checkpoint(&raw, &entry).unwrap();
+            assert!(!restored.activate_test_ultimate());
+            let mut seen = 1;
+            for _ in 0..45 {
+                let a = ultimate_frame(&mut g);
+                let b = ultimate_frame(&mut restored);
+                assert_eq!(a.ultimate_pulses, b.ultimate_pulses);
+                assert_eq!(a.ultimate_hits, b.ultimate_hits);
+                assert_eq!(seen & b.ultimate_pulses, 0);
+                seen |= b.ultimate_pulses;
+                assert_eq!(
+                    g.encode_configured_checkpoint(&entry).unwrap(),
+                    restored.encode_configured_checkpoint(&entry).unwrap()
+                );
+                if g.won() || g.player.player.free() {
+                    break;
+                }
+            }
+            assert!(restored.player.ultimate_used);
+            assert!(!restored.player.ultimate_available);
+        }
+        let class = FighterClass::Samurai;
+        let entry = ConfiguredGroupEntry::new(PlayerLoadout::standard(class, 81), 0).unwrap();
+        let standard = StandardGroupEntry::new(class, 81).unwrap();
+        assert_eq!(
+            GroupTraining::from_configured_entry(&entry)
+                .encode_configured_checkpoint(&entry)
+                .unwrap(),
+            GroupTraining::from_standard_entry(standard)
+                .unwrap()
+                .encode_standard_entry_checkpoint(standard)
+                .unwrap()
+        );
     }
 
     #[test]

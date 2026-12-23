@@ -1006,3 +1006,45 @@ Duel::active_boss_warning держит предупреждение всей п�
 Native regression actual tick→Cleave/overwritten cues/earlier phases/Queen
 228/228, timing/HP/damage/geometry/audio unchanged. Real short phaseIII
 browser regression needed, not another full attempt.
+Следующая V3 mixed V1 duel contract (source-only/fail-closed): только
+реально достижимый shield-watch после north-gate/road-market, exact
+frozen duel-v1 descriptor, отдельные :duel-cp:visit:lease ключи. Strict
+same-origin /group-route-v3-dev/ route-v3-duel query/parent V3 record,
+Rust FrozenDuelBridge real Duel::configured(shield/mini/NG), full existing
+Snapshot::validates including geometry/flights, parent F monotonic,
+actual gated validate/rebind exports; обычный &run/V1 key не использован.
+Renderer/parent duel start intentionally disabled until actual wire,
+59 JS tests exact gate/canonical transition + explicit synthetic codec,
+old tests pass. No actual ordinary duel route or reward yet.
+Exact91c8ca78 gated real north-gate → merchant PASS: actual Q t.6335
+flight1, exact V7 rebind/frozen same HP90/96/112, true terminal t2.3788
+HP90/Fused/oneDown, +30 Seal once; actual skip card, road-market
+via real map, buy Amber25→gold5 inventory Seal+Amber, visit.bought=true,
+F cooldown true; reload exact merchant, leave once, main + legacy
+saves unchanged. /tmp/a64-v3-market-gated-exact/v3-market-browser.log,
+3 actual screens. No actual equipped kit or next combat yet.
+Mixed V1 contract warm integrated 267 codec PASS, Node59/535/248/521/57
+and generated live market fixtures passed. Actual isolated shield-watch
+V1 codec exports only, renderer/route still disabled pending actual wiring.
+Actual source-only gated shield-watch V1 child: strict FrozenDuelBridge
+Rust admission before samurai, invalid route flag cannot fall through
+normal &run. Typed actual Duel from expected snapshot, dedicated V3
+V1 wrapper/cp key, old pending validation-only frozen/no write, explicit
+parent Start, real F hint only after durable used and terminal after save.
+Conditional __ashesV1DuelCodec gated path, no normal key changes. V1
+entry order structural exact, physical snapshot STRING byte-equivalent.
+68 inline DOM fixture assertions (fake typed admission/physical fixture),
+59 contract pass; actual V1 renderer source, parent mount still off.
+Реальный exact f7b short phaseIII King practice PASS: Eirin HP90,
+CloseSlash1 at t5.9610 предупреждение «Связка 1/2 · следом тяжёлый клинок»;
+реальный Space, LungeMiss t6.2110, всё ещё CloseSlash1 и DOM «Связка 1/2 · не подходи!»;
+Cleave t6.3610 «Тяжёлый клинок · уходи поперёк полосы», красная полоса
+проверена на скриншоте, Open t7.6042 HP90. Без правок состояния/ошибок.
+Это короткая тренировка, не победа над Королём.
+V3 mixed parent integrated: actual generated gated route allows ONLY
+shield-watch after Gate→market; frozen separate V1 key/codec/lease/event,
+exact HP/F cooldown, explicit Continue, group vs duel stale-family refusal,
+canonical once payout/save-first/abandon. VM generated parent transport
+fixture passes natural map choices, failed saves, exact physical string rebind,
+wrong family, terminal/loss guard, once reward +30 and wounds29/F recharged.
+Actual Rust/browser mixed V1 still pending; group→market real evidence above.

@@ -26,7 +26,7 @@ import {devRunKey,groupRouteNode,devRouteAuthority,newDevRun,enterDevGroup} from
     s=replace_once(s,'function normalize(raw){','function normalizeCanonical(raw){')
     s=replace_once(s,'const r={...emptyRun(),routeSeed:newRouteSeed(),fighter,weapon:defaultWeapon(fighter),cycle,best,inherited:baseline};','const r={...emptyRun(),routeVersion:3,routeSeed:newRouteSeed(),fighter,weapon:defaultWeapon(fighter),cycle,best,inherited:baseline};')
     s=block(s,'let practicePhase=1;','const owns=id=>', '''// Only this generated gated page uses the explicit v3 adapter and key.
-const devBase={emptyRun,normalize:normalizeCanonical,nextChoices,hp,maxHp,rankOf};
+const devBase={emptyRun,normalize:normalizeCanonical,nextChoices,hp,maxHp,rankOf,enemyHpFor};
 const devAuthority=devRouteAuthority(devBase);
 const normalize=raw=>devAuthority.normalize(raw);
 let practicePhase=1,devReadOnly=false,devBasis=null;
@@ -88,13 +88,13 @@ main.arena #group-v3-abandon{position:absolute;z-index:5;right:calc(max(0px,env(
 @media(pointer:coarse),(max-width:780px){main.arena #group-v3-abandon{top:calc(max(0px,env(safe-area-inset-top)) + 112px)}}
 @media(max-width:559px){main.arena #group-v3-abandon{top:calc(max(0px,env(safe-area-inset-top)) + 132px)}}
 </style></head>''')
-    s=replace_once(s,"import {devRunKey,groupRouteNode,devRouteAuthority,newDevRun,enterDevGroup} from './group-route-v3.mjs';", "import {devRunKey,devCheckpointKey,groupRouteNode,devRouteAuthority,newDevRun,enterDevGroup} from './group-route-v3.mjs';\nimport {freshV3Lease,proposeV3Rotation,completeV3Rotation,readyV3,finishV3,commitV3Plan} from './group-v3-parent-state.mjs';")
+    s=replace_once(s,"import {devRunKey,groupRouteNode,devRouteAuthority,newDevRun,enterDevGroup} from './group-route-v3.mjs';", "import {devRunKey,devCheckpointKey,groupRouteNode,devRouteAuthority,newDevRun,enterDevGroup} from './group-route-v3.mjs';\nimport {freshV3Lease,proposeV3Rotation,completeV3Rotation,readyV3,finishV3,commitV3Plan} from './group-v3-parent-state.mjs';\nimport {duelRouteNode,enterDevDuel,devDuelUrl,devDuelCheckpointKey,freshDuelLease,proposeDuelRotation,completeDuelRotation,readyDuel,finishDuel} from './group-route-v3-duel.mjs';")
     s=replace_once(s,'let practicePhase=1,devReadOnly=false,devBasis=null;','let practicePhase=1,devReadOnly=false,devBasis=null;')
     s=replace_once(s,'if(devReadOnly||!normalize(candidate))return false;','if(!devLocked||devReadOnly||!normalize(candidate))return false;')
     s=block(s,'try{\n const raw=localStorage.getItem(v4);devBasis=raw;','const owns=id=>','// Live bootstrap below acquires exclusive parent Web Lock before any write.')
-    s=replace_once(s,'const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id);','const available=id=>devLocked&&!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&(devMarketNode(run,id)||!!groupRouteNode(run,id)&&supportedVisual({loadout:{fighter:run.fighter,weapon:run.weapon,armor:run.armor,kit:{head:run.head,hands:run.hands,feet:run.feet}}}));')
+    s=replace_once(s,'const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id);','const available=id=>devLocked&&!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&(devMarketNode(run,id)||(!!groupRouteNode(run,id)||!!duelRouteNode(run,id))&&supportedVisual({loadout:{fighter:run.fighter,weapon:run.weapon,armor:run.armor,kit:{head:run.head,hands:run.hands,feet:run.feet}}}));')
     s=replace_once(s,'page("map","Карта забега · V3 DEV (без запуска)",','page("map","Карта забега · V3 DEV",')
-    s=s.replace('Guard + Sweeper · подготовка без запуска','Guard + Sweeper · настоящий DEV бой').replace('Два противника · DEV, запуск выключен','Два противника · DEV').replace('Подготовь точный комплект и здоровье; реальный V7 вход ещё не подключён.','Точный комплект и здоровье сохраняются; после победы доступен торговец. Остальные бои пока отключены.')
+    s=s.replace('Guard + Sweeper · подготовка без запуска','Guard + Sweeper · настоящий DEV бой').replace('Два противника · DEV, запуск выключен','Два противника · DEV').replace('Подготовь точный комплект и здоровье; реальный V7 вход ещё не подключён.','Точный комплект и здоровье сохраняются; после победы доступен торговец, затем Железный бастион. Остальные бои пока отключены.')
     s=block(s,'function enter(id){','function clearVisit(draft=run){','''function enter(id){
  if(!available(id))return;
  if(devMarketNode(run,id)){
@@ -102,9 +102,10 @@ main.arena #group-v3-abandon{position:absolute;z-index:5;right:calc(max(0px,env(
   if(!save(draft)){notice("Вход к торговцу не сохранён.");return;}
   run=draft;resumeVisit();focus();return;
  }
- const draft=enterDevGroup(run,id,combatToken(),devAuthority);
- if(!draft||!supportedVisual(draft.visit.groupEntry)){notice("Точный комплект пока не поддерживается V3.");return;}
- const leased=freshV3Lease(draft,combatToken(),devAuthority);
+ const family=duelRouteNode(run,id)?duelFamily:groupFamily;
+ const draft=(family===duelFamily?enterDevDuel:enterDevGroup)(run,id,combatToken(),devAuthority);
+ if(!draft||!supportedVisual(draft.visit[family.entry])){notice("Точный комплект пока не поддерживается V3.");return;}
+ const leased=family.fresh(draft,combatToken(),devAuthority);
  if(!leased||!save(leased.next)){notice("Вход V3 не сохранён. Бой не начат.");return;}
  run=leased.next;v3Mount('fresh');focus();
 }

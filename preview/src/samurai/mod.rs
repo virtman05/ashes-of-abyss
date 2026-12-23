@@ -17,7 +17,29 @@ use duel::{
     Kit, Move, PlayerLoadout, Rune, SetPiece, Shot, Talents, Technique, Weapon, DODGE_MOVEMENT,
 };
 
-pub use web::is_samurai;
+// Only the gated artifact can activate a V3 ordinary duel. Rust validates
+// the exact frozen descriptor before enabling JS getters/transport.
+pub fn is_samurai() -> bool {
+    #[cfg(all(target_arch = "wasm32", feature = "group-core"))]
+    if web::route_v3_duel_requested() {
+        let raw = web::route_v3_duel_bootstrap();
+        let parsed = serde_json::from_str::<serde_json::Value>(&raw).ok();
+        let admitted = parsed
+            .as_ref()
+            .and_then(|v| {
+                let entry = v.get("entry")?;
+                let token = entry.get("visitToken")?.as_str()?;
+                duel::group_core::FrozenDuelBridge::parse_route_v3(&entry.to_string(), token)
+            })
+            .is_some();
+        if admitted && web::route_v3_duel_enable(&raw) {
+            return true;
+        }
+        web::route_v3_duel_reject();
+        return false;
+    }
+    web::is_samurai()
+}
 
 pub struct SamuraiPlugin;
 
@@ -181,29 +203,48 @@ fn player_loadout_from_web() -> PlayerLoadout {
     }
 }
 
+fn configured_duel_from_web() -> Duel {
+    #[cfg(all(target_arch = "wasm32", feature = "group-core"))]
+    if web::route_v3_duel_requested() {
+        // JS holds the immutable entry already admitted by Rust above. Do not
+        // construct this gameplay state from query-derived class/HP/gear.
+        let raw = web::route_v3_duel_frozen();
+        let entry: serde_json::Value =
+            serde_json::from_str(&raw).expect("admitted V3 duel descriptor");
+        let token = entry
+            .get("visitToken")
+            .and_then(|v| v.as_str())
+            .expect("admitted V3 visit");
+        let bridge = duel::group_core::FrozenDuelBridge::parse_route_v3(&raw, token)
+            .expect("admitted V3 duel build");
+        return bridge.expected().checkpoint_copy();
+    }
+    let practice = if web::is_campaign() {
+        String::new()
+    } else {
+        web::duel_piece("phase")
+    };
+    Duel::configured(
+        player_loadout_from_web(),
+        EncounterConfig {
+            stalker: web::is_stalker(),
+            elite: web::is_elite(),
+            boss: web::is_boss(),
+            shield: web::is_shield(),
+            mage: web::is_mage(),
+            chapter2: web::is_chapter2(),
+            queen: web::is_queen(),
+            mini: web::is_mini(),
+            cycle: web::duel_ng(),
+            practice_phase: practice,
+        },
+    )
+}
+
 impl Default for Arena {
     fn default() -> Self {
-        let practice = if web::is_campaign() {
-            String::new()
-        } else {
-            web::duel_piece("phase")
-        };
         Self {
-            duel: Duel::configured(
-                player_loadout_from_web(),
-                EncounterConfig {
-                    stalker: web::is_stalker(),
-                    elite: web::is_elite(),
-                    boss: web::is_boss(),
-                    shield: web::is_shield(),
-                    mage: web::is_mage(),
-                    chapter2: web::is_chapter2(),
-                    queen: web::is_queen(),
-                    mini: web::is_mini(),
-                    cycle: web::duel_ng(),
-                    practice_phase: practice,
-                },
-            ),
+            duel: configured_duel_from_web(),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,

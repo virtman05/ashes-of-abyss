@@ -17,3 +17,9 @@ Evidence: real loss in `king-run/REPORT.md` at 1019.6343 game seconds after repe
 3. No change to HP, damage, armor, action rate/duration, recovery or cooldown. Existing lane and animation remain intact. Source-only regression for warning selector: before/after CloseSlash contact, even if Cue::LungeMiss or Hurt, return chain warning; then CleaveWarning before its contact, terminal outcome dominates. No claim of visual improvement until a new real browser observation.
 
 Controller trace shows early Space committed to first hit, then movement direction reversals returned it to the delayed lane while roll on cooldown. Fixing warning clarity may help a player but does not guarantee success or demonstrate unavoidable damage. The genuine difficulty evidence remains valid.
+
+## Exact f7b browser acceptance (short phase III practice)
+Actual input approach and Space; CloseSlash(1) t5.9610, LungeMiss t6.2110
+with retained post-contact “Связка 1/2 · не подходи!” (DOM), Cleave t6.3610
+“Тяжёлый клинок · уходи поперёк полосы” (visible red lane), Open t7.6042,
+player90/90, boss4800 unchanged, no errors. Not a full fight/victory.

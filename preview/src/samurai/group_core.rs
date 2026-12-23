@@ -10,7 +10,7 @@ use super::*;
 #[path = "group_descriptor.rs"]
 mod group_descriptor;
 #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
-pub(crate) use group_descriptor::FrozenGroupBridge;
+pub(crate) use group_descriptor::{FrozenDuelBridge, FrozenGroupBridge};
 
 const VERSION: u8 = 4;
 const ARMORED_VERSION: u8 = 5;

@@ -244,3 +244,127 @@ pub(super) fn initialize(
     }
     write(arena, player, target, true)
 }
+
+// Reserved gated V3 ordinary V1 transport. This reuses the actual full
+// Snapshot validator above, not a JS-shaped HP-only result. No renderer or
+// normal checkpoint storage change, no reward writer.
+#[cfg(feature = "group-core")]
+mod v3_duel {
+    use super::*;
+    use crate::samurai::duel::group_core::FrozenDuelBridge;
+    use wasm_bindgen::prelude::*;
+    const MAX_PACKET: usize = 65536;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Authority {
+        entry: serde_json::Value,
+        #[serde(rename = "ultimateUsed")]
+        ultimate_used: bool,
+    }
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Packet {
+        kind: String,
+        version: u8,
+        visit: String,
+        lease: String,
+        entry: serde_json::Value,
+        // Preserve the actual V1 snapshot bytes when rebinding lease.
+        state: String,
+    }
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Summary<'a> {
+        kind: &'static str,
+        version: u8,
+        visit: &'a str,
+        lease: &'a str,
+        entry: &'a serde_json::Value,
+        player_hp: u8,
+        target_hp: u16,
+        ultimate_used: bool,
+        won: bool,
+        lost: bool,
+        combat_time: f32,
+    }
+    #[derive(Serialize)]
+    struct Rebound<'a> {
+        raw: String,
+        summary: Summary<'a>,
+    }
+    fn token(v: &str) -> bool {
+        v.len() == 32
+            && v.bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }
+    fn decode(raw: &str, visit: &str, lease: &str, new_lease: &str) -> Option<(Packet, Snapshot)> {
+        if raw.len() > MAX_PACKET || !token(visit) || !token(lease) {
+            return None;
+        }
+        let authority: Authority =
+            serde_json::from_str(&web::route_v3_duel_descriptor_read(visit, lease, new_lease))
+                .ok()?;
+        let bridge = FrozenDuelBridge::parse_route_v3(
+            &serde_json::to_string(&authority.entry).ok()?,
+            visit,
+        )?;
+        let packet: Packet = serde_json::from_str(raw).ok()?;
+        if packet.kind != "duel-v1-dev"
+            || packet.version != VERSION
+            || packet.visit != visit
+            || packet.lease != lease
+            || packet.entry != bridge.entry_value()?
+            || packet.state.len() > MAX_CHECKPOINT_BYTES
+        {
+            return None;
+        }
+        let state: Snapshot = serde_json::from_str(&packet.state).ok()?;
+        if !state.validates(bridge.expected())
+            || authority.ultimate_used && !state.duel.ultimate_used
+        {
+            return None;
+        }
+        Some((packet, state))
+    }
+    fn summary<'a>(p: &'a Packet, s: &Snapshot) -> Summary<'a> {
+        Summary {
+            kind: "duel-v1-dev",
+            version: VERSION,
+            visit: &p.visit,
+            lease: &p.lease,
+            entry: &p.entry,
+            player_hp: s.duel.player_hp,
+            target_hp: s.duel.target_hp,
+            ultimate_used: s.duel.ultimate_used,
+            won: s.duel.won,
+            lost: s.duel.lost,
+            combat_time: s.duel.combat_time,
+        }
+    }
+    #[wasm_bindgen]
+    pub fn validate_route_v3_duel(raw: &str, visit: &str, lease: &str) -> String {
+        decode(raw, visit, lease, "")
+            .and_then(|(p, s)| serde_json::to_string(&summary(&p, &s)).ok())
+            .unwrap_or_default()
+    }
+    #[wasm_bindgen]
+    pub fn rebind_route_v3_duel(raw: &str, visit: &str, old: &str, new: &str) -> String {
+        if !token(new) || old == new {
+            return String::new();
+        }
+        decode(raw, visit, old, new)
+            .and_then(|(mut p, s)| {
+                p.lease = new.to_owned();
+                let raw = serde_json::to_string(&p)
+                    .ok()
+                    .filter(|x| x.len() <= MAX_PACKET)?;
+                serde_json::to_string(&Rebound {
+                    raw,
+                    summary: summary(&p, &s),
+                })
+                .ok()
+            })
+            .unwrap_or_default()
+    }
+}

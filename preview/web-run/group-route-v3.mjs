@@ -1,6 +1,7 @@
 // Source-only contract, not an ordinary map/renderer gate. The production
 // index.html still uses its existing v1/v2 parser and original storage keys.
-import {freezeGroupEntry,validateGroupEntry} from './group-entry.mjs';
+import {freezeGroupEntry,validateGroupEntry,validateDuelEntry} from './group-entry.mjs';
+import {duelRouteNode} from './group-route-v3-duel.mjs';
 export const devRunKey='ashes-group-route-dev-v3';
 const token=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
 const seed=x=>typeof x==='string'&&/^[a-f0-9]{8}$/.test(x);
@@ -13,7 +14,7 @@ export function groupRouteNode(run,id){return run?.routeVersion===3&&id===groupN
 // Adapt real map callbacks. Do not copy graph/loot definitions. The base
 // normalizer must never be given an unknown v3 and silently downgrade to v1.
 export function devRouteAuthority(base){
- const authority={...base,groupRouteVersion:3,groupRouteNode,
+ const authority={...base,groupRouteVersion:3,groupRouteNode,duelRouteNode,
   normalize:raw=>normalizeDevRun(raw,base,authority),
   nextChoices:r=>r?.routeVersion===3?base.nextChoices({...r,routeVersion:2}):[]};
  return authority;
@@ -30,16 +31,28 @@ function normalizeDevRun(raw,base,authority){
   if(pending!==null&&(!raw.visit?.started||!groupRouteNode(raw,raw.visit.id)||!token(pending)||pending===raw.visit.lease))return null;
   normalized.groupPendingLease=pending;
  }
+ if(Object.hasOwn(raw,'duelPendingLease')){
+  const pending=raw.duelPendingLease;
+  if(pending!==null&&(!raw.visit?.started||!duelRouteNode(raw,raw.visit.id)||!token(pending)||pending===raw.visit.lease||raw.groupPendingLease!=null))return null;
+  normalized.duelPendingLease=pending;
+ }
  if(!raw.visit)return normalized;
+ const duel=duelRouteNode(raw,raw.visit.id);
+ if(duel){
+  if(raw.groupPendingLease!=null||!normalized.visit||!raw.visit.duelEntry||Object.keys(raw.visit).length!==visitFields.length+1||
+     visitFields.some(k=>!Object.hasOwn(raw.visit,k)||raw.visit[k]!==normalized.visit[k])||
+     !validateDuelEntry(raw.visit.duelEntry,raw,raw.visit,duel,authority))return null;
+  normalized.visit.duelEntry=JSON.parse(JSON.stringify(raw.visit.duelEntry));return normalized;
+ }
  const route=groupRouteNode(raw,raw.visit.id);
  if(!route){
   // Ordinary non-group visits retain existing v2 normalization only if they
   // have no group descriptor to strip or reinterpret as a V1 Duel.
-  return Object.hasOwn(raw.visit,'groupEntry')||!normalized.visit?null:normalized;
+  return Object.hasOwn(raw.visit,'groupEntry')||Object.hasOwn(raw.visit,'duelEntry')||!normalized.visit?null:normalized;
  }
  // An active group visit must retain its exact original descriptor through
  // normalization. Missing/corrupt state never becomes a new/healed visit.
- if(!normalized.visit||!raw.visit.groupEntry||Object.keys(raw.visit).length!==visitFields.length+1||
+ if(raw.duelPendingLease!=null||!normalized.visit||!raw.visit.groupEntry||Object.keys(raw.visit).length!==visitFields.length+1||
     visitFields.some(k=>!Object.hasOwn(raw.visit,k)||raw.visit[k]!==normalized.visit[k])||
     !validateGroupEntry(raw.visit.groupEntry,raw,raw.visit,route,authority))return null;
  normalized.visit.groupEntry=JSON.parse(JSON.stringify(raw.visit.groupEntry));

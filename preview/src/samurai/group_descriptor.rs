@@ -105,6 +105,12 @@ impl FrozenDescriptor {
         {
             return None;
         }
+        let entry = ConfiguredGroupEntry::new(self.parse_loadout()?, self.cycle).ok()?;
+        (entry.expected.max_hp() == self.max_hp).then_some(entry)
+    }
+
+    // Same exact strict IDs for configured V7 group and future V3 V1 duel.
+    fn parse_loadout(&self) -> Option<PlayerLoadout> {
         let l = &self.loadout;
         let class = strict_id(
             &l.fighter,
@@ -125,7 +131,7 @@ impl FrozenDescriptor {
         if cards.count() as usize != l.cards.len() || talents.0 != l.talents {
             return None;
         }
-        let loadout = PlayerLoadout {
+        Some(PlayerLoadout {
             class,
             gear: l.gear.parse(
                 &[
@@ -180,9 +186,81 @@ impl FrozenDescriptor {
             forge_armor: l.forge_armor.to_string(),
             start_hp: self.entry_hp.to_string(),
             ultimate_available: self.ultimate_available,
-        };
-        let entry = ConfiguredGroupEntry::new(loadout, self.cycle).ok()?;
-        (entry.expected.max_hp() == self.max_hp).then_some(entry)
+        })
+    }
+}
+
+/// Source-only exact ordinary V1 descriptor for the single legal next combat
+/// after Gate + road-market. No group family or arbitrary encounter flags.
+pub(crate) struct FrozenDuelBridge {
+    descriptor: FrozenDescriptor,
+    expected: Duel,
+}
+impl FrozenDuelBridge {
+    pub(crate) fn parse_route_v3(raw: &str, visit: &str) -> Option<Self> {
+        if raw.len() > 8192 {
+            return None;
+        }
+        let d: FrozenDescriptor = serde_json::from_str(raw).ok()?;
+        if d.descriptor_version != 1
+            || d.kind != "duel-v1"
+            || d.route_version != 3
+            || d.node != "shield-watch"
+            || d.path.len() != 2
+            || d.path[0] != "north-gate"
+            || d.path[1] != "road-market"
+            || !(1..=2).contains(&d.campaign)
+            || d.route_seed.len() != 8
+            || !d
+                .route_seed
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || !valid_campaign_token(visit)
+            || d.visit_token != visit
+        {
+            return None;
+        }
+        // Reuse the exact configured loadout validator, not a permissive query
+        // parser. Its sentinel is only a build check, never this duel target.
+        let build = ConfiguredGroupEntry::new(d.parse_loadout()?, d.cycle).ok()?;
+        if build.expected.max_hp() != d.max_hp {
+            return None;
+        }
+        let expected = Duel::configured(
+            d.parse_loadout()?,
+            EncounterConfig {
+                shield: true,
+                mini: true,
+                cycle: d.cycle,
+                ..Default::default()
+            },
+        );
+        if expected.start_hp != d.entry_hp
+            || expected.player_hp != d.entry_hp
+            || expected.max_hp() != d.max_hp
+            || expected.ultimate_available != d.ultimate_available
+            || expected.cycle != d.cycle
+            || !expected.shield
+            || !expected.mini
+            || expected.stalker
+            || expected.mage
+            || expected.elite
+            || expected.boss
+            || expected.chapter2
+            || expected.queen
+        {
+            return None;
+        }
+        Some(Self {
+            descriptor: d,
+            expected,
+        })
+    }
+    pub(crate) fn expected(&self) -> &Duel {
+        &self.expected
+    }
+    pub(crate) fn entry_value(&self) -> Option<serde_json::Value> {
+        serde_json::to_value(&self.descriptor).ok()
     }
 }
 
@@ -322,6 +400,59 @@ mod tests {
     fn parse(v: &Value) -> Option<FrozenGroupBridge> {
         FrozenGroupBridge::parse(&v.to_string(), VISIT)
     }
+    #[test]
+    fn v3_duel_descriptor_is_exact_shield_watch_and_v1_duel_rules() {
+        for (fighter, weapon, hp) in [
+            ("samurai", "katana", 100),
+            ("barbarian", "axe", 120),
+            ("archer", "recurve", 90),
+            ("mage", "staff", 85),
+        ] {
+            for cycle in 0..=4 {
+                let mut d = descriptor(fighter, weapon, hp);
+                d["kind"] = json!("duel-v1");
+                d["routeVersion"] = json!(3);
+                d["node"] = json!("shield-watch");
+                d["path"] = json!(["north-gate", "road-market"]);
+                d["cycle"] = json!(cycle);
+                d["ultimateAvailable"] = json!(false);
+                d["loadout"]["cards"] = json!(["edge"]);
+                let b = FrozenDuelBridge::parse_route_v3(&d.to_string(), VISIT).unwrap();
+                assert_eq!(b.entry_value().unwrap(), d);
+                let expected = b.expected();
+                assert!(expected.shield && expected.mini && !expected.elite && !expected.boss);
+                assert_eq!(expected.cycle, cycle);
+                assert_eq!(expected.player_hp, hp - 19);
+                assert!(!expected.ultimate_available);
+                // Actual existing V1 Duel validation, not a handcrafted HP-only rule.
+                let snapshot = expected.checkpoint_copy();
+                assert!(snapshot.validates_checkpoint(expected));
+                let mut forged = snapshot.checkpoint_copy();
+                forged.player_hp = hp;
+                assert!(!forged.validates_checkpoint(expected));
+                let mut forged = snapshot.checkpoint_copy();
+                forged.target_hp = 0;
+                assert!(!forged.validates_checkpoint(expected));
+                let mut forged = snapshot.checkpoint_copy();
+                forged.shield = false;
+                assert!(!forged.validates_checkpoint(expected));
+                assert!(FrozenGroupBridge::parse_route_v3(&d.to_string(), VISIT).is_none());
+                for (field, bad) in [
+                    ("kind", json!("ordinary-group")),
+                    ("routeVersion", json!(2)),
+                    ("node", json!("old-bridge")),
+                    ("path", json!(["north-gate"])),
+                    ("entryHp", json!(0)),
+                    ("maxHp", json!(1)),
+                ] {
+                    let mut wrong = d.clone();
+                    wrong[field] = bad;
+                    assert!(FrozenDuelBridge::parse_route_v3(&wrong.to_string(), VISIT).is_none());
+                }
+            }
+        }
+    }
+
     #[test]
     fn exact_frozen_physical_projection_all_classes_and_ng() {
         for (fighter, weapon, hp, class) in [

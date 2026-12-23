@@ -82,7 +82,9 @@ export function finishV3(run,event,raw,codec,authority){
 // own lease key only; after pending persisted it must stop running.
 export function withV3Lock(locks,fn){if(typeof locks?.request!=='function')throw Error('V3 requires Web Locks');return locks.request(devRunKey+'-lock',fn);}
 export function commitV3Plan(storage,plan){
- if(!plan||plan.next?.routeVersion!==3||[plan.oldKey,plan.packetKey,plan.cleanup].some(k=>k&&!k.startsWith(devRunKey+':cp:')))return false;
+ if(!plan||plan.next?.routeVersion!==3||plan.checkpointFamily!==undefined&&plan.checkpointFamily!=='duel-v1')return false;
+ const prefix=devRunKey+(plan.checkpointFamily==='duel-v1'?':duel-cp:':':cp:');
+ if([plan.oldKey,plan.packetKey,plan.cleanup].some(k=>k&&!k.startsWith(prefix)))return false;
  try{
   if(storage.getItem(devRunKey)!==plan.basis||plan.oldKey&&storage.getItem(plan.oldKey)!==plan.oldRaw)return false;
   if(plan.packetKey)storage.setItem(plan.packetKey,plan.packetRaw);

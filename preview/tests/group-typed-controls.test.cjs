@@ -28,7 +28,7 @@ function construct(search,explicit,touch=false){
   document:{body,head,createElement:element,addEventListener(){},getElementById:id=>all.find(n=>n.id===id)||element('meter')},
   window:{addEventListener(){}},installAudio(){},installEffects(){},is_campaign:()=>false};
  vm.createContext(sandbox);
- vm.runInContext('let ui=null,down=0,presses=0,stickX=0,stickY=0;'+actions+'\n'+query.replace('export ','')+'\n'+controls+'\nglobalThis.bits=()=>({down,presses});',sandbox);
+ vm.runInContext('let ui=null,down=0,presses=0,stickX=0,stickY=0,routeV3Entry=null;'+actions+'\n'+query.replace('export ','')+'\n'+controls+'\nglobalThis.bits=()=>({down,presses});',sandbox);
  if(explicit===null)sandbox.duel_controls('standard','group');else sandbox.duel_controls_for_class('standard','group',explicit);
  return {all,body,sandbox};
 }

@@ -12,28 +12,36 @@ const ACTIONS = [
     ['Взмах','Круговой взмах',512,'E'],
     ['Заново','Начать заново',128,'R'],
 ];
-export function is_samurai() { return new URLSearchParams(location.search).has('samurai'); }
-export function duel_class() { const c=new URLSearchParams(location.search).get("class");return ["barbarian","archer","mage"].includes(c)?c:"samurai"; }
-export function duel_piece(slot) { return new URLSearchParams(location.search).get(slot) || ""; }
-export function duel_cards() { return new URLSearchParams(location.search).get("cards") || ""; }
-export function duel_weapon() { return new URLSearchParams(location.search).get("weapon") || ""; }
-export function duel_armor() { return new URLSearchParams(location.search).get("armor") || ""; }
-export function duel_technique() { return new URLSearchParams(location.search).get("technique") || ""; }
-export function duel_gear() { return new URLSearchParams(location.search).get("gear") || ""; }
-export function is_stalker() { return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
-export function is_elite() { return is_samurai() && !is_stalker() && new URLSearchParams(location.search).has('elite'); }
-export function is_boss() { return is_elite() && new URLSearchParams(location.search).has("boss"); }
-export function is_shield() { return is_samurai() && !is_stalker() && !is_elite() && new URLSearchParams(location.search).has('shield'); }
-export function is_mage() { return is_samurai() && !is_stalker() && !is_elite() && !is_shield() && new URLSearchParams(location.search).has('mage'); }
-export function is_chapter2(){return is_samurai() && new URLSearchParams(location.search).has("chapter2");}
-export function is_mini(){return is_samurai() && !is_boss() && new URLSearchParams(location.search).has("mini");}
-export function is_queen(){return is_boss() && is_chapter2() && new URLSearchParams(location.search).has("queen");}
-export function is_campaign() { return is_samurai() && new URLSearchParams(location.search).has('run'); }
+// The reserved V3 query cannot fall through to ordinary samurai/&run even
+// if extra parameters are supplied. Only typed Rust admission enables it.
+const routeV3Query=new URLSearchParams(location.search).has('route-v3-duel');
+let routeV3Entry=null,routeV3FHint=false;
+export function is_samurai() { return routeV3Query?routeV3Entry!==null:new URLSearchParams(location.search).has('samurai'); }
+export function duel_class() { if(routeV3Entry)return routeV3Entry.loadout.fighter;const c=new URLSearchParams(location.search).get("class");return ["barbarian","archer","mage"].includes(c)?c:"samurai"; }
+export function duel_piece(slot) {
+    if(routeV3Entry){const l=routeV3Entry.loadout,v=({head:l.kit.head,hands:l.kit.hands,feet:l.kit.feet,cards:l.cards.join(','),bossrelic:l.bossRelic,rune:l.rune,talents:l.talents,forgeWeapon:l.forgeWeapon,forgeArmor:l.forgeArmor})[slot];return v==null?'':String(v);}
+    return new URLSearchParams(location.search).get(slot) || "";
+}
+export function duel_cards() { if(routeV3Entry)return routeV3Entry.loadout.cards.join(',');return new URLSearchParams(location.search).get("cards") || ""; }
+export function duel_weapon() { if(routeV3Entry)return routeV3Entry.loadout.weapon||'';return new URLSearchParams(location.search).get("weapon") || ""; }
+export function duel_armor() { if(routeV3Entry)return routeV3Entry.loadout.armor||'';return new URLSearchParams(location.search).get("armor") || ""; }
+export function duel_technique() { if(routeV3Entry)return routeV3Entry.loadout.technique||'';return new URLSearchParams(location.search).get("technique") || ""; }
+export function duel_gear() { if(routeV3Entry)return routeV3Entry.loadout.gear||'';return new URLSearchParams(location.search).get("gear") || ""; }
+export function is_stalker() { if(routeV3Entry)return false;return is_samurai() && new URLSearchParams(location.search).has('stalker'); }
+export function is_elite() { if(routeV3Entry)return false;return is_samurai() && !is_stalker() && new URLSearchParams(location.search).has('elite'); }
+export function is_boss() { if(routeV3Entry)return false;return is_elite() && new URLSearchParams(location.search).has("boss"); }
+export function is_shield() { if(routeV3Entry)return true;return is_samurai() && !is_stalker() && !is_elite() && new URLSearchParams(location.search).has('shield'); }
+export function is_mage() { if(routeV3Entry)return false;return is_samurai() && !is_stalker() && !is_elite() && !is_shield() && new URLSearchParams(location.search).has('mage'); }
+export function is_chapter2(){if(routeV3Entry)return false;return is_samurai() && new URLSearchParams(location.search).has("chapter2");}
+export function is_mini(){if(routeV3Entry)return true;return is_samurai() && !is_boss() && new URLSearchParams(location.search).has("mini");}
+export function is_queen(){if(routeV3Entry)return false;return is_boss() && is_chapter2() && new URLSearchParams(location.search).has("queen");}
+export function is_campaign() { if(routeV3Entry)return true;return is_samurai() && new URLSearchParams(location.search).has('run'); }
 export function duel_ng() {
+    if(routeV3Entry)return routeV3Entry.cycle;
     const raw = new URLSearchParams(location.search).get('ng') || '';
     return /^[0-4]$/.test(raw) ? Number(raw) : 0;
 }
-export function duel_hp() { return new URLSearchParams(location.search).get('hp') || ''; }
+export function duel_hp() { if(routeV3Entry)return String(routeV3Entry.entryHp);return new URLSearchParams(location.search).get('hp') || ''; }
 // A single live visit owns a versioned checkpoint. The parent stores a fresh
 // lease on each iframe load; an older tab must not overwrite progress or rewards.
 const checkpointKey='ashes-harness-combat-v1', runKey='ashes-harness-run-v4';
@@ -43,10 +51,54 @@ const identity=()=>({visit:visitToken,lease:visitLease});
 const context=()=>({stalker:is_stalker(),elite:is_elite(),boss:is_boss(),shield:is_shield(),mage:is_mage(),chapter2:is_chapter2(),queen:is_queen(),mini:is_mini(),fighter:duel_class(),ng:duel_ng(),...identity()});
 const hasParent=()=>parent!==window && location.origin!=='null';
 const validToken=s=>/^[a-f0-9]{32}$/.test(s);
+// Strict V3 ordinary-duel validator gate. Actual renderer is enabled only
+// after the Rust frozen descriptor parser admits the exact expected Duel.
+export function route_v3_duel_descriptor_read(visit,lease,newLease){
+    try{
+        const q=visitParams;
+        if(self===top||parent!==top||parent.location.origin!==location.origin||
+           !/\/group-route-v3-dev\/(?:index\.html)?$/.test(parent.location.pathname)||
+           q.get('route-v3-duel')!==''||q.get('visit')!==visit||q.get('lease')!==lease||
+           !validToken(visit)||!validToken(lease)||
+           [...q.keys()].some(k=>!['route-v3-duel','visit','lease'].includes(k))||
+           ['route-v3-duel','visit','lease'].some(k=>q.getAll(k).length!==1))return '';
+        // Never read the normal global run/checkpoint keys in this gate.
+        const r=JSON.parse(localStorage.getItem('ashes-group-route-dev-v3')||'null'),v=r?.visit,d=v?.duelEntry,l=d?.loadout;
+        const pending=r?.duelPendingLease??null;
+        if(r?.routeVersion!==3||r.outcome!==null||JSON.stringify(r.path)!=='["north-gate","road-market"]'||r.groupPendingLease!=null||
+           v?.id!=='shield-watch'||v.checkpointToken!==visit||v.lease!==lease||Object.hasOwn(v,'groupEntry')||
+           typeof v.started!=='boolean'||typeof v.ultimateBlocked!=='boolean'||typeof v.ultimateUsed!=='boolean'||
+           v.ultimateUsed&&(!v.started||v.ultimateBlocked)||r.ultimateRest!==(v.ultimateBlocked||v.ultimateUsed)||
+           d?.descriptorVersion!==1||d.kind!=='duel-v1'||d.routeVersion!==3||d.node!=='shield-watch'||d.visitToken!==visit||
+           JSON.stringify(d.path)!==JSON.stringify(r.path)||d.routeSeed!==r.routeSeed||d.campaign!==r.campaign||d.cycle!==r.cycle||
+           d.entryHp!==v.hp||d.ultimateAvailable!==!v.ultimateBlocked||!l||l.fighter!==r.fighter||l.gear!==r.equipped||l.bossRelic!==r.bossRelic||l.rune!==r.rune||l.technique!==r.technique||
+           l.weapon!==r.weapon||l.armor!==r.armor||l.kit?.head!==r.head||l.kit?.hands!==r.hands||l.kit?.feet!==r.feet||l.talents!==r.talents||JSON.stringify(l.cards)!==JSON.stringify(r.cards)||
+           l.forgeWeapon!==(r.forge?.weapon?.[r.weapon]||0)||l.forgeArmor!==(r.forge?.armor?.[r.armor]||0)||
+           pending!==null&&(!v.started||!validToken(pending)||pending===lease)||
+           newLease!==''&&(!v.started||!validToken(newLease)||newLease===lease||pending!==newLease))return '';
+        return JSON.stringify({entry:d,ultimateUsed:v.ultimateUsed,started:v.started,pendingLease:pending});
+    }catch{return '';}
+}
+export function route_v3_duel_requested(){return routeV3Query;}
+export function route_v3_duel_bootstrap(){return routeV3Query?route_v3_duel_descriptor_read(visitToken,visitLease,''):'';}
+export function route_v3_duel_frozen(){return routeV3Entry?JSON.stringify(routeV3Entry):'';}
+function routeV3Same(a,b){return a===b||!!a&&!!b&&typeof a==='object'&&typeof b==='object'&&Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&routeV3Same(a[k],b[k]));}
+function routeV3Current(){if(!routeV3Entry)return null;try{const r=JSON.parse(route_v3_duel_descriptor_read(visitToken,visitLease,''));return routeV3Same(r.entry,routeV3Entry)?r:null;}catch{return null;}}
+const routeV3Key='ashes-group-route-dev-v3';
+const routeV3CPKey=()=>routeV3Key+':duel-cp:'+visitToken+':'+visitLease;
+const routeV3Post=type=>parent.postMessage({type,visit:visitToken,lease:visitLease},location.origin);
+export function route_v3_duel_enable(raw){
+    if(!routeV3Query||!raw||raw!==route_v3_duel_bootstrap())return false;
+    try{routeV3Entry=JSON.parse(raw).entry;checkpointPaused=true;installCheckpointListeners();return true;}catch{return false;}
+}
+export function route_v3_duel_reject(){
+    try{if(routeV3Query&&self!==top&&parent===top&&parent.location.origin===location.origin&&/\/group-route-v3-dev\/(?:index\.html)?$/.test(parent.location.pathname)&&validToken(visitToken)&&validToken(visitLease))routeV3Post('ashes-v3-duel-invalid');}catch{}
+}
 export function duel_checkpoint_active(){return is_campaign()&&hasParent();}
-export function duel_checkpoint_resume(){return visitParams.get('resume')==='1';}
+export function duel_checkpoint_resume(){return routeV3Entry?routeV3Current()?.started===true:visitParams.get('resume')==='1';}
 let latestCheckpoint='', checkpointPaused=false, checkpointFailed=false, lastCheckpointWrite=-1;
 function currentVisit(){
+    if(routeV3Query)return routeV3Current();
     try{
         const v=JSON.parse(localStorage.getItem(runKey)||'null')?.visit;
         return validToken(visitToken)&&validToken(visitLease)&&v?.checkpointToken===visitToken&&v?.lease===visitLease?v:null;
@@ -66,19 +118,31 @@ function showCheckpoint(text,button,onclick){
 function failCheckpoint(){
     if(checkpointFailed)return false;
     checkpointFailed=true; syncMusic();
+    if(routeV3Entry)routeV3Post('ashes-v3-duel-invalid');
     showCheckpoint('Сохранение боя недоступно или этот забег открыт в другой вкладке. Бой остановлен. Перезагрузи страницу, чтобы восстановить последнюю сохранённую позицию.','Перезагрузить',()=>{try{parent.location.reload()}catch{location.reload()}});
     return false;
 }
 function flushCheckpoint(){
     if(!duel_checkpoint_active()||!latestCheckpoint||checkpointFailed)return !checkpointFailed;
     try{
-        if(!currentVisit())return failCheckpoint();
-        localStorage.setItem(checkpointKey,JSON.stringify({token:visitToken,state:latestCheckpoint}));
+        if(routeV3Entry){
+            const r=routeV3Current();if(!r)return failCheckpoint();if(r.pendingLease!==null)return false;
+            const packet=JSON.stringify({kind:'duel-v1-dev',version:1,visit:visitToken,lease:visitLease,entry:routeV3Entry,state:latestCheckpoint});
+            if(packet.length>65536)return failCheckpoint();localStorage.setItem(routeV3CPKey(),packet);
+            if(routeV3FHint){if(JSON.parse(latestCheckpoint).duel.ultimate_used!==true)return failCheckpoint();routeV3FHint=false;routeV3Post('ashes-v3-duel-f');}
+        }else{
+            if(!currentVisit())return failCheckpoint();localStorage.setItem(checkpointKey,JSON.stringify({token:visitToken,state:latestCheckpoint}));
+        }
         lastCheckpointWrite=performance.now();return true;
     }catch{return failCheckpoint();}
 }
 export function duel_checkpoint_read(){
     try{
+        if(routeV3Entry){
+            const r=routeV3Current();if(!r?.started)return '';
+            const raw=localStorage.getItem(routeV3CPKey())||'';if(!raw||raw.length>65536)return '';
+            const p=JSON.parse(raw);return p?.kind==='duel-v1-dev'&&p.version===1&&p.visit===visitToken&&p.lease===visitLease&&routeV3Same(p.entry,routeV3Entry)&&typeof p.state==='string'&&p.state.length<=32768?p.state:'';
+        }
         if(!currentVisit())return '';
         const value=localStorage.getItem(checkpointKey)||'';
         if(value.length>40000)return '';
@@ -90,54 +154,66 @@ export function duel_checkpoint_write(state,force){
     if(!duel_checkpoint_active())return true;
     if(checkpointFailed)return false;
     if(!validToken(visitToken)||!validToken(visitLease)||state.length>32768)return failCheckpoint();
+    if(routeV3Entry){const r=routeV3Current();if(!r)return failCheckpoint();if(r.pendingLease!==null)return true;}
     latestCheckpoint=state;
     return force||performance.now()-lastCheckpointWrite>=250?flushCheckpoint():true;
 }
 export function duel_checkpoint_invalid(){
     checkpointFailed=true; syncMusic();
-    if(hasParent())parent.postMessage({type:'ashes-samurai-checkpoint-invalid',...context()},location.origin);
+    if(routeV3Entry)routeV3Post('ashes-v3-duel-invalid');else if(hasParent())parent.postMessage({type:'ashes-samurai-checkpoint-invalid',...context()},location.origin);
     showCheckpoint('Сохранение несовместимо или повреждено. Старый бой нельзя возобновить с полным здоровьем.','Перезагрузить',()=>{try{parent.location.reload()}catch{location.reload()}});
 }
 export function duel_checkpoint_pause(){
     checkpointPaused=true; syncMusic();
+    if(routeV3Entry)return; // only the parent explicit Continue starts V3
     showCheckpoint('Бой восстановлен без лечения. Время остановлено: оцени позицию врага и опасные зоны.','Продолжить бой',()=>{
         checkpointPaused=false;syncMusic();down=presses=0;stickX=stickY=0;
         document.getElementById('ashes-checkpoint-panel')?.remove();
         document.querySelector('canvas')?.focus();
     });
 }
-export function duel_checkpoint_can_run(){return !checkpointPaused&&!checkpointFailed&&!document.hidden;}
-if(duel_checkpoint_active()){
+export function duel_checkpoint_can_run(){return !checkpointPaused&&!checkpointFailed&&!document.hidden&&(!routeV3Entry||routeV3Current()?.pendingLease===null);}
+let checkpointListeners=false;
+function installCheckpointListeners(){
+    if(checkpointListeners||!duel_checkpoint_active())return;checkpointListeners=true;
     window.addEventListener('pagehide',flushCheckpoint);
     window.addEventListener('beforeunload',flushCheckpoint);
     document.addEventListener('visibilitychange',()=>{if(document.hidden)flushCheckpoint();});
     window.addEventListener('storage',e=>{
-        if(e.key===runKey&&!currentVisit()&&!checkpointFailed&&latestCheckpoint)failCheckpoint();
+        if(e.key===(routeV3Entry?routeV3Key:runKey)&&!currentVisit()&&!checkpointFailed&&latestCheckpoint)failCheckpoint();
     });
 }
+installCheckpointListeners();
 let entryOffered=false,entryAccepted=false;
 export function duel_entry_ready() {
     if (!is_campaign() || !hasParent()) return true;
     if (!entryOffered && ui && document.querySelector('canvas')) {
         entryOffered=true;
         window.addEventListener('message', event => {
-            if (event.origin===location.origin && event.source===parent && event.data?.type==='ashes-samurai-start'
-                && event.data.visit===visitToken && event.data.lease===visitLease && currentVisit()) entryAccepted=true;
+            if (event.origin===location.origin && event.source===parent && event.data?.visit===visitToken && event.data?.lease===visitLease){
+                if(routeV3Entry){const r=routeV3Current();if(event.data.type==='ashes-v3-duel-start'&&r?.started&&r.pendingLease===null){entryAccepted=true;checkpointPaused=false;down=presses=0;stickX=stickY=0;syncMusic();document.querySelector('canvas')?.focus();}}
+                else if(event.data?.type==='ashes-samurai-start'&&currentVisit())entryAccepted=true;
+            }
         });
         // Wait for the loaded actors and browser render, not just iframe load or WASM import.
         requestAnimationFrame(()=>requestAnimationFrame(()=>{
-            if(!checkpointFailed)parent.postMessage({type:'ashes-samurai-ready',...context()},location.origin);
+            if(!checkpointFailed){if(routeV3Entry){if(routeV3Current())routeV3Post('ashes-v3-duel-ready');}else parent.postMessage({type:'ashes-samurai-ready',...context()},location.origin);}
         }));
     }
     return entryAccepted;
 }
-export function duel_ultimate_available() { return !is_campaign() || visitParams.get('ult') !== '0'; }
+export function duel_ultimate_available() { if(routeV3Entry)return routeV3Entry.ultimateAvailable;return !is_campaign() || visitParams.get('ult') !== '0'; }
 export function duel_ultimate_used() {
     if (!is_campaign() || !hasParent()) return;
-    parent.postMessage({type:'ashes-samurai-ultimate',...context()},location.origin);
+    if(routeV3Entry){routeV3FHint=true;return;}parent.postMessage({type:'ashes-samurai-ultimate',...context()},location.origin);
 }
 export function duel_result(won, hp, ultimateUsed) {
     if (!hasParent() || (!won && !is_campaign())) return;
+    if(routeV3Entry){
+        // Force actual terminal packet durable before notifying parent. The
+        // end-of-frame Rust checkpoint already wrote this state.
+        try{const d=JSON.parse(latestCheckpoint).duel;if(d.won!==won||d.player_hp!==hp||d.ultimate_used!==ultimateUsed||!flushCheckpoint())return;routeV3Post('ashes-v3-duel-terminal');}catch{failCheckpoint();}return;
+    }
     const result=won?{type:'ashes-samurai-win',...context(),hp,ultimateUsed}:{type:'ashes-samurai-loss',...context()};
     parent.postMessage(result,location.origin);
 }
@@ -857,6 +933,18 @@ extern "C" {
     pub fn duel_ng() -> u8;
     pub fn duel_hp() -> String;
     pub fn duel_entry_ready() -> bool;
+    #[cfg(feature = "group-core")]
+    pub fn route_v3_duel_descriptor_read(visit: &str, lease: &str, new_lease: &str) -> String;
+    #[cfg(feature = "group-core")]
+    pub fn route_v3_duel_requested() -> bool;
+    #[cfg(feature = "group-core")]
+    pub fn route_v3_duel_bootstrap() -> String;
+    #[cfg(feature = "group-core")]
+    pub fn route_v3_duel_enable(raw: &str) -> bool;
+    #[cfg(feature = "group-core")]
+    pub fn route_v3_duel_frozen() -> String;
+    #[cfg(feature = "group-core")]
+    pub fn route_v3_duel_reject();
     pub fn duel_checkpoint_active() -> bool;
     pub fn duel_checkpoint_resume() -> bool;
     pub fn duel_checkpoint_read() -> String;

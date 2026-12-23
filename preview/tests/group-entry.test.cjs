@@ -61,6 +61,13 @@ const first=author.nextChoices(author.normalize({...state(a),routeVersion:2,rout
 const cardCase=make('samurai',0,10,{path:[first],cards:['edge']});
 const cardEntry=freezeGroupEntry(cardCase.run,cardCase.run.visit,cardCase.route,author);yes(cardEntry);
 const newQ={...cardCase.run,qSkill:"moon-crescent"};no(freezeGroupEntry(newQ,newQ.visit,cardCase.route,author));no(validateGroupEntry(cardEntry,newQ,newQ.visit,cardCase.route,author));equal(cardEntry.loadout.cards,['edge']);
+// The exact normal parent now admits independent Q variants for all four
+// classes. The older group transport must not silently project them away.
+for(const [fighter,qSkill] of [["mage","star-charges"],["archer","moon-thread"],["barbarian","ground-smash"]]){
+ const k=make(fighter,0,10,{}),base=freezeGroupEntry(k.run,k.run.visit,k.route,author);yes(base);
+ const alternate={...k.run,qSkill};no(freezeGroupEntry(alternate,alternate.visit,k.route,author));no(validateGroupEntry(base,alternate,alternate.visit,k.route,author));
+ no(Object.hasOwn(base.loadout,"qSkill"));
+}
 const illegalCard={...cardCase.run,cards:['edge','echo']};no(validateGroupEntry(cardEntry,illegalCard,illegalCard.visit,cardCase.route,author));
 const swappedCard={...cardCase.run,cards:['echo']};no(validateGroupEntry(cardEntry,swappedCard,swappedCard.visit,cardCase.route,author));
 const save=json(run); const frozen=json(entry);run.forge.weapon.longbow=3;run.cards.push('echo');equal(entry,frozen);no(validateGroupEntry(entry,run,run.visit,route,author));

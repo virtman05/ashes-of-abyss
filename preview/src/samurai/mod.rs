@@ -1,3 +1,5 @@
+#[cfg(target_arch = "wasm32")]
+mod checkpoint;
 mod duel;
 mod effects;
 mod stage;
@@ -75,6 +77,10 @@ struct Arena {
     flash: Option<(Cue, Vec3, f32)>,
     flinches: [Option<Flinch>; 2],
     result_posted: bool,
+    #[cfg(target_arch = "wasm32")]
+    checkpoint_loaded: bool,
+    #[cfg(target_arch = "wasm32")]
+    checkpoint_failed: bool,
     campaign: bool,
     started: bool,
     mobile: bool,
@@ -133,6 +139,10 @@ impl Default for Arena {
             flash: None,
             flinches: [None; 2],
             result_posted: false,
+            #[cfg(target_arch = "wasm32")]
+            checkpoint_loaded: false,
+            #[cfg(target_arch = "wasm32")]
+            checkpoint_failed: false,
             campaign: web::is_campaign(),
             started: false,
             mobile: false,
@@ -173,6 +183,48 @@ fn inside(pos: Vec3) -> Vec3 {
 }
 fn rotate(tr: &mut Transform, facing: Vec3) {
     tr.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));
+}
+
+fn archer_bow(duel: &Duel, target: Vec3) -> crate::bow_visual::BowVisualInput {
+    if duel.class != FighterClass::Archer {
+        return Default::default();
+    }
+    let action = duel.player;
+    if let Move::Shoot(shot) = action.pose {
+        let at = action.next_shot_contact(shot);
+        let start = if shot == Shot::Volley && action.volley_waves > 0 {
+            at - 0.26
+        } else {
+            0.0
+        };
+        crate::bow_visual::BowVisualInput {
+            aiming: true,
+            nocked: action.elapsed < at && (shot != Shot::Volley || action.volley_waves < 3),
+            tension: ((action.elapsed - start) / (at - start).max(0.01)).clamp(0.0, 1.0),
+            aim_point: Some(target + Vec3::Y * 1.12),
+        }
+    } else if action.pose == Move::Ultimate(FighterClass::Archer) {
+        let at = FighterClass::Archer
+            .ultimate_times()
+            .iter()
+            .map(|(at, _)| *at)
+            .find(|at| *at > action.elapsed);
+        let windup = at
+            .map(|at| ((action.elapsed - at + 0.32) / 0.32).clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+        crate::bow_visual::BowVisualInput {
+            aiming: true,
+            nocked: at.is_some() && windup > 0.0,
+            tension: windup,
+            aim_point: Some(Vec3::new(
+                duel.ultimate_center[0],
+                4.7,
+                duel.ultimate_center[1],
+            )),
+        }
+    } else {
+        Default::default()
+    }
 }
 
 fn update_duel(
@@ -260,8 +312,50 @@ fn update_duel(
     if !arena.model_ready.iter().all(|&ready| ready) && !arena.model_problem {
         return;
     }
+    #[cfg(target_arch = "wasm32")]
+    if arena.campaign && web::duel_checkpoint_active() {
+        if arena.checkpoint_failed {
+            return;
+        }
+        if !arena.checkpoint_loaded {
+            if !checkpoint::initialize(
+                &mut arena,
+                &mut player,
+                &mut target,
+                &mut commands,
+                &effects,
+                &arrow_assets,
+                &magic_assets,
+            ) {
+                arena.checkpoint_failed = true;
+                return;
+            }
+            arena.checkpoint_loaded = true;
+            // Publish the restored pose before any possible resumed contact.
+            *bow = archer_bow(&arena.duel, target.translation);
+        }
+    }
     if !web::duel_entry_ready() {
         return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if arena.campaign && web::duel_checkpoint_active() {
+        if !web::duel_checkpoint_can_run() {
+            return;
+        }
+        // A terminal checkpoint is written before the result message. Closing
+        // the page in that narrow interval must replay the result only once.
+        if arena.duel.won || arena.duel.lost {
+            if !arena.result_posted {
+                arena.result_posted = true;
+                web::duel_result(
+                    arena.duel.won,
+                    arena.duel.player_hp,
+                    arena.duel.ultimate_used,
+                );
+            }
+            return;
+        }
     }
     arena.started |= walk != Vec3::ZERO
         || keys.light
@@ -925,42 +1019,7 @@ fn update_duel(
         }
     }
     if archer {
-        let action = arena.duel.player;
-        *bow = if let Move::Shoot(shot) = action.pose {
-            let at = action.next_shot_contact(shot);
-            let start = if shot == Shot::Volley && action.volley_waves > 0 {
-                at - 0.26
-            } else {
-                0.0
-            };
-            crate::bow_visual::BowVisualInput {
-                aiming: true,
-                nocked: action.elapsed < at && (shot != Shot::Volley || action.volley_waves < 3),
-                tension: ((action.elapsed - start) / (at - start).max(0.01)).clamp(0.0, 1.0),
-                aim_point: Some(target.translation + Vec3::Y * 1.12),
-            }
-        } else if action.pose == Move::Ultimate(FighterClass::Archer) {
-            let at = FighterClass::Archer
-                .ultimate_times()
-                .iter()
-                .map(|(at, _)| *at)
-                .find(|at| *at > action.elapsed);
-            let windup = at
-                .map(|at| ((action.elapsed - at + 0.32) / 0.32).clamp(0.0, 1.0))
-                .unwrap_or(0.0);
-            crate::bow_visual::BowVisualInput {
-                aiming: true,
-                nocked: at.is_some() && windup > 0.0,
-                tension: windup,
-                aim_point: Some(Vec3::new(
-                    arena.duel.ultimate_center[0],
-                    4.7,
-                    arena.duel.ultimate_center[1],
-                )),
-            }
-        } else {
-            Default::default()
-        };
+        *bow = archer_bow(&arena.duel, target.translation);
     }
     if arena.duel.target.pose.is_cast() && previous_target_pose != arena.duel.target.pose {
         arena.cast_center = player.translation;
@@ -1074,6 +1133,28 @@ fn update_duel(
             az,
             d.bastion_stuck,
         );
+    }
+    // Persist the authoritative completed frame before sending a terminal result.
+    // Charge consumption, HP changes, action changes and projectile contacts are
+    // synchronous durable writes. Other frames are cached for pagehide and batched.
+    #[cfg(target_arch = "wasm32")]
+    if arena.campaign && web::duel_checkpoint_active() {
+        let force = hp != hp_after
+            || ultimate_started
+            || before_action != arena.duel.player.pose
+            || previous_target_pose != arena.duel.target.pose
+            || incoming.is_some()
+            || missed
+            || reflected_hit
+            || reflected_shot
+            || released_actual.is_some()
+            || arena.duel.ultimate_impacts != 0
+            || arena.duel.meteor_impacts != 0
+            || arena.duel.won
+            || arena.duel.lost;
+        if !checkpoint::write(&arena, &player, &target, force) {
+            return;
+        }
     }
     if let Some(cue) = cue {
         match cue {

@@ -168,13 +168,21 @@ async function drive(page, frame, out, {mode, maxSeconds, wallLimit, prelude=fal
   } finally {
     for (const k of [...held]) await key(k,false).catch(()=>{});
     const end=out.bridge.findLast(o=>/ashes-samurai-(win|loss)$/.test(o.type));
-    final={reason,wallSeconds:(Date.now()-start)/1000,last, result:end?.type || null, actions, startT:t0};
+    final={reason,wallSeconds:(Date.now()-start)/1000,last, result:end?.type || null, actions, startT:t0, tLimit:prelude?null:maxSeconds};
   }
   return final;
 }
 function summarize(out, run) {
+  const frames=out.telemetry.filter(f=>Number.isFinite(f.t));
+  let cutoffAt=Infinity;
+  if(run.reason==='game-time-limit'){
+    const i=frames.findIndex(f=>f.t>=run.tLimit);
+    if(i>=0){cutoffAt=frames[i].at;frames.splice(i+1);}
+    else{const o=out.observations.find(i=>parseStatus(i.status)?.t>=run.tLimit);if(o)cutoffAt=o.at;}
+  }
+  const logs=out.logs.filter(l=>l.at<=cutoffAt);
   const events=[];
-  for (const item of out.observations) {
+  for (const item of out.observations.filter(o=>o.at<=cutoffAt)) {
     const s=parseStatus(item.status); if (!s || s.t===null) continue;
     const prev=events.at(-1);
     if (!prev || prev.status!==item.status) events.push({...s,status:item.status,stamina:item.stamina,hint:item.hint});
@@ -197,7 +205,6 @@ function summarize(out, run) {
       if (/^Уворот!/.test(e.cue)) visibleAvoids++;
     }
   }
-  const frames=out.telemetry.filter(f=>Number.isFinite(f.t));
   const exact=frames.length?{first:frames[0],last:frames.at(-1),damage:0,incomingDamage:0,healed:0,misses:0,reflected:0,returnedHits:0,ultimateImpacts:0,distanceM:0,phaseStartedAt:{},contactDamageBySource:{},contactCountsBySource:{},evadeCueTransitions:0,openExposureSeconds:0,damageWhileOpen:0,damageWhileGuarding:0,phaseDamage:{}}:null;
   if(exact)for(let i=0;i<frames.length;i++){
     const f=frames[i],prev=frames[i-1];exact.phaseStartedAt[f.phase]??=f.t;
@@ -223,16 +230,16 @@ function summarize(out, run) {
     exact.minimumStamina=frames.reduce((n,f)=>Math.min(n,f.stamina),Infinity);
   }
   const releases={Normal:0,Pierce:0,Volley:0};
-  for (const l of out.logs) { const m=l.message.match(/Eirin released (Normal|Pierce|Volley)/); if(m)releases[m[1]]++; }
+  for (const l of logs) { const m=l.message.match(/Eirin released (Normal|Pierce|Volley)/); if(m)releases[m[1]]++; }
   const first=events[0],last=events.at(-1)||run.last;
   const terminal=out.bridge.findLast(o=>/ashes-samurai-(win|loss)$/.test(o.type));
-  const finalHp=terminal?.type==='ashes-samurai-loss'?0:terminal?.hp??last?.hp;
+  const finalHp=run.reason==='game-time-limit'&&exact?exact.last.playerHp:terminal?.type==='ashes-samurai-loss'?0:terminal?.hp??last?.hp;
   return { ...run, first, last, finalHp, phaseTimes, enemyDamage, playerDamage, phaseHeal:heal,
     damageByCue, hitByCue, visibleMisses, visibleAvoids,
-    releases, reflections:out.logs.filter(l=>l.message.includes('Bastion reflected an arrow')).length,
-    ultimateImpactLogs:out.logs.filter(l=>l.message.includes('Ultimate Archer impact bits')).map(l=>l.message),
-    edges:out.logs.filter(l=>l.message.includes('Arena edge reached')).map(l=>l.message),
-    telemetrySamples:out.telemetry.length, exact,
+    releases, reflections:logs.filter(l=>l.message.includes('Bastion reflected an arrow')).length,
+    ultimateImpactLogs:logs.filter(l=>l.message.includes('Ultimate Archer impact bits')).map(l=>l.message),
+    edges:logs.filter(l=>l.message.includes('Arena edge reached')).map(l=>l.message),
+    telemetrySamples:frames.length, exact,
     caveat:'HUD-derived counts are lower bounds; cues may overwrite each other, other damage is unassigned. Release/reflection counts use actual engine logs.' };
 }
 async function prelude(browser) {
@@ -262,9 +269,10 @@ async function prelude(browser) {
     const Chromium=require('@sparticuz/chromium').default; opts.executablePath=await Chromium.executablePath();opts.args=Chromium.args;
   } else if(process.env.CHROMIUM_PATH)opts.executablePath=process.env.CHROMIUM_PATH;
   const browser=await chromium.launch(opts);
-  const report={url,viewport,duration,attempts:{}};
+  const report={url,viewport,duration,browserVersion:browser.version(),attempts:{}};
+  const saveReport=()=>{if(process.env.BENCH_OUTPUT)fs.writeFileSync(process.env.BENCH_OUTPUT,JSON.stringify(report,null,2));};
   try {
-    const checkpoint=await prelude(browser);report.checkpoint=checkpoint.checkpoint;report.prelude=checkpoint.preludeReport;
+    const checkpoint=await prelude(browser);report.checkpoint=checkpoint.checkpoint;report.prelude=checkpoint.preludeReport;saveReport();
     for (const mode of (process.env.BENCH_MODES||'stationary,moving,smart').split(',')) {
       assert.ok(['stationary','moving','smart'].includes(mode));
       const c=await context(browser,checkpoint.storage),page=await c.newPage(),w=watch(page);await w.setup();
@@ -281,7 +289,7 @@ async function prelude(browser) {
         assert.equal(summary.first.hp,90-checkpoint.checkpoint.wounds,'same starting HP');
         if(w.out.telemetry.length)assert.ok(summary.exact.last.t>=summary.exact.first.t&&summary.exact.first.phase===1);
         report.attempts[mode]={summary,...w.out,after:await state(page)};
-        console.log('ATTEMPT',mode,JSON.stringify(summary));
+        console.log('ATTEMPT',mode,JSON.stringify(summary));saveReport();
         assert.deepEqual(w.out.errors,[]);
       } finally {await c.close();}
     }
@@ -295,7 +303,7 @@ async function prelude(browser) {
       console.log('COMPARISON',JSON.stringify(report.comparison));
     }
   } finally {
-    if(process.env.BENCH_OUTPUT)fs.writeFileSync(process.env.BENCH_OUTPUT,JSON.stringify(report,null,2));
+    saveReport();
     await browser.close();
   }
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -1,4 +1,8 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Move {
     #[default]
     Idle,
@@ -30,6 +34,10 @@ pub enum Move {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Cue {
     #[default]
     Ready,
@@ -71,6 +79,10 @@ pub enum Cue {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Shot {
     Normal,
     Pierce,
@@ -104,6 +116,10 @@ pub struct Keys {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Link {
     Light,
     Q,
@@ -124,6 +140,10 @@ impl Link {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Action {
     pub pose: Move,
     pub elapsed: f32,
@@ -437,6 +457,10 @@ const PARRY_BEGIN: f32 = 0.05;
 const PARRY_END: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Gear {
     #[default]
     Standard,
@@ -524,6 +548,10 @@ impl Gear {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Technique {
     #[default]
     None,
@@ -571,6 +599,10 @@ impl Technique {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Weapon {
     #[default]
     Katana,
@@ -598,6 +630,10 @@ impl Weapon {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Armor {
     #[default]
     Ronin,
@@ -614,6 +650,10 @@ impl Armor {
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum SetPiece {
     #[default]
     Plain,
@@ -630,6 +670,10 @@ impl SetPiece {
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Kit {
     pub head: SetPiece,
     pub hands: SetPiece,
@@ -653,6 +697,10 @@ impl Kit {
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum FighterClass {
     #[default]
     Samurai,
@@ -714,6 +762,10 @@ impl FighterClass {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Cards(u8);
 impl Cards {
     const EDGE: u8 = 1;
@@ -748,6 +800,10 @@ impl Cards {
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum BossRelic {
     #[default]
     None,
@@ -765,6 +821,10 @@ impl BossRelic {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Rune {
     #[default]
     None,
@@ -787,6 +847,10 @@ impl Rune {
 
 /// Fourteen class-local nodes, paired prerequisites, two exclusive stances.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Talents(u16);
 impl Talents {
     pub fn from_query(query: &str) -> Self {
@@ -819,6 +883,11 @@ enum DamageKind {
     Fire,
 }
 
+#[derive(Clone)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Duel {
     pub gear: Gear,
     pub boss_relic: BossRelic,
@@ -840,6 +909,7 @@ pub struct Duel {
     pub class: FighterClass,
     pub rage: u8,
     pub mana: f32,
+    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
     pub player_spell_distance: f32,
     pub released_shot: Option<Shot>,
     pub ranged_hit: Option<(Shot, f32)>,
@@ -870,6 +940,7 @@ pub struct Duel {
     pub stalker: bool,
     pub shield: bool,
     pub mage: bool,
+    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
     pub hazard_distance: f32,
     pub player_location: [f32; 2],
     pub target_location: [f32; 2],
@@ -7127,5 +7198,332 @@ mod archer_link_input_tests {
                 d.heavy_left > 0.
             });
         }
+    }
+}
+
+impl Duel {
+    /// Reject mismatched encounter/loadout and impossible state instead of
+    /// reconstructing a convenient fresh fight. Local saves are not a server
+    /// anti-cheat system; this is structural, range and consistency validation.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn validates_checkpoint(&self, base: &Self) -> bool {
+        let immutable = self.gear == base.gear
+            && self.boss_relic == base.boss_relic
+            && self.rune == base.rune
+            && self.talents == base.talents
+            && self.cards == base.cards
+            && self.class == base.class
+            && self.technique == base.technique
+            && self.weapon == base.weapon
+            && self.armor == base.armor
+            && self.forge_weapon == base.forge_weapon
+            && self.forge_armor == base.forge_armor
+            && self.kit == base.kit
+            && self.cycle == base.cycle
+            && self.start_hp == base.start_hp
+            && self.stalker == base.stalker
+            && self.shield == base.shield
+            && self.mage == base.mage
+            && self.elite == base.elite
+            && self.boss == base.boss
+            && self.chapter2 == base.chapter2
+            && self.queen == base.queen
+            && self.mini == base.mini
+            && self.practice_phase == 1;
+        if !immutable
+            || self.player_hp > base.start_hp
+            || self.target_hp > base.enemy_hp_max()
+            || self.won != (self.target_hp == 0)
+            || self.lost != (self.player_hp == 0)
+            || (self.won && self.lost)
+            || !(0.0..=172800.0).contains(&self.combat_time)
+            || !(1..=3).contains(&self.boss_phase)
+            || self.elite_pattern > 3
+            || self.shield_pattern > 2
+            || self.rage > 100
+            || !(0.0..=100.0).contains(&self.mana)
+            || !(0.0..=100.0).contains(&self.stamina)
+            || self.rune_stacks > 3
+            || self.rune_ticks > 4
+            || self.crit_hits > 3
+            || self.relic_hits > 3
+            || self.archer_focus_hits > 2
+            || self.combo_hits > 3
+            || self.flow_count > 9
+            || self.boss_last_skill > 2
+            || !(-1.001..=1.001).contains(&self.target_bearing)
+            || self.meteor_landed > 7
+            || self.ultimate_landed >= (1 << self.class.ultimate_times().len())
+        {
+            return false;
+        }
+        if self.ultimate_available != (base.ultimate_available && !self.ultimate_used)
+            || (self.ultimate_used && !base.ultimate_available)
+            || (self.ultimate_requested && !self.ultimate_available)
+            || (!self.ultimate_used && self.ultimate_landed != 0)
+            || (matches!(self.player.pose, Move::Ultimate(_)) && !self.ultimate_used)
+        {
+            return false;
+        }
+        if !(self.boss || self.mini) && self.boss_phase != 1 {
+            return false;
+        }
+        if self.boss || self.mini {
+            let maximum = u32::from(base.enemy_hp_max());
+            let expected = if u32::from(self.target_hp) <= maximum / 3 {
+                3
+            } else if u32::from(self.target_hp) <= maximum * 2 / 3 {
+                2
+            } else {
+                1
+            };
+            if !self.won && self.boss_phase != expected {
+                return false;
+            }
+        }
+        let timers = [
+            self.talent_guard_left,
+            self.crit_flash,
+            self.talent_combo_left,
+            self.talent_evade_left,
+            self.rune_left,
+            self.boss_relic_left,
+            self.archer_focus_left,
+            self.archer_mark_left,
+            self.reflection_left,
+            self.riposte_left,
+            self.wind_left,
+            self.mark_left,
+            self.bastion_counter_left,
+            self.relic_barrier_left,
+            self.cue_left,
+            self.dash_left,
+            self.dodge_left,
+            self.heavy_left,
+            self.stamina_delay,
+            self.parry_left,
+            self.target_wait,
+            self.flow_left,
+        ];
+        if timers.iter().any(|&v| !(0.0..=20.0).contains(&v)) {
+            return false;
+        }
+        let point = |[x, z]: [f32; 2]| {
+            (-ARENA_HALF_WIDTH - 0.01..=ARENA_HALF_WIDTH + 0.01).contains(&x)
+                && (ARENA_Z_MIN - 0.01..=ARENA_Z_MAX + 0.01).contains(&z)
+        };
+        if !point(self.player_location)
+            || !point(self.target_location)
+            || !point(self.backstep_origin)
+            || !point(self.ultimate_center)
+            || self.meteor_centers.iter().flatten().any(|&p| !point(p))
+            || self.bastion_anchor.is_some_and(|p| !point(p))
+        {
+            return false;
+        }
+        let action = |a: Action, player: bool| {
+            let pose = if player {
+                match a.pose {
+                    Move::Light(n) => (1..=3).contains(&n),
+                    Move::Ultimate(c) => c == self.class,
+                    Move::Shoot(shot) => {
+                        matches!(self.class, FighterClass::Archer | FighterClass::Mage)
+                            && (self.class == FighterClass::Archer || shot != Shot::Volley)
+                    }
+                    Move::Backstep => self.class == FighterClass::Archer,
+                    Move::Idle
+                    | Move::Walk
+                    | Move::Run
+                    | Move::Dodge
+                    | Move::Heavy
+                    | Move::Parry
+                    | Move::Dash
+                    | Move::Hit
+                    | Move::Down => true,
+                    _ => false,
+                }
+            } else {
+                match a.pose {
+                    Move::CloseSlash(n) => (1..=2).contains(&n),
+                    Move::Idle
+                    | Move::Walk
+                    | Move::Run
+                    | Move::Guard
+                    | Move::Cast
+                    | Move::Hit
+                    | Move::Windup
+                    | Move::AreaWindup
+                    | Move::Cleave
+                    | Move::Nova
+                    | Move::EchoCast
+                    | Move::MeteorRain
+                    | Move::Lunge
+                    | Move::Open
+                    | Move::Retreat
+                    | Move::Countered
+                    | Move::Down => true,
+                    _ => false,
+                }
+            };
+            let limit = if a.free() || matches!(a.pose, Move::Down) {
+                self.combat_time + 1.0
+            } else if !player && self.bastion_stuck && a.pose == Move::Open {
+                2.9
+            } else {
+                a.duration() + 0.1
+            };
+            pose && (0.0..=limit).contains(&a.elapsed)
+                && matches!(a.arrow_fan, 0 | 3 | 5)
+                && a.volley_waves <= 3
+        };
+        action(self.player, true) && action(self.target, false)
+    }
+
+    /// End-of-frame snapshots already applied contacts and emitted flight groups.
+    /// Drop only derived/transient display fields, not timers or contact flags.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn checkpoint_copy(&self) -> Self {
+        let mut d = self.clone();
+        d.released_shot = None;
+        d.ranged_hit = None;
+        d.ranged_linked = false;
+        d.ranged_followup = false;
+        d.ranged_missed = false;
+        d.ultimate_impacts = 0;
+        d.meteor_impacts = 0;
+        d.bastion_impact = false;
+        d.rune_flash = false;
+        d.periodic_damage = 0;
+        d
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+    #[test]
+    fn restores_committed_ultimate_without_repeating_contacts_or_charge() {
+        let base = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_shield(true)
+            .with_mini(true);
+        let mut d = base.clone();
+        d.player_hp = 43;
+        d.target_location = [0., 0.];
+        assert!(d.activate_ultimate([0., 0.]));
+        d.tick(0.8, 2., 1.);
+        let first = d.target_hp;
+        assert!(d.ultimate_landed > 0);
+        let mut resumed = d.checkpoint_copy();
+        assert!(resumed.validates_checkpoint(&base));
+        assert_eq!(resumed.player_hp, d.player_hp);
+        assert!(resumed.ultimate_used && !resumed.ultimate_available);
+        assert_eq!(resumed.target_hp, first);
+        assert_eq!(resumed.ultimate_impacts, 0);
+        assert!(!resumed.activate_ultimate([0., 0.]));
+        resumed.tick(0.01, 2., 1.);
+        assert_eq!(
+            resumed.target_hp, first,
+            "already-landed first ultimate impact cannot replay"
+        );
+    }
+    #[test]
+    fn validates_phase_hp_and_rejects_bad_config_or_nonfinite_state() {
+        let base = Duel::new(false).with_shield(true).with_mini(true);
+        let mut d = base.clone();
+        d.damage_target(30);
+        d.combat_time = 500.;
+        d.target_hp = base.enemy_hp_max() / 2;
+        d.boss_phase = 2;
+        d.elite_phase_two = true;
+        d.player_hp = 34;
+        d.stamina = 44.;
+        d.dodge_left = 0.77;
+        d.player = Action::new(Move::Dodge);
+        d.player.elapsed = 0.3;
+        assert!(d.validates_checkpoint(&base));
+        let copy = d.checkpoint_copy();
+        assert_eq!(copy.dodge_left, 0.77);
+        assert_eq!(copy.stamina, 44.);
+        assert_eq!(copy.player.elapsed, 0.3);
+        d.boss_phase = 1;
+        assert!(!d.validates_checkpoint(&base));
+        d.boss_phase = 2;
+        d.forge_weapon = 99;
+        assert!(!d.validates_checkpoint(&base));
+        d.forge_weapon = base.forge_weapon;
+        d.dodge_left = f32::NAN;
+        assert!(!d.validates_checkpoint(&base));
+    }
+    #[test]
+    fn restores_each_boss_phase_and_preserves_already_landed_hazard_masks() {
+        let base = Duel::new(false).with_elite_guard(true).with_boss(true);
+        for phase in 1..=3 {
+            let mut d = base.clone();
+            d.target_hp = match phase {
+                1 => base.enemy_hp_max(),
+                2 => base.enemy_hp_max() / 2,
+                _ => base.enemy_hp_max() / 4,
+            };
+            d.boss_phase = phase;
+            d.elite_phase_two = phase > 1;
+            d.combat_time = 600.;
+            d.player_hp = 72;
+            if phase > 1 {
+                d.target = Action::new(Move::MeteorRain);
+                d.target.elapsed = METEOR_FALL + 0.02;
+                d.meteor_centers = [Some([0., 0.]), None, None];
+                d.meteor_landed = 1;
+                d.player_location = [0., 0.];
+            }
+            assert!(d.validates_checkpoint(&base));
+            let mut restored = d.checkpoint_copy();
+            #[cfg(feature = "checkpoint-codec")]
+            {
+                let wire = serde_json::to_string(&restored).unwrap();
+                restored = serde_json::from_str::<Duel>(&wire).unwrap();
+                assert!(restored.validates_checkpoint(&base));
+            }
+            assert_eq!(restored.boss_phase, phase);
+            assert_eq!(restored.target_hp, d.target_hp);
+            assert_eq!(restored.player_hp, d.player_hp);
+            assert_eq!(restored.target.elapsed, d.target.elapsed);
+            if phase > 1 {
+                restored.tick(0.01, 2., 1.);
+                assert_eq!(
+                    restored.player_hp, d.player_hp,
+                    "already landed hazard cannot hit again"
+                );
+                assert_eq!(restored.meteor_impacts, 0);
+            }
+        }
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn actual_json_round_trip_preserves_cooldowns_and_contact_flags() {
+        let base = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_shield(true)
+            .with_mini(true);
+        let mut d = base.clone();
+        assert!(d.activate_ultimate([0., 0.]));
+        d.tick(0.8, 2., 1.);
+        d.dodge_left = 0.76;
+        d.heavy_left = 1.5;
+        d.player_hp = 40;
+        d.stamina = 74.;
+        let original = d.checkpoint_copy();
+        let blob = serde_json::to_string(&original).unwrap();
+        let mut restored: Duel = serde_json::from_str(&blob).unwrap();
+        assert!(restored.validates_checkpoint(&base));
+        assert_eq!(restored.ultimate_landed, original.ultimate_landed);
+        assert_eq!(restored.dodge_left, 0.76);
+        assert_eq!(restored.heavy_left, 1.5);
+        assert_eq!(restored.player_hp, 40);
+        assert_eq!(restored.stamina, 74.);
+        assert_eq!(restored.target_hp, original.target_hp);
+        restored.tick(0.02, 2., 1.);
+        assert_eq!(restored.target_hp, original.target_hp);
     }
 }

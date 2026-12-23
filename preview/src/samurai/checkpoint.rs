@@ -1,0 +1,246 @@
+//! Versioned end-of-frame campaign checkpoints. Visual entities are rebuilt
+//! from the authoritative flight geometry rather than serializing Bevy IDs.
+use super::*;
+use serde::{Deserialize, Serialize};
+
+const VERSION: u8 = 1;
+const MAX_CHECKPOINT_BYTES: usize = 32768;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedFlight {
+    pos: [f32; 3],
+    direction: [f32; 3],
+    remaining: f32,
+    shot: Shot,
+    group: u32,
+    linked: bool,
+    followup: bool,
+    reflected: bool,
+    delay: f32,
+}
+impl SavedFlight {
+    fn capture(a: &Flight) -> Self {
+        Self {
+            pos: a.pos.to_array(),
+            direction: a.direction.to_array(),
+            remaining: a.remaining,
+            shot: a.shot,
+            group: a.group,
+            linked: a.linked,
+            followup: a.followup,
+            reflected: a.reflected,
+            delay: a.delay,
+        }
+    }
+    fn valid(&self, d: &Duel) -> bool {
+        let p = Vec3::from_array(self.pos);
+        let direction = Vec3::from_array(self.direction);
+        matches!(d.class, FighterClass::Archer | FighterClass::Mage)
+            && p.is_finite()
+            && p.x.abs() <= duel::ARENA_HALF_WIDTH + 1.5
+            && (duel::ARENA_Z_MIN - 1.5..=duel::ARENA_Z_MAX + 1.5).contains(&p.z)
+            && (-2.0..=4.0).contains(&p.y)
+            && (0.95..=1.05).contains(&direction.length())
+            && (0.0..=9.01).contains(&self.remaining)
+            && (0.0..=0.33).contains(&self.delay)
+            && (!self.reflected || (d.class == FighterClass::Archer && self.shot == Shot::Normal))
+            && (!self.followup || (d.class == FighterClass::Archer && self.shot == Shot::Volley))
+    }
+    fn spawn(
+        self,
+        commands: &mut Commands,
+        d: &Duel,
+        effects: &effects::Effects,
+        assets: &crate::bow_visual::BowVisualAssets,
+        magic: &MagicAssets,
+    ) -> Flight {
+        let pos = Vec3::from_array(self.pos);
+        let direction = Vec3::from_array(self.direction);
+        let (mesh, material, scale) = if self.reflected {
+            (
+                assets.arrow_mesh.clone(),
+                effects::reflected_arrow(effects, d.mage),
+                Vec3::splat(1.25),
+            )
+        } else if d.class == FighterClass::Mage {
+            (
+                magic.mesh.clone(),
+                magic.material.clone(),
+                if self.shot == Shot::Pierce {
+                    Vec3::new(0.8, 0.8, 2.4) * 1.6
+                } else {
+                    Vec3::ONE
+                },
+            )
+        } else {
+            let (mesh, material) = effects::archer_skill_projectile(effects, self.shot)
+                .unwrap_or_else(|| {
+                    (
+                        assets.arrow_mesh.clone(),
+                        effects::rune_arrow(effects, d.rune)
+                            .unwrap_or_else(|| assets.arrow_material.clone()),
+                    )
+                });
+            (
+                mesh,
+                material,
+                if self.shot == Shot::Pierce {
+                    Vec3::new(1.35, 1.35, 1.25)
+                } else {
+                    Vec3::ONE
+                },
+            )
+        };
+        let entity = commands
+            .spawn((
+                Name::new("Restored combat projectile"),
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::from_translation(pos)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Z, direction))
+                    .with_scale(scale),
+            ))
+            .id();
+        Flight {
+            entity,
+            pos,
+            direction,
+            remaining: self.remaining,
+            shot: self.shot,
+            group: self.group,
+            linked: self.linked,
+            followup: self.followup,
+            reflected: self.reflected,
+            delay: self.delay,
+        }
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    version: u8,
+    duel: Duel,
+    started: bool,
+    player: [f32; 3],
+    target: [f32; 3],
+    facing: [f32; 3],
+    direction: [f32; 3],
+    player_rotation: [f32; 4],
+    target_rotation: [f32; 4],
+    cast_center: [f32; 3],
+    player_cast_center: [f32; 3],
+    flights: Vec<SavedFlight>,
+    shot_group: u32,
+    footstep_distance: f32,
+    roll_start: Option<[f32; 3]>,
+    reached_edges: u8,
+}
+impl Snapshot {
+    fn capture(arena: &Arena, player: &Transform, target: &Transform) -> Self {
+        Self {
+            version: VERSION,
+            duel: arena.duel.checkpoint_copy(),
+            started: arena.started,
+            player: player.translation.to_array(),
+            target: target.translation.to_array(),
+            facing: arena.facing.to_array(),
+            direction: arena.direction.to_array(),
+            player_rotation: player.rotation.to_array(),
+            target_rotation: target.rotation.to_array(),
+            cast_center: arena.cast_center.to_array(),
+            player_cast_center: arena.player_cast_center.to_array(),
+            flights: arena.arrows.iter().map(SavedFlight::capture).collect(),
+            shot_group: arena.shot_group,
+            footstep_distance: arena.footstep_distance,
+            roll_start: arena.roll_start.map(|p| p.to_array()),
+            reached_edges: arena.reached_edges,
+        }
+    }
+    fn validates(&self, base: &Duel) -> bool {
+        let point = |p: [f32; 3]| {
+            let p = Vec3::from_array(p);
+            p.is_finite() && (-0.01..=0.01).contains(&p.y) && inside(p).distance(p) < 0.02
+        };
+        let direction = |p: [f32; 3]| {
+            let p = Vec3::from_array(p);
+            p.is_finite()
+                && p.y.abs() < 0.01
+                && ((0.95..=1.05).contains(&p.length()) || p == Vec3::ZERO)
+        };
+        let rotation = |q: [f32; 4]| (0.95..=1.05).contains(&Quat::from_array(q).length());
+        self.version == VERSION
+            && self.duel.validates_checkpoint(base)
+            && (self.started || self.duel.combat_time == 0.0 && !self.duel.won && !self.duel.lost)
+            && point(self.player)
+            && point(self.target)
+            && direction(self.facing)
+            && direction(self.direction)
+            && rotation(self.player_rotation)
+            && rotation(self.target_rotation)
+            && point(self.cast_center)
+            && point(self.player_cast_center)
+            && self.flights.len() <= 128
+            && self.flights.iter().all(|a| a.valid(&self.duel))
+            && (0.0..=2.0).contains(&self.footstep_distance)
+            && self.roll_start.is_none_or(point)
+            && self.reached_edges < 16
+    }
+}
+pub(super) fn write(arena: &Arena, player: &Transform, target: &Transform, force: bool) -> bool {
+    serde_json::to_string(&Snapshot::capture(arena, player, target))
+        .ok()
+        .filter(|s| s.len() <= MAX_CHECKPOINT_BYTES)
+        .is_some_and(|s| web::duel_checkpoint_write(&s, force))
+}
+pub(super) fn initialize(
+    arena: &mut Arena,
+    player: &mut Transform,
+    target: &mut Transform,
+    commands: &mut Commands,
+    effects: &effects::Effects,
+    assets: &crate::bow_visual::BowVisualAssets,
+    magic: &MagicAssets,
+) -> bool {
+    if web::duel_checkpoint_resume() {
+        let raw = web::duel_checkpoint_read();
+        let parsed = if raw.len() <= MAX_CHECKPOINT_BYTES {
+            serde_json::from_str::<Snapshot>(&raw).ok()
+        } else {
+            None
+        };
+        let Some(s) = parsed.filter(|s| s.validates(&arena.duel)) else {
+            web::duel_checkpoint_invalid();
+            return false;
+        };
+        // The parent records spending immediately. A stale snapshot cannot
+        // restore a charge already committed in that same visit.
+        if web::duel_checkpoint_ultimate_spent() && !s.duel.ultimate_used {
+            web::duel_checkpoint_invalid();
+            return false;
+        }
+        player.translation = Vec3::from_array(s.player);
+        target.translation = Vec3::from_array(s.target);
+        player.rotation = Quat::from_array(s.player_rotation).normalize();
+        target.rotation = Quat::from_array(s.target_rotation).normalize();
+        arena.duel = s.duel.checkpoint_copy();
+        arena.started = s.started;
+        arena.facing = Vec3::from_array(s.facing);
+        arena.direction = Vec3::from_array(s.direction);
+        arena.cast_center = Vec3::from_array(s.cast_center);
+        arena.player_cast_center = Vec3::from_array(s.player_cast_center);
+        arena.arrows = s
+            .flights
+            .into_iter()
+            .map(|a| a.spawn(commands, &arena.duel, effects, assets, magic))
+            .collect();
+        arena.shot_group = s.shot_group;
+        arena.footstep_distance = s.footstep_distance;
+        arena.roll_start = s.roll_start.map(Vec3::from_array);
+        arena.reached_edges = s.reached_edges;
+        if !arena.duel.won && !arena.duel.lost {
+            web::duel_checkpoint_pause();
+        }
+    }
+    write(arena, player, target, true)
+}

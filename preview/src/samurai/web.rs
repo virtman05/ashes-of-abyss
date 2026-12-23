@@ -34,33 +34,112 @@ export function duel_ng() {
     return /^[0-4]$/.test(raw) ? Number(raw) : 0;
 }
 export function duel_hp() { return new URLSearchParams(location.search).get('hp') || ''; }
-let entryOffered = false, entryAccepted = false;
+// A single live visit owns a versioned checkpoint. The parent stores a fresh
+// lease on each iframe load; an older tab must not overwrite progress or rewards.
+const checkpointKey='ashes-harness-combat-v1', runKey='ashes-harness-run-v4';
+const visitParams=new URLSearchParams(location.search);
+const visitToken=visitParams.get('visit')||'', visitLease=visitParams.get('lease')||'';
+const identity=()=>({visit:visitToken,lease:visitLease});
+const context=()=>({stalker:is_stalker(),elite:is_elite(),boss:is_boss(),shield:is_shield(),mage:is_mage(),chapter2:is_chapter2(),queen:is_queen(),mini:is_mini(),fighter:duel_class(),ng:duel_ng(),...identity()});
+const hasParent=()=>parent!==window && location.origin!=='null';
+const validToken=s=>/^[a-f0-9]{32}$/.test(s);
+export function duel_checkpoint_active(){return is_campaign()&&hasParent();}
+export function duel_checkpoint_resume(){return visitParams.get('resume')==='1';}
+let latestCheckpoint='', checkpointPaused=false, checkpointFailed=false, lastCheckpointWrite=-1;
+function currentVisit(){
+    try{
+        const v=JSON.parse(localStorage.getItem(runKey)||'null')?.visit;
+        return validToken(visitToken)&&validToken(visitLease)&&v?.checkpointToken===visitToken&&v?.lease===visitLease?v:null;
+    }catch{return null;}
+}
+export function duel_checkpoint_ultimate_spent(){return currentVisit()?.ultimateUsed===true;}
+function showCheckpoint(text,button,onclick){
+    let panel=document.getElementById('ashes-checkpoint-panel');
+    if(!panel){panel=document.createElement('section');panel.id='ashes-checkpoint-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Сохранение боя');
+        panel.style.cssText='position:fixed;z-index:100;left:50%;top:50%;transform:translate(-50%,-50%);width:min(90%,420px);box-sizing:border-box;padding:20px;text-align:center;background:#171e22f5;color:#f4dfac;border:2px solid #c9a564;border-radius:12px;font:600 16px system-ui;box-shadow:0 10px 40px #000b';
+        document.body.append(panel);
+    }
+    const p=document.createElement('p');p.textContent=text;
+    const b=document.createElement('button');b.type='button';b.textContent=button;b.style.cssText='padding:12px;color:#1b201c;background:#e4bd7e;border:0;border-radius:6px;cursor:pointer;font:inherit';b.onclick=onclick;
+    panel.replaceChildren(p,b);
+}
+function failCheckpoint(){
+    if(checkpointFailed)return false;
+    checkpointFailed=true;
+    showCheckpoint('Сохранение боя недоступно или этот забег открыт в другой вкладке. Бой остановлен. Перезагрузи страницу, чтобы восстановить последнюю сохранённую позицию.','Перезагрузить',()=>{try{parent.location.reload()}catch{location.reload()}});
+    return false;
+}
+function flushCheckpoint(){
+    if(!duel_checkpoint_active()||!latestCheckpoint||checkpointFailed)return !checkpointFailed;
+    try{
+        if(!currentVisit())return failCheckpoint();
+        localStorage.setItem(checkpointKey,JSON.stringify({token:visitToken,state:latestCheckpoint}));
+        lastCheckpointWrite=performance.now();return true;
+    }catch{return failCheckpoint();}
+}
+export function duel_checkpoint_read(){
+    try{
+        if(!currentVisit())return '';
+        const value=localStorage.getItem(checkpointKey)||'';
+        if(value.length>40000)return '';
+        const c=JSON.parse(value);
+        return c?.token===visitToken&&typeof c.state==='string'?c.state:'';
+    }catch{return '';}
+}
+export function duel_checkpoint_write(state,force){
+    if(!duel_checkpoint_active())return true;
+    if(checkpointFailed)return false;
+    if(!validToken(visitToken)||!validToken(visitLease)||state.length>32768)return failCheckpoint();
+    latestCheckpoint=state;
+    return force||performance.now()-lastCheckpointWrite>=250?flushCheckpoint():true;
+}
+export function duel_checkpoint_invalid(){
+    checkpointFailed=true;
+    if(hasParent())parent.postMessage({type:'ashes-samurai-checkpoint-invalid',...context()},location.origin);
+    showCheckpoint('Сохранение несовместимо или повреждено. Старый бой нельзя возобновить с полным здоровьем.','Перезагрузить',()=>{try{parent.location.reload()}catch{location.reload()}});
+}
+export function duel_checkpoint_pause(){
+    checkpointPaused=true;
+    showCheckpoint('Бой восстановлен без лечения. Время остановлено: оцени позицию врага и опасные зоны.','Продолжить бой',()=>{
+        checkpointPaused=false;down=presses=0;stickX=stickY=0;
+        document.getElementById('ashes-checkpoint-panel')?.remove();
+        document.querySelector('canvas')?.focus();
+    });
+}
+export function duel_checkpoint_can_run(){return !checkpointPaused&&!checkpointFailed&&!document.hidden;}
+if(duel_checkpoint_active()){
+    window.addEventListener('pagehide',flushCheckpoint);
+    window.addEventListener('beforeunload',flushCheckpoint);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)flushCheckpoint();});
+    window.addEventListener('storage',e=>{
+        if(e.key===runKey&&!currentVisit()&&!checkpointFailed&&latestCheckpoint)failCheckpoint();
+    });
+}
+let entryOffered=false,entryAccepted=false;
 export function duel_entry_ready() {
-    if (!is_campaign() || parent === window || location.origin === 'null') return true;
+    if (!is_campaign() || !hasParent()) return true;
     if (!entryOffered && ui && document.querySelector('canvas')) {
-        entryOffered = true;
+        entryOffered=true;
         window.addEventListener('message', event => {
-            if (event.origin === location.origin && event.source === parent && event.data?.type === 'ashes-samurai-start')
-                entryAccepted = true;
+            if (event.origin===location.origin && event.source===parent && event.data?.type==='ashes-samurai-start'
+                && event.data.visit===visitToken && event.data.lease===visitLease && currentVisit()) entryAccepted=true;
         });
         // Wait for the loaded actors and browser render, not just iframe load or WASM import.
-        requestAnimationFrame(() => requestAnimationFrame(() =>
-            parent.postMessage({type:'ashes-samurai-ready', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), chapter2:is_chapter2(), queen:is_queen(), mini:is_mini(), fighter:duel_class(), ng:duel_ng()},location.origin)
-        ));
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            if(!checkpointFailed)parent.postMessage({type:'ashes-samurai-ready',...context()},location.origin);
+        }));
     }
     return entryAccepted;
 }
-export function duel_ultimate_available() { return !is_campaign() || new URLSearchParams(location.search).get('ult') !== '0'; }
+export function duel_ultimate_available() { return !is_campaign() || visitParams.get('ult') !== '0'; }
 export function duel_ultimate_used() {
-    if (!is_campaign() || parent === window || location.origin === 'null') return;
-    parent.postMessage({type:'ashes-samurai-ultimate', stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), chapter2:is_chapter2(), queen:is_queen(), mini:is_mini(), fighter:duel_class(), ng:duel_ng()}, location.origin);
+    if (!is_campaign() || !hasParent()) return;
+    parent.postMessage({type:'ashes-samurai-ultimate',...context()},location.origin);
 }
 export function duel_result(won, hp, ultimateUsed) {
-    if (parent === window || location.origin === 'null' || (!won && !is_campaign())) return;
-    const context = {stalker:is_stalker(), elite:is_elite(), boss:is_boss(), shield:is_shield(), mage:is_mage(), chapter2:is_chapter2(), queen:is_queen(), mini:is_mini(), fighter:duel_class(), ng:duel_ng()};
-    const result = won ? {type:'ashes-samurai-win', ...context, hp, ultimateUsed}
-                       : {type:'ashes-samurai-loss', ...context};
-    parent.postMessage(result, location.origin);
+    if (!hasParent() || (!won && !is_campaign())) return;
+    const result=won?{type:'ashes-samurai-win',...context(),hp,ultimateUsed}:{type:'ashes-samurai-loss',...context()};
+    parent.postMessage(result,location.origin);
 }
 
 const AUDIO_PREF = 'ashes-duel-audio';
@@ -239,7 +318,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.62.1</span>
+      <span class="duel-version">ALPHA 0.63-DEV</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -483,6 +562,14 @@ extern "C" {
     pub fn duel_ng() -> u8;
     pub fn duel_hp() -> String;
     pub fn duel_entry_ready() -> bool;
+    pub fn duel_checkpoint_active() -> bool;
+    pub fn duel_checkpoint_resume() -> bool;
+    pub fn duel_checkpoint_read() -> String;
+    pub fn duel_checkpoint_write(state: &str, force: bool) -> bool;
+    pub fn duel_checkpoint_ultimate_spent() -> bool;
+    pub fn duel_checkpoint_invalid();
+    pub fn duel_checkpoint_pause();
+    pub fn duel_checkpoint_can_run() -> bool;
     pub fn duel_gear() -> String;
     pub fn duel_class() -> String;
     pub fn duel_piece(slot: &str) -> String;

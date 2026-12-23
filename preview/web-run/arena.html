@@ -151,7 +151,7 @@ if (window.parent !== window && location.protocol !== "file:") {
     const route = new URLSearchParams(location.search);
     if (route.has("samurai")) {
       loading.querySelector(".subtitle").textContent = route.has("queen") ? "КОРОЛЕВА ПЕПЛА" : route.has("boss") ? "КОРОЛЬ ГНИЛИ" : route.has("mini") ? "ИСПЫТАНИЕ РЕЛИКВИИ" : route.has("stalker") ? "ЛЕСНАЯ ЗАСАДА" : route.has("elite") ? "СТРАЖ РУИН" : "ЗАЛ КЛИНКОВ";
-      loading.querySelector(".version").textContent = "RUST • BEVY • ALPHA 0.62.1";
+      loading.querySelector(".version").textContent = "RUST • BEVY • ALPHA 0.63-DEV";
     }
 
     const message =
@@ -166,7 +166,7 @@ if (window.parent !== window && location.protocol !== "file:") {
         const shield=!stalker&&!elite&&route.has("shield");
         const mage=!stalker&&!elite&&!shield&&route.has("mage");
         const fighter=["barbarian","archer","mage"].includes(route.get("class"))?route.get("class"):"samurai";
-        parent.postMessage({type:"ashes-samurai-startup-error",stalker,elite,boss,shield,mage,chapter2:route.has("chapter2"),queen:boss&&route.has("chapter2")&&route.has("queen"),mini:!boss&&route.has("mini"),fighter,ng},location.origin);
+        parent.postMessage({type:"ashes-samurai-startup-error",stalker,elite,boss,shield,mage,chapter2:route.has("chapter2"),queen:boss&&route.has("chapter2")&&route.has("queen"),mini:!boss&&route.has("mini"),fighter,ng,visit:route.get("visit")||"",lease:route.get("lease")||""},location.origin);
       }
 
       loading.style.display = "flex";

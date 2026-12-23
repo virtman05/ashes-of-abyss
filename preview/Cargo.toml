@@ -3,6 +3,10 @@ name = "ashes_rebirth"
 version = "0.31.1"
 edition = "2021"
 
+[features]
+# Also compile the exact checkpoint serde codec in the tiny native test crate.
+checkpoint-codec = []
+
 [dependencies]
 
 bevy = { version = "=0.15.3", default-features = false, features = [

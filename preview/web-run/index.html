@@ -159,7 +159,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 .practice-phase{margin:1rem 0 .4rem;padding:.65rem .75rem;border:1px solid #6d5943;border-radius:8px;background:#1f2421}.practice-phase strong{display:block;color:#e4bd7e;font-size:.85rem;margin-bottom:.4rem}.practice-phase .row{gap:.4rem}.practice-phase button{font-size:.85rem;padding:.35rem .65rem;flex:1;min-width:0}.practice-phase button[aria-pressed=true]{border-color:#e4bd7e;background:#6c4a26;color:#fff4d8}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.62.1 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.63-dev · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -533,6 +533,37 @@ function renderTalents(refocus=-1){
  if(refocus>=0){heading.focus();}
 }
 const classUltimate={samurai:["Лунный разлом","Три последовательных рассечения перед собой · 42/52/75 HP · цель может уйти."],barbarian:["Раскол земли","Тяжёлый удар и расходящаяся ударная волна · 172 HP в радиусе 3,85 м."],archer:["Небесный ливень","Четыре залпа сверху по отмеченной зоне · 40/40/40/65 HP · пробивает стойку босса."],mage:["Падение звезды","Притяжение света и падение звезды в отмеченную зону · 35/140 HP."]};
+const combatCheckpointKey="ashes-harness-combat-v1";
+const validCombatToken=s=>typeof s==="string"&&/^[a-f0-9]{32}$/.test(s);
+function combatToken(){
+ const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+ return [...bytes].map(n=>n.toString(16).padStart(2,"0")).join("");
+}
+function readCombatCheckpoint(visit){
+ if(!visit||!validCombatToken(visit.checkpointToken))return null;
+ try{
+  const raw=localStorage.getItem(combatCheckpointKey);
+  if(!raw||raw.length>40000)return null;
+  const envelope=JSON.parse(raw);
+  if(envelope.token!==visit.checkpointToken||typeof envelope.state!=="string"||envelope.state.length>32768)return null;
+  const snap=JSON.parse(envelope.state),d=snap?.duel;
+  if(snap?.version!==1||!d||typeof d!=="object"||!Number.isInteger(d.player_hp)||d.player_hp<0||d.player_hp>visit.hp||
+    !Number.isInteger(d.target_hp)||d.target_hp<0||!Number.isFinite(d.combat_time)||d.combat_time<0||
+    typeof d.ultimate_used!=="boolean"||typeof d.won!=="boolean"||typeof d.lost!=="boolean"||
+    d.won!==(d.target_hp===0)||d.lost!==(d.player_hp===0)||(d.won&&d.lost)||
+    (visit.ultimateBlocked&&d.ultimate_used)||(visit.ultimateUsed&&!d.ultimate_used))return null;
+  return snap;
+ }catch{return null;}
+}
+function removeCombatCheckpoint(token){
+ try{const raw=localStorage.getItem(combatCheckpointKey);if(raw&&JSON.parse(raw).token===token)localStorage.removeItem(combatCheckpointKey);}catch{}
+}
+function ownsCombatLease(visit){
+ try{
+  const persisted=JSON.parse(localStorage.getItem(v4)||"null")?.visit;
+  return validCombatToken(visit?.checkpointToken)&&validCombatToken(visit?.lease)&&persisted?.checkpointToken===visit.checkpointToken&&persisted?.lease===visit.lease;
+ }catch{return false;}
+}
 const emptyRun=()=>({routeVersion:2,ultimateRest:false,campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0,dust:0,forge:{weapon:{},armor:{}}});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:r.fighter==="mage"?-15:0);
@@ -592,7 +623,7 @@ function normalize(raw){
  else if(raw.outcome==="lost"||raw.outcome==="abandoned")r.outcome=raw.outcome;
  if(!r.outcome&&raw.visit&&nextChoices(r).includes(raw.visit.id)){
   const id=raw.visit.id;
-  r.visit=isCombat(stops[id])?{id,hp:int(raw.visit.hp,1,maxHp(r),hp(r)),started:raw.visit.started!==false,ultimateBlocked:raw.visit.ultimateBlocked===true || (r.ultimateRest && !raw.visit.ultimateUsed),ultimateUsed:raw.visit.ultimateUsed===true}
+  r.visit=isCombat(stops[id])?{id,hp:int(raw.visit.hp,1,maxHp(r),hp(r)),started:raw.visit.started!==false,ultimateBlocked:raw.visit.ultimateBlocked===true || (r.ultimateRest && !raw.visit.ultimateUsed),ultimateUsed:raw.visit.ultimateUsed===true,checkpointToken:validCombatToken(raw.visit.checkpointToken)?raw.visit.checkpointToken:null,lease:validCombatToken(raw.visit.lease)?raw.visit.lease:null}
    :{id,healed:!!raw.visit.healed,bought:!!raw.visit.bought};
  }
  return r;
@@ -613,8 +644,8 @@ function migrateLegacy(raw){
 let practicePhase=1;
 let run=emptyRun(),screen="map",frame=null,abandonBack=null,storageBlocked=false,loadingRecovery=false;
 function save(){
- try{localStorage.setItem(v4,JSON.stringify(run));}
- catch{storageBlocked=true;}
+ try{localStorage.setItem(v4,JSON.stringify(run));storageBlocked=false;return true;}
+ catch{storageBlocked=true;return false;}
 }
 try{
  const latest=localStorage.getItem(v4);
@@ -628,9 +659,18 @@ try{
  }
 }catch{storageBlocked=true;}
 if(run.visit&&isCombat(stops[run.visit.id])){
- if(run.visit.started){run.outcome="abandoned";abandonBack="Загрузка страницы во время боя завершила забег. Награда не получена.";}
- else loadingRecovery=true;
- run.visit=null;save();
+ const token=run.visit.checkpointToken;
+ if(run.visit.started){
+  const checkpoint=readCombatCheckpoint(run.visit);
+  if(!checkpoint){
+   // Older versions never wrote a combat checkpoint; do not heal or reroll
+   // these in-flight visits, or fall back from a corrupt current checkpoint.
+   run.outcome="abandoned";abandonBack="Сохранение активного боя отсутствует или повреждено. Забег завершён без награды.";
+   run.visit=null;if(save())removeCombatCheckpoint(token);
+  }else if(checkpoint.duel.ultimate_used){run.visit.ultimateUsed=true;run.ultimateRest=true;save();}
+ }else{
+  loadingRecovery=true;run.visit=null;if(save())removeCombatCheckpoint(token);
+ }
 }
 const owns=id=>run.inventory.includes(id);
 const available=id=>!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id);
@@ -812,8 +852,9 @@ function enter(id){
   return;
  }
  run.pendingCard=null;
- run.visit=isCombat(s)?{id,hp:hp(run),started:false,ultimateBlocked:run.ultimateRest,ultimateUsed:false}:{id,healed:false,bought:false};
- save();resumeVisit();focus();
+ run.visit=isCombat(s)?{id,hp:hp(run),started:false,ultimateBlocked:run.ultimateRest,ultimateUsed:false,checkpointToken:combatToken(),lease:null}:{id,healed:false,bought:false};
+ if(!save()&&isCombat(s)){run.visit=null;notice("Сохранение недоступно. Бой забега не начат; проверь хранилище браузера.");return;}
+ resumeVisit();focus();
  if(isCombat(s))mobileFullscreen();
 }
 function resumeVisit(){
@@ -944,28 +985,35 @@ function reward(name,duplicate="",fresh=true){
 }
 function loadoutQuery(){return (rankOf(run,"weapon")?"&forgeWeapon="+rankOf(run,"weapon"):"")+(rankOf(run,"armor")?"&forgeArmor="+rankOf(run,"armor"):"")+(run.talents?"&talents="+run.talents:"")+(run.rune?"&rune="+run.rune:"")+(run.bossRelic?"&bossrelic="+run.bossRelic:"")+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
 function combat(){
- const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
+ const visit=run.visit;
+ // Reopening an iframe claims a new lease. The old iframe's writes/results
+ // cannot advance the newly owned combat or award loot.
+ visit.lease=combatToken();
+ if(!save()){notice("Сохранение недоступно. Перезагрузи страницу для продолжения боя.");return;}
+ const s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
  const archer=run.fighter==="archer",magician=run.fighter==="mage";
  const hints=s.mini?(s.kind==="mage"?"Три фазы: кольцо с безопасным центром, со II — двойная печать и дождь из трёх метеоритов. Каждый круг фиксируется отдельно, камни падают медленно: двигайся между зонами, не парируй. Пожиратель пепла перехватывает стрелы телекинезом во время части заклинания. Пробивная Q прерывает каст, от фиолетовых возвращённых стрел можно увернуться.":s.kind==="shield"?"Три фазы: щит, удар щитом и тяжёлый клинок. Во время защитной стойки Бастион отражает обычные стрелы и веер; уклоняйся от красной возвращённой стрелы или пробивай щит Q.":s.kind==="stalker"?"Три фазы: выпад и быстрая связка, со II — добивание после выпада; в III — тяжёлый рубящий удар.": "Три фазы: задержанные тяжёлые замахи и серии ударов. В III фазе враг чередует выпады и тяжёлые замахи. Лови окно восстановления.")+" Награда: "+gearList[s.mini].name+".":mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание "+(archer?"пробивной стрелой Q.":magician?"бурей E.":"взмахом E."):shield?"Щитоносец блокирует удары спереди. Сбей защиту "+(archer?"пробивной стрелой Q":magician?"бурей E":"взмахом E")+" или обойди противника.":boss?(s.queen?"Кольцо пепла: безопасны центр и пространство за краем. Со второй фазы печать повторяется на новом месте и появляются лунное затмение: кольцо, затем опасное ядро, затем кольцо. Каждая зона фиксируется отдельно; из ядра нужно уйти. Прерывай её сильным ударом или уходи из круга.":"Тяжёлый замах нельзя парировать: уходи вбок из отмеченной полосы или кувыркайся у момента удара. Со второй фазы Король создаёт три последовательных полосы разлома гнили, меняя направление; уходи поперёк полосы. В третьей фазе за первым ударом следует задержанный замах. Атакуй в окнах восстановления."):forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":magician?"Держи дистанцию, используй барьер в момент попадания и следи за маной.":archer?"Держи дистанцию. При замахе отступай или уворачивайся.":run.fighter==="barbarian"?"Блокируй обычный замах. Из красного круга лучше выйти заранее.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
  page("combat",s.name,'<p>'+hints+((s.mini||boss)?' Защитная стойка уменьшает урон клинков и стрел; магия проходит. После атаки открывается окно уязвимости (+10–25% урона). Противники ускоряют атаки от фазы к фазе, но метеориты падают с прежним предупреждением. При переходе фазы восстанавливается 1/6 максимального здоровья (не выше здоровья при входе в бой).':'')+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(magician?"ЛКМ/X — искра, ПКМ/C — барьер, Пробел — кувырок, Q — Копьё молнии, E — Буря пепла. Мана восстанавливается 12/с.":archer?"Удерживай ЛКМ/X или кнопку стрелы для серии; двигайся во время стрельбы, цель выбирается автоматически. ПКМ/C — отскок назад (точное окно защиты от прямого удара, связка с выстрелами), Пробел — кувырок, Q — пробивная стрела, E — три последовательных веера стрел. Два обычных попадания заряжают связку Q (+14); связка Q→E отмечает врага и даёт первому вееру E +18. Эйрин быстрее, но имеет меньше здоровья; точный отскок вместо парирования.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол.")+' Связки: после начала замаха нажми другой готовый приём (удар → Q → E или навык → удар). Следующий приём начинается после контакта, до конца восстановления; откаты и расход ресурсов сохраняются. На телефоне веди левый джойстик и нажимай действия правой рукой. F / кнопка УЛЬТА — '+classUltimate[run.fighter][0]+'. При активации заряд расходуется, даже если промахнёшься или получишь удар. Следующий бой недоступна, после победы снова готова. Перезапуск боя в забеге отключён.</p></details>',
  []);
- const exitButton=action("Назад к карте",confirmAbandon);
+ const exitButton=action(visit.started?"Выйти из боя…":"Назад к карте",confirmAbandon);
  exitButton.id="combat-exit";view.append(exitButton);
- notice("Загрузка арены… До её готовности можно спокойно вернуться на карту.");
+ notice(visit.started?"Восстановление боя… После загрузки нажми «Продолжить бой».":"Загрузка арены… До её готовности можно спокойно вернуться на карту.");
  const duelFrame=document.createElement("iframe");frame=duelFrame;duelFrame.title="3D-арена: "+s.name;duelFrame.allow="fullscreen; autoplay";
  duelFrame.addEventListener("load",()=>{if(frame===duelFrame&&screen==="combat"&&document.activeElement===title)duelFrame.contentWindow?.focus();});
  duelFrame.src="arena/index.html?quality=low&samurai"+(s.mini?"&mini":"")+(forest?"&stalker":"")+(elite?"&elite":"")+(boss?"&boss":"")+(shield?"&shield":"")+(mage?"&mage":"")+(s.region===2?"&chapter2":"")+(s.queen?"&queen":"")+
-  "&run&hp="+visit.hp+(visit.ultimateBlocked?"&ult=0":"")+loadoutQuery();
+  "&run&hp="+visit.hp+(visit.ultimateBlocked?"&ult=0":"")+loadoutQuery()+"&visit="+visit.checkpointToken+"&lease="+visit.lease+(visit.started?"&resume=1":"");
  view.append(duelFrame);
 }
 function confirmAbandon(){
  if(screen!=="combat"||!frame||document.querySelector("#abort-panel"))return;
- if(!run.visit?.started){run.visit=null;save();returned();return;}
+ if(!ownsCombatLease(run.visit)){notice("Забег уже открыт в другой вкладке. Перезагрузи страницу.");return;}
+ if(!run.visit?.started){const token=run.visit.checkpointToken;run.visit=null;if(save())removeCombatCheckpoint(token);returned();return;}
  const panel=document.createElement("div");panel.id="abort-panel";panel.className="gear-item danger";
  const warning=document.createElement("p");warning.className="warn";warning.textContent="Выход сейчас завершит забег. Этот бой нельзя начать заново.";
  panel.append(warning,action("Завершить забег без награды",()=>{
-  if(screen!=="combat"||!run.visit)return;
-  run.visit=null;run.outcome="abandoned";save();finish();focus();
+  if(screen!=="combat"||!run.visit||!ownsCombatLease(run.visit))return;
+  const token=run.visit.checkpointToken;
+  run.visit=null;run.outcome="abandoned";if(save())removeCombatCheckpoint(token);finish();focus();
  }),action("Остаться в бою",()=>{panel.remove();frame?.contentWindow?.focus();}));
  view.append(panel);panel.querySelector("button")?.focus();
 }
@@ -1145,15 +1193,27 @@ window.addEventListener("message",e=>{
  }
  if(screen!=="combat"||!run.visit)return;
  const s=stops[run.visit.id],d=e.data;
+ if(d.visit!==run.visit.checkpointToken||d.lease!==run.visit.lease||!ownsCombatLease(run.visit))return;
  if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.mage??false)!==(s.kind==="mage")||(d.chapter2??false)!==(s.region===2)||(d.queen??false)!==!!s.queen||(d.mini??false)!==!!s.mini||(d.fighter??"samurai")!==run.fighter||(d.ng??0)!==run.cycle)return;
  if(d.type==="ashes-samurai-ready"){
+  const checkpoint=readCombatCheckpoint(run.visit);
+  if(!checkpoint)return;
   if(document.activeElement===title)frame.contentWindow?.focus();
-  if(!run.visit.started){run.visit.started=true;save();notice("Арена готова. Теперь выход из боя завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
-  frame.contentWindow.postMessage({type:"ashes-samurai-start"},location.origin);
+  if(checkpoint.duel.ultimate_used){run.visit.ultimateUsed=true;run.ultimateRest=true;}
+  if(!run.visit.started){run.visit.started=true;notice("Арена готова. Прогресс боя сохраняется; «Выйти из боя» завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
+  if(!save()){notice("Сохранение недоступно. Бой не начат.");return;}
+  frame.contentWindow.postMessage({type:"ashes-samurai-start",visit:run.visit.checkpointToken,lease:run.visit.lease},location.origin);
   return;
  }
- if(d.type==="ashes-samurai-startup-error"&&!run.visit.started){
-  run.visit=null;save();returned();notice("Арена не загрузилась. Можно повторить вход в этот узел; здоровье и монеты сохранены.");return;
+ if(d.type==="ashes-samurai-checkpoint-invalid"){
+  const token=run.visit.checkpointToken;run.visit=null;run.outcome="abandoned";
+  abandonBack="Состояние боя несовместимо или повреждено. Награда не получена.";
+  if(save())removeCombatCheckpoint(token);finish();focus();return;
+ }
+ if(d.type==="ashes-samurai-startup-error"){
+  if(run.visit.started){notice("Не удалось загрузить сохранённую арену. Перезагрузи страницу; состояние боя сохранено.");return;}
+  const token=run.visit.checkpointToken;run.visit=null;if(save())removeCombatCheckpoint(token);
+  returned();notice("Арена не загрузилась. Можно повторить вход в этот узел; здоровье и монеты сохранены.");return;
  }
  if(!run.visit.started)return;
  if(d.type==="ashes-samurai-ultimate"){
@@ -1161,12 +1221,17 @@ window.addEventListener("message",e=>{
   run.visit.ultimateUsed=true;run.ultimateRest=true;save();status();
   return;
  }
+ const checkpoint=readCombatCheckpoint(run.visit);
+ const token=run.visit.checkpointToken;
  if(d.type==="ashes-samurai-loss"){
-  run.visit=null;run.outcome="lost";save();finish();focus();return;
+  if(!checkpoint?.duel.lost)return;
+  if(checkpoint.duel.ultimate_used)run.ultimateRest=true;
+  run.visit=null;run.outcome="lost";if(save())removeCombatCheckpoint(token);finish();focus();return;
  }
- if(d.type!=="ashes-samurai-win"||!Number.isInteger(d.hp)||d.hp<1||d.hp>run.visit.hp)return;
+ if(d.type!=="ashes-samurai-win"||!Number.isInteger(d.hp)||d.hp<1||d.hp>run.visit.hp||
+    !checkpoint?.duel.won||checkpoint.duel.player_hp!==d.hp)return;
  // Removing this visit before rendering makes a duplicate/stale result harmless.
- run.ultimateRest=!run.visit.ultimateBlocked&&(run.visit.ultimateUsed||d.ultimateUsed===true);
+ run.ultimateRest=!run.visit.ultimateBlocked&&(run.visit.ultimateUsed||checkpoint.duel.ultimate_used);
  run.wounds=Math.min(140,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
  if(s.kind!=="boss"&&run.cards.length<3)run.pendingCard=run.path.at(-1);
@@ -1175,20 +1240,20 @@ window.addEventListener("message",e=>{
   if(!run.bossLoot.includes(id))run.bossLoot.push(id);
  }
  if(s.kind==="boss"&&run.campaign===2&&run.path.at(-1)==="rot-king"){
-  run.wounds=Math.max(0,run.wounds-30);save();reward("Король гнили повержен · Корона гнили · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!");return;
+  run.wounds=Math.max(0,run.wounds-30);if(save())removeCombatCheckpoint(token);reward("Король гнили повержен · Корона гнили · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!");return;
  }
- if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);save();finish();focus();return;}
+ if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);if(save())removeCombatCheckpoint(token);finish();focus();return;}
  if(s.mini){
   const freshRelic=grant(s.mini);grant(s.reward);
   if(s.kind==="elite")run.wounds=Math.max(0,run.wounds-25);
-  save();
+  if(save())removeCombatCheckpoint(token);
   selectedSlot="talisman";
   reward("Реликвия: "+gearList[s.mini].name+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":""), "Дубликат разобран: +"+artifactMeta[s.mini].dust+" осколков. "+gearList[s.mini].effect,freshRelic);
   if(freshRelic)view.querySelector(".dim").textContent=gearList[s.mini].effect+" "+view.querySelector(".dim").textContent;
   return;
  }
- if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);save();reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
- const newItem=grant(s.reward);save();
+ if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);if(save())removeCombatCheckpoint(token);reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
+ const newItem=grant(s.reward);if(save())removeCombatCheckpoint(token);
  reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет","Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",newItem);
 });
 map();

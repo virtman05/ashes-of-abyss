@@ -1,6 +1,8 @@
 const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const src=fs.readFileSync(path.join(__dirname,"../web-run/index.html"),"utf8").match(/<script>([\s\S]*)<\/script>/)[1];
 const origin="https://test.invalid";
+let tokenSequence=0;
+const CHECKPOINT="ashes-harness-combat-v1";
 const V1="ashes-harness-run-v1",V2="ashes-harness-run-v2",V3="ashes-harness-run-v3";
 const json=x=>JSON.parse(JSON.stringify(x));
 function setup(initial=null,protocol="https:"){
@@ -21,7 +23,8 @@ function setup(initial=null,protocol="https:"){
   document:{querySelector(k){if(k==="#abort-panel")return null;return mounted[k]??=el();},createElement:el},
   window:{addEventListener(k,f){listeners[k]=f;}},
   location:{origin,protocol},
-  localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)}
+  crypto:{getRandomValues:b=>{b.fill(0);const n=++tokenSequence;new DataView(b.buffer).setUint32(12,n);return b;}},
+  localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}
  });
  vm.runInContext(src,ctx);
  const value=x=>vm.runInContext(x,ctx);
@@ -30,7 +33,34 @@ function setup(initial=null,protocol="https:"){
 const state=a=>json(a.value("run"));
 const call=(a,name,...args)=>a.value(name+"("+args.map(JSON.stringify).join(",")+")");
 const active=a=>a.value("frame");
-const send=(a,data,options={})=>a.publish({origin,source:active(a)?.contentWindow,data:{mini:!!active(a)?.src?.includes("&mini"),...data},...options});
+const baseSrc=a=>active(a).src.replace(/&visit=[a-f0-9]{32}&lease=[a-f0-9]{32}(?:&resume=1)?$/,"");
+function fixtureCheckpoint(a,changes={}){
+ const visit=state(a).visit;if(!visit?.checkpointToken)return;
+ const prior=JSON.parse(a.store.get(CHECKPOINT)||"null");
+ const duel=prior?.token===visit.checkpointToken?JSON.parse(prior.state).duel:
+  {player_hp:visit.hp,target_hp:96,combat_time:0,ultimate_used:false,won:false,lost:false};
+ const fixture={version:1,duel:{...duel,...changes}};
+ a.store.set(CHECKPOINT,JSON.stringify({token:visit.checkpointToken,state:JSON.stringify(fixture)}));
+}
+// Simulate the real engine durable-write-before-message protocol. These are
+// bridge/route tests, not actual combat simulation; Rust validates the rest.
+const send=(a,raw,options={})=>{
+ const visit=state(a).visit,frame=active(a);
+ const data={mini:!!frame?.src?.includes("&mini"),visit:visit?.checkpointToken,lease:visit?.lease,...raw};
+ const q=new URL(frame?.src||"/",origin).searchParams;
+ const correct=visit&&q.has("run")&&(!Object.hasOwn(options,"origin")||options.origin===origin)
+  &&(!Object.hasOwn(options,"source")||options.source===frame.contentWindow)
+  &&data.visit===visit.checkpointToken&&data.lease===visit.lease
+  &&["stalker","elite","boss","shield","mage","chapter2","queen","mini"].every(k=>(data[k]??false)===q.has(k))
+  &&(data.fighter??"samurai")===(q.get("class")||"samurai")&&(data.ng??0)===Number(q.get("ng")||0);
+ if(correct&&!options.skipCheckpoint){
+  if(data.type==="ashes-samurai-ready"&&!a.store.has(CHECKPOINT))fixtureCheckpoint(a);
+  if(data.type==="ashes-samurai-ultimate"&&!visit.ultimateBlocked)fixtureCheckpoint(a,{ultimate_used:true});
+  if(data.type==="ashes-samurai-win")fixtureCheckpoint(a,{player_hp:data.hp,target_hp:0,won:true,lost:false,ultimate_used:!visit.ultimateBlocked&&(visit.ultimateUsed||data.ultimateUsed===true)});
+  if(data.type==="ashes-samurai-loss")fixtureCheckpoint(a,{player_hp:0,target_hp:96,won:false,lost:true});
+ }
+ a.publish({origin,source:frame?.contentWindow,data,...options});
+};
 const win=(a,hp,attrs={})=>send(a,{type:"ashes-samurai-win",stalker:false,elite:false,boss:false,mini:!!active(a)?.src?.includes("&mini"),hp,...attrs});
 const button=(root,text)=>{
  if(root.textContent===text)return root;
@@ -59,7 +89,7 @@ assert.match(fresh.el["#view"].html,/доступные переходы/);
 assert.match(fresh.el["#view"].html,/#eac085/);
 open(fresh,"ruin-elite");assert.equal(active(fresh),null);
 open(fresh,"north-gate");
-assert.equal(active(fresh).src,"arena/index.html?quality=low&samurai&run&hp=100");
+assert.equal(baseSrc(fresh),"arena/index.html?quality=low&samurai&run&hp=100");
 assert.equal(fresh.el["#loadout"].hidden,true);
 const first=active(fresh);
 call(fresh,"map");assert.equal(active(fresh),first,"no reload of active combat through map render");
@@ -93,7 +123,7 @@ assert.deepEqual(state(a).inventory,["seal"]);
 a=reload(a);assert.equal(a.value("screen"),"shop");assert.equal(state(a).visit.healed,true);
 call(a,"leaveShop");assert.deepEqual(visibleChoices(a),["marsh-ambush","old-bridge","shield-watch"]);
 open(a,"marsh-ambush");
-assert.match(active(a).src,/&stalker&run&hp=120&gear=seal&technique=riposte$/);
+assert.match(baseSrc(a),/&stalker&run&hp=120&gear=seal&technique=riposte$/);
 win(a,80,{stalker:true});assert.equal(state(a).gold,45);
 assert.equal(a.value("hp(run)"),80);
 assert.deepEqual(state(a).inventory,["seal","mirror","fang"]);
@@ -103,13 +133,13 @@ call(a,"purchase","fang");assert.equal(state(a).gold,20);
 a=reload(a);assert.equal(state(a).visit.bought,true);
 call(a,"heal");assert.equal(a.value("hp(run)"),115);assert.equal(state(a).gold,5);
 call(a,"leaveShop");assert.deepEqual(visibleChoices(a),["ruin-elite"]);
-open(a,"ruin-elite");assert.match(active(a).src,/&samurai&mini&elite&run&hp=115&gear=seal&technique=riposte$/);
+open(a,"ruin-elite");assert.match(baseSrc(a),/&samurai&mini&elite&run&hp=115&gear=seal&technique=riposte$/);
 win(a,73);
 assert.equal(state(a).outcome,null);
 win(a,73,{elite:true});assert.equal(state(a).outcome,null);assert.equal(state(a).gold,35);
 assert.equal(state(a).path.length,5);assert.equal(a.value("hp(run)"),98);
 call(a,"map");assert.deepEqual(visibleChoices(a),["rot-king"]);
-open(a,"rot-king");assert.match(active(a).src,/&elite&boss&run&hp=98/);
+open(a,"rot-king");assert.match(baseSrc(a),/&elite&boss&run&hp=98/);
 win(a,66,{elite:true});assert.equal(state(a).outcome,null);
 win(a,66,{elite:true,boss:true});assert.equal(state(a).outcome,null);assert.equal(state(a).gold,65);
 assert.equal(state(a).path.length,6);assert.equal(a.value("screen"),"reward");
@@ -120,14 +150,14 @@ assert.equal(state(a).bossRelic,"crown");
 assert.equal(state(a).equipped,"seal");
 a=reload(a);assert.equal(state(a).bossRelic,"crown");assert.deepEqual(visibleChoices(a),["glass-archive","ember-crossing","obsidian-gate"]);
 assert.match(a.el["#view"].html,/Цитадель пепла/);
-call(a,"enter","glass-archive");assert.match(active(a).src,/&mage&chapter2&run/);assert.match(active(a).src,/&bossrelic=crown/);call(a,"equipBossRelic","crown");assert.equal(state(a).bossRelic,"crown");
+call(a,"enter","glass-archive");assert.match(baseSrc(a),/&mage&chapter2&run/);assert.match(baseSrc(a),/&bossrelic=crown/);call(a,"equipBossRelic","crown");assert.equal(state(a).bossRelic,"crown");
 ready(a,{mage:true});assert.equal(state(a).visit.started,false);ready(a,{mage:true,chapter2:true});
 win(a,70,{mage:true});assert.equal(state(a).gold,65);
 win(a,70,{mage:true,chapter2:true});assert.equal(state(a).gold,95);
 call(a,"map");open(a,"reliquary");call(a,"collectChest");call(a,"map");
 open(a,"obsidian-warden");win(a,55,{elite:true,chapter2:true});call(a,"map");
 open(a,"rest-cache");call(a,"collectChest");call(a,"map");
-open(a,"ashen-queen");assert.match(active(a).src,/&elite&boss&chapter2&queen&run/);
+open(a,"ashen-queen");assert.match(baseSrc(a),/&elite&boss&chapter2&queen&run/);
 win(a,50,{elite:true,boss:true,chapter2:true});assert.equal(state(a).outcome,null);
 win(a,50,{elite:true,boss:true,chapter2:true,queen:true});assert.equal(state(a).outcome,"won");
 assert.equal(state(a).path.length,11);assert.equal(a.value("screen"),"finish");
@@ -187,7 +217,7 @@ ready(recovered,{elite:true,boss:true},{source:stale});assert.equal(state(recove
 ready(recovered,{elite:true,boss:true});assert.equal(state(recovered).visit.started,true);
 send(recovered,{type:"ashes-samurai-startup-error",stalker:false,elite:true,boss:true});
 assert.equal(state(recovered).visit.started,true,"failure after ready cannot reroll");
-assert.equal(state(reload(recovered)).outcome,"abandoned");
+const resumedKing=reload(recovered);assert.equal(state(resumedKing).outcome,null);assert.equal(state(resumedKing).visit.id,"rot-king");assert.match(active(resumedKing).src,/&resume=1$/);
 win(recovered,60,{elite:true,boss:true});win(recovered,60,{elite:true,boss:true});
 assert.equal(state(recovered).outcome,"won");assert.equal(state(recovered).gold,105);
 const beforeReady=setup();
@@ -195,10 +225,10 @@ call(beforeReady,"enter","north-gate");call(beforeReady,"confirmAbandon");
 assert.equal(state(beforeReady).outcome,null);assert.equal(state(beforeReady).visit,null);
 const oldRunning=setup([[initialV4,JSON.stringify({...JSON.parse(kingCheckpoint),visit:{id:"rot-king",hp:86}})]]);
 assert.equal(state(oldRunning).outcome,"abandoned","legacy in-flight saves stay conservative");
-console.log("PASS: readiness handshake blocks premature results; loading failure/reload preserves 5/6; stale ready ignored, post-ready reload abandons, victory once.");
+console.log("PASS: readiness handshake blocks premature results; loading failure/reload preserves 5/6; stale ready ignored, post-ready reload resumes, victory once.");
 const interrupted=setup();
 open(interrupted,"forest-track");
-assert.equal(state(reload(interrupted)).outcome,"abandoned");
+assert.equal(state(reload(interrupted)).outcome,null);assert.match(active(reload(interrupted)).src,/&resume=1$/);
 assert.equal(state(interrupted).gold,0);
 const manual=setup();
 open(manual,"north-gate");
@@ -206,7 +236,7 @@ call(manual,"confirmAbandon");
 button(manual.el["#view"],"Завершить забег без награды").events.click();
 assert.equal(state(manual).outcome,"abandoned");assert.equal(state(manual).gold,0);
 const tutorial=setup();
-call(tutorial,"training");assert.equal(active(tutorial).src,"arena/index.html?quality=low");
+call(tutorial,"training");assert.equal(baseSrc(tutorial),"arena/index.html?quality=low");
 send(tutorial,{type:"ashes-harness-hit",points:50});win(tutorial,83);
 assert.deepEqual(state(tutorial).path,[]);assert.equal(state(tutorial).gold,0);
 assert.match(tutorial.el["#notices"].textContent,/Прогресс забега не меняется/);
@@ -245,7 +275,7 @@ assert.equal(state(build).weapon,"storm");call(build,"equipSlot","armor","guard"
 call(build,"chooseTechnique","follow-through");call(build,"map");open(build,"amber-cache");call(build,"collectChest");call(build,"equipSlot","armor","guard");
 call(build,"equip","amber");build=reload(build);assert.equal(state(build).armor,"guard");assert.equal(state(build).weapon,"storm");
 call(build,"map");open(build,"marsh-ambush");
-assert.match(active(build).src,/&gear=amber&technique=follow-through&weapon=storm&armor=guard$/);
+assert.match(baseSrc(build),/&gear=amber&technique=follow-through&weapon=storm&armor=guard$/);
 call(build,"equipSlot","weapon","katana");assert.equal(state(build).weapon,"storm");
 const forged=setup([[initialV4,JSON.stringify({path:[],weapon:"storm",armor:"guard"})]]);
 assert.equal(state(forged).weapon,"katana");assert.equal(state(forged).armor,"ronin");
@@ -276,7 +306,7 @@ call(ng,"advanceCycle");assert.equal(state(ng).cycle,1);assert.equal(state(ng).b
 assert.equal(state(ng).weapon,"storm");assert.equal(state(ng).armor,"guard");assert.equal(state(ng).technique,"follow-through");
 ng=reload(ng);assert.equal(state(ng).weapon,"storm");assert.equal(state(ng).armor,"guard");assert.equal(state(ng).cycle,1);
 call(ng,"advanceCycle");assert.equal(state(ng).cycle,1);
-call(ng,"enter","north-gate");assert.match(active(ng).src,/&ng=1$/);
+call(ng,"enter","north-gate");assert.match(baseSrc(ng),/&ng=1$/);
 ready(ng);assert.equal(state(ng).visit.started,false,"wrong NG handshake ignored");
 ready(ng,{ng:1});assert.equal(state(ng).visit.started,true);
 win(ng,90);assert.equal(state(ng).gold,0,"wrong cycle win ignored");
@@ -300,12 +330,12 @@ assert.equal(state(builds).technique,"wind-step");assert.match(builds.el["#build
 call(builds,"chooseTechnique","crimson-mark");assert.equal(state(builds).technique,"crimson-mark");
 assert.match(builds.el["#build-note"].textContent,/Багровый вихрь/);
 const buildsReload=reload(builds);assert.equal(state(buildsReload).technique,"crimson-mark");
-open(buildsReload,"old-bridge");assert.match(active(buildsReload).src,/&technique=crimson-mark&weapon=storm&armor=guard$/);
+open(buildsReload,"old-bridge");assert.match(baseSrc(buildsReload),/&technique=crimson-mark&weapon=storm&armor=guard$/);
 call(buildsReload,"chooseTechnique","wind-step");assert.equal(state(buildsReload).technique,"crimson-mark");
 console.log("PASS: new techniques, visible synergies, persistence and combat lock.");
 
 const shieldRun=setup([[initialV4,JSON.stringify({path:["forest-track","scout-cache"],inventory:["scout"],wounds:20,gold:40})]]);
-call(shieldRun,"enter","shield-watch");assert.match(active(shieldRun).src,/&shield&run/);
+call(shieldRun,"enter","shield-watch");assert.match(baseSrc(shieldRun),/&shield&run/);
 ready(shieldRun);assert.equal(state(shieldRun).visit.started,false);
 ready(shieldRun,{shield:true});assert.equal(state(shieldRun).visit.started,true);
 win(shieldRun,60);assert.equal(state(shieldRun).gold,40);
@@ -326,7 +356,7 @@ call(rich,"enter","ash-altar");call(rich,"chooseAltar","ash");assert.equal(rich.
 call(rich,"chooseAltar","gold");assert.equal(state(rich).gold,115);assert.equal(rich.value("hp(run)"),10);
 console.log("PASS: shield-specific handshake, event choices, reload, no duplicated rewards, insufficient health rejected.");
 const mage=setup();
-call(mage,"enter","ash-grove");assert.match(active(mage).src,/&mage&run/);
+call(mage,"enter","ash-grove");assert.match(baseSrc(mage),/&mage&run/);
 ready(mage);assert.equal(state(mage).visit.started,false);
 ready(mage,{mage:true});assert.equal(state(mage).visit.started,true);
 win(mage,80,{shield:true});assert.equal(state(mage).gold,0);
@@ -340,7 +370,7 @@ call(barb,"chooseTechnique","riposte");assert.equal(state(barb).technique,null);
 call(barb,"chooseTechnique","berserk");assert.equal(state(barb).technique,"berserk");
 call(barb,"equipSlot","weapon","storm");assert.equal(state(barb).weapon,"axe");
 barb=reload(barb);assert.equal(state(barb).fighter,"barbarian");assert.equal(state(barb).technique,"berserk");
-call(barb,"enter","north-gate");assert.match(active(barb).src,/&class=barbarian/);
+call(barb,"enter","north-gate");assert.match(baseSrc(barb),/&class=barbarian/);
 ready(barb);assert.equal(state(barb).visit.started,false);
 ready(barb,{fighter:"barbarian"});assert.equal(state(barb).visit.started,true);
 win(barb,100);assert.equal(state(barb).gold,0);
@@ -358,7 +388,7 @@ call(archer,"chooseClass","archer");assert.equal(state(archer).weapon,"recurve")
 call(archer,"chooseTechnique","crimson-mark");assert.equal(state(archer).technique,null);
 call(archer,"chooseTechnique","eagle-eye");assert.equal(state(archer).technique,"eagle-eye");
 archer=reload(archer);assert.equal(state(archer).fighter,"archer");
-call(archer,"enter","north-gate");assert.match(active(archer).src,/&class=archer/);
+call(archer,"enter","north-gate");assert.match(baseSrc(archer),/&class=archer/);
 ready(archer);assert.equal(state(archer).visit.started,false);
 ready(archer,{fighter:"archer"});assert.equal(state(archer).visit.started,true);
 win(archer,80,{fighter:"archer"});assert.equal(state(archer).gold,30);
@@ -377,7 +407,7 @@ assert.match(sets.el["#set-note"].textContent,/Ветер 4\/4/);
 call(sets,"equipSlot","feet","guard");assert.equal(sets.value('setCount(run,"wind")'),3);
 sets=reload(sets);assert.equal(state(sets).feet,"guard");
 call(sets,"enter","ash-altar");call(sets,"chooseAltar","gold");call(sets,"map");call(sets,"enter","ruin-elite");
-assert.match(active(sets).src,/&armor=wind&head=wind&hands=wind&feet=guard/);
+assert.match(baseSrc(sets),/&armor=wind&head=wind&hands=wind&feet=guard/);
 call(sets,"equipSlot","head","guard");assert.equal(state(sets).head,"wind");
 const setWin=setup([[initialV4,JSON.stringify({...baseWin,armor:"guard",head:"guard",hands:"guard",feet:"guard"})]]);
 call(setWin,"advanceCycle");assert.equal(setWin.value('setCount(run,"guard")'),4);
@@ -392,7 +422,7 @@ call(cards,"chooseCard",offer[0]);assert.deepEqual(state(cards).cards,[offer[0]]
 assert.equal(state(cards).pendingCard,null);
 call(cards,"chooseCard",offer[1]);assert.equal(state(cards).cards.length,1);
 cards=reload(cards);call(cards,"enter","road-market");call(cards,"leaveShop");call(cards,"enter","marsh-ambush");
-assert.match(active(cards).src,new RegExp("&cards="+offer[0]));
+assert.match(baseSrc(cards),new RegExp("&cards="+offer[0]));
 ready(cards,{stalker:true});win(cards,70,{stalker:true});
 assert.equal(state(cards).pendingCard,"marsh-ambush");assert(!json(cards.value("offeredCards()")).includes(offer[0]));
 call(cards,"skipCard");assert.equal(state(cards).pendingCard,null);
@@ -406,7 +436,7 @@ call(playableMage,"chooseClass","mage");assert.equal(state(playableMage).weapon,
 call(playableMage,"chooseTechnique","eagle-eye");assert.equal(state(playableMage).technique,null);
 call(playableMage,"chooseTechnique","resonance");assert.equal(state(playableMage).technique,"resonance");
 playableMage=reload(playableMage);call(playableMage,"enter","ash-grove");
-assert.match(active(playableMage).src,/&mage&run.*&class=mage/);
+assert.match(baseSrc(playableMage),/&mage&run.*&class=mage/);
 ready(playableMage,{fighter:"mage"});assert.equal(state(playableMage).visit.started,false);
 ready(playableMage,{fighter:"mage",mage:true});assert.equal(state(playableMage).visit.started,true);
 win(playableMage,70,{fighter:"mage",mage:true});
@@ -426,7 +456,7 @@ console.log("PASS: 576 two-chapter routes, first boss opens chapter 2, second bo
 const bossPractice=setup(),beforePractice=state(bossPractice);
 for(const boss of ["king","queen"]){
  call(bossPractice,"training",boss);
- assert.match(active(bossPractice).src,/&samurai&elite&boss/);
+ assert.match(baseSrc(bossPractice),/&samurai&elite&boss/);
  assert.equal(active(bossPractice).src.includes("&queen"),boss==="queen");
  assert.equal(active(bossPractice).src.includes("&run"),false);
  win(bossPractice,24,{elite:true,boss:true,queen:boss==="queen"});
@@ -437,7 +467,7 @@ for(const boss of ["king","queen"]){
 console.log("PASS: direct boss practice cannot modify campaign, wounds, or rewards");
 const relics=setup([[initialV4,JSON.stringify({path:["forest-track","scout-cache"],inventory:["fang"],equipped:"fang",gold:50,wounds:0})]]);
 call(relics,"enter","old-bridge");
-assert.match(active(relics).src,/&mini&run/);
+assert.match(baseSrc(relics),/&mini&run/);
 ready(relics,{mini:false});assert.equal(state(relics).visit.started,false);
 ready(relics,{mini:true});assert.equal(state(relics).visit.started,true);
 win(relics,80,{mini:false});assert(!state(relics).inventory.includes("execution"));
@@ -453,7 +483,7 @@ console.log("PASS: verified miniboss result grants unique relic, rejects ordinar
 const miniLab=setup(),miniBefore=state(miniLab);
 for(const id of ["marsh-ambush","old-bridge","shield-watch","glass-archive","ruin-elite","obsidian-warden"]){
  call(miniLab,"training",id);
- assert.match(active(miniLab).src,/&mini/);
+ assert.match(baseSrc(miniLab),/&mini/);
  assert.equal(active(miniLab).src.includes("&run"),false);
  win(miniLab,70,{mini:true});
  assert.deepEqual(state(miniLab),miniBefore);
@@ -465,7 +495,7 @@ const runeRun=setup();
 call(runeRun,"equipRune","unavailable");assert.equal(state(runeRun).rune,null);
 call(runeRun,"equipRune","blood");assert.equal(state(runeRun).rune,"blood");
 let runeReload=reload(runeRun);assert.equal(state(runeReload).rune,"blood");
-open(runeReload,"north-gate");assert.match(active(runeReload).src,/&rune=blood/);
+open(runeReload,"north-gate");assert.match(baseSrc(runeReload),/&rune=blood/);
 call(runeReload,"equipRune","ember");assert.equal(state(runeReload).rune,"blood");
 win(runeReload,85);call(runeReload,"equipRune","frost");assert.equal(state(runeReload).rune,"frost");
 assert.equal(state(reload(runeReload)).rune,"frost");
@@ -489,7 +519,7 @@ call(tree,"learnTalent",2);assert.equal(state(tree).talents,1);
 assert.equal(state(reload(tree)).talents,1);call(tree,"map");
 open(tree,"amber-cache");call(tree,"collectChest");call(tree,"map");
 assert.equal(tree.value("talentBudget(run)"),1);
-open(tree,"marsh-ambush");assert.match(active(tree).src,/&talents=1/);
+open(tree,"marsh-ambush");assert.match(baseSrc(tree),/&talents=1/);
 call(tree,"learnTalent",1);assert.equal(state(tree).talents,1);
 win(tree,65,{mini:true,stalker:true});assert.equal(tree.value("talentBudget(run)"),2);
 call(tree,"learnTalent",1);assert.equal(state(tree).talents,3);
@@ -514,12 +544,12 @@ assert(!active(ultRun).src.includes("&ult=0"));
 const used=()=>send(ultRun,{type:"ashes-samurai-ultimate",stalker:false,elite:false,boss:false});
 send(ultRun,{type:"ashes-samurai-ultimate",stalker:false,elite:false,boss:false},{source:{}});assert.equal(state(ultRun).ultimateRest,false);
 used();used();assert.equal(state(ultRun).ultimateRest,true);assert.equal(state(ultRun).visit.ultimateUsed,true);
-const abandonedUlt=reload(ultRun);assert.equal(state(abandonedUlt).outcome,"abandoned");assert.equal(state(abandonedUlt).ultimateRest,true);
+const resumedUlt=reload(ultRun);assert.equal(state(resumedUlt).outcome,null);assert.equal(state(resumedUlt).ultimateRest,true);assert.equal(state(resumedUlt).visit.ultimateUsed,true);
 win(ultRun,100);assert.equal(state(ultRun).ultimateRest,true);call(ultRun,"map");
 open(ultRun,"amber-cache");call(ultRun,"collectChest");call(ultRun,"map");assert.equal(state(ultRun).ultimateRest,true);
 call(ultRun,"training","king");send(ultRun,{type:"ashes-samurai-ultimate",elite:true,boss:true});assert.equal(state(ultRun).ultimateRest,true);
 call(ultRun,"returned");ultRun=reload(ultRun);assert.equal(state(ultRun).ultimateRest,true);
-open(ultRun,"marsh-ambush");assert.match(active(ultRun).src,/&ult=0/);assert.equal(state(ultRun).visit.ultimateBlocked,true);
+open(ultRun,"marsh-ambush");assert.match(baseSrc(ultRun),/&ult=0/);assert.equal(state(ultRun).visit.ultimateBlocked,true);
 send(ultRun,{type:"ashes-samurai-ultimate",stalker:true,elite:false,boss:false});assert.equal(state(ultRun).visit.ultimateUsed,false);
 win(ultRun,0,{mini:true,stalker:true});assert.equal(state(ultRun).ultimateRest,true);
 win(ultRun,95,{mini:true,stalker:true,ultimateUsed:true});assert.equal(state(ultRun).ultimateRest,false);
@@ -544,8 +574,8 @@ assert.equal(integratedReload.value("newCycle(1,0,run).ultimateRest"),true);
 call(integratedReload,"map");
 open(integratedReload,"amber-cache");call(integratedReload,"collectChest");call(integratedReload,"map");
 open(integratedReload,"marsh-ambush");
-assert.match(active(integratedReload).src,/&ult=0/);
-assert.match(active(integratedReload).src,/&talents=1/);
+assert.match(baseSrc(integratedReload),/&ult=0/);
+assert.match(baseSrc(integratedReload),/&talents=1/);
 win(integratedReload,75,{mini:true,stalker:true});
 assert.equal(state(integratedReload).ultimateRest,false);
 assert.equal(integratedReload.value("talentBudget(run)"),2);
@@ -597,7 +627,7 @@ assert.equal(saved.value('rankOf(newCycle(1,0,run),"armor")'),1);
 assert.equal(saved.value("newCycle(1,0,run).dust"),0);
 assert.match(saved.value("loadoutQuery()"),/&forgeWeapon=1&forgeArmor=1/);
 open(saved,"amber-cache");call(saved,"collectChest");call(saved,"returned");
-open(saved,"marsh-ambush");assert.match(active(saved).src,/&forgeWeapon=1&forgeArmor=1/);
+open(saved,"marsh-ambush");assert.match(baseSrc(saved),/&forgeWeapon=1&forgeArmor=1/);
 call(saved,"smith");call(saved,"salvage","seal");call(saved,"craft","fang");
 assert.equal(saved.value("screen"),"combat");assert.equal(state(saved).dust,0);
 win(saved,80,{stalker:true,mini:true}); // duplicate fang, already owned -> +2 dust
@@ -680,13 +710,42 @@ console.log("PASS: empty old save upgraded without item/class loss, modern and l
 const phaseLab=setup([]);
 phaseLab.value("practicePhase=3");
 call(phaseLab,"training","king");
-assert.match(active(phaseLab).src,/&boss&phase=3/);
+assert.match(baseSrc(phaseLab),/&boss&phase=3/);
 assert.equal(state(phaseLab).visit,null);
 call(phaseLab,"returned");
 phaseLab.value("practicePhase=2");
 call(phaseLab,"training","queen");
-assert.match(active(phaseLab).src,/&queen&phase=2/);
+assert.match(baseSrc(phaseLab),/&queen&phase=2/);
 call(phaseLab,"returned");
 open(phaseLab,"north-gate");
 assert.ok(!active(phaseLab).src.includes("&phase="),"campaign cannot start at training phase");
 console.log("PASS: phase practice is available for both boss arenas and cannot change the campaign");
+
+{
+ const a=setup();open(a,"north-gate");
+ const firstLease=state(a).visit.lease;
+ fixtureCheckpoint(a,{player_hp:42,target_hp:18,combat_time:75,ultimate_used:true});
+ // Reload can reconcile a spent ultimate whose postMessage never reached parent.
+ const resumed=reload(a);assert.equal(state(resumed).visit.ultimateUsed,true);
+ assert.equal(state(resumed).ultimateRest,true);assert.notEqual(state(resumed).visit.lease,firstLease);
+ assert.match(active(resumed).src,/&resume=1$/);
+ assert.equal(JSON.parse(JSON.parse(resumed.store.get(CHECKPOINT)).state).duel.player_hp,42);
+ ready(resumed);send(resumed,{type:"ashes-samurai-win",stalker:false,elite:false,boss:false,hp:99},{skipCheckpoint:true});
+ // Wrong/forged result cannot turn the unfinished checkpoint into a victory.
+ assert.equal(state(resumed).gold,0);
+ fixtureCheckpoint(resumed,{player_hp:42,target_hp:0,won:true,lost:false,ultimate_used:true});
+ const terminal=reload(resumed);ready(terminal);
+ send(terminal,{type:"ashes-samurai-win",stalker:false,elite:false,boss:false,hp:42,ultimateUsed:true},{skipCheckpoint:true});
+ assert.equal(state(terminal).gold,30);assert.equal(state(terminal).visit,null);
+ assert.equal(terminal.store.has(CHECKPOINT),false);
+ send(terminal,{type:"ashes-samurai-win",stalker:false,elite:false,boss:false,hp:42,ultimateUsed:true},{skipCheckpoint:true});
+ assert.equal(state(terminal).gold,30);
+ const corrupt=setup();open(corrupt,"north-gate");corrupt.store.set(CHECKPOINT,"{broken");
+ assert.equal(state(reload(corrupt)).outcome,"abandoned");
+ const stale=setup();open(stale,"north-gate");
+ const claimed=reload(stale);
+ stale.store.set(initialV4,claimed.store.get(initialV4));
+ win(stale,90);
+ assert.equal(state(stale).gold,0,"old lease cannot grant reward");
+ console.log("PASS: checkpoint restores wounded HP and spent ultimate; terminal replay awards once, corrupt snapshots fail closed, stale lease cannot reward");
+}

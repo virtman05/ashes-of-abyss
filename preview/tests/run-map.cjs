@@ -569,3 +569,45 @@ assert.equal(legacy.value("talentBudget(run)"),4);
 assert.equal(state(reload(legacy)).talents,51);
 assert.equal(state(expanded).talents,16143);
 console.log("PASS: original six-bit talent mask migrated unchanged in NG+");
+const smithy=setup([[initialV4,JSON.stringify({campaign:2,path:["north-gate"],gold:100,dust:0,inventory:["seal","amber","mirror","fang"],equipped:"seal"})]]);
+assert.equal(state(smithy).dust,0);
+call(smithy,"salvage","seal");assert.equal(state(smithy).dust,0); // worn talisman safe
+call(smithy,"salvage","mirror");assert.equal(state(smithy).dust,5);
+call(smithy,"salvage","mirror");assert.equal(state(smithy).dust,5); // duplicate click
+call(smithy,"salvage","crown");assert.equal(state(smithy).dust,5); // boss relic never eligible
+call(smithy,"upgrade","weapon");assert.equal(smithy.value('rankOf(run,"weapon")'),0); // shop-only operation
+assert.deepEqual(json(smithy.value("[...run.inventory].sort(artifactSort)")),["amber","fang","seal"]);
+call(smithy,"smith");assert.equal(smithy.value("screen"),"smith");
+call(smithy,"upgrade","weapon");assert.equal(smithy.value('rankOf(run,"weapon")'),1);
+assert.equal(state(smithy).dust,2);assert.equal(state(smithy).gold,80);
+call(smithy,"upgrade","weapon");assert.equal(smithy.value('rankOf(run,"weapon")'),1);
+call(smithy,"salvage","fang");assert.equal(state(smithy).dust,4);
+call(smithy,"craft","fang");assert.equal(state(smithy).dust,0);assert.equal(state(smithy).gold,50);
+assert(state(smithy).inventory.includes("fang"));
+call(smithy,"craft","fang");assert.equal(state(smithy).gold,50);
+call(smithy,"salvage","amber");assert.equal(state(smithy).dust,3);
+call(smithy,"upgrade","armor");assert.equal(smithy.value('rankOf(run,"armor")'),1);
+assert.equal(state(smithy).gold,30);
+assert.equal(smithy.value('rankOf(run,"weapon","storm")'),0);
+call(smithy,"returned"); const saved=reload(smithy);
+assert.equal(saved.value('rankOf(run,"weapon")'),1);assert.equal(saved.value('rankOf(run,"armor")'),1);
+assert.equal(saved.value('rankOf(newCycle(1,0,run),"weapon")'),1);
+assert.equal(saved.value('rankOf(newCycle(1,0,run),"armor")'),1);
+assert.equal(saved.value("newCycle(1,0,run).dust"),0);
+assert.match(saved.value("loadoutQuery()"),/&forgeWeapon=1&forgeArmor=1/);
+open(saved,"amber-cache");call(saved,"collectChest");call(saved,"returned");
+open(saved,"marsh-ambush");assert.match(active(saved).src,/&forgeWeapon=1&forgeArmor=1/);
+call(saved,"smith");call(saved,"salvage","seal");call(saved,"craft","fang");
+assert.equal(saved.value("screen"),"combat");assert.equal(state(saved).dust,0);
+win(saved,80,{stalker:true,mini:true}); // duplicate fang, already owned -> +2 dust
+assert.equal(state(saved).dust,2);win(saved,80,{stalker:true,mini:true});assert.equal(state(saved).dust,2);
+assert.equal(state(reload(saved)).dust,2);
+const carry=saved.value("newCycle(1,0,run)");assert.equal(carry.dust,2);
+const badSmith=setup([[initialV4,JSON.stringify({campaign:2,path:["north-gate"],gold:500,dust:70,forge:{weapon:{katana:4,storm:2},armor:{ronin:-2}}})]]);
+assert.equal(badSmith.value('rankOf(run,"weapon")'),0);assert.equal(badSmith.value('rankOf(run,"armor")'),0);
+assert.equal(badSmith.value('rankOf(run,"weapon","storm")'),2);
+const maxSmith=setup([[initialV4,JSON.stringify({campaign:2,path:["north-gate"],gold:500,dust:80,forge:{weapon:{katana:3}}})]]);
+call(maxSmith,"smith");call(maxSmith,"upgrade","weapon");
+assert.equal(maxSmith.value('rankOf(run,"weapon")'),3);assert.equal(state(maxSmith).dust,80);
+assert.equal(state(maxSmith).gold,500);
+console.log("PASS: rarity sorting, safe salvage, shop recipe costs and cap, actual weapon/armor query, save/NG+, training/combat lock, duplicate loot conversion");

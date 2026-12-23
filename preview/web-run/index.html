@@ -146,9 +146,13 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 .talent-node[data-state="ready"]{border:1px solid var(--branch)}
 .talent-node[data-state="locked"],.talent-node[data-state="empty"]{opacity:.63;cursor:not-allowed}
 @media(max-width:350px){.talent-pair{grid-template-columns:1fr}.talent-node:first-child:after{left:50%;top:calc(100% + 1px);height:.5rem;width:2px}}
+.loot-tier{display:inline-block;font-size:.73rem;font-weight:800;letter-spacing:.015em;color:#d6d5bd;background:#30362b;border-radius:4px;padding:.18rem .4rem;margin-bottom:.3rem}
+[data-rarity="2"] .loot-tier{color:#7ed5ff;background:#183847}[data-rarity="3"] .loot-tier{color:#d5a5ff;background:#382644}[data-rarity="4"] .loot-tier{color:#f4c778;background:#463518}
+[data-rarity="2"]{border-left:3px solid #65b8e3}[data-rarity="3"]{border-left:3px solid #b27ada}[data-rarity="4"]{border-left:3px solid #e6b568}
+.smith-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}.smith-grid button{white-space:normal}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.61 · Проклятый лес</div>
+<div class="chapter">Пепел Бездны · Alpha 0.61.1 · Проклятый лес</div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <div class="play-grid">
@@ -248,8 +252,8 @@ const equipment={
  weapon:{
   staff:{fighter:"mage",name:"Посох рун",effect:"Искра 13, Копьё 34, Буря 17 (радиус 3,2 м); дальность 8 м.",unlock:0},
   orb:{fighter:"mage",name:"Сфера пепла",effect:"Копьё 29, Буря 13 (радиус 4 м); дальность 7 м.",unlock:1},
-  recurve:{fighter:"archer",name:"Лук следопыта",effect:"Дальность 7 м; стрелы 11, пробивная 27, веер 11 урона.",unlock:0},
-  longbow:{fighter:"archer",name:"Янтарный лук",effect:"Дальность 9 м; стрелы 14, пробивная 31, веер 11 урона.",unlock:1},
+  recurve:{fighter:"archer",name:"Лук следопыта",effect:"Дальность 7 м; стрелы 9, пробивная 43, три веера по 14 урона.",unlock:0},
+  longbow:{fighter:"archer",name:"Янтарный лук",effect:"Дальность 9 м; стрелы 12, пробивная 48, три веера по 14 урона.",unlock:1},
   katana:{fighter:"samurai",name:"Катана ронина",effect:"Обычная стойка: круговой взмах 15 урона, 3,2 м.",unlock:0},
   storm:{fighter:"samurai",name:"Клинок шквала",effect:"Взмах: 12 урона, радиус 3,8 м. Попадание сокращает откат рывка на 2 с.",unlock:1},
   axe:{fighter:"barbarian",name:"Боевой топор",effect:"Раскол: 18 урона, радиус 3,5 м. За 60 ярости — ещё +10.",unlock:0},
@@ -257,7 +261,7 @@ const equipment={
  },
  armor:{
   ronin:{name:"Доспех ронина",effect:"Обычная защита и расход выносливости.",unlock:0},
-  guard:{name:"Доспех стража",effect:"Прямой урон −3; блок или парирование возвращают 16 выносливости. Кувырок дороже на 6.",unlock:2,set:"guard"},
+  guard:{name:"Доспех стража",effect:"Прямой урон −3; блок, парирование или точный уворот лучницы возвращают 16 выносливости. Кувырок дороже на 6.",unlock:2,set:"guard"},
   wind:{name:"Доспех ветра",effect:"Кувырок дешевле на 2 выносливости.",unlock:2,set:"wind"},
  },
  head:{
@@ -288,23 +292,39 @@ const runes={
  blood:{name:"Руна крови",effect:"Три обычных попадания подряд (не более 5 с между попаданиями) вызывают кровотечение: 4 HP/с, 3 с. Пока оно действует, новые стаки не копятся.",color:"#e57579"},
  ember:{name:"Руна пламени",effect:"Успешное Q поджигает врага: 5 HP/с, 3 с. Попади E, пока враг горит, чтобы сразу нанести оставшийся урон горения +3.",color:"#e5a060"},
  venom:{name:"Руна яда",effect:"Обычное попадание отравляет врага: 2 HP/с, 4 с. Повторные удары не продлевают и не складывают яд.",color:"#79d463"},
- frost:{name:"Руна инея",effect:"Попадание E охлаждает врага на 5 с: −35% скорости ходьбы (не замахов). Обычный удар по открытому или парированному врагу разбивает лёд: +18 урона.",color:"#73cbe4"},
+ frost:{name:"Руна инея",effect:"Первое попадание E охлаждает врага на 5 с: −35% скорости ходьбы (не замахов). Обычный удар по открытому или парированному врагу разбивает лёд: +18 урона.",color:"#73cbe4"},
 };
 const bossRelics={
- crown:{name:"Корона гнили",effect:"Точный уворот от попадания либо парирование заряжает контрудар на 5 с. Следующее обычное попадание: +10 урона и −2 с к текущему откату Q и E."},
+ crown:{name:"Корона гнили",effect:"Точный уворот, отскок лучницы в момент прямого попадания, блок, барьер или парирование заряжает контрудар на 5 с. Следующее обычное попадание: +10 урона и −2 с к текущему откату Q и E."},
  eclipse:{name:"Сердце затмения",effect:"Попадание Q или E открывает окно на 10 с. Попади другим умением: +14 урона и новое окно. Повтор того же умения не продлевает окно."},
 };
 const gearList={
  execution:{name:"Клеймо палача",relic:true,effect:"Реликвия · три обычных попадания заряжают Q: следующее попадание наносит +18 урона. Промах заряд не тратит."},
- mirror:{name:"Осколок зеркала",relic:true,effect:"Реликвия · точный уворот от настоящего попадания заряжает E: +12 урона и +0,8 м к радиусу кругового умения. Заряд расходуется только при попадании."},
+ mirror:{name:"Осколок зеркала",relic:true,effect:"Реликвия · точный уворот или отскок лучницы заряжает E: +12 урона и +0,8 м к радиусу кругового умения; у Эйрин по 5 стрел вместо 3. Заряд расходуется при попадании ведущей волны."},
  bastion:{name:"Сердце бастиона",relic:true,effect:"Реликвия · попадание E создаёт щит на 6 с. Следующий полученный удар наносит половину урона, затем щит исчезает."},
  oath:{name:"Чёрный обет",relic:true,effect:"Реликвия · попадания по открытому или парированному противнику наносят +50% урона. В остальных стойках −20%: важно ловить окно для контратаки."},
  seal:{name:"Печать дуэлянта",effect:"+20 к максимальному здоровью. Снять и надеть печать не лечит полученные раны."},
  fang:{name:"Клык следопыта",effect:"+4 урона за каждое попадание обычным ударом."},
  amber:{name:"Осколок янтаря",effect:"Кувырок тратит 19 выносливости вместо 26. Откат не меняется."},
  scout:{name:"Знак следопыта",effect:"Выносливость восстанавливается на 40/с вместо 29/с."},
- ash:{name:"Печать пепла",effect:"Откат взмаха E — 6,5 с вместо 8. Откат рывка Q — 6,5 с вместо 5."},
+ ash:{name:"Печать пепла",effect:"Откат E — 6,5 с; откат Q на 1,5 с дольше обычного для класса."},
 };
+const artifactMeta={
+ seal:{level:1,rarity:"Обычный",dust:2},fang:{level:1,rarity:"Обычный",dust:2},
+ amber:{level:2,rarity:"Редкий",dust:3},scout:{level:2,rarity:"Редкий",dust:3},
+ ash:{level:2,rarity:"Редкий",dust:3},execution:{level:3,rarity:"Эпический",dust:5},
+ mirror:{level:3,rarity:"Эпический",dust:5},bastion:{level:3,rarity:"Эпический",dust:5},oath:{level:3,rarity:"Эпический",dust:5},
+ crown:{level:4,rarity:"Легендарный"},eclipse:{level:4,rarity:"Легендарный"}
+};
+const artifactSort=(a,b)=>artifactMeta[b].level-artifactMeta[a].level||gearList[a].name.localeCompare(gearList[b].name,"ru");
+const rankCost=[{dust:3,gold:20},{dust:5,gold:35},{dust:8,gold:50}];
+const rankOf=(r,kind,id=r[kind])=>r.forge?.[kind]?.[id]||0;
+const forgeSnapshot=raw=>Object.fromEntries(["weapon","armor"].map(kind=>[kind,Object.fromEntries(Object.keys(equipment[kind]).map(id=>[id,int(raw?.forge?.[kind]?.[id],0,3,0)]).filter(([,n])=>n))]));
+function artifactInfo(card,id,g){
+ const meta=artifactMeta[id];card.dataset.rarity=String(meta.level);
+ const badge=document.createElement("span");badge.className="loot-tier";badge.textContent="Ур. "+meta.level+" · "+meta.rarity;
+ card.append(badge);gearInfo(card,g.name,g.effect);
+}
 const paths={
  start:["north-gate","forest-track","ash-grove"],
  "north-gate":["amber-cache","road-market"],
@@ -387,8 +407,8 @@ const talentTrees={
   {name:"Дикий ритм",icon:"◇",nodes:[["Рывок зверя","Можно подготовить X, Q или E в конце кувырка; после полного перемещения сразу начнётся связка."],["Боевая ярость","Точный уворот от настоящего попадания даёт 25 ярости."]]}
  ],
  archer:[
-  {name:"Снайпер",icon:"◆",nodes:[["Верный глаз","Два обычных попадания заряжают +8 к следующему попавшему Q даже без связки. Такое попадание Q ставит метку."],["Разрыв метки","Попавший E снимает метку даже без связки; кроме +10 урона снимает 2 с с текущего отката Q."]]},
-  {name:"Танец стрел",icon:"✦",nodes:[["Ответная тройка","Связка C → X выпускает три стрелы веером. Один враг получает урон только один раз."],["Стальной веер","Связка C → E выпускает пять стрел по широкой дуге вместо трёх. Урон по одному врагу не суммируется."]]},
+  {name:"Снайпер",icon:"◆",nodes:[["Верный глаз","Два обычных попадания заряжают +14 к следующему попавшему Q даже без связки. Такое попадание Q ставит метку."],["Разрыв метки","Попавший E снимает метку даже без связки; кроме +18 урона снимает 2 с с текущего отката Q."]]},
+  {name:"Танец стрел",icon:"✦",nodes:[["Ответная тройка","Связка C → X выпускает три стрелы веером. Один враг получает урон только один раз."],["Стальной веер","Связка C → E выпускает пять стрел по широкой дуге вместо трёх. В каждой из трёх волн урон по одному врагу не суммируется."]]},
   {name:"След ветра",icon:"◇",nodes:[["Выстрел из переката","Можно подготовить X, Q или E в конце кувырка; после полного перемещения сразу начнётся связка."],["Молниеносная тетива","Точный уворот заряжает следующий X, Q или E на 3 с: натяжение лука на 0,10 с быстрее."]]}
  ],
  mage:[
@@ -457,8 +477,8 @@ function renderTalents(refocus=-1){
  }
  if(refocus>=0){heading.focus();}
 }
-const classUltimate={samurai:["Лунный разлом","Три последовательных рассечения перед собой · 18/18/25 HP · цель может уйти."],barbarian:["Раскол земли","Тяжёлый удар и расходящаяся ударная волна · 56 HP в радиусе 3,85 м."],archer:["Небесный ливень","Четыре залпа сверху по отмеченной зоне · 14/14/14/20 HP."],mage:["Падение звезды","Притяжение света и падение звезды в отмеченную зону · 12/47 HP."]};
-const emptyRun=()=>({ultimateRest:false,campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0});
+const classUltimate={samurai:["Лунный разлом","Три последовательных рассечения перед собой · 18/18/25 HP · цель может уйти."],barbarian:["Раскол земли","Тяжёлый удар и расходящаяся ударная волна · 56 HP в радиусе 3,85 м."],archer:["Небесный ливень","Четыре залпа сверху по отмеченной зоне · 40/40/40/65 HP · пробивает стойку босса."],mage:["Падение звезды","Притяжение света и падение звезды в отмеченную зону · 12/47 HP."]};
+const emptyRun=()=>({ultimateRest:false,campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0,dust:0,forge:{weapon:{},armor:{}}});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:r.fighter==="mage"?-15:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
@@ -468,7 +488,7 @@ function loadoutSnapshot(raw,fighter=normalizeClass(raw?.fighter)){
  const inventory=Array.isArray(raw?.inventory)?[...new Set(raw.inventory.filter(id=>isOwn(gearList,id)))]:[];
  const bossLoot=Array.isArray(raw?.bossLoot)?[...new Set(raw.bossLoot.filter(id=>isOwn(bossRelics,id)))]:[];
  const talentEarned=Array.isArray(raw?.path)?talentBudget(raw):int(raw?.talentEarned,0,TALENT_CAP,0);
- return {fighter,ultimateRest:raw?.ultimateRest===true,talentEarned,talents:normalizeTalents(raw?.talents,talentEarned),inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
+ return {fighter,dust:int(raw?.dust,0,999,0),forge:forgeSnapshot(raw),ultimateRest:raw?.ultimateRest===true,talentEarned,talents:normalizeTalents(raw?.talents,talentEarned),inventory,equipped:inventory.includes(raw?.equipped)?raw.equipped:null,
   bossLoot,bossRelic:bossLoot.includes(raw?.bossRelic)?raw.bossRelic:null,rune:isOwn(runes,raw?.rune)?raw.rune:null,
   technique:isOwn(techniques,raw?.technique)&&allowedClass(fighter,techniques[raw.technique])?raw.technique:null,
   weapon:isOwn(equipment.weapon,raw?.weapon)&&allowedClass(fighter,equipment.weapon[raw.weapon])?raw.weapon:defaultWeapon(fighter),
@@ -507,6 +527,7 @@ function normalize(raw){
   if(isOwn(equipment[kind],id)&&unlocked(r,equipment[kind][id]))r[kind]=id;
  }
  r.talents=normalizeTalents(raw.talents,talentBudget(r));
+ r.dust=int(raw.dust,0,999,0);r.forge=forgeSnapshot(raw);
  const combatWins=r.path.filter(id=>isCombat(stops[id])&&stops[id].kind!=="boss").length;
  r.cards=Array.isArray(raw.cards)?[...new Set(raw.cards.filter(id=>isOwn(cardList,id)))].slice(0,Math.min(3,combatWins)):[];
  if(raw.pendingCard===r.path.at(-1)&&combatWins>r.cards.length&&r.cards.length<3&&isCombat(stops[raw.pendingCard])&&stops[raw.pendingCard].kind!=="boss")r.pendingCard=raw.pendingCard;
@@ -568,7 +589,7 @@ function status(){
  const add=(name,value)=>{const chip=document.createElement("span"), strong=document.createElement("strong");chip.className="stat";chip.textContent=name+" ";strong.textContent=value;chip.append(strong);summary.append(chip);};
  if(run.fighter!=="samurai")add("Класс",className(run.fighter));
  if(run.cycle>0||run.best>=0){add("Режим",cycleName(run.cycle));if(run.best>=0)add("Пройдено",cycleName(run.best));}
- add("Узлы",run.path.length+"/"+(run.campaign===2?11:6));add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);add("Ульта",run.ultimateRest?"Откат: 1 бой":"Готова");
+ add("Узлы",run.path.length+"/"+(run.campaign===2?11:6));add("Здоровье",hp(run)+"/"+maxHp(run));add("Монеты",run.gold);add("Осколки",run.dust);add("Ульта",run.ultimateRest?"Откат: 1 бой":"Готова");
  if(storageBlocked)add("Сохранение","не доступно");
 }
 function page(next,label,html,cardActions=[]){
@@ -576,7 +597,7 @@ function page(next,label,html,cardActions=[]){
  const arenaPage=next==="combat"||next==="training";
  if(!arenaPage&&document.fullscreenElement===app&&document.exitFullscreen)document.exitFullscreen().catch(()=>{});
  screen=next;title.textContent=label;app.classList.toggle("arena",arenaPage);
- const showLoadout=["map","reward","finish","chest","shop","event"].includes(next);
+ const showLoadout=["map","reward","finish","chest","shop","event","smith"].includes(next);
  loadout.hidden=!showLoadout;app.classList.toggle("has-loadout",showLoadout);
  view.innerHTML=html;notice("");status();
  if(showLoadout)renderLoadout();
@@ -646,7 +667,7 @@ function map(){
  '<div class="map-key">'+[["guard","Бой"],["chest","Тайник"],["shop","Торговец"],["event","Событие"],["mini","Мини-босс"],["boss","Босс главы"]].map(([k,label])=>'<span><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">'+mapGlyph(k)+'</svg>'+label+'</span>').join("")+'</div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
  renderCardOffer();
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
- aux.append(action("Учебная поляна Эйрин",()=>training()),action("Испытание: Король гнили",()=>training("king")),action("Испытание: Королева пепла",()=>training("queen")));view.append(aux);
+ aux.append(action("Кузнец · "+run.dust+" оскол.",smith,{detail:"Разбор, ковка и усиление",disabled:!run.path.some(id=>isCombat(stops[id]))}),action("Учебная поляна Эйрин",()=>training()),action("Испытание: Король гнили",()=>training("king")),action("Испытание: Королева пепла",()=>training("queen")));view.append(aux);
  const lab=document.createElement("details"),labTitle=document.createElement("summary"),labGrid=document.createElement("div");
  labTitle.textContent="Испытания мини-боссов (без наград)";labGrid.className="row";
  for(const id of ["marsh-ambush","old-bridge","shield-watch","glass-archive","ruin-elite","obsidian-warden"])labGrid.append(action(stops[id].name,()=>training(id)));
@@ -701,7 +722,8 @@ function renderCardOffer(){
 }
 function focus(){title.focus();}
 function grant(id){
- if(!id||owns(id))return false;
+ if(!isOwn(gearList,id))return false;
+ if(owns(id)){run.dust=Math.min(999,run.dust+artifactMeta[id].dust);return false;}
  run.inventory.push(id);return true;
 }
 function mobileFullscreen(){
@@ -736,7 +758,7 @@ function clearVisit(){
 function collectChest(){
  if(screen!=="chest"||stops[run.visit?.id]?.kind!=="chest")return;
  const s=clearVisit(), fresh=grant(s.reward);run.gold+=10;save();
- reward(fresh?gearList[s.reward].name+" · +10 монет":"+10 монет","Талисман уже в инвентаре.",fresh);
+ reward(fresh?gearList[s.reward].name+" · +10 монет":"+10 монет","Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",fresh);
 }
 function chest(){
  const s=stops[run.visit.id];
@@ -788,6 +810,54 @@ function shop(){
  med.append(action(visit.healed?"Лечение использовано":"Лечиться за 15",heal,{disabled:visit.healed||run.gold<15||run.wounds===0}));offers.append(med);
  view.append(offers,action("Дальше по выбранной тропе",leaveShop,{primary:true}));
 }
+function canSmith(){return !run.visit&&!run.outcome&&run.path.some(id=>isCombat(stops[id]))&&["map","smith"].includes(screen);}
+function salvage(id){
+ if(!canEquip()||!owns(id)||id===run.equipped||!isOwn(gearList,id))return;
+ run.inventory=run.inventory.filter(x=>x!==id);run.dust=Math.min(999,run.dust+artifactMeta[id].dust);save();
+ if(screen==="smith")smith();else{status();renderLoadout();}
+ notice("Разобрано: "+gearList[id].name+" · +"+artifactMeta[id].dust+" осколков");
+}
+function confirmSalvage(id){
+ if(!canEquip()||!owns(id)||id===run.equipped)return;
+ if(typeof window.confirm==="function"&&!window.confirm("Разобрать «"+gearList[id].name+"»? Вещь исчезнет, останутся осколки."))return;
+ salvage(id);
+}
+function upgrade(kind){
+ if(screen!=="smith"||!canSmith()||!["weapon","armor"].includes(kind))return;
+ const id=run[kind],rank=rankOf(run,kind),cost=rankCost[rank];
+ if(!cost||run.gold<cost.gold||run.dust<cost.dust)return;
+ run.gold-=cost.gold;run.dust-=cost.dust;run.forge[kind][id]=rank+1;save();smith();notice("Усилено: "+equipment[kind][id].name+" +"+(rank+1));
+}
+function craft(id){
+ if(screen!=="smith"||!canSmith()||!["seal","fang","amber","scout","ash"].includes(id)||owns(id))return;
+ const dust=artifactMeta[id].dust*2, gold=30;
+ if(run.dust<dust||run.gold<gold)return;
+ run.dust-=dust;run.gold-=gold;grant(id);save();smith();notice("Выковали: "+gearList[id].name);
+}
+function smith(){
+ if(!canSmith())return;
+ page("smith","Кузница следопыта",'<p>Кузнец работает между боями. Разбери лишние артефакты и потрать осколки с монетами. Улучшение закреплено за конкретной вещью и переносится в следующий NG+.</p><p class="build-note">Ресурсы: '+run.dust+' осколков · '+run.gold+' монет. Надетые талисманы и уникальные реликвии боссов защищены от разбора.</p>');
+ const upgrades=document.createElement("div");upgrades.className="merchant smith-grid";
+ for(const kind of ["weapon","armor"]){
+  const rank=rankOf(run,kind),cost=rankCost[rank],card=document.createElement("section");card.className="gear-item";
+  gearInfo(card,equipment[kind][run[kind]].name+" +"+rank,(kind==="weapon"?"Базовый урон попаданий X/Q/E: +"+(rank*2)+" урона. Следующая ступень +2.":"Прямые физические попадания: −"+rank+" урона. Следующая ступень −1.")+" Максимум +3.");
+  card.append(action(cost?"Усилить до +"+(rank+1)+" · "+cost.dust+" оскол. / "+cost.gold+" монет":"Максимальный ранг",()=>upgrade(kind),{disabled:!cost||run.gold<cost.gold||run.dust<cost.dust}));upgrades.append(card);
+ }
+ const craftHeading=document.createElement("h3");craftHeading.textContent="Ковка талисманов";
+ const crafts=document.createElement("div");crafts.className="merchant smith-grid";
+ for(const id of ["ash","amber","scout","fang","seal"].sort(artifactSort)){
+  const card=document.createElement("section");card.className="gear-item";artifactInfo(card,id,gearList[id]);
+  const dust=artifactMeta[id].dust*2;card.append(action(owns(id)?"Уже есть":"Выковать · "+dust+" оскол. / 30 монет",()=>craft(id),{disabled:owns(id)||run.dust<dust||run.gold<30}));crafts.append(card);
+ }
+ const breakHeading=document.createElement("h3");breakHeading.textContent="Разбор артефактов";
+ const salvageList=document.createElement("div");salvageList.className="merchant smith-grid";
+ for(const id of [...run.inventory].sort(artifactSort)){
+  const card=document.createElement("section");card.className="gear-item";artifactInfo(card,id,gearList[id]);
+  card.append(action(id===run.equipped?"Надет · защищён":"Разобрать · +"+artifactMeta[id].dust+" оскол.",()=>confirmSalvage(id),{disabled:id===run.equipped}));salvageList.append(card);
+ }
+ if(!run.inventory.length){const empty=document.createElement("p");empty.textContent="Нет артефактов для разбора.";salvageList.append(empty);}
+ view.append(upgrades,craftHeading,crafts,breakHeading,salvageList,action("Вернуться на карту",returned,{primary:true}));
+}
 function reward(name,duplicate="",fresh=true){
  page("reward","Награда",'<p class="loot"></p><p class="dim"></p>',[action("Вернуться на карту",returned,{primary:true})]);
  view.querySelector(".loot").textContent=name;
@@ -797,12 +867,12 @@ function reward(name,duplicate="",fresh=true){
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
-function loadoutQuery(){return (run.talents?"&talents="+run.talents:"")+(run.rune?"&rune="+run.rune:"")+(run.bossRelic?"&bossrelic="+run.bossRelic:"")+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
+function loadoutQuery(){return (rankOf(run,"weapon")?"&forgeWeapon="+rankOf(run,"weapon"):"")+(rankOf(run,"armor")?"&forgeArmor="+rankOf(run,"armor"):"")+(run.talents?"&talents="+run.talents:"")+(run.rune?"&rune="+run.rune:"")+(run.bossRelic?"&bossrelic="+run.bossRelic:"")+(run.equipped?"&gear="+run.equipped:"")+(run.technique?"&technique="+run.technique:"")+(run.weapon!==defaultWeapon(run.fighter)?"&weapon="+run.weapon:"")+(run.fighter!=="samurai"?"&class="+run.fighter:"")+(run.armor!=="ronin"?"&armor="+run.armor:"")+["head","hands","feet"].filter(k=>run[k]!=="plain").map(k=>"&"+k+"="+run[k]).join("")+(run.cards.length?"&cards="+encodeURIComponent(run.cards.join(",")):"")+(run.cycle?"&ng="+run.cycle:"");}
 function combat(){
  const visit=run.visit,s=stops[visit.id], forest=s.kind==="stalker",boss=s.kind==="boss",elite=s.kind==="elite"||boss,shield=s.kind==="shield",mage=s.kind==="mage";
  const archer=run.fighter==="archer",magician=run.fighter==="mage";
  const hints=s.mini?(s.kind==="mage"?"Три фазы: кольцо с безопасным центром, со II — двойная печать и дождь из трёх метеоритов. Каждый круг фиксируется отдельно, камни падают медленно: двигайся между зонами, не парируй. Пожиратель пепла перехватывает стрелы телекинезом во время части заклинания. Пробивная Q прерывает каст, от фиолетовых возвращённых стрел можно увернуться.":s.kind==="shield"?"Три фазы: щит, удар щитом и тяжёлый клинок. Во время защитной стойки Бастион отражает обычные стрелы и веер; уклоняйся от красной возвращённой стрелы или пробивай щит Q.":s.kind==="stalker"?"Три фазы: выпад и быстрая связка, со II — добивание после выпада; в III — тяжёлый рубящий удар.": "Три фазы: задержанные тяжёлые замахи и серии ударов. В III фазе враг чередует выпады и тяжёлые замахи. Лови окно восстановления.")+" Награда: "+gearList[s.mini].name+".":mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание "+(archer?"пробивной стрелой Q.":magician?"бурей E.":"взмахом E."):shield?"Щитоносец блокирует удары спереди. Сбей защиту "+(archer?"пробивной стрелой Q":magician?"бурей E":"взмахом E")+" или обойди противника.":boss?(s.queen?"Кольцо пепла: безопасны центр и пространство за краем. Со второй фазы печать повторяется на новом месте. Прерывай её сильным ударом или уходи из круга.":"Тяжёлый замах нельзя парировать: уходи вбок из отмеченной полосы или кувыркайся у момента удара. В третьей фазе за первым ударом следует задержанный замах. Атакуй в окнах восстановления."):forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":magician?"Держи дистанцию, используй барьер в момент попадания и следи за маной.":archer?"Держи дистанцию. При замахе отступай или уворачивайся.":run.fighter==="barbarian"?"Блокируй обычный замах. Из красного круга лучше выйти заранее.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
- page("combat",s.name,'<p>'+hints+((s.mini||boss)?' Защитная стойка уменьшает урон клинков и стрел; магия проходит. После атаки открывается окно уязвимости (+10–25% урона). При переходе фазы восстанавливается 1/6 максимального здоровья (не выше здоровья при входе в бой).':'')+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(magician?"ЛКМ/X — искра, ПКМ/C — барьер, Пробел — кувырок, Q — Копьё молнии, E — Буря пепла. Мана восстанавливается 12/с.":archer?"Удерживай ЛКМ/X или кнопку стрелы для серии; двигайся во время стрельбы, цель выбирается автоматически. ПКМ/C — отскок назад (связка с выстрелами), Пробел — кувырок, Q — пробивная стрела, E — веер стрел. Два обычных попадания заряжают связку Q (+8); связка Q→E отмечает врага и даёт E +10. Эйрин быстрее, но имеет меньше здоровья и не парирует.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол.")+' Связки: после начала замаха нажми другой готовый приём (удар → Q → E или навык → удар). Следующий приём начинается после контакта, до конца восстановления; откаты и расход ресурсов сохраняются. На телефоне веди левый джойстик и нажимай действия правой рукой. F / кнопка УЛЬТА — '+classUltimate[run.fighter][0]+'. При активации заряд расходуется, даже если промахнёшься или получишь удар. Следующий бой недоступна, после победы снова готова. Перезапуск боя в забеге отключён.</p></details>',
+ page("combat",s.name,'<p>'+hints+((s.mini||boss)?' Защитная стойка уменьшает урон клинков и стрел; магия проходит. После атаки открывается окно уязвимости (+10–25% урона). Противники ускоряют атаки от фазы к фазе, но метеориты падают с прежним предупреждением. При переходе фазы восстанавливается 1/6 максимального здоровья (не выше здоровья при входе в бой).':'')+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(magician?"ЛКМ/X — искра, ПКМ/C — барьер, Пробел — кувырок, Q — Копьё молнии, E — Буря пепла. Мана восстанавливается 12/с.":archer?"Удерживай ЛКМ/X или кнопку стрелы для серии; двигайся во время стрельбы, цель выбирается автоматически. ПКМ/C — отскок назад (точное окно защиты от прямого удара, связка с выстрелами), Пробел — кувырок, Q — пробивная стрела, E — три последовательных веера стрел. Два обычных попадания заряжают связку Q (+14); связка Q→E отмечает врага и даёт первому вееру E +18. Эйрин быстрее, но имеет меньше здоровья; точный отскок вместо парирования.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — рывок, E — взмах или раскол.")+' Связки: после начала замаха нажми другой готовый приём (удар → Q → E или навык → удар). Следующий приём начинается после контакта, до конца восстановления; откаты и расход ресурсов сохраняются. На телефоне веди левый джойстик и нажимай действия правой рукой. F / кнопка УЛЬТА — '+classUltimate[run.fighter][0]+'. При активации заряд расходуется, даже если промахнёшься или получишь удар. Следующий бой недоступна, после победы снова готова. Перезапуск боя в забеге отключён.</p></details>',
  []);
  const exitButton=action("Назад к карте",confirmAbandon);
  exitButton.id="combat-exit";view.append(exitButton);
@@ -832,17 +902,17 @@ function training(boss){
  const exit=action("Вернуться на карту",returned);exit.id="training-exit";view.append(exit);
  focus();
  if(location.protocol==="file:"){notice("Для 3D-тренировки нужен локальный HTTP-сервер.");return;}
- frame=document.createElement("iframe");frame.title="Тренировка: "+name;frame.allow="fullscreen; autoplay";frame.src="arena/index.html?quality=low"+(mini?"&samurai&mini"+(["stalker","elite","mage","shield"].includes(mini.kind)?"&"+mini.kind:"")+(mini.region===2?"&chapter2":"")+loadoutQuery():boss?"&samurai&elite&boss"+(boss==="queen"?"&chapter2&queen":"")+loadoutQuery():"");view.append(frame);mobileFullscreen();
+ frame=document.createElement("iframe");frame.title="Тренировка: "+name;frame.allow="fullscreen; autoplay";const trainingFrame=frame;trainingFrame.addEventListener("load",()=>{if(frame===trainingFrame&&screen==="training"&&document.activeElement===title)trainingFrame.contentWindow?.focus();});frame.src="arena/index.html?quality=low"+(mini?"&samurai&mini"+(["stalker","elite","mage","shield"].includes(mini.kind)?"&"+mini.kind:"")+(mini.region===2?"&chapter2":"")+loadoutQuery():boss?"&samurai&elite&boss"+(boss==="queen"?"&chapter2&queen":"")+loadoutQuery():"");view.append(frame);mobileFullscreen();
 }
 function gearInfo(target,name,effect){
  const heading=document.createElement("strong"),body=document.createElement("p");
  heading.textContent=name;body.textContent=effect;target.append(heading,body);
 }
-const canEquip=()=>!loadout.hidden&&!run.outcome&&["map","reward","chest","shop","event"].includes(screen);
+const canEquip=()=>!loadout.hidden&&!run.outcome&&["map","reward","chest","shop","event","smith"].includes(screen);
 function equip(id){
  if(!canEquip()||!owns(id))return;
  selectedSlot="talisman";run.equipped=run.equipped===id?null:id;
- save();status();renderLoadout("gear:"+id);
+ save();if(screen==="smith")smith();else{status();renderLoadout("gear:"+id);}
 }
 function chooseClass(fighter){
  if(!canEquip()||!isOwn(classButtons,fighter)||run.path.length||run.visit||run.cycle!==0||run.fighter===fighter)return;
@@ -854,7 +924,7 @@ function chooseTechnique(id){
 }
 function equipSlot(kind,id){
  if(!canEquip()||!isOwn(equipment,kind)||!isOwn(equipment[kind],id)||!unlocked(run,equipment[kind][id]))return;
- selectedSlot=kind;run[kind]=id;save();renderLoadout("slot:"+kind+":"+id);
+ selectedSlot=kind;run[kind]=id;save();if(screen==="smith")smith();else renderLoadout("slot:"+kind+":"+id);
 }
 function equipBossRelic(id){
  if(!(canEquip()||screen==="finish"&&run.outcome==="won")||!run.bossLoot.includes(id))return;
@@ -869,7 +939,8 @@ function renderBossRelics(){
  const list=document.createElement("ul");list.className="gear-list";
  for(const [id,relic] of Object.entries(bossRelics)){
   const card=document.createElement("li");card.className="gear-item"+(run.bossLoot.includes(id)?" relic-item":"");
-  gearInfo(card,relic.name,relic.effect);
+  artifactInfo(card,id,relic);
+  const protectedNote=document.createElement("small");protectedNote.className="dim";protectedNote.textContent="Уникальная реликвия босса · разбор недоступен";card.append(protectedNote);
   if(!run.bossLoot.includes(id)){const lock=document.createElement("p");lock.className="dim";lock.textContent=id==="crown"?"Получается за победу над Королём гнили.":"Получается за победу над Королевой пепла.";card.append(lock);}
   else if(canEquip()||screen==="finish"&&run.outcome==="won"){const selected=run.bossRelic===id,b=action(selected?"Снять реликвию":"Надеть реликвию",()=>equipBossRelic(id),{primary:!selected});b.setAttribute("aria-label",(selected?"Снять реликвию: ":"Надеть реликвию: ")+relic.name);card.append(b);}
   else if(run.bossRelic===id){const badge=document.createElement("span");badge.className="equipped";badge.textContent="Надета";card.append(badge);}
@@ -904,10 +975,10 @@ function renderLoadout(refocus=""){
  for(const id of run.cards){const card=document.createElement("div");card.className="gear-item";gearInfo(card,cardList[id].name,cardList[id].effect);activeCards.append(card);}
 
  const current=gearList[run.equipped];
- document.querySelector("#active-build").textContent=equipment.weapon[run.weapon].name+" · "+equipment.armor[run.armor].name+(run.rune?" · "+runes[run.rune].name:"");
+ document.querySelector("#active-build").textContent=equipment.weapon[run.weapon].name+(rankOf(run,"weapon")?" +"+rankOf(run,"weapon"):"")+" · "+equipment.armor[run.armor].name+(rankOf(run,"armor")?" +"+rankOf(run,"armor"):"")+(run.rune?" · "+runes[run.rune].name:"");
  const kind=selectedSlot;
- document.querySelector("#doll-weapon").textContent=equipment.weapon[run.weapon].name+(run.rune?" · "+runes[run.rune].name:"");slotButtons.weapon.dataset.rune=run.rune||"";
- document.querySelector("#doll-armor").textContent=equipment.armor[run.armor].name;
+ document.querySelector("#doll-weapon").textContent=equipment.weapon[run.weapon].name+(rankOf(run,"weapon")?" +"+rankOf(run,"weapon"):"")+(run.rune?" · "+runes[run.rune].name:"");slotButtons.weapon.dataset.rune=run.rune||"";
+ document.querySelector("#doll-armor").textContent=equipment.armor[run.armor].name+(rankOf(run,"armor")?" +"+rankOf(run,"armor"):"");
  for(const k of ["head","hands","feet"])document.querySelector("#doll-"+k).textContent=equipment[k][run[k]].name;
  const setNote=document.querySelector("#set-note"),guard=setCount(run,"guard"),wind=setCount(run,"wind");
  setNote.textContent="Страж "+guard+"/4: 2 — прямой урон −2; 4 — при прямом попадании или блоке +12 выносливости. Ветер "+wind+"/4: 2 — +7 выносливости/с; 4 — точный уворот снимает 2,5 с с E.";
@@ -918,10 +989,10 @@ function renderLoadout(refocus=""){
  for(const [id,b] of Object.entries(classButtons)){
   b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=!!(run.path.length||run.visit||run.outcome||run.cycle!==0);
  }
- document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q 30, E 42, C 20. Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E веер. Слабость: нет парирования, C отскок без неуязвимости, опасны ближний бой и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
+ document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q 30, E 42, C 20. Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E три веера. Слабость: точный отскок C заменяет парирование только против прямых ударов; опасны атаки по площади и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
  document.querySelector("#class-note").textContent+=" Ульта F: "+classUltimate[run.fighter].join(" · ")+" "+(run.ultimateRest?"Откат: одна победа в следующем бою.":"Готова; после применения пропускает следующий бой.");
  for(const [name,b] of Object.entries(slotButtons))b.setAttribute("aria-pressed",String(name===kind));
- document.querySelector("#equipment-choice-title").textContent={weapon:"Оружие · выбор",armor:"Броня · выбор",talisman:"Талисман · выбор",head:"Головной убор · выбор",hands:"Наручи · выбор",feet:"Сапоги · выбор"}[kind];
+ document.querySelector("#equipment-choice-title").textContent={weapon:"Оружие · выбор",armor:"Броня · выбор",talisman:"Артефакты · уровень ↓",head:"Головной убор · выбор",hands:"Наручи · выбор",feet:"Сапоги · выбор"}[kind];
  document.querySelector("#talisman-choices").hidden=kind!=="talisman";
  equipmentPanel.hidden=kind==="talisman";
  let nextFocus;
@@ -930,7 +1001,7 @@ function renderLoadout(refocus=""){
   const list=document.createElement("ul");list.className="gear-list";
   for(const [id,piece] of Object.entries(choices)){
    if(!allowedClass(run.fighter,piece))continue;
-   const card=document.createElement("li");card.className="gear-item";gearInfo(card,piece.name,piece.effect);
+   const card=document.createElement("li");card.className="gear-item";gearInfo(card,piece.name+(rankOf(run,kind,id)?" +"+rankOf(run,kind,id):""),piece.effect+(rankOf(run,kind,id)?(kind==="weapon"?" Ковка: +"+(rankOf(run,kind,id)*2)+" к базовому урону попадания X/Q/E.":" Ковка: −"+rankOf(run,kind,id)+" к прямому входящему урону (не по площади)."):""));
    const available=unlocked(run,piece), selected=run[kind]===id;
    if(!available){const label=document.createElement("p");label.textContent="Открывается после "+(["нулевого узла","первого узла","второго узла","третьего узла"][piece.unlock]);card.append(label);}
    else if(canEquip()){
@@ -954,13 +1025,13 @@ function renderLoadout(refocus=""){
  };
  combo.textContent=run.technique==="berserk"&&run.weapon==="maul"?"Связка «Громовой раскол»: попадание E ускоряет Q, усиленное E ускоряет Q ещё сильнее.":synergies[run.technique]||"";combo.hidden=!combo.textContent;
  if(current){
-  gearInfo(slot,current.name,current.effect);
+  artifactInfo(slot,run.equipped,current);
   if(canEquip()){
    const b=action("Снять",()=>equip(run.equipped));b.setAttribute("aria-label","Снять: "+current.name);slot.append(b);if(refocus.startsWith("gear:"))nextFocus=b;
   }
- }else gearInfo(slot,"Ячейка пуста","В забеге можно надеть только один талисман.");
- for(const id of run.inventory){
-  const g=gearList[id],card=document.createElement("li");card.className="gear-item"+(g.relic?" relic-item":"");gearInfo(card,g.name,g.effect);
+ }else gearInfo(slot,"Ячейка пуста","Можно надеть один обычный или эпический артефакт; легендарная реликвия босса имеет отдельную ячейку.");
+ for(const id of [...run.inventory].sort(artifactSort)){
+  const g=gearList[id],card=document.createElement("li");card.className="gear-item"+(g.relic?" relic-item":"");artifactInfo(card,id,g);
   if(id===run.equipped){
    const badge=document.createElement("span");badge.className="equipped";badge.textContent="Надет";card.append(badge);
   }else if(canEquip()){
@@ -968,6 +1039,7 @@ function renderLoadout(refocus=""){
    const b=action(verb,()=>equip(id),{primary:true});b.setAttribute("aria-label",verb+": "+g.name);card.append(b);
    if(refocus==="gear:"+id)nextFocus=b;
   }
+  if(id!==run.equipped&&canEquip()){const b=action("Разобрать · +"+artifactMeta[id].dust+" оскол.",()=>confirmSalvage(id));card.append(b);}
   items.append(card);
  }
  if(!run.inventory.length){
@@ -999,6 +1071,7 @@ window.addEventListener("message",e=>{
  const s=stops[run.visit.id],d=e.data;
  if(!isCombat(s)||d.stalker!==(s.kind==="stalker")||d.elite!==(s.kind==="elite"||s.kind==="boss")||d.boss!==(s.kind==="boss")||(d.shield??false)!==(s.kind==="shield")||(d.mage??false)!==(s.kind==="mage")||(d.chapter2??false)!==(s.region===2)||(d.queen??false)!==!!s.queen||(d.mini??false)!==!!s.mini||(d.fighter??"samurai")!==run.fighter||(d.ng??0)!==run.cycle)return;
  if(d.type==="ashes-samurai-ready"){
+  if(document.activeElement===title)frame.contentWindow?.focus();
   if(!run.visit.started){run.visit.started=true;save();notice("Арена готова. Теперь выход из боя завершит забег.");document.querySelector("#combat-exit").textContent="Выйти из боя…";}
   frame.contentWindow.postMessage({type:"ashes-samurai-start"},location.origin);
   return;
@@ -1034,13 +1107,13 @@ window.addEventListener("message",e=>{
   if(s.kind==="elite")run.wounds=Math.max(0,run.wounds-25);
   save();
   selectedSlot="talisman";
-  reward("Реликвия: "+gearList[s.mini].name+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":""), "Реликвия уже в инвентаре. "+gearList[s.mini].effect,freshRelic);
+  reward("Реликвия: "+gearList[s.mini].name+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":""), "Дубликат разобран: +"+artifactMeta[s.mini].dust+" осколков. "+gearList[s.mini].effect,freshRelic);
   if(freshRelic)view.querySelector(".dim").textContent=gearList[s.mini].effect+" "+view.querySelector(".dim").textContent;
   return;
  }
  if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);save();reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
  const newItem=grant(s.reward);save();
- reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет","Талисман уже в инвентаре.",newItem);
+ reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет","Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",newItem);
 });
 map();
 if(loadingRecovery)notice("Загрузка арены прервана. Можно выбрать тот же узел, прогресс сохранён.");

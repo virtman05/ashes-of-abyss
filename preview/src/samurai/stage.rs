@@ -1535,6 +1535,8 @@ pub(super) fn update_view(
         1
     } else if !duel.ultimate_available {
         2
+    } else if duel.ultimate_requested {
+        5
     } else if duel.player.free() && !duel.won && !duel.lost {
         0
     } else {

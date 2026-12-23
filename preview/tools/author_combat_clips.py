@@ -101,22 +101,24 @@ clips['MageWard']=[(0,idle),(.10,ward),(.78,ward),(1,idle)]
 # Archer uses the real bow IK for the hands; a planted stance changes the legs and torso.
 bow=sample('Parry',.20)
 clips['BowFocus']=[(0,idle),(.18,bow),(.74,bow),(1,idle)]
-bow_power=blend(bow,sample('Light1',.16),.35)
-bow_volley=blend(bow,sample('Light2',.18),.45)
-clips['BowPierce']=[(0,idle),(.26,bow_power),(.74,bow_power),(.86,bow),(1,idle)]
-clips['BowVolley']=[(0,idle),(.22,bow_volley),(.52,bow_power),(.74,bow_volley),(.85,bow),(1,idle)]
-# Moving shots preserve the draw pose of the chest and arms while the
-# lower body takes alternating steps; bow IK still handles both wrists.
-for name,upper in [('BowStrafe',bow),('BowStrafePierce',bow_power),('BowStrafeVolley',bow_volley)]:
+# Hand IK draws the actual bow; author distinctly larger torso/leg motion and recoil.
+bow_power=blend(sample('Parry',.20),sample('HeavyCombo',.54),.65)
+bow_loose=blend(sample('Parry',.20),sample('Light1',.50),.45)
+bow_volley=blend(sample('Parry',.20),sample('Light2',.18),.60)
+bow_recoil=blend(sample('Parry',.20),sample('Light2',.65),.62)
+clips['BowPierce']=[(0,idle),(.16,bow_volley),(.38,bow_power),(.69,bow_power),(.74,bow_loose),(.83,bow_recoil),(1,idle)]
+# First release .54 / 1.28 = .422; then .625 and .828. Rust maps these
+# three contacts piecewise so the quick-draw talent remains synchronized.
+clips['BowVolley']=[(0,idle),(.14,bow_volley),(.34,bow_power),(.422,bow_loose),(.47,bow_recoil),(.55,bow_volley),(.625,bow_loose),(.67,bow_recoil),(.75,bow_power),(.828,bow_loose),(.90,bow_recoil),(1,idle)]
+# Moving shots keep the same torso choreography and add the real locomotion legs.
+for name,source in [('BowStrafe', 'BowFocus'),('BowStrafePierce','BowPierce'),('BowStrafeVolley','BowVolley')]:
  frames=[]
- for t in np.linspace(0,1,13):
-  u=float(t)
-  v=blend(idle,upper,min(1,u*7,(1-u)*7))
-  legs=sample('Walk',u)
+ for t,p in clips[source]:
+  v=copy.deepcopy(p);legs=sample('Walk',float(t))
   for key in paths:
    if nodes[key[0]]['name'].startswith(('thigh','calf','foot','ball')) or nodes[key[0]]['name']=='pelvis':
     v[key]=legs[key]
-  frames.append((u,v))
+  frames.append((t,v))
  clips[name]=frames
 # Retreat with a reversed walking motion, with the feet returning to the stance.
 clips['CombatBackstep']=retime('Walk',[(0,None),(.18,.85),(.44,.55),(.70,.25),(1,None)])
@@ -132,10 +134,11 @@ clips['UltimateQuake']=[
  (0,idle),(.14,sample('HeavyCombo',.35)),(.37,sample('HeavyCombo',.54)),
  (.53,sample('HeavyCombo',.62)),(.581,sample('HeavyCombo',.70)),
  (.70,sample('HeavyCombo',.79)),(1,idle)]
-sky=blend(bow_power,sample('Parry',.30),.40)
-clips['UltimateRain']=[(0,idle),(.15,bow_volley),(.26,sky),(.369,bow_power),
- (.43,sky),(.523,bow_power),(.60,sky),(.678,bow_power),
- (.76,sky),(.832,bow_volley),(.92,bow), (1,idle)]
+sky=blend(sample('HeavyCombo',.35),sample('Parry',.30),.50)
+sky_release=blend(sample('Light1',.48),sample('Parry',.30),.55)
+clips['UltimateRain']=[(0,idle),(.12,bow_volley),(.24,sky),(.33,sky),(.369,sky_release),
+ (.41,bow_recoil),(.47,sky),(.523,sky_release),(.57,bow_recoil),(.63,sky),
+ (.678,sky_release),(.72,bow_recoil),(.79,sky),(.832,sky_release),(.90,bow_recoil),(1,idle)]
 clips['UltimateStar']=[(0,idle),(.17,blend(idle,charge,.65)),(.35,charge),
  (.415,fire),(.50,charge),(.64,charge),(.713,plant),(.82,plant),(.94,blend(plant,idle,.65)),(1,idle)]
 

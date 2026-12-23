@@ -132,6 +132,7 @@ pub struct Action {
     pub archery: bool,
     talent_recover: bool,
     pub arrow_fan: u8,
+    pub volley_waves: u8,
     quick_draw: bool,
 }
 
@@ -145,6 +146,7 @@ impl Action {
             archery: false,
             talent_recover: false,
             arrow_fan: 0,
+            volley_waves: 0,
             quick_draw: false,
         }
     }
@@ -153,7 +155,7 @@ impl Action {
         if self.archery {
             let time = match shot {
                 Shot::Normal => 0.24,
-                Shot::Pierce => 0.46,
+                Shot::Pierce => 0.62,
                 Shot::Volley => 0.54,
             };
             if self.quick_draw {
@@ -164,6 +166,24 @@ impl Action {
         } else {
             shot.contact()
         }
+    }
+
+    pub const fn last_shot_contact(self, shot: Shot) -> f32 {
+        self.shot_contact(shot)
+            + if self.archery && matches!(shot, Shot::Volley) {
+                0.52
+            } else {
+                0.0
+            }
+    }
+
+    pub fn next_shot_contact(self, shot: Shot) -> f32 {
+        self.shot_contact(shot)
+            + if self.archery && shot == Shot::Volley {
+                0.26 * f32::from(self.volley_waves.min(2))
+            } else {
+                0.0
+            }
     }
 
     pub fn projectile_angles(self, shot: Shot) -> &'static [f32] {
@@ -184,7 +204,9 @@ impl Action {
             Move::Guard => 1.30,
             Move::Cast => 1.42,
             Move::Dash => 0.42,
-            Move::Shoot(shot) => self.shot_contact(shot) + if self.archery { 0.22 } else { 0.28 },
+            Move::Shoot(shot) => {
+                self.last_shot_contact(shot) + if self.archery { 0.22 } else { 0.28 }
+            }
             Move::Backstep => 0.44,
             Move::Dodge => 0.72,
             Move::Heavy => 0.99,
@@ -225,7 +247,7 @@ impl Action {
                     Shot::Pierce => Link::Q,
                     Shot::Volley => Link::E,
                 },
-                self.shot_contact(shot),
+                self.last_shot_contact(shot),
                 if self.archery { 0.09 } else { 0.10 },
             )),
             Move::Backstep if self.archery => Some((Link::Backstep, 0.32, 0.0)),
@@ -604,7 +626,7 @@ impl FighterClass {
         match self {
             Self::Samurai => &[(0.42, 18), (0.73, 18), (1.04, 25)],
             Self::Barbarian => &[(0.86, 56)],
-            Self::Archer => &[(0.79, 14), (1.12, 14), (1.45, 14), (1.78, 20)],
+            Self::Archer => &[(0.79, 40), (1.12, 40), (1.45, 40), (1.78, 65)],
             Self::Mage => &[(0.78, 12), (1.34, 47)],
         }
     }
@@ -620,7 +642,7 @@ impl FighterClass {
         match self {
             Self::Samurai => 2.45,
             Self::Barbarian => 3.85,
-            Self::Archer => 2.25,
+            Self::Archer => 2.8,
             Self::Mage => 2.80,
         }
     }
@@ -782,6 +804,7 @@ pub struct Duel {
     pub released_shot: Option<Shot>,
     pub ranged_hit: Option<(Shot, f32)>,
     pub ranged_linked: bool,
+    pub ranged_followup: bool,
     archer_focus_hits: u8,
     archer_focus_left: f32,
     archer_mark_left: f32,
@@ -792,6 +815,8 @@ pub struct Duel {
     pub technique: Technique,
     pub weapon: Weapon,
     pub armor: Armor,
+    pub forge_weapon: u8,
+    pub forge_armor: u8,
     pub kit: Kit,
     pub cycle: u8,
     riposte_left: f32,
@@ -808,6 +833,7 @@ pub struct Duel {
     pub player_location: [f32; 2],
     pub target_location: [f32; 2],
     pub ultimate_available: bool,
+    pub ultimate_requested: bool,
     pub ultimate_used: bool,
     pub ultimate_center: [f32; 2],
     pub ultimate_impacts: u8,
@@ -877,6 +903,7 @@ impl Default for Duel {
             released_shot: None,
             ranged_hit: None,
             ranged_linked: false,
+            ranged_followup: false,
             archer_focus_hits: 0,
             archer_focus_left: 0.0,
             archer_mark_left: 0.0,
@@ -887,6 +914,8 @@ impl Default for Duel {
             technique: Technique::None,
             weapon: Weapon::Katana,
             armor: Armor::Ronin,
+            forge_weapon: 0,
+            forge_armor: 0,
             kit: Kit::default(),
             cycle: 0,
             riposte_left: 0.0,
@@ -903,6 +932,7 @@ impl Default for Duel {
             player_location: [0.0; 2],
             target_location: [0.0; 2],
             ultimate_available: true,
+            ultimate_requested: false,
             ultimate_used: false,
             ultimate_center: [0.0; 2],
             ultimate_impacts: 0,
@@ -1283,6 +1313,13 @@ impl Duel {
         self
     }
 
+    pub fn with_forge(mut self, weapon: &str, armor: &str) -> Self {
+        let rank = |s: &str| s.parse::<u8>().ok().filter(|n| *n <= 3).unwrap_or(0);
+        self.forge_weapon = rank(weapon);
+        self.forge_armor = rank(armor);
+        self
+    }
+
     pub fn with_talents(mut self, talents: Talents) -> Self {
         self.talents = talents;
         self
@@ -1488,6 +1525,7 @@ impl Duel {
                 0
             })
             + if self.cards.has(Cards::SHELL) { 2 } else { 0 }
+            + self.forge_armor
     }
     fn normal_bonus(&self) -> u8 {
         self.gear.light_bonus()
@@ -1581,17 +1619,17 @@ impl Duel {
         match shot {
             Shot::Normal => self.basic_card_damage(
                 (if self.weapon == Weapon::Longbow {
-                    14
+                    12
                 } else {
-                    11
+                    9
                 }) + self.normal_bonus(),
             ),
             Shot::Pierce => self.q_card_damage(if self.weapon == Weapon::Longbow {
-                31
+                48
             } else {
-                27
+                43
             }),
-            Shot::Volley => self.e_card_damage(11),
+            Shot::Volley => self.e_card_damage(14),
         }
     }
     pub fn heavy_radius(&self) -> f32 {
@@ -1694,7 +1732,11 @@ impl Duel {
             .with_cards(self.cards)
             .with_boss_relic(self.boss_relic)
             .with_rune(self.rune)
-            .with_talents(self.talents);
+            .with_talents(self.talents)
+            .with_forge(
+                &self.forge_weapon.to_string(),
+                &self.forge_armor.to_string(),
+            );
         self.start_hp = hp;
         self.player_hp = hp;
     }
@@ -1719,6 +1761,27 @@ impl Duel {
             100
         };
         ((u16::from(damage) * factor / 100).clamp(1, 255)) as u8
+    }
+
+    /// Advance the same animation/contact/telegraph clock faster, not damage
+    /// independently of the visible swing. Keep meteor warning time intact.
+    pub fn enemy_action_rate(&self) -> f32 {
+        if !(self.mini || self.boss) {
+            return 1.0;
+        }
+        let rate = match self.boss_phase {
+            1 => 1.20,
+            2 => 1.30,
+            _ => 1.40,
+        };
+        match self.target.pose {
+            Move::Windup | Move::AreaWindup | Move::Cleave | Move::Lunge | Move::CloseSlash(_) => {
+                rate
+            }
+            Move::Cast | Move::Nova | Move::EchoCast => 1.0 + (rate - 1.0) * 0.5,
+            // Recovery is the counter window; meteors have deliberately slow warnings.
+            _ => 1.0,
+        }
     }
 
     pub fn boss_open(&self) -> bool {
@@ -1939,7 +2002,7 @@ impl Duel {
             Cue::Arrow(Shot::Pierce, _)
                 if linked || self.talents.has(0) && self.archer_focus_hits >= 2 =>
             {
-                let bonus = if self.archer_focus_hits >= 2 { 8 } else { 0 };
+                let bonus = if self.archer_focus_hits >= 2 { 14 } else { 0 };
                 self.archer_focus_hits = 0;
                 self.archer_focus_left = 0.0;
                 self.archer_mark_left = 4.0;
@@ -1952,7 +2015,7 @@ impl Duel {
                 if self.talents.has(1) {
                     self.dash_left = (self.dash_left - 2.0).max(0.0);
                 }
-                10
+                18
             }
             _ => 0,
         }
@@ -1974,12 +2037,31 @@ impl Duel {
                 || (self.shield && self.target.pose == Move::Guard && bearing >= 0.25))
     }
 
+    pub fn precise_backstep(&self) -> bool {
+        self.class == FighterClass::Archer
+            && self.player.pose == Move::Backstep
+            && (0.10..=0.25).contains(&self.player.elapsed)
+    }
+
+    fn archer_defensive_gear(&mut self) {
+        if self.class != FighterClass::Archer {
+            return;
+        }
+        if self.armor == Armor::Guard {
+            self.stamina = (self.stamina + 16.0).min(100.0);
+        }
+        if self.set_count(SetPiece::Guard) == 4 {
+            self.stamina = (self.stamina + 12.0).min(100.0);
+        }
+    }
+
     pub fn reflected_impact(&mut self) -> Option<Cue> {
         if self.won || self.lost {
             return None;
         }
-        let cue = if self.player.pose == Move::Dodge
-            && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
+        let cue = if self.precise_backstep()
+            || self.player.pose == Move::Dodge
+                && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
         {
             if self.gear == Gear::Mirror {
                 self.relic_ready = true;
@@ -1987,6 +2069,7 @@ impl Duel {
             if self.cards.has(Cards::BREATH) {
                 self.stamina = (self.stamina + 14.0).min(100.0);
             }
+            self.archer_defensive_gear();
             self.boss_defense();
             self.talent_dodge();
             Cue::DodgeAvoided
@@ -2029,10 +2112,10 @@ impl Duel {
             return "Телекинез · Q прерывает заклинание".into();
         }
         if self.archer_mark_left > 0.0 {
-            return format!("Метка · {:.0} с · E +10", self.archer_mark_left.ceil());
+            return format!("Метка · {:.0} с · E +18", self.archer_mark_left.ceil());
         }
         if self.archer_focus_hits > 0 {
-            return format!("Темп {}/2 · связка Q +8", self.archer_focus_hits);
+            return format!("Темп {}/2 · связка Q +14", self.archer_focus_hits);
         }
         String::new()
     }
@@ -2077,6 +2160,9 @@ impl Duel {
                     _ => 0,
                 };
             }
+            if pose == Move::Shoot(Shot::Volley) && self.gear == Gear::Mirror && self.relic_ready {
+                self.player.arrow_fan = 5;
+            }
             if self.talent_evade_left > 0.0 {
                 self.player.quick_draw = true;
                 self.talent_evade_left = 0.0;
@@ -2100,6 +2186,7 @@ impl Duel {
                 self.signal(Cue::NoStamina);
                 return;
             }
+            self.ultimate_requested = false;
             self.stamina -= self.dodge_cost();
             self.dodge_left = DODGE_RECHARGE;
             self.stamina_delay = 0.72;
@@ -2108,6 +2195,9 @@ impl Duel {
             self.break_flow();
             self.buffered = false;
             self.signal(Cue::Dodge);
+            return;
+        }
+        if self.ultimate_requested {
             return;
         }
         if keys.light && matches!(self.player.pose, Move::Light(1 | 2)) {
@@ -2180,7 +2270,10 @@ impl Duel {
             match action {
                 Move::Heavy => self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 9.0 },
                 Move::Parry => self.parry_left = 5.0,
-                Move::Shoot(Shot::Pierce) => self.dash_left = self.q_card_cooldown(7.0),
+                Move::Shoot(Shot::Pierce) => {
+                    self.dash_left =
+                        self.q_card_cooldown(if self.gear == Gear::Ash { 8.5 } else { 7.0 })
+                }
                 _ => {}
             }
             return;
@@ -2194,7 +2287,8 @@ impl Duel {
                 self.parry_left = 4.0;
             } else if keys.dash && self.dash_left <= 0.0 {
                 self.begin_action(Move::Shoot(Shot::Pierce), linked);
-                self.dash_left = self.q_card_cooldown(6.5);
+                self.dash_left =
+                    self.q_card_cooldown(if self.gear == Gear::Ash { 8.0 } else { 6.5 });
             } else if keys.light {
                 self.begin_action(Move::Shoot(Shot::Normal), linked);
             }
@@ -2239,6 +2333,14 @@ impl Duel {
         self
     }
 
+    pub fn request_ultimate(&mut self) {
+        if self.ultimate_available && !self.ultimate_used && !self.won && !self.lost {
+            self.ultimate_requested = true;
+            self.break_flow();
+            self.buffered = false;
+        }
+    }
+
     /// Charge is spent at commitment, even if the enemy interrupts or the attack misses.
     pub fn activate_ultimate(&mut self, target: [f32; 2]) -> bool {
         if self.won
@@ -2249,6 +2351,7 @@ impl Duel {
         {
             return false;
         }
+        self.ultimate_requested = false;
         self.ultimate_used = true;
         self.ultimate_available = false;
         self.ultimate_landed = 0;
@@ -2306,7 +2409,11 @@ impl Duel {
             } else {
                 damage
             };
-            let damage = self.armored_damage(damage);
+            let damage = if class == FighterClass::Archer {
+                damage
+            } else {
+                self.armored_damage(damage)
+            };
             outcome = Some(Cue::UltimateImpact(class, damage));
             if let Some(result) = self.damage_target(damage) {
                 outcome = Some(result);
@@ -2412,6 +2519,7 @@ impl Duel {
                 if self.set_count(SetPiece::Wind) == 4 {
                     self.heavy_left = (self.heavy_left - 2.5).max(0.0);
                 }
+                self.archer_defensive_gear();
                 self.boss_defense();
                 self.talent_dodge();
                 outcome = Some(Cue::DodgeAvoided);
@@ -2499,19 +2607,37 @@ impl Duel {
             self.stamina = (self.stamina + self.regen() * dt).min(100.0);
         }
         self.parry_left = (self.parry_left - dt).max(0.0);
-        self.target_wait = (self.target_wait - dt).max(0.0);
+        let recovery_rate = if (self.boss || self.mini) && self.target.free() {
+            1.25
+        } else {
+            1.0
+        };
+        self.target_wait = (self.target_wait - dt * recovery_rate).max(0.0);
         let periodic_damage = self.rune_tick_damage(dt);
         self.player.elapsed += dt;
-        self.target.elapsed += dt;
+        self.target.elapsed += dt * self.enemy_action_rate();
         if let Move::Shoot(shot) = self.player.pose {
-            if self.player.contact_at(self.player.shot_contact(shot)) {
+            if self.class == FighterClass::Archer && shot == Shot::Volley {
+                if self.player.volley_waves < 3
+                    && self.player.elapsed >= self.player.next_shot_contact(shot)
+                {
+                    self.player.volley_waves += 1;
+                    self.released_shot = Some(shot);
+                    self.player.contact_done = self.player.volley_waves == 3;
+                }
+            } else if self.player.contact_at(self.player.shot_contact(shot)) {
                 self.released_shot = Some(shot);
             }
         }
         let incoming = self.ranged_hit.take();
         let ranged_linked = std::mem::take(&mut self.ranged_linked);
+        let ranged_followup = std::mem::take(&mut self.ranged_followup);
         let attack = if let Some((shot, _)) = incoming {
-            let damage = self.shot_damage(shot);
+            let damage = if ranged_followup && shot == Shot::Volley {
+                14_u8.saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
+            } else {
+                self.shot_damage(shot)
+            };
             Some((f32::INFINITY, -1.01, damage, Cue::Arrow(shot, damage)))
         } else {
             match self.player.pose {
@@ -2583,7 +2709,16 @@ impl Duel {
                         self.combo_hits = 0;
                     }
                     outcome = Some(Cue::ShieldBlock);
+                } else if ranged_followup && matches!(cue, Cue::Arrow(Shot::Volley, _)) {
+                    // Each wave can hit, miss or reflect separately. Only the leading
+                    // wave activates cooldown/rune/critical/relic effects for this cast.
+                    let damage = self.armored_damage(damage);
+                    outcome = Some(
+                        self.damage_target(damage)
+                            .unwrap_or(Cue::Arrow(Shot::Volley, damage)),
+                    );
                 } else {
+                    let damage = damage.saturating_add(2 * self.forge_weapon);
                     let damage = if self.gear == Gear::Oath {
                         if matches!(self.target.pose, Move::Open | Move::Countered) {
                             damage + damage / 2
@@ -2816,8 +2951,9 @@ impl Duel {
                 && (!lunge || bearing > 0.0 && across <= 0.56)
                 && (close == 0 || bearing >= 0.35)
             {
-                if self.player.pose == Move::Dodge
-                    && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
+                if (!area && !spell && !nova && !cleave && self.precise_backstep())
+                    || self.player.pose == Move::Dodge
+                        && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
                 {
                     // Invulnerability defeats this hit, not the next swing.
                     // Geometric escapes and parries still end the close chain.
@@ -2835,6 +2971,7 @@ impl Duel {
                     if self.set_count(SetPiece::Wind) == 4 {
                         self.heavy_left = (self.heavy_left - 2.5).max(0.0);
                     }
+                    self.archer_defensive_gear();
                     self.boss_defense();
                     self.talent_dodge();
                     outcome = Some(Cue::DodgeAvoided);
@@ -2862,6 +2999,7 @@ impl Duel {
                     let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
                     let damage = self.absorb_relic(self.typed_damage(damage, DamageKind::Physical));
                     self.talent_guard();
+                    self.boss_defense();
                     self.player_hp = self.player_hp.saturating_sub(damage);
                     self.rage = (self.rage
                         + if self.technique == Technique::Berserk {
@@ -2943,6 +3081,7 @@ impl Duel {
                     let damage = if ward { (damage / 2).max(1) } else { damage };
                     if ward {
                         self.talent_guard();
+                        self.boss_defense();
                     }
                     let kind = if spell || nova || (area && self.boss) {
                         DamageKind::Magic
@@ -4507,12 +4646,12 @@ mod archer_tests {
         assert_eq!(d.target_hp, MAX_TARGET_HP);
         d.dash_left = 6.0;
         d.ranged_hit = Some((Shot::Normal, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Normal, 14)));
-        assert_eq!(d.target_hp, MAX_TARGET_HP - 14);
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Normal, 12)));
+        assert_eq!(d.target_hp, MAX_TARGET_HP - 12);
         assert!(d.dash_left < 5.2);
         d.tick(0.05, 4., 1.);
         assert_eq!(d.released_shot, None);
-        assert_eq!(d.target_hp, MAX_TARGET_HP - 14);
+        assert_eq!(d.target_hp, MAX_TARGET_HP - 12);
     }
     #[test]
     fn piercing_breaks_shield_but_normal_and_volley_do_not() {
@@ -4528,7 +4667,7 @@ mod archer_tests {
         d.heavy_left = 8.;
         d.ranged_hit = Some((Shot::Pierce, 1.0));
         assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::ShieldBreak));
-        assert_eq!(d.target_hp, SHIELD_HP - 27);
+        assert_eq!(d.target_hp, SHIELD_HP - 43);
         assert!(d.heavy_left < 5.);
     }
     #[test]
@@ -4698,12 +4837,12 @@ mod card_tests {
         let mut d = Duel::new(false)
             .with_class(FighterClass::Archer)
             .with_cards(Cards::from_query("focus,shell,breath"));
-        assert_eq!(d.shot_damage(Shot::Normal), 9);
+        assert_eq!(d.shot_damage(Shot::Normal), 7);
         assert_eq!(d.direct_reduction(), 2);
         assert_eq!(d.dodge_cost(), 30.0);
         d.heavy_left = 5.0;
         d.ranged_hit = Some((Shot::Normal, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Normal, 9)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Normal, 7)));
         assert!((d.heavy_left - 4.34).abs() < 0.001);
         d.target = Action::new(Move::Windup);
         d.target.elapsed = 0.34;
@@ -5189,11 +5328,11 @@ mod boss_relic_tests {
         d.target_hp = 240;
         d.target_wait = 100.0;
         d.ranged_hit = Some((Shot::Pierce, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Pierce, 27)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Pierce, 43)));
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 25)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 28)));
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 11)));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 14)));
     }
 }
 
@@ -5513,22 +5652,22 @@ mod archer_mobile_tests {
             d.ranged_hit = Some((Shot::Normal, 1.));
             d.tick(0.01, 4., 1.);
         }
-        assert_eq!(d.target_hp, 178);
+        assert_eq!(d.target_hp, 182);
         assert_eq!(d.archer_focus_hits, 2);
         d.ranged_hit = Some((Shot::Pierce, 1.));
         d.ranged_linked = true;
         d.tick(0.01, 4., 1.);
-        assert_eq!(d.target_hp, 143);
+        assert_eq!(d.target_hp, 125);
         assert!(d.archer_mark_left > 0.);
         d.ranged_hit = Some((Shot::Volley, 1.));
         d.ranged_linked = true;
         d.tick(0.01, 4., 1.);
-        assert_eq!(d.target_hp, 122);
+        assert_eq!(d.target_hp, 93);
         assert_eq!(d.archer_mark_left, 0.);
         d.ranged_hit = Some((Shot::Volley, 1.));
         d.ranged_linked = true;
         d.tick(0.01, 4., 1.);
-        assert_eq!(d.target_hp, 111);
+        assert_eq!(d.target_hp, 79);
     }
     #[test]
     fn shield_miniboss_reflects_only_ordinary_frontal_arrows_during_guard() {
@@ -5560,7 +5699,7 @@ mod archer_mobile_tests {
         let hp = d.target_hp;
         d.ranged_hit = Some((Shot::Pierce, 1.));
         assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::CastInterrupted));
-        assert_eq!(d.target_hp, hp - 17);
+        assert_eq!(d.target_hp, hp - 27);
         assert!(!d.reflects_arrow(Shot::Normal, 1.));
         d.target = Action::new(Move::Cast);
         d.target.elapsed = 0.81;
@@ -5858,15 +5997,15 @@ mod talent_tree_tests {
             d.tick(0.01, 4., 1.);
         }
         d.ranged_hit = Some((Shot::Pierce, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Pierce, 35)));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Pierce, 57)));
         assert!(d.archer_mark_left > 0.);
         d.dash_left = 6.;
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 21)));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 32)));
         assert!(d.dash_left < 4.0);
         assert_eq!(d.archer_mark_left, 0.);
         d.ranged_hit = Some((Shot::Volley, 1.0));
-        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 11)));
+        assert_eq!(d.tick(0.01, 4., 1.), Some(Cue::Arrow(Shot::Volley, 14)));
     }
     #[test]
     fn archer_backstep_talents_release_real_fans() {
@@ -5930,20 +6069,21 @@ mod ultimate_tests {
         for (class, damage, impacts) in [
             (FighterClass::Samurai, 61, 3),
             (FighterClass::Barbarian, 56, 1),
-            (FighterClass::Archer, 62, 4),
+            (FighterClass::Archer, 185, 4),
             (FighterClass::Mage, 59, 2),
         ] {
             let mut d = ready(class);
+            d.target_hp = 240;
             assert!(d.activate_ultimate([0.0, 0.0]));
             assert!(!d.activate_ultimate([0.0, 0.0]));
-            assert_eq!(d.target_hp, 180);
+            assert_eq!(d.target_hp, 240);
             assert!(!d.player.can_dodge());
             let mut observed = 0;
             for _ in 0..50 {
                 d.tick(0.05, 1.0, 1.0);
                 observed += d.ultimate_impacts.count_ones();
             }
-            assert_eq!(d.target_hp, 180 - damage);
+            assert_eq!(d.target_hp, 240 - damage);
             assert_eq!(observed, impacts);
             assert!(d.ultimate_used);
             assert!(!d.ultimate_available);
@@ -6057,7 +6197,7 @@ mod expanded_tree_tests {
     #[test]
     fn critical_hits_count_actual_landed_attacks_and_reduce_other_hits() {
         let mut d = ready(FighterClass::Archer, "1024");
-        for (i, damage) in [9, 9, 9, 19].iter().copied().enumerate() {
+        for (i, damage) in [8, 8, 8, 15].iter().copied().enumerate() {
             let hp = d.target_hp;
             d.ranged_hit = Some((Shot::Normal, 1.0));
             d.tick(0.01, 4., 1.);
@@ -6075,7 +6215,7 @@ mod expanded_tree_tests {
         for (class, distance, facing, target_hp) in [
             (FighterClass::Samurai, 3.0, -0.25, 199),
             (FighterClass::Barbarian, 5.7, 1.0, 201),
-            (FighterClass::Archer, 4.0, 1.0, 226),
+            (FighterClass::Archer, 4.0, 1.0, 195),
             (FighterClass::Mage, 3.8, 1.0, 232),
         ] {
             let mut d = ready(class, "12288");
@@ -6215,6 +6355,151 @@ mod endurance_balance_tests {
         assert_eq!(Duel::new(false).armored_damage(20), 20);
     }
 
+    #[test]
+    fn boss_swing_contact_accelerates_by_phase_without_shortening_meteor_or_opening() {
+        for phase in 1..=3 {
+            let mut d = Duel::new(false).with_mini(true);
+            d.boss_phase = phase;
+            d.target = Action::new(Move::Cleave);
+            let rate = d.enemy_action_rate();
+            assert!((rate - (1.1 + f32::from(phase) * 0.1)).abs() < 0.001);
+            let contact = CLEAVE_CONTACT / rate;
+            d.tick(contact - 0.02, 1.4, 1.0);
+            assert_eq!(d.player_hp, 100);
+            d.tick(0.03, 1.4, 1.0);
+            assert_eq!(d.player_hp, 76);
+            d.target = Action::new(Move::Open);
+            assert_eq!(d.enemy_action_rate(), 1.0);
+            d.target = Action::new(Move::MeteorRain);
+            assert_eq!(d.enemy_action_rate(), 1.0);
+        }
+        let mut d = Duel::new(false);
+        d.target = Action::new(Move::Windup);
+        assert_eq!(d.enemy_action_rate(), 1.0);
+    }
+
+    #[test]
+    fn held_shooting_cannot_starve_requested_ultimate() {
+        let mut d = Duel::new(false).with_class(FighterClass::Archer);
+        d.target_wait = 100.0;
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        d.tick(0.1, 4.0, 1.0);
+        d.request_ultimate();
+        assert!(d.ultimate_requested && d.ultimate_available);
+        assert!(!d.activate_ultimate([0.0, 0.0]));
+        for _ in 0..50 {
+            d.input(Keys {
+                light: true,
+                ..Default::default()
+            });
+            d.tick(0.01, 4.0, 1.0);
+            if d.activate_ultimate([0.0, 0.0]) {
+                break;
+            }
+        }
+        assert!(d.ultimate_used && !d.ultimate_requested && !d.ultimate_available);
+        assert!(matches!(
+            d.player.pose,
+            Move::Ultimate(FighterClass::Archer)
+        ));
+    }
+
+    #[test]
+    fn archer_volley_has_three_separate_contacts_and_no_repeated_cooldown_proc() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_cards(Cards::from_query("echo"));
+        d.target_wait = 100.0;
+        d.target_hp = 500;
+        d.dash_left = 5.0;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        let mut waves = 0;
+        for i in 0..135 {
+            d.tick(0.01, 4.0, 1.0);
+            if let Some(Shot::Volley) = d.released_shot.take() {
+                waves += 1;
+                d.ranged_hit = Some((Shot::Volley, 1.0));
+                d.ranged_followup = waves > 1;
+                assert!(((i + 1) as f32 * 0.01 - (0.54 + (waves - 1) as f32 * 0.26)).abs() < 0.03);
+            }
+        }
+        assert_eq!(waves, 3);
+        assert_eq!(d.target_hp, 500 - 3 * 11);
+        assert!(
+            (d.dash_left - 2.15).abs() < 0.03,
+            "E cooldown proc should occur once"
+        );
+        assert!(d.heavy_left > 6.5);
+    }
+
+    #[test]
+    fn archer_skilled_fire_outdamages_continuous_normals() {
+        let trial = |skills| {
+            let mut d = Duel::new(false).with_class(FighterClass::Archer);
+            d.target_hp = 3000;
+            d.target_wait = 100.0;
+            for _ in 0..2000 {
+                d.input(Keys {
+                    light: true,
+                    dash: skills && d.dash_left <= 0.0,
+                    heavy: skills && d.heavy_left <= 0.0,
+                    ..Default::default()
+                });
+                d.tick(0.01, 4.0, 1.0);
+                if let Some(shot) = d.released_shot.take() {
+                    d.ranged_hit = Some((shot, 1.0));
+                    d.ranged_linked = d.player.linked;
+                    d.ranged_followup = shot == Shot::Volley && d.player.volley_waves > 1;
+                }
+            }
+            3000 - d.target_hp
+        };
+        let basic = trial(false);
+        let combo = trial(true);
+        println!("Archer 20s continuous normals={basic}, alternating skills={combo}");
+        assert!(u32::from(combo) * 100 >= u32::from(basic) * 115);
+    }
+
+    #[test]
+    fn archer_precise_backstep_triggers_defensive_relics_but_not_ordinary_spam() {
+        let make = || {
+            Duel::equipped(false, Gear::Mirror)
+                .with_class(FighterClass::Archer)
+                .with_equipment(Weapon::Recurve, Armor::Guard)
+                .with_boss_relic(BossRelic::Crown)
+        };
+        let mut d = make();
+        d.stamina = 40.0;
+        d.stamina_delay = 1.0;
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.56;
+        d.player = Action::new(Move::Backstep);
+        d.player.elapsed = 0.14;
+        assert_eq!(d.tick(0.02, 1.4, 1.0), Some(Cue::DodgeAvoided));
+        assert_eq!(d.player_hp, 90);
+        assert_eq!(d.stamina, 56.0);
+        assert!(d.relic_ready && d.boss_relic_left > 4.9);
+        let mut too_late = make();
+        too_late.target = Action::new(Move::Windup);
+        too_late.target.elapsed = 0.56;
+        too_late.player = Action::new(Move::Backstep);
+        too_late.player.elapsed = 0.33;
+        assert!(matches!(too_late.tick(0.02, 1.4, 1.0), Some(Cue::Hurt(_))));
+        assert!(!too_late.relic_ready);
+        let mut area = make();
+        area.target = Action::new(Move::AreaWindup);
+        area.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        area.player = Action::new(Move::Backstep);
+        area.player.elapsed = 0.14;
+        assert!(matches!(area.tick(0.02, 1.4, 1.0), Some(Cue::Hurt(_))));
+    }
+
     // Accelerated combat-rules exercise: actual action timers, linking, phase and
     // armor rules. Every released projectile is assumed to connect immediately;
     // incoming wounds are forgiven to measure sustained output, not survivability.
@@ -6278,5 +6563,54 @@ mod endurance_balance_tests {
                 assert_eq!(phase_changes, 2);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod smith_tests {
+    use super::*;
+    #[test]
+    fn smith_ranks_validate_and_persist_through_restart() {
+        let bad = Duel::new(false).with_forge("4", "-1");
+        assert_eq!((bad.forge_weapon, bad.forge_armor), (0, 0));
+        let mut d = Duel::new(false).with_forge("3", "2");
+        assert_eq!((d.forge_weapon, d.forge_armor), (3, 2));
+        d.restart();
+        assert_eq!((d.forge_weapon, d.forge_armor), (3, 2));
+    }
+
+    #[test]
+    fn forge_damage_only_on_real_hit_and_armor_reduces_direct_contact() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let attack = |rank: &str| {
+                let mut d = Duel::new(false).with_class(class).with_forge(rank, "0");
+                d.target_wait = 100.;
+                d.target_hp = 240;
+                if matches!(class, FighterClass::Mage | FighterClass::Archer) {
+                    d.ranged_hit = Some((Shot::Normal, 1.0));
+                    d.tick(0.01, 4., 1.);
+                } else {
+                    d.player = Action::new(Move::Light(1));
+                    d.tick(LIGHT_CONTACT + 0.01, 1., 1.);
+                }
+                240 - d.target_hp
+            };
+            assert_eq!(attack("3"), attack("0") + 6);
+        }
+        let mut d = Duel::new(false).with_forge("3", "2");
+        d.target_wait = 100.;
+        d.player = Action::new(Move::Light(1));
+        d.tick(LIGHT_CONTACT + 0.01, 6., 1.);
+        assert_eq!(d.target_hp, MAX_TARGET_HP);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.56;
+        d.player = Action::new(Move::Idle);
+        d.tick(0.02, 1., 1.);
+        assert_eq!(d.player_hp, 78);
     }
 }

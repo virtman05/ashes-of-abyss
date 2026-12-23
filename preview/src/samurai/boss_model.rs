@@ -1,0 +1,811 @@
+//! Original low-poly enemy bodies built around the existing animated skeleton.
+//! No player meshes are reused: each encounter has its own silhouette and attachments.
+use super::super::duel::Duel;
+use bevy::prelude::*;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Form {
+    RotKing,
+    AshQueen,
+    BoneExecutioner,
+    CoffinGuard,
+    ObsidianKnight,
+    IronBastion,
+    AshEater,
+    GreyHunter,
+}
+impl Form {
+    pub(super) fn for_duel(d: &Duel) -> Option<Self> {
+        if d.boss {
+            Some(if d.queen {
+                Self::AshQueen
+            } else {
+                Self::RotKing
+            })
+        } else if d.mini {
+            Some(if d.stalker {
+                Self::GreyHunter
+            } else if d.mage {
+                Self::AshEater
+            } else if d.shield {
+                Self::IronBastion
+            } else if d.elite && d.chapter2 {
+                Self::ObsidianKnight
+            } else if d.elite {
+                Self::CoffinGuard
+            } else {
+                Self::BoneExecutioner
+            })
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) struct Sculpt {
+    f: Form,
+    box_mesh: Handle<Mesh>,
+    ball: Handle<Mesh>,
+    cylinder: Handle<Mesh>,
+    cone: Handle<Mesh>,
+    ring: Handle<Mesh>,
+    body: Handle<StandardMaterial>,
+    armor: Handle<StandardMaterial>,
+    trim: Handle<StandardMaterial>,
+    eyes: Handle<StandardMaterial>,
+    hollow: Handle<StandardMaterial>,
+}
+impl Sculpt {
+    pub(super) fn new(
+        f: Form,
+        meshes: &mut Assets<Mesh>,
+        mats: &mut Assets<StandardMaterial>,
+    ) -> Self {
+        let (body, armor, trim, glow) = match f {
+            Form::RotKing => (
+                [0.21, 0.30, 0.12],
+                [0.31, 0.40, 0.18],
+                [0.52, 0.47, 0.23],
+                [0.53, 0.98, 0.18],
+            ),
+            Form::AshQueen => (
+                [0.20, 0.09, 0.28],
+                [0.39, 0.18, 0.52],
+                [0.86, 0.64, 0.34],
+                [0.85, 0.38, 1.0],
+            ),
+            Form::BoneExecutioner => (
+                [0.66, 0.61, 0.48],
+                [0.84, 0.79, 0.66],
+                [0.31, 0.22, 0.16],
+                [1.0, 0.38, 0.10],
+            ),
+            Form::CoffinGuard => (
+                [0.25, 0.10, 0.09],
+                [0.48, 0.22, 0.15],
+                [0.68, 0.45, 0.24],
+                [1.0, 0.31, 0.12],
+            ),
+            Form::ObsidianKnight => (
+                [0.08, 0.11, 0.19],
+                [0.20, 0.30, 0.46],
+                [0.38, 0.62, 0.79],
+                [0.35, 0.82, 1.0],
+            ),
+            Form::IronBastion => (
+                [0.22, 0.21, 0.18],
+                [0.43, 0.42, 0.34],
+                [0.78, 0.57, 0.27],
+                [1.0, 0.68, 0.19],
+            ),
+            Form::AshEater => (
+                [0.18, 0.12, 0.25],
+                [0.35, 0.20, 0.54],
+                [0.65, 0.52, 0.84],
+                [0.75, 0.32, 1.0],
+            ),
+            Form::GreyHunter => (
+                [0.31, 0.36, 0.29],
+                [0.49, 0.54, 0.41],
+                [0.80, 0.79, 0.65],
+                [0.76, 1.0, 0.34],
+            ),
+        };
+        let mut mat = |c: [f32; 3], metallic: f32, emissive: bool| {
+            mats.add(StandardMaterial {
+                base_color: Color::srgb(c[0], c[1], c[2]),
+                metallic,
+                perceptual_roughness: 0.73,
+                emissive: if emissive {
+                    Color::srgb(c[0], c[1], c[2]).to_linear() * 1.4
+                } else {
+                    LinearRgba::BLACK
+                },
+                ..default()
+            })
+        };
+        Self {
+            f,
+            box_mesh: meshes.add(Cuboid::new(1., 1., 1.)),
+            ball: meshes.add(Sphere::new(0.5).mesh().uv(10, 6)),
+            cylinder: meshes.add(Cylinder::new(0.5, 1.).mesh().resolution(8)),
+            cone: meshes.add(
+                Cone {
+                    radius: 0.5,
+                    height: 1.,
+                }
+                .mesh()
+                .resolution(6),
+            ),
+            ring: meshes.add(Torus::new(0.38, 0.5)),
+            body: mat(body, 0.05, false),
+            armor: mat(armor, 0.25, false),
+            trim: mat(trim, 0.50, false),
+            eyes: mat(glow, 0., true),
+            hollow: mat([0.025, 0.022, 0.028], 0., false),
+        }
+    }
+    fn add(
+        &self,
+        c: &mut ChildBuilder,
+        name: &str,
+        m: &Handle<Mesh>,
+        mat: &Handle<StandardMaterial>,
+        p: Vec3,
+        s: Vec3,
+        r: Quat,
+    ) {
+        c.spawn((
+            Name::new(name.to_owned()),
+            Mesh3d(m.clone()),
+            MeshMaterial3d(mat.clone()),
+            Transform::from_translation(p)
+                .with_scale(s)
+                .with_rotation(r),
+        ));
+    }
+    pub(super) fn mount(&self, commands: &mut Commands, joint: Entity, name: &str) {
+        let f = self.f;
+        let bone = f == Form::BoneExecutioner;
+        let caster = matches!(f, Form::AshQueen | Form::AshEater);
+        let heavy = matches!(
+            f,
+            Form::RotKing | Form::IronBastion | Form::CoffinGuard | Form::ObsidianKnight
+        );
+        let w = if f == Form::IronBastion {
+            1.38
+        } else if f == Form::RotKing {
+            1.24
+        } else if heavy {
+            1.12
+        } else if bone {
+            0.72
+        } else {
+            0.9
+        };
+        let side = if name.ends_with("_l") { 1. } else { -1. };
+        let id = Quat::IDENTITY;
+        let v = Vec3::new;
+        commands.entity(joint).with_children(|c| {
+            let mut add = |n, m, mat, p, s, r| self.add(c, n, m, mat, p, s, r);
+            let b = &self.box_mesh;
+            let o = &self.ball;
+            let y = &self.cylinder;
+            let t = &self.cone;
+            let ring = &self.ring;
+            let skin = &self.body;
+            let plate = &self.armor;
+            let trim = &self.trim;
+            let glow = &self.eyes;
+            let dark = &self.hollow;
+            let bone_surface = if bone { plate } else { trim };
+            match name {
+                "Head" => {
+                    if bone || f == Form::GreyHunter {
+                        add(
+                            "Skull cranium",
+                            o,
+                            bone_surface,
+                            v(0., 0.07, 0.015),
+                            v(0.26, 0.25, 0.23),
+                            id,
+                        );
+                        add(
+                            "Skull jaw",
+                            b,
+                            bone_surface,
+                            v(0., -0.045, 0.075),
+                            v(0.15, 0.095, 0.15),
+                            id,
+                        );
+                        for s in [-1., 1.] {
+                            add(
+                                "Hollow eye socket",
+                                o,
+                                dark,
+                                v(s * 0.058, 0.069, 0.116),
+                                v(0.09, 0.07, 0.045),
+                                id,
+                            );
+                            add(
+                                "Undead eye",
+                                o,
+                                glow,
+                                v(s * 0.058, 0.07, 0.14),
+                                v(0.026, 0.027, 0.025),
+                                id,
+                            );
+                        }
+                        if f == Form::GreyHunter {
+                            add(
+                                "Beast muzzle",
+                                t,
+                                trim,
+                                v(0., -0.005, 0.16),
+                                v(0.17, 0.21, 0.17),
+                                Quat::from_rotation_x(FRAC_PI_2),
+                            );
+                            for s in [-1., 1.] {
+                                add(
+                                    "Hunter's swept antler",
+                                    t,
+                                    trim,
+                                    v(s * 0.13, 0.23, -0.01),
+                                    v(0.1, 0.30, 0.1),
+                                    Quat::from_rotation_z(-0.45 * s),
+                                );
+                            }
+                        }
+                    } else if caster {
+                        add(
+                            "Hollow hood",
+                            o,
+                            plate,
+                            v(0., 0.065, 0.),
+                            v(0.36, 0.35, 0.34),
+                            id,
+                        );
+                        add(
+                            "Faceless shadow",
+                            o,
+                            dark,
+                            v(0., 0.055, 0.132),
+                            v(0.23, 0.23, 0.08),
+                            id,
+                        );
+                        add(
+                            "Arcane face crystal",
+                            o,
+                            glow,
+                            v(0., 0.06, 0.185),
+                            v(0.064, 0.14, 0.045),
+                            id,
+                        );
+                        if f == Form::AshQueen {
+                            for s in [-1., 1.] {
+                                add(
+                                    "Queen fan crown",
+                                    t,
+                                    trim,
+                                    v(s * 0.19, 0.25, -0.025),
+                                    v(0.11, 0.4, 0.09),
+                                    Quat::from_rotation_z(-0.6 * s),
+                                );
+                            }
+                            add(
+                                "Queen crown spear",
+                                t,
+                                trim,
+                                v(0., 0.27, -0.02),
+                                v(0.14, 0.4, 0.09),
+                                id,
+                            );
+                        } else {
+                            add(
+                                "Ash eater halo",
+                                ring,
+                                trim,
+                                v(0., 0.20, -0.10),
+                                v(0.62, 0.9, 0.62),
+                                Quat::from_rotation_x(FRAC_PI_2),
+                            );
+                        }
+                    } else {
+                        let (x, h) = if f == Form::IronBastion {
+                            (0.38, 0.28)
+                        } else {
+                            (0.29, 0.32)
+                        };
+                        add(
+                            "Forged helmet",
+                            y,
+                            plate,
+                            v(0., 0.09, 0.),
+                            v(x, h, x * 0.86),
+                            id,
+                        );
+                        add(
+                            "Visor opening",
+                            b,
+                            dark,
+                            v(0., 0.07, x * 0.42),
+                            v(x * 0.76, 0.065, 0.06),
+                            id,
+                        );
+                        add(
+                            "Visor slit",
+                            b,
+                            glow,
+                            v(0., 0.07, x * 0.46),
+                            v(x * 0.61, 0.024, 0.018),
+                            id,
+                        );
+                        if f == Form::RotKing {
+                            add(
+                                "Corroded crown",
+                                y,
+                                trim,
+                                v(0., 0.23, 0.),
+                                v(0.37, 0.08, 0.35),
+                                id,
+                            );
+                            for i in 0..5 {
+                                let a = i as f32 * TAU / 5.;
+                                add(
+                                    "Crown tooth",
+                                    t,
+                                    trim,
+                                    v(a.cos() * 0.16, 0.32, a.sin() * 0.16),
+                                    v(0.12, 0.22, 0.11),
+                                    Quat::from_rotation_z(0.12 * a.cos()),
+                                );
+                            }
+                        }
+                        if f == Form::CoffinGuard {
+                            add(
+                                "Coffin hood crest",
+                                t,
+                                trim,
+                                v(0., 0.25, -0.02),
+                                v(0.22, 0.36, 0.24),
+                                id,
+                            );
+                        }
+                        if f == Form::ObsidianKnight {
+                            for s in [-1., 1.] {
+                                add(
+                                    "Obsidian horns",
+                                    t,
+                                    trim,
+                                    v(s * 0.15, 0.20, -0.03),
+                                    v(0.085, 0.28, 0.09),
+                                    Quat::from_rotation_z(-0.48 * s),
+                                );
+                            }
+                        }
+                        if f == Form::IronBastion {
+                            add(
+                                "Bastion face grille",
+                                b,
+                                trim,
+                                v(0., -0.015, 0.16),
+                                v(0.22, 0.10, 0.04),
+                                id,
+                            );
+                        }
+                    }
+                }
+                "spine_03" => {
+                    if bone {
+                        add(
+                            "Sternum",
+                            b,
+                            trim,
+                            v(0., 0.055, 0.095),
+                            v(0.075, 0.31, 0.08),
+                            id,
+                        );
+                        for i in 0..4 {
+                            add(
+                                "Skeleton rib arch",
+                                ring,
+                                plate,
+                                v(0., 0.14 - i as f32 * 0.072, 0.),
+                                v(0.40 - i as f32 * 0.025, 0.22, 0.26),
+                                id,
+                            );
+                        }
+                    } else {
+                        add(
+                            "Chest body",
+                            o,
+                            skin,
+                            v(0., 0.025, 0.),
+                            v(0.52 * w, 0.43, 0.29 * w),
+                            id,
+                        );
+                        if caster {
+                            for side in [-1., 1.] {
+                                add(
+                                    "Frayed rear cloak",
+                                    b,
+                                    skin,
+                                    v(side * 0.15, -0.23, -0.18),
+                                    v(0.30, 0.74, 0.055),
+                                    Quat::from_rotation_z(side * 0.13),
+                                );
+                                add(
+                                    "Cloak pointed hem",
+                                    t,
+                                    plate,
+                                    v(side * 0.20, -0.64, -0.18),
+                                    v(0.24, 0.27, 0.055),
+                                    Quat::from_rotation_z(std::f32::consts::PI - side * 0.13),
+                                );
+                            }
+                            add(
+                                "Sorcerer collar",
+                                ring,
+                                trim,
+                                v(0., 0.17, 0.),
+                                v(0.60, 0.30, 0.40),
+                                id,
+                            );
+                            add(
+                                "Obsidian heart",
+                                o,
+                                glow,
+                                v(0., 0.075, 0.14),
+                                v(0.10, 0.14, 0.065),
+                                id,
+                            );
+                            for s in [-1., 1.] {
+                                add(
+                                    "High mantle wing",
+                                    t,
+                                    plate,
+                                    v(s * 0.22, 0.17, -0.03),
+                                    v(0.18, 0.42, 0.18),
+                                    Quat::from_rotation_z(-0.56 * s),
+                                );
+                            }
+                        } else {
+                            add(
+                                "Forged cuirass",
+                                y,
+                                plate,
+                                v(0., 0.025, 0.),
+                                v(0.55 * w, 0.36, 0.31 * w),
+                                id,
+                            );
+                            add(
+                                "Chest heraldry",
+                                b,
+                                trim,
+                                v(0., 0.04, 0.155 * w),
+                                v(0.16 * w, 0.16, 0.065),
+                                Quat::from_rotation_z(FRAC_PI_4),
+                            );
+                            add(
+                                "Chest seal",
+                                o,
+                                glow,
+                                v(0., 0.04, 0.20 * w),
+                                v(0.085, 0.085, 0.04),
+                                id,
+                            );
+                            if f == Form::RotKing {
+                                for s in [-1., 1.] {
+                                    add(
+                                        "Rot spike",
+                                        t,
+                                        trim,
+                                        v(s * 0.22, 0.18, -0.11),
+                                        v(0.12, 0.31, 0.12),
+                                        Quat::from_rotation_z(-0.4 * s),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                "neck_01" => add(
+                    "Neck",
+                    y,
+                    if bone { plate } else { skin },
+                    v(0., 0.035, 0.),
+                    v(0.13 * w, 0.16, 0.13 * w),
+                    id,
+                ),
+                "spine_01" => add(
+                    "Waist",
+                    y,
+                    if bone { plate } else { skin },
+                    v(0., 0.035, 0.),
+                    v(if bone { 0.12 } else { 0.29 * w }, 0.22, 0.22 * w),
+                    id,
+                ),
+                "spine_02" => add(
+                    "Abdomen",
+                    y,
+                    if bone { plate } else { skin },
+                    v(0., 0.035, 0.),
+                    v(0.30 * w, 0.23, 0.23 * w),
+                    id,
+                ),
+                "pelvis" => {
+                    add(
+                        "Pelvic armor",
+                        y,
+                        plate,
+                        v(0., -0.015, 0.),
+                        v(0.38 * w, 0.24, 0.28 * w),
+                        id,
+                    );
+                    if caster || f == Form::RotKing {
+                        for s in [-1., 1.] {
+                            add(
+                                "Hanging mantle panel",
+                                b,
+                                plate,
+                                v(s * 0.16, -0.26, -0.1),
+                                v(0.24, 0.50, 0.08),
+                                Quat::from_rotation_z(0.16 * s),
+                            );
+                        }
+                    }
+                }
+                "upperarm_l" | "upperarm_r" => {
+                    add(
+                        "Upper arm",
+                        y,
+                        if bone { plate } else { skin },
+                        v(0., 0.12, 0.),
+                        v(0.12 * w, 0.25, 0.12 * w),
+                        id,
+                    );
+                    if heavy {
+                        add(
+                            "Massive shoulder plate",
+                            o,
+                            plate,
+                            v(0., 0.025, 0.),
+                            v(0.38 * w, 0.31, 0.38 * w),
+                            id,
+                        );
+                        add(
+                            "Shoulder spike",
+                            t,
+                            trim,
+                            v(0., -0.12, 0.),
+                            v(0.16, 0.28, 0.16),
+                            Quat::from_rotation_x(std::f32::consts::PI),
+                        );
+                    } else if caster {
+                        add(
+                            "Mantle sleeve",
+                            t,
+                            plate,
+                            v(0., 0.10, 0.),
+                            v(0.24, 0.33, 0.24),
+                            Quat::from_rotation_x(std::f32::consts::PI),
+                        );
+                    }
+                }
+                "lowerarm_l" | "lowerarm_r" => {
+                    add(
+                        "Forearm",
+                        y,
+                        if bone { plate } else { skin },
+                        v(0., 0.124, 0.),
+                        v(0.12 * w, 0.24, 0.12 * w),
+                        id,
+                    );
+                    if heavy || caster {
+                        add(
+                            "Forearm gauntlet",
+                            y,
+                            plate,
+                            v(0., 0.15, 0.),
+                            v(0.18 * w, 0.19, 0.18 * w),
+                            id,
+                        );
+                        add(
+                            "Cuff band",
+                            y,
+                            trim,
+                            v(0., 0.225, 0.),
+                            v(0.20 * w, 0.040, 0.20 * w),
+                            id,
+                        );
+                    }
+                }
+                "hand_l" | "hand_r" => {
+                    add(
+                        "Clasped hand",
+                        o,
+                        plate,
+                        v(0., 0.055, 0.),
+                        v(0.12 * w, 0.15, 0.11 * w),
+                        id,
+                    );
+                    if f == Form::GreyHunter {
+                        for i in [-1., 0., 1.] {
+                            add(
+                                "Beast claws",
+                                t,
+                                trim,
+                                v(0.045 * i, 0.095, 0.17),
+                                v(0.045, 0.29, 0.045),
+                                Quat::from_rotation_x(FRAC_PI_2),
+                            );
+                        }
+                    } else if name == "hand_r" {
+                        let rot = Quat::from_rotation_x(FRAC_PI_2);
+                        let staff = caster;
+                        let length = if f == Form::RotKing {
+                            1.30
+                        } else if f == Form::IronBastion {
+                            0.68
+                        } else {
+                            1.02
+                        };
+                        add(
+                            "Weapon shaft",
+                            y,
+                            dark,
+                            v(0., 0.045, length * 0.36),
+                            v(0.075, length, 0.075),
+                            rot,
+                        );
+                        if staff {
+                            add(
+                                "Staff head ring",
+                                ring,
+                                trim,
+                                v(0., 0.04, length * 0.88),
+                                v(0.35, 0.5, 0.35),
+                                rot,
+                            );
+                            add(
+                                "Staff floating core",
+                                o,
+                                glow,
+                                v(0., 0.04, length * 0.88),
+                                v(0.22, 0.22, 0.22),
+                                id,
+                            );
+                        } else if f == Form::IronBastion {
+                            add(
+                                "Iron maul head",
+                                y,
+                                plate,
+                                v(0., 0.04, length * 0.82),
+                                v(0.32, 0.30, 0.32),
+                                rot,
+                            );
+                            add(
+                                "Hammer stud",
+                                o,
+                                trim,
+                                v(0., 0.04, length),
+                                v(0.14, 0.14, 0.14),
+                                id,
+                            );
+                        } else if f == Form::RotKing || f == Form::ObsidianKnight {
+                            add(
+                                "Broad greatblade",
+                                b,
+                                plate,
+                                v(0., 0.04, length * 0.64),
+                                v(0.10, 0.30, length * 0.64),
+                                id,
+                            );
+                            add(
+                                "Greatblade tip",
+                                t,
+                                trim,
+                                v(0., 0.04, length * 0.99),
+                                v(0.10, 0.29, 0.30),
+                                rot,
+                            );
+                            add(
+                                "Blade glowing spine",
+                                b,
+                                glow,
+                                v(0.056, 0.04, length * 0.62),
+                                v(0.014, 0.05, length * 0.60),
+                                id,
+                            );
+                            add(
+                                "Greatblade crossguard",
+                                b,
+                                trim,
+                                v(0., 0.04, 0.23),
+                                v(0.14, 0.48, 0.085),
+                                id,
+                            );
+                        } else {
+                            add(
+                                "Executioner axe cheek",
+                                b,
+                                plate,
+                                v(0., 0.19, length * 0.82),
+                                v(0.10, 0.49, 0.33),
+                                id,
+                            );
+                            add(
+                                "Axe cutting edge",
+                                b,
+                                trim,
+                                v(0., 0.40, length * 0.82),
+                                v(0.11, 0.065, 0.38),
+                                id,
+                            );
+                        }
+                    }
+                }
+                "thigh_l" | "thigh_r" => {
+                    add(
+                        "Thigh",
+                        y,
+                        if bone { plate } else { skin },
+                        v(0., 0.19, 0.),
+                        v(0.15 * w, 0.39, 0.16 * w),
+                        id,
+                    );
+                    if heavy {
+                        add(
+                            "Leg plate",
+                            y,
+                            plate,
+                            v(0., 0.17, 0.),
+                            v(0.20 * w, 0.27, 0.20 * w),
+                            id,
+                        );
+                    }
+                    if caster {
+                        add(
+                            "Split robe panel",
+                            b,
+                            plate,
+                            v(side * 0.035, 0.18, 0.07),
+                            v(0.20, 0.43, 0.07),
+                            id,
+                        );
+                    }
+                }
+                "calf_l" | "calf_r" => {
+                    add(
+                        "Shin",
+                        y,
+                        if bone { plate } else { skin },
+                        v(0., 0.22, 0.),
+                        v(0.12 * w, 0.47, 0.12 * w),
+                        id,
+                    );
+                    if heavy || caster {
+                        add(
+                            "Greave",
+                            y,
+                            plate,
+                            v(0., 0.20, 0.),
+                            v(0.17 * w, 0.33, 0.18 * w),
+                            id,
+                        );
+                    }
+                }
+                "foot_l" | "foot_r" => add(
+                    "Boot",
+                    o,
+                    plate,
+                    v(0., 0.08, 0.),
+                    v(0.15 * w, 0.25, 0.15 * w),
+                    id,
+                ),
+                _ => {}
+            }
+        });
+    }
+}

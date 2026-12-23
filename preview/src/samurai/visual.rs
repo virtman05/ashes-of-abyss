@@ -1,3 +1,6 @@
+#[path = "boss_model.rs"]
+mod boss_model;
+
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
@@ -286,14 +289,29 @@ fn scene_ready(
     };
     let mut count = 0;
     let mut enemy_materials = HashMap::new();
+    let sculpt = (data.actor == Actor::Target)
+        .then(|| boss_model::Form::for_duel(&arena.duel))
+        .flatten()
+        .map(|form| {
+            info!("Distinct enemy sculpture: {:?}", form);
+            boss_model::Sculpt::new(form, &mut meshes, &mut materials)
+        });
     let mut storm_parts = 0;
     let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
-        if (arena.duel.stalker
-            || arena.duel.elite
-            || arena.duel.shield
-            || arena.duel.mage
-            || arena.duel.mini)
+        if let Some(sculpt) = &sculpt {
+            if materials_on_mesh.get(entity).is_ok() {
+                commands.entity(entity).insert(Visibility::Hidden);
+            } else if let Ok(name) = names.get(entity) {
+                sculpt.mount(&mut commands, entity, name.as_str());
+            }
+        }
+        if sculpt.is_none()
+            && (arena.duel.stalker
+                || arena.duel.elite
+                || arena.duel.shield
+                || arena.duel.mage
+                || arena.duel.mini)
             && data.actor == Actor::Target
         {
             // Mesh 8 primitives 0–2 are the brass and the two straw brim materials.
@@ -414,7 +432,7 @@ fn scene_ready(
             }
         }
 
-        if data.actor == Actor::Target && arena.duel.mage && !arena.duel.mini {
+        if sculpt.is_none() && data.actor == Actor::Target && arena.duel.mage && !arena.duel.mini {
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
             if name.starts_with("Samurai_Blade") {
                 commands.entity(entity).insert(Visibility::Hidden);
@@ -435,299 +453,6 @@ fn scene_ready(
                     ));
                 });
                 info!("Ash mage focus mounted");
-            }
-        }
-        if data.actor == Actor::Target && arena.duel.boss {
-            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
-            let queen = arena.duel.queen;
-            if name.starts_with("Samurai_Blade") {
-                commands.entity(entity).insert(Visibility::Hidden);
-            }
-            if name == "Socket_Head" {
-                let gold = materials.add(StandardMaterial {
-                    base_color: if queen {
-                        Color::srgb(0.82, 0.59, 0.23)
-                    } else {
-                        Color::srgb(0.36, 0.32, 0.18)
-                    },
-                    metallic: 0.72,
-                    ..default()
-                });
-                let color = if queen {
-                    Color::srgb(0.70, 0.33, 1.0)
-                } else {
-                    Color::srgb(0.52, 0.9, 0.28)
-                };
-                let jewel = materials.add(StandardMaterial {
-                    base_color: color,
-                    emissive: color.to_linear(),
-                    ..default()
-                });
-                let band = meshes.add(Torus::new(0.16, 0.20));
-                let crystal =
-                    meshes.add(Cuboid::new(0.075, if queen { 0.20 } else { 0.25 }, 0.075));
-                commands.entity(entity).with_children(|c| {
-                    c.spawn((
-                        Name::new("Boss crown band"),
-                        Mesh3d(band),
-                        MeshMaterial3d(gold.clone()),
-                        Transform::from_xyz(0.0, 0.10, 0.0),
-                    ));
-                    for i in 0..5 {
-                        let a = i as f32 * std::f32::consts::TAU / 5.0;
-                        c.spawn((
-                            Name::new("Boss crown shard"),
-                            Mesh3d(crystal.clone()),
-                            MeshMaterial3d(if i % 2 == 0 {
-                                jewel.clone()
-                            } else {
-                                gold.clone()
-                            }),
-                            Transform::from_xyz(a.sin() * 0.17, 0.22, a.cos() * 0.17)
-                                .with_rotation(
-                                    Quat::from_rotation_y(a) * Quat::from_rotation_x(0.20),
-                                ),
-                        ));
-                    }
-                });
-                info!(
-                    "{}",
-                    if queen {
-                        "Queen crown mounted"
-                    } else {
-                        "King iron crown mounted"
-                    }
-                );
-            }
-            if name == "hand_r" {
-                let iron = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.30, 0.32, 0.30),
-                    metallic: 0.72,
-                    ..default()
-                });
-                let grip = materials.add(Color::srgb(0.23, 0.15, 0.09));
-                let color = if queen {
-                    Color::srgb(0.74, 0.38, 1.0)
-                } else {
-                    Color::srgb(0.53, 0.89, 0.25)
-                };
-                let gem = materials.add(StandardMaterial {
-                    base_color: color,
-                    emissive: color.to_linear(),
-                    ..default()
-                });
-                commands.entity(entity).with_children(|c| {
-                    c.spawn((
-                        Name::new("Boss weapon grip"),
-                        Mesh3d(meshes.add(Cuboid::new(
-                            0.06,
-                            0.06,
-                            if queen { 1.12 } else { 0.34 },
-                        ))),
-                        MeshMaterial3d(grip),
-                        Transform::from_xyz(0.0, 0.04, if queen { 0.45 } else { 0.06 }),
-                    ));
-                    if queen {
-                        c.spawn((
-                            Name::new("Ash queen scepter crystal"),
-                            Mesh3d(meshes.add(Cuboid::new(0.19, 0.19, 0.19))),
-                            MeshMaterial3d(gem),
-                            Transform::from_xyz(0.0, 0.04, 1.02).with_rotation(Quat::from_euler(
-                                EulerRot::XYZ,
-                                0.55,
-                                0.55,
-                                0.75,
-                            )),
-                        ));
-                        c.spawn((
-                            Name::new("Ash queen scepter cage"),
-                            Mesh3d(meshes.add(Torus::new(0.15, 0.19))),
-                            MeshMaterial3d(iron),
-                            Transform::from_xyz(0.0, 0.04, 1.02)
-                                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-                        ));
-                    } else {
-                        c.spawn((
-                            Name::new("Rot king greatblade"),
-                            Mesh3d(meshes.add(Cuboid::new(0.09, 0.23, 1.03))),
-                            MeshMaterial3d(iron.clone()),
-                            Transform::from_xyz(0.0, 0.04, 0.77),
-                        ));
-                        c.spawn((
-                            Name::new("Rot king venom vein"),
-                            Mesh3d(meshes.add(Cuboid::new(0.096, 0.042, 0.94))),
-                            MeshMaterial3d(gem),
-                            Transform::from_xyz(0.0, 0.04, 0.75),
-                        ));
-                        c.spawn((
-                            Name::new("Rot king blade crossguard"),
-                            Mesh3d(meshes.add(Cuboid::new(0.12, 0.40, 0.10))),
-                            MeshMaterial3d(iron),
-                            Transform::from_xyz(0.0, 0.04, 0.23),
-                        ));
-                    }
-                });
-                info!(
-                    "{}",
-                    if queen {
-                        "Queen scepter mounted"
-                    } else {
-                        "King greatblade mounted"
-                    }
-                );
-            }
-        }
-        if data.actor == Actor::Target && arena.duel.mini {
-            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
-            let d = &arena.duel;
-            if name.starts_with("Samurai_Blade")
-                || ((d.stalker || d.mage)
-                    && (name.starts_with("SamuraiArmor_spine")
-                        || name.starts_with("SamuraiArmor_upperarm")))
-            {
-                commands.entity(entity).insert(Visibility::Hidden);
-            }
-            if name == "Socket_Head" {
-                let tint = if d.stalker {
-                    Color::srgb(0.82, 0.79, 0.65)
-                } else if d.mage {
-                    Color::srgb(0.69, 0.32, 1.0)
-                } else if d.shield {
-                    Color::srgb(0.67, 0.48, 0.22)
-                } else if d.elite && d.chapter2 {
-                    Color::srgb(0.24, 0.35, 0.59)
-                } else if d.elite {
-                    Color::srgb(0.59, 0.23, 0.17)
-                } else {
-                    Color::srgb(0.80, 0.77, 0.65)
-                };
-                let mat = materials.add(StandardMaterial {
-                    base_color: tint,
-                    metallic: if d.stalker { 0.05 } else { 0.5 },
-                    ..default()
-                });
-                let helm = meshes.add(Sphere::new(if d.shield { 0.18 } else { 0.15 }));
-                let visor = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.055, 0.052, 0.06),
-                    metallic: 0.2,
-                    ..default()
-                });
-                commands.entity(entity).with_children(|c| {
-                    if d.mage {
-                        c.spawn((
-                            Name::new("Ash eater halo"),
-                            Mesh3d(meshes.add(Torus::new(0.24, 0.28))),
-                            MeshMaterial3d(mat.clone()),
-                            Transform::from_xyz(0.0, 0.22, -0.07)
-                                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-                        ));
-                    } else {
-                        c.spawn((
-                            Name::new("Miniboss helmet"),
-                            Mesh3d(helm),
-                            MeshMaterial3d(mat.clone()),
-                            Transform::from_xyz(0.0, 0.095, 0.0)
-                                .with_scale(Vec3::new(1.05, 0.85, 0.92)),
-                        ));
-                        c.spawn((
-                            Name::new("Miniboss dark visor"),
-                            Mesh3d(meshes.add(Cuboid::new(
-                                if d.shield { 0.25 } else { 0.21 },
-                                0.044,
-                                0.038,
-                            ))),
-                            MeshMaterial3d(visor),
-                            Transform::from_xyz(0.0, 0.088, 0.145),
-                        ));
-                        for side in [-1.0f32, 1.0] {
-                            let (height, angle) = if d.stalker {
-                                (0.32, side * -0.42)
-                            } else if d.shield {
-                                (0.12, side * -0.15)
-                            } else {
-                                (0.21, side * -0.2)
-                            };
-                            c.spawn((
-                                Name::new("Crest"),
-                                Mesh3d(meshes.add(Cuboid::new(0.055, height, 0.08))),
-                                MeshMaterial3d(mat.clone()),
-                                Transform::from_xyz(side * 0.14, 0.20 + height * 0.30, 0.0)
-                                    .with_rotation(Quat::from_rotation_z(angle)),
-                            ));
-                        }
-                    }
-                });
-            }
-            if name == "hand_r" || (d.stalker && name == "hand_l") {
-                let metal = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.48, 0.48, 0.46),
-                    metallic: 0.70,
-                    ..default()
-                });
-                let wood = materials.add(Color::srgb(0.25, 0.15, 0.08));
-                let gem = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.75, 0.36, 1.0),
-                    emissive: Color::srgb(0.75, 0.36, 1.0).to_linear(),
-                    ..default()
-                });
-                commands.entity(entity).with_children(|c| {
-                    if d.stalker {
-                        for i in [-1.0f32, 0.0, 1.0] {
-                            c.spawn((
-                                Name::new("Hunter claws"),
-                                Mesh3d(meshes.add(Cuboid::new(0.028, 0.04, 0.34))),
-                                MeshMaterial3d(metal.clone()),
-                                Transform::from_xyz(i * 0.055, 0.06, 0.17)
-                                    .with_rotation(Quat::from_rotation_y(i * 0.10)),
-                            ));
-                        }
-                    } else if d.mage {
-                        c.spawn((
-                            Name::new("Ash eater staff"),
-                            Mesh3d(meshes.add(Cuboid::new(0.06, 0.06, 1.10))),
-                            MeshMaterial3d(wood.clone()),
-                            Transform::from_xyz(0.0, 0.04, 0.43),
-                        ));
-                        c.spawn((
-                            Name::new("Ash eater focus"),
-                            Mesh3d(meshes.add(Sphere::new(0.14))),
-                            MeshMaterial3d(gem),
-                            Transform::from_xyz(0.0, 0.04, 1.04),
-                        ));
-                    } else {
-                        let haft = if d.elite {
-                            1.25
-                        } else if d.shield {
-                            0.62
-                        } else {
-                            0.98
-                        };
-                        c.spawn((
-                            Name::new("Miniboss haft"),
-                            Mesh3d(meshes.add(Cuboid::new(0.055, 0.055, haft))),
-                            MeshMaterial3d(wood),
-                            Transform::from_xyz(0.0, 0.04, haft * 0.34),
-                        ));
-                        let head = if d.shield {
-                            Vec3::new(0.23, 0.25, 0.22)
-                        } else if d.elite {
-                            Vec3::new(0.09, 0.29, 0.36)
-                        } else {
-                            Vec3::new(0.09, 0.48, 0.32)
-                        };
-                        c.spawn((
-                            Name::new("Miniboss weapon head"),
-                            Mesh3d(meshes.add(Cuboid::new(head.x, head.y, head.z))),
-                            MeshMaterial3d(metal.clone()),
-                            Transform::from_xyz(
-                                0.0,
-                                if d.shield { 0.04 } else { 0.18 },
-                                haft * 0.83,
-                            ),
-                        ));
-                    }
-                });
-                info!("Miniboss weapon mounted: {}", d.mini_name());
             }
         }
         if data.actor == Actor::Target
@@ -1320,6 +1045,21 @@ pub(super) fn animate(
                         (0.095, 0.37),
                         (0.24, 0.51),
                         (FLINCH_DURATION, 0.92),
+                    ],
+                )
+            } else if matches!(pose, Move::Shoot(super::duel::Shot::Volley))
+                && player_class == Some(super::duel::FighterClass::Archer)
+                && action.duration() > action.shot_contact(super::duel::Shot::Volley) + 0.5
+            {
+                let at = action.shot_contact(super::duel::Shot::Volley);
+                sample(
+                    t,
+                    &[
+                        (0.0, 0.0),
+                        (at, 0.422),
+                        (at + 0.26, 0.625),
+                        (at + 0.52, 0.828),
+                        (action.duration(), 0.999),
                     ],
                 )
             } else if authored.is_some() {

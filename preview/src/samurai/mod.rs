@@ -109,6 +109,10 @@ impl Default for Arena {
                 .with_boss_relic(BossRelic::from_query(&web::duel_piece("bossrelic")))
                 .with_rune(Rune::from_query(&web::duel_piece("rune")))
                 .with_talents(Talents::from_query(&web::duel_piece("talents")))
+                .with_forge(
+                    &web::duel_piece("forgeWeapon"),
+                    &web::duel_piece("forgeArmor"),
+                )
                 .with_elite_guard(web::is_elite())
                 .with_boss(web::is_boss())
                 .with_shield(web::is_shield())
@@ -153,6 +157,7 @@ struct Flight {
     shot: Shot,
     group: u32,
     linked: bool,
+    followup: bool,
     reflected: bool,
     delay: f32,
 }
@@ -332,7 +337,10 @@ fn update_duel(
         rotate(&mut player, dodge_dir);
     }
     let before_action = arena.duel.player.pose;
-    let ultimate_started = if ultimate_pressed && !keys.dodge {
+    if ultimate_pressed && !keys.dodge {
+        arena.duel.request_ultimate();
+    }
+    let ultimate_started = if arena.duel.ultimate_requested && !keys.dodge {
         let center =
             player.translation + (target.translation - player.translation).clamp_length_max(7.5);
         arena.duel.activate_ultimate([center.x, center.z])
@@ -517,7 +525,8 @@ fn update_duel(
                 rotate(&mut target, pursuit);
             }
         } else if enemy.pose == Move::Lunge && enemy.elapsed < duel::LUNGE_CONTACT {
-            let advance = 5.65 * dt.min(duel::LUNGE_CONTACT - enemy.elapsed);
+            let advance = 5.65
+                * (dt * arena.duel.enemy_action_rate()).min(duel::LUNGE_CONTACT - enemy.elapsed);
             let next = inside(target.translation + forward * advance);
             if next.distance(player.translation) >= 0.88 {
                 target.translation = next;
@@ -540,6 +549,7 @@ fn update_duel(
         let mut hit_group = None;
         let mut hit = None;
         let mut hit_linked = false;
+        let mut hit_followup = false;
         let mut reflection = None;
         let reflection_enabled = arena.duel.reflects_arrow(Shot::Normal, 1.0);
         let telekinetic = arena.duel.telekinetic_guard();
@@ -585,6 +595,7 @@ fn update_duel(
                     return true;
                 }
                 hit_linked = a.linked;
+                hit_followup = a.followup;
                 let bearing = forward.dot(-a.direction);
                 if reflection_enabled && (telekinetic || bearing >= 0.25) && a.shot != Shot::Pierce
                 {
@@ -632,6 +643,7 @@ fn update_duel(
                 .any(|group| !arena.arrows.iter().any(|a| a.group == group));
         arena.duel.ranged_hit = hit;
         arena.duel.ranged_linked = hit_linked;
+        arena.duel.ranged_followup = hit_followup;
         if let Some((pos, direction, magic)) = reflection {
             arena.shot_group = arena.shot_group.wrapping_add(1);
             let group = arena.shot_group;
@@ -657,6 +669,7 @@ fn update_duel(
                 shot: Shot::Normal,
                 group,
                 linked: false,
+                followup: false,
                 reflected: true,
                 delay: 0.32,
             });
@@ -792,6 +805,11 @@ fn update_duel(
                 let group = arena.shot_group;
                 let range = arena.duel.shot_range();
                 let angles = action.projectile_angles(shot);
+                let skill_arrow = if archer {
+                    effects::archer_skill_projectile(&effects, shot)
+                } else {
+                    None
+                };
                 for &angle in angles {
                     let dir = Quat::from_rotation_y(angle) * direction;
                     let rotation = Quat::from_rotation_arc(Vec3::Z, dir);
@@ -804,11 +822,15 @@ fn update_duel(
                             }),
                             Mesh3d(if magician {
                                 magic_assets.mesh.clone()
+                            } else if let Some((mesh, _)) = &skill_arrow {
+                                mesh.clone()
                             } else {
                                 arrow_assets.arrow_mesh.clone()
                             }),
                             MeshMaterial3d(if magician {
                                 magic_assets.material.clone()
+                            } else if let Some((_, material)) = &skill_arrow {
+                                material.clone()
                             } else {
                                 effects::rune_arrow(&effects, arena.duel.rune)
                                     .unwrap_or_else(|| arrow_assets.arrow_material.clone())
@@ -822,6 +844,8 @@ fn update_duel(
                                         1.0
                                     }) * if magician && shot == Shot::Pierce {
                                         Vec3::new(0.8, 0.8, 2.4)
+                                    } else if archer && shot == Shot::Pierce {
+                                        Vec3::new(1.35, 1.35, 1.25)
                                     } else {
                                         Vec3::ONE
                                     },
@@ -836,6 +860,7 @@ fn update_duel(
                         shot,
                         group,
                         linked: action.linked,
+                        followup: archer && shot == Shot::Volley && action.volley_waves > 0,
                         reflected: false,
                         delay: 0.0,
                     });
@@ -862,10 +887,16 @@ fn update_duel(
     if archer {
         let action = arena.duel.player;
         *bow = if let Move::Shoot(shot) = action.pose {
+            let at = action.next_shot_contact(shot);
+            let start = if shot == Shot::Volley && action.volley_waves > 0 {
+                at - 0.26
+            } else {
+                0.0
+            };
             crate::bow_visual::BowVisualInput {
                 aiming: true,
-                nocked: action.elapsed < action.shot_contact(shot),
-                tension: (action.elapsed / action.shot_contact(shot)).clamp(0.0, 1.0),
+                nocked: action.elapsed < at && (shot != Shot::Volley || action.volley_waves < 3),
+                tension: ((action.elapsed - start) / (at - start).max(0.01)).clamp(0.0, 1.0),
                 aim_point: Some(target.translation + Vec3::Y * 1.12),
             }
         } else if action.pose == Move::Ultimate(FighterClass::Archer) {

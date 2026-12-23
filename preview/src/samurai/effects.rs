@@ -38,6 +38,8 @@ pub(super) struct Effects {
     trail_reported: [bool; 2],
     ribbon_visible: [bool; 2],
     pub mage_tip: Option<Vec3>,
+    skill_arrow: Handle<Mesh>,
+    skill_arrow_material: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -117,6 +119,13 @@ pub(super) fn setup(
         setup_meteor_visuals(&mut commands, &mut meshes, &mut materials);
     }
     setup_ultimate_visuals(&mut commands, &mut meshes, &mut materials, arena.duel.class);
+    let skill_arrow = meshes.add(skill_arrow_mesh());
+    let skill_arrow_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
     commands.insert_resource(Effects {
         ribbons,
         samples: std::array::from_fn(|_| Vec::with_capacity(12)),
@@ -129,6 +138,8 @@ pub(super) fn setup(
         trail_reported: [false; 2],
         ribbon_visible: [false; 2],
         mage_tip: None,
+        skill_arrow,
+        skill_arrow_material,
     });
 }
 fn empty_mesh() -> Mesh {
@@ -671,8 +682,12 @@ fn setup_ultimate_visuals(
     };
     let main = make(materials, main);
     let accent = make(materials, accent);
-    for i in 0..14 {
-        let mesh = if i < 2 {
+    for i in 0..if class == FighterClass::Archer {
+        32
+    } else {
+        14
+    } {
+        let mesh = if i < 2 || (class == FighterClass::Archer && i >= 28) {
             ring.clone()
         } else if i == 2 {
             core.clone()
@@ -728,6 +743,24 @@ pub(super) fn update_ultimates(
         .find(|(at, _)| *at <= t)
         .map(|(at, _)| *at);
     for (UltimateVisual(i), mut tr, mut vis) in &mut q {
+        if class == FighterClass::Archer {
+            *vis = if !d.lost
+                && !d.won
+                && archer_spectacle(
+                    *i,
+                    &mut tr,
+                    d.player,
+                    player.translation,
+                    facing,
+                    target,
+                    impact_radius,
+                ) {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            continue;
+        }
         if !active || t > duration {
             *vis = Visibility::Hidden;
             continue;
@@ -783,34 +816,7 @@ pub(super) fn update_ultimates(
                     *vis = Visibility::Hidden;
                 }
             }
-            FighterClass::Archer => {
-                if *i < 2 {
-                    tr.translation = center + Vec3::Y * (0.04 + *i as f32 * 0.10);
-                    tr.scale = ring(impact_radius * if *i == 0 { 1.0 } else { 0.55 });
-                    tr.rotation = Quat::from_rotation_y(t);
-                } else if *i == 2 {
-                    tr.translation = center + Vec3::Y * (3.6 + 0.35 * (t * 6.0).sin());
-                    tr.scale = Vec3::splat(0.22 + phase * 0.24);
-                } else {
-                    let n = (*i - 3) as f32;
-                    let a = n * 2.39996;
-                    let radius = (0.3 + (n % 4.0) * 0.5) * radius_scale;
-                    // Fall in repeated volleys aligned with the four independent damage checks.
-                    let wave = class
-                        .ultimate_times()
-                        .iter()
-                        .find(|(at, _)| *at + 0.20 >= t);
-                    if let Some((at, _)) = wave {
-                        let p = ((t - (*at - 0.64) - 0.02 * (n % 3.0)) / 0.64).clamp(0.0, 1.0);
-                        tr.translation = center
-                            + Vec3::new(a.cos() * radius, 0.13 + 4.0 * (1.0 - p), a.sin() * radius);
-                        tr.scale = Vec3::new(0.045, 0.75 * (1.0 - p * 0.35), 0.045);
-                        tr.rotation = Quat::from_rotation_z(0.10 * a.sin());
-                    } else {
-                        *vis = Visibility::Hidden;
-                    }
-                }
-            }
+            FighterClass::Archer => unreachable!(),
             FighterClass::Mage => {
                 if *i < 2 {
                     let r = if t < 1.34 {
@@ -861,4 +867,254 @@ pub(super) fn update_ultimates(
             }
         }
     }
+}
+
+// A reusable pool; visuals only, no extra hitboxes or phantom projectiles.
+// Shot waves are aligned to the actual charge/release times (including quick draw).
+fn archer_spectacle(
+    i: usize,
+    tr: &mut Transform,
+    action: Action,
+    player: Vec3,
+    facing: Vec3,
+    target: Vec3,
+    radius: f32,
+) -> bool {
+    let t = action.elapsed;
+    let origin = player + Vec3::Y * 1.14 + facing * 0.53;
+    let front = Quat::from_rotation_arc(Vec3::Y, facing);
+    let beam = |tr: &mut Transform, pos, direction, width, length| {
+        tr.translation = pos;
+        tr.rotation = Quat::from_rotation_arc(Vec3::Z, direction);
+        tr.scale = Vec3::new(width, width, length);
+    };
+    tr.rotation = Quat::IDENTITY;
+    match action.pose {
+        Move::Shoot(shot @ (Shot::Pierce | Shot::Volley)) => {
+            let at = action.shot_contact(shot);
+            let waves = if shot == Shot::Volley && action.duration() > at + 0.5 {
+                3
+            } else {
+                1
+            };
+            let wave = (((t - at).max(0.0) / 0.26).floor() as usize).min(waves - 1);
+            let release = at + wave as f32 * 0.26;
+            let age = t - release;
+            let charge = (if wave == 0 {
+                t / at
+            } else {
+                (t - (release - 0.26)) / 0.26
+            })
+            .clamp(0.0, 1.0);
+            let pierce = shot == Shot::Pierce;
+            if i < 2 {
+                let r = if age < 0.0 {
+                    0.76 - charge * 0.18 + i as f32 * 0.15
+                } else {
+                    0.35 + age * 4.6 + i as f32 * 0.20
+                };
+                tr.translation = origin
+                    + facing
+                        * (if age < 0.0 {
+                            -0.15 + i as f32 * 0.28
+                        } else {
+                            age * 8.0
+                        });
+                tr.rotation = front * Quat::from_rotation_y(t * 3.0);
+                tr.scale = Vec3::new(r, 1.1, r);
+                return true;
+            }
+            if i == 2 {
+                if age >= 0.22 {
+                    return false;
+                }
+                tr.translation = origin + facing * 0.20;
+                tr.scale = Vec3::splat(if age < 0.0 {
+                    0.09 + charge * 0.25
+                } else {
+                    0.65 * (1.0 - age / 0.22).max(0.04)
+                });
+                return true;
+            }
+            // Inward sparks during the draw; the long projectile shafts themselves are
+            // drawn by the real Flight entities, never by speculative hit locations.
+            if age < 0.0 && i < 15 {
+                let a = (i - 3) as f32 * 2.4 + t * 8.0;
+                let local = Vec3::new(a.cos(), a.sin(), 0.0);
+                let lateral = Quat::from_rotation_arc(Vec3::Z, facing) * local;
+                let r = 0.25 + 0.65 * (1.0 - charge);
+                let dir = (facing + lateral * 0.5).normalize();
+                beam(
+                    tr,
+                    origin + lateral * r - facing * (0.2 + 0.3 * charge),
+                    dir,
+                    0.055,
+                    0.18 + charge * 0.45,
+                );
+                return true;
+            }
+            if age >= 0.0 && age < 0.23 && i >= 3 && i < 18 {
+                let angles = action.projectile_angles(shot);
+                let lane = (i - 3) % angles.len();
+                let layer = (i - 3) / angles.len();
+                if layer > 2 {
+                    return false;
+                }
+                let dir = Quat::from_rotation_y(angles[lane]) * facing;
+                // Streak only at the muzzle; release particles will follow the actual direction.
+                let length = (if pierce { 2.1 } else { 1.25 }) * (1.0 - age / 0.23).max(0.05);
+                beam(
+                    tr,
+                    origin
+                        + dir * (length * 0.5 + age * 7.0)
+                        + Vec3::Y * (layer as f32 - 1.0) * 0.065,
+                    dir,
+                    if layer == 0 { 0.13 } else { 0.045 },
+                    length,
+                );
+                return true;
+            }
+            false
+        }
+        Move::Ultimate(FighterClass::Archer) => {
+            let times = FighterClass::Archer.ultimate_times();
+            let next = times.iter().find(|(at, _)| *at >= t);
+            let previous = times.iter().rev().find(|(at, _)| *at <= t);
+            let age = previous.map_or(-1.0, |(at, _)| t - *at);
+            if i == 0 || i == 1 {
+                tr.translation = target + Vec3::Y * (0.08 + i as f32 * 0.10);
+                let r = if i == 0 {
+                    radius
+                } else {
+                    radius * (0.7 + 0.10 * (t * 9.0).sin())
+                };
+                tr.scale = Vec3::new(r, 1.4, r);
+                return true;
+            }
+            if i == 2 {
+                tr.translation = target + Vec3::Y * (3.25 + 0.35 * (t * 4.0).sin());
+                tr.scale = Vec3::splat(0.48 + 0.20 * (t * 11.0).sin().abs());
+                return t < times.last().unwrap().0;
+            }
+            if i >= 28 {
+                if i == 28 || i == 29 {
+                    tr.translation = target + Vec3::Y * (3.5 + (i - 28) as f32 * 0.35);
+                    tr.rotation = Quat::from_rotation_y(t * 4.0)
+                        * Quat::from_rotation_z(0.32 * ((i - 28) as f32 * 2.0 - 1.0));
+                    tr.scale = Vec3::new(radius * 0.84, 1.4, radius * 0.84);
+                    return t < times.last().unwrap().0 + 0.12;
+                }
+                if age < 0.0 || age > 0.29 {
+                    return false;
+                }
+                tr.translation = target + Vec3::Y * (0.18 + (i - 30) as f32 * 0.22);
+                let r = radius * (0.30 + age * 2.7).min(1.0);
+                tr.scale = Vec3::new(r, 1.35, r);
+                return true;
+            }
+            let n = (i - 3) as f32;
+            let a = n * 2.39996;
+            let radial = Vec3::new(a.cos(), 0.0, a.sin());
+            let r = radius * (0.14 + 0.78 * ((n * 0.618).fract()));
+            if let Some((at, _)) = next {
+                let lead = if *at == times[0].0 { 0.53 } else { 0.29 };
+                let start = *at - lead + (n % 4.0) * 0.023;
+                if t >= start {
+                    let p = ((t - start) / (*at - start)).clamp(0.0, 1.0);
+                    let dir = (Vec3::NEG_Y + radial * 0.22).normalize();
+                    let length = (0.8 + 1.15 * (1.0 - p))
+                        * if *at == times.last().unwrap().0 {
+                            1.25
+                        } else {
+                            1.0
+                        };
+                    beam(
+                        tr,
+                        target
+                            + radial * r * (0.75 + 0.25 * p)
+                            + Vec3::Y * (0.22 + 3.45 * (1.0 - p).powf(1.2)),
+                        dir,
+                        if i % 3 == 0 { 0.13 } else { 0.065 },
+                        length,
+                    );
+                    return true;
+                }
+            }
+            if age >= 0.0 && age < 0.22 {
+                let dir = (radial + Vec3::Y * 0.64).normalize();
+                beam(
+                    tr,
+                    target
+                        + radial * (r * 0.55 + age * 5.0).min(radius)
+                        + Vec3::Y * (0.20 + age * 2.6),
+                    dir,
+                    0.09,
+                    0.78 * (1.0 - age / 0.22),
+                );
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+// Actual traveling Q/E projectile mesh, aligned along its +Z flight axis. Its
+// gold-white tip and teal tapered wake are readable at the game's camera distance.
+fn skill_arrow_mesh() -> Mesh {
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let mut normals = Vec::new();
+    let rings = [
+        (-1.35, 0.006, [0.09, 0.70, 0.55, 1.0]),
+        (-0.85, 0.032, [0.15, 0.95, 0.74, 1.0]),
+        (0.25, 0.065, [0.65, 1.0, 0.86, 1.0]),
+        (0.52, 0.105, [1.0, 0.92, 0.38, 1.0]),
+        (0.84, 0.002, [1.0, 1.0, 0.90, 1.0]),
+    ];
+    let vertex = |r: usize, side: usize| {
+        let angle = side as f32 * std::f32::consts::TAU / 6.0;
+        let (z, width, color) = rings[r];
+        (
+            [width * angle.cos(), width * angle.sin(), z],
+            color,
+            [angle.cos(), angle.sin(), 0.0],
+        )
+    };
+    for r in 0..rings.len() - 1 {
+        for side in 0..6 {
+            for (row, k) in [
+                (r, side),
+                (r, side + 1),
+                (r + 1, side),
+                (r + 1, side),
+                (r, side + 1),
+                (r + 1, side + 1),
+            ] {
+                let (p, c, n) = vertex(row, k);
+                positions.push(p);
+                colors.push(c);
+                normals.push(n);
+            }
+        }
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh
+}
+pub(super) fn archer_skill_projectile(
+    effects: &Effects,
+    shot: Shot,
+) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
+    matches!(shot, Shot::Pierce | Shot::Volley).then(|| {
+        (
+            effects.skill_arrow.clone(),
+            effects.skill_arrow_material.clone(),
+        )
+    })
 }

@@ -2299,6 +2299,39 @@ impl Duel {
         matches!(self.target.pose, Move::Open | Move::Countered)
     }
 
+    /// Melee must finish the evasive movement, close distance, then land a
+    /// contact after actually avoiding a committed boss attack. Ranged can
+    /// already attack from the dodge endpoint. Ordinary openings remain short,
+    /// including when the boss landed its hit or changed phase.
+    fn melee_boss(&self) -> bool {
+        (self.boss || self.mini)
+            && matches!(self.class, FighterClass::Samurai | FighterClass::Barbarian)
+    }
+
+    pub fn melee_recovery_remaining(&self) -> Option<f32> {
+        (self.target.pose == Move::Open
+            && self.target_missed
+            && self.melee_boss()
+            && !self.king_core
+            && !self.bastion_stuck)
+            .then(|| (self.target_action_duration() - self.target.elapsed).max(0.0))
+    }
+
+    fn target_action_duration(&self) -> f32 {
+        if self.target.pose == Move::Open {
+            if self.king_core {
+                return KING_CORE_WINDOW;
+            }
+            if self.bastion_stuck {
+                return 2.8;
+            }
+            if self.target_missed && self.melee_boss() {
+                return 1.8;
+            }
+        }
+        self.target.duration()
+    }
+
     pub fn boss_armor_percent(&self) -> u16 {
         match self.class {
             FighterClass::Samurai => 45,
@@ -3981,8 +4014,10 @@ impl Duel {
                     outcome = Some(Cue::LungeMiss);
                 }
             } else if spell {
+                self.target_missed = self.melee_boss();
                 outcome = Some(Cue::CastMiss);
             } else if area || nova || cleave {
+                self.target_missed = self.melee_boss();
                 outcome = Some(Cue::AreaBlast);
             }
         }
@@ -3997,13 +4032,7 @@ impl Duel {
         }
         if !self.won && !self.lost {
             self.finish_player_action();
-            let target_duration = if self.king_core && self.target.pose == Move::Open {
-                KING_CORE_WINDOW
-            } else if self.bastion_stuck && self.target.pose == Move::Open {
-                2.8
-            } else {
-                self.target.duration()
-            };
+            let target_duration = self.target_action_duration();
             if !self.target.free() && self.target.elapsed >= target_duration {
                 if matches!(self.target.pose, Move::Windup | Move::AreaWindup) {
                     self.target_wait = if self.elite_phase_two { 0.60 } else { 0.88 };
@@ -4135,7 +4164,9 @@ impl Duel {
                     self.king_core = false;
                     self.bastion_stuck = false;
                 }
-                self.target_missed = false;
+                // Carry the actual avoided-contact flag through this recovery
+                // (not another attack or an ordinary phase transition).
+                self.target_missed = next == Move::Open && self.target_missed && self.melee_boss();
                 self.target = Action::new(next);
             }
             if self.target.free() && self.mini && self.target_wait <= 0.0 {
@@ -8016,6 +8047,90 @@ mod endurance_balance_tests {
     }
 
     #[test]
+    fn melee_can_roll_return_and_land_heavy_during_boss_recovery() {
+        // A phase III training attack fixture, then real input/tick and the
+        // same eased roll/run distance used by the 3D controller. No HP refill.
+        for class in [FighterClass::Samurai, FighterClass::Barbarian] {
+            for king in [false, true] {
+                let mut d = Duel::new(false)
+                    .with_class(class)
+                    .with_elite_guard(king)
+                    .with_boss(king)
+                    .with_shield(!king)
+                    .with_mini(!king)
+                    .with_practice_phase("3");
+                d.target = Action::new(Move::Cleave);
+                d.target.elapsed = CLEAVE_CONTACT - 0.20 * d.enemy_action_rate();
+                d.target_bearing = 1.0;
+                let hp = d.player_hp;
+                let target_hp = d.target_hp;
+                let mut distance = 1.53_f32;
+                let dt = 0.01_f32;
+                let mut roll = 0.0;
+                let mut attacked = false;
+                let mut landed_during_open = false;
+                let stamina = d.stamina;
+                let cost = d.dodge_cost();
+                d.input(Keys {
+                    dodge: true,
+                    ..Default::default()
+                });
+                assert_eq!(d.player.pose, Move::Dodge);
+                assert_eq!(d.stamina, stamina - cost);
+                for _ in 0..300 {
+                    if d.player.pose == Move::Dodge {
+                        let step =
+                            roll_distance(d.player.elapsed + dt) - roll_distance(d.player.elapsed);
+                        distance += step;
+                        roll += step;
+                    } else if d.player.free() && distance > 1.61 {
+                        distance -= (4.65 * dt).min(distance - 1.61);
+                    } else if d.player.free() && !attacked {
+                        d.input(Keys {
+                            heavy: true,
+                            ..Default::default()
+                        });
+                        attacked = true;
+                    }
+                    let was_open = d.boss_open();
+                    d.tick(dt, distance, 1.0);
+                    if d.target_hp < target_hp {
+                        landed_during_open = was_open;
+                        break;
+                    }
+                }
+                assert!(
+                    (roll - 3.2).abs() < 0.005,
+                    "{class:?} king={king} roll={roll}"
+                );
+                assert!(
+                    attacked && landed_during_open,
+                    "{class:?} king={king} hp={}/{} pose={:?}",
+                    d.target_hp,
+                    target_hp,
+                    d.target.pose
+                );
+                assert_eq!(d.player_hp, hp);
+            }
+        }
+        for class in [FighterClass::Archer, FighterClass::Mage] {
+            let mut ranged = Duel::new(false).with_class(class).with_mini(true);
+            ranged.target = Action::new(Move::Open);
+            assert_eq!(ranged.target_action_duration(), ranged.target.duration());
+        }
+        let mut melee = Duel::new(false).with_mini(true);
+        melee.target = Action::new(Move::Open);
+        assert_eq!(melee.target_action_duration(), melee.target.duration());
+        melee.target_missed = true;
+        assert_eq!(melee.target_action_duration(), 1.8);
+        melee.bastion_stuck = true;
+        assert_eq!(melee.target_action_duration(), 2.8);
+        melee.bastion_stuck = false;
+        melee.king_core = true;
+        assert_eq!(melee.target_action_duration(), KING_CORE_WINDOW);
+    }
+
+    #[test]
     fn barbarian_counter_requires_real_defense_and_one_landed_skill() {
         let mut d = Duel::new(false)
             .with_class(FighterClass::Barbarian)
@@ -8861,10 +8976,8 @@ impl Duel {
             };
             let limit = if a.free() || matches!(a.pose, Move::Down) {
                 self.combat_time + 1.0
-            } else if !player && self.king_core && a.pose == Move::Open {
-                KING_CORE_WINDOW + 0.1
-            } else if !player && self.bastion_stuck && a.pose == Move::Open {
-                2.9
+            } else if !player {
+                self.target_action_duration() + 0.1
             } else {
                 a.duration() + 0.1
             };

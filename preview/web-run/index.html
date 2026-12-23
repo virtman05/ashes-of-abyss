@@ -13,7 +13,7 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 @media(min-width:781px) and (hover:hover) and (pointer:fine){.has-loadout .play-grid{grid-template-columns:minmax(0,1fr) clamp(310px,32vw,350px)}#loadout{grid-column:2;grid-row:1;position:sticky;top:.8rem;max-height:calc(100dvh - 1.6rem);overflow:auto;overscroll-behavior:contain}#loadout summary{display:none}#loadout-heading{display:block}}
 @media(max-width:780px),(hover:none),(pointer:coarse){#loadout{grid-row:1;padding:.35rem .75rem}#loadout[open]{padding-bottom:.8rem}}
 #techniques:empty{display:none}#techniques .gear-item{border-color:#66583f}
-.map-trail{max-height:14rem;background:#141d1b;border:1px solid var(--line);border-radius:.7rem}.map-trail text{font:600 10px system-ui}.map-key{display:flex;flex-wrap:wrap;gap:.45rem .8rem;font-size:.74rem;color:var(--dim)}.merchant{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;margin-bottom:.75rem}.stats{display:flex;gap:.5rem;flex-wrap:wrap}.stat{display:inline-block;padding:.22rem .52rem;border-radius:.42rem;background:#28302a;font-size:.9rem}.stat strong{color:var(--gold)}.next-phase{color:var(--gold);font-size:.77rem;font-weight:650;letter-spacing:.11em;text-transform:uppercase}.arena-help{margin:.65rem 0}.arena-help summary{min-height:44px;display:flex;align-items:center;cursor:pointer}.danger{border-color:#a6655a!important}.warn{color:#fac7af}.route[data-kind=elite]{border-color:#a6655a}.summary-note{min-height:1.55em}
+.map-trail{max-height:14rem;background:#141d1b;border:1px solid var(--line);border-radius:.7rem}.map-trail text{font:600 10px system-ui}.map-key{display:flex;flex-wrap:wrap;gap:.45rem .8rem;font-size:.74rem;color:var(--dim)}.merchant{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;margin-bottom:.75rem}.merchant-stock{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}.merchant-stock .gear-item{display:flex;flex-direction:column;align-items:flex-start;gap:.22rem;min-width:0}.merchant-stock .gear-item button{width:100%;margin-top:auto;min-height:44px}.merchant-stock .merchant-price{font-weight:750;color:var(--gold);margin-top:auto}.merchant-stock .merchant-lot{color:#c6a9dc;font-size:.73rem}.merchant-intro{color:var(--gold)}.stats{display:flex;gap:.5rem;flex-wrap:wrap}.stat{display:inline-block;padding:.22rem .52rem;border-radius:.42rem;background:#28302a;font-size:.9rem}.stat strong{color:var(--gold)}.next-phase{color:var(--gold);font-size:.77rem;font-weight:650;letter-spacing:.11em;text-transform:uppercase}.arena-help{margin:.65rem 0}.arena-help summary{min-height:44px;display:flex;align-items:center;cursor:pointer}.danger{border-color:#a6655a!important}.warn{color:#fac7af}.route[data-kind=elite]{border-color:#a6655a}.summary-note{min-height:1.55em}
 /* The map stays a normal document; touch battles take the entire viewport. */
 @media all{
  body:has(main.arena){overflow:hidden;overscroll-behavior:none}
@@ -789,12 +789,38 @@ function routeChoice(r,id,salt,count){
 function cacheBonus(r,id){
  return modern(r)&&validRouteSeed(r.routeSeed)&&stops[id]?.kind==="chest"?cacheBonuses[routeChoice(r,id,"cache",cacheBonuses.length)]:null;
 }
+// Legacy saves keep their original stock. Modern offers depend only on run
+// identities, never on gold/owned items or reload.
+const merchantProfiles={
+ "road-market":{name:"Тракт · дорожные запасы",dust:2,materialPrice:15},
+ "wood-market":{name:"Лес · охота и выживание",dust:3,materialPrice:20,epic:["execution","mirror"]},
+ "black-market":{name:"Крипта · риск и контратаки",dust:4,materialPrice:25,epic:["oath","execution","mirror"]},
+ "citadel-smith":{name:"Кузнец · защита и усиление",dust:5,materialPrice:30,epic:["bastion","mirror"]},
+ "citadel-supply-rest":{name:"Трон · подготовка к боссу",dust:3,materialPrice:18,epic:["oath","bastion","mirror"]},
+};
+function merchantTheme(r,id){return modern(r)&&validRouteSeed(r.routeSeed)?merchantProfiles[id]:null;}
 function shopStock(r,id){
- const base=stops[id]?.stock||[];
- if(!modern(r)||!validRouteSeed(r.routeSeed)||stops[id]?.kind!=="shop")return base;
+ const base=stops[id]?.stock||[],theme=merchantTheme(r,id);
+ if(!theme)return base;
+ const salt=":"+r.fighter+":"+r.cycle;
  const possible=["amber","scout","ash"].filter(key=>!base.includes(key));
- return possible.length?[...base,possible[routeChoice(r,id,"shop",possible.length)]]:base;
+ const preferred=({samurai:"amber",barbarian:"scout",archer:"scout",mage:"ash"})[r.fighter];
+ const weighted=possible.includes(preferred)?[...possible,preferred]:possible;
+ const stock=weighted.length?[...base,weighted[routeChoice(r,id,"shop"+salt,weighted.length)]]:[...base];
+ if(theme.epic){
+  const favored=({samurai:"oath",barbarian:"bastion",archer:"mirror",mage:"execution"})[r.fighter];
+  const epic=theme.epic.includes(favored)?[...theme.epic,favored]:theme.epic;
+  stock.push(epic[routeChoice(r,id,"relic"+salt,epic.length)]);
+ }
+ return stock;
 }
+function merchantOffers(r,id){
+ const theme=merchantTheme(r,id),stock=shopStock(r,id);
+ const offers=stock.map(key=>({id:key,price:theme&&artifactMeta[key].level===3?55:25,kind:"artifact"}));
+ if(theme)offers.push({id:"forge-materials",price:theme.materialPrice,kind:"dust",amount:theme.dust});
+ return offers;
+}
+function merchantAvailable(r,offer){return offer&&(offer.kind==="dust"?r.dust+offer.amount<=999:!r.inventory.includes(offer.id));}
 const MAX_NG=4;
 const cycleName=n=>n===0?"NG":"NG+"+n;
 const normalizeClass=id=>["samurai","barbarian","archer","mage"].includes(id)?id:"samurai";
@@ -895,7 +921,7 @@ function buildLootSource(id,r){
  const offers=Object.entries(stops).filter(([k,node])=>nodes.has(k)&&node.kind==="shop"&&shopStock(r,k).includes(id)).map(([,node])=>node.name);
  const costs=craftable?{dust:artifactMeta[id].dust*2,gold:30}:null;
  const lack=costs?[r.dust<costs.dust?(costs.dust-r.dust)+" оскол.":null,r.gold<costs.gold?(costs.gold-r.gold)+" монет":null].filter(Boolean).join(" и "):"";
- return [sources,offers.length?"В продаже: "+offers.slice(0,2).join("; ")+" · 25 монет за лот.":"",costs?"Ковка: "+costs.dust+" оскол. + "+costs.gold+" монет после первой победы."+(lack?" Сейчас не хватает "+lack+".":""):""].filter(Boolean).join(" ");
+ return [sources,offers.length?"В продаже: "+offers.slice(0,2).join("; ")+" · "+(artifactMeta[id].level===3?55:25)+" монет за лот.":"",costs?"Ковка: "+costs.dust+" оскол. + "+costs.gold+" монет после первой победы."+(lack?" Сейчас не хватает "+lack+".":""):""].filter(Boolean).join(" ");
 }
 function buildAnalysis(r,plan){
  const gear=Object.entries(plan.kit).map(([key,id])=>({key,id,state:buildStatus(r,key,id)}));
@@ -1271,7 +1297,10 @@ function countermeasure(id,r=run){
 }
 function difficulty(id){
  const s=stops[id];
- if(s.kind==="shop"){const extra=shopStock(run,id).at(s.stock.length);return "Перевязка до 35 HP за 15 монет · талисманы по 25"+(extra?" · особый лот: "+gearList[extra].name:"");}
+ if(s.kind==="shop"){
+  const theme=merchantTheme(run,id),stock=shopStock(run,id),extra=stock.at(s.stock.length),epic=stock.find(key=>artifactMeta[key].level===3);
+  return "Перевязка до 35 HP за 15 монет · талисманы по 25"+(extra?" · особый лот: "+gearList[extra].name:"")+(epic?" · реликвия: "+gearList[epic].name+" (55 монет)":"")+(theme?" · "+theme.dust+" оскол. за "+theme.materialPrice:"");
+ }
  if(s.kind==="event")return "Выбор · лечение, монеты или редкий талисман";
  if(s.kind==="chest"){const bonus=cacheBonus(run,id);return gearList[s.reward].name+" · +10 монет"+(bonus?" · запас: "+bonus.label:"");}
  const region=s.region===2,enemyHp=enemyHpFor(id),extra=run.cycle*2+(region?2:0);
@@ -1480,8 +1509,15 @@ function leaveShop(){
 }
 function purchase(id){
  const visit=run.visit,s=stops[visit?.id];
- if(screen!=="shop"||s?.kind!=="shop"||visit.bought||!shopStock(run,visit.id).includes(id)||owns(id)||run.gold<25)return;
- run.gold-=25;grant(id);visit.bought=true;save();shop();campCue("reward","Куплено: "+gearList[id].name);notice("Куплено: "+gearList[id].name);
+ if(screen!=="shop"||s?.kind!=="shop"||visit.bought)return;
+ const offer=merchantOffers(run,visit.id).find(o=>o.id===id);
+ if(!merchantAvailable(run,offer)||run.gold<offer.price)return;
+ const draft=JSON.parse(JSON.stringify(run));draft.gold-=offer.price;
+ let name;
+ if(offer.kind==="dust"){draft.dust+=offer.amount;name=offer.amount+" осколков для кузницы";}
+ else{grant(id,draft);name=gearList[id].name;}
+ draft.visit.bought=true;if(!save(draft)){notice("Покупка не сохранена.");return;}
+ run=draft;shop();campCue("reward","Куплено: "+name);notice("Куплено: "+name);
 }
 function heal(){
  const visit=run.visit;
@@ -1491,12 +1527,21 @@ function heal(){
 }
 function shop(){
  const visit=run.visit,s=stops[visit.id];
- page("shop",s.name,"<p>Одна покупка талисмана и одно лечение за посещение. Монеты копятся только в этом забеге.</p>");
- const offers=document.createElement("div");offers.className="merchant";
- for(const id of shopStock(run,visit.id)){
-  const card=document.createElement("div");card.className="gear-item";artifactInfo(card,id,gearList[id]);
-  if(!s.stock.includes(id)){const special=document.createElement("small");special.textContent="Особый лот этого забега";card.append(special);}
-  card.append(action(owns(id)?"Уже в инвентаре":"Купить за 25",()=>purchase(id),{disabled:visit.bought||owns(id)||run.gold<25}));
+ const theme=merchantTheme(run,visit.id);
+ page("shop",s.name,"<p class='merchant-intro'>"+(theme?theme.name+". ":"")+"Одна покупка товара и одно лечение за посещение. Ассортимент не меняется при перезагрузке.</p><div class='smith-intro'><div class='smith-resource'>Монеты<strong>"+run.gold+"</strong></div><div class='smith-resource'>Осколки<strong>"+run.dust+"</strong></div></div><p class='build-note'>"+(visit.bought?"Покупка использована · перевязка доступна отдельно.":theme?"Выбери талисман, реликвию или запас осколков. Покупка не надевает предмет автоматически.":"Выбери талисман. Покупка не надевает предмет автоматически.")+"</p>");
+ const offers=document.createElement("div");offers.className="merchant merchant-stock";
+ for(const offer of merchantOffers(run,visit.id)){
+  const id=offer.id,card=document.createElement("section");card.className="gear-item";card.dataset.offer=id;
+  if(offer.kind==="artifact"){
+   artifactInfo(card,id,gearList[id]);
+   if(!s.stock.includes(id)){const special=document.createElement("small");special.className="merchant-lot";special.textContent=artifactMeta[id].level===3?"Эпическая реликвия · премиальный лот":"Особый лот этого забега";card.append(special);}
+  }else{
+   const badge=document.createElement("span");badge.className="loot-tier";badge.textContent="Материалы кузницы";card.append(badge);gearInfo(card,"Связка осколков ×"+offer.amount,"Ресурс для ковки талисманов и усиления оружия или брони. Не занимает ячейку экипировки.");
+  }
+  const price=document.createElement("p");price.className="merchant-price";price.textContent=offer.price+" монет";card.append(price);
+  const available=merchantAvailable(run,offer),lack=Math.max(0,offer.price-run.gold);
+  const label=!available?(offer.kind==="artifact"?"Уже в инвентаре":"Запас полон"):visit.bought?"Покупка использована":lack?"Не хватает "+lack:"Купить за "+offer.price;
+  card.append(action(label,()=>purchase(id),{disabled:visit.bought||!available||!!lack}));
   offers.append(card);
  }
  const med=document.createElement("div");med.className="gear-item";gearInfo(med,"Перевязка","Восстанавливает до 35 HP.");

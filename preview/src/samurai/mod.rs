@@ -288,6 +288,35 @@ struct Flight {
     reflected: bool,
     delay: f32,
 }
+// Only a committed melee attack acquires nearby aim. Lock the heading at
+// initiation (including a buffered combo); movement/dodge/parry and far aim
+// retain their existing direction. Never rotate an ongoing attack to chase.
+fn melee_attack_heading(
+    class: FighterClass,
+    pose: Move,
+    just_started: bool,
+    delta: Vec3,
+) -> Option<Vec3> {
+    if matches!(class, FighterClass::Samurai | FighterClass::Barbarian)
+        && matches!(pose, Move::Light(_) | Move::Dash)
+        && just_started
+        && delta.length_squared() < 4.65 * 4.65
+        && delta.length_squared() > 0.0
+    {
+        Some(delta.normalize())
+    } else {
+        None
+    }
+}
+
+fn encounter_approach(queen: bool, ranged: bool) -> f32 {
+    if queen && ranged {
+        1.95
+    } else {
+        1.53
+    }
+}
+
 fn inside(pos: Vec3) -> Vec3 {
     let [x, z] = duel::clamp_arena(pos.x, pos.z);
     Vec3::new(x, 0.0, z)
@@ -614,6 +643,19 @@ fn update_duel(
         arena.facing = heading;
         rotate(&mut player, heading);
     }
+    // This comes after input/linked heading selection, so a failed Q on
+    // cooldown cannot override movement. A queued Light(2/3) may already
+    // be at elapsed zero when this frame begins; it is a fresh swing too.
+    if let Some(heading) = melee_attack_heading(
+        arena.duel.class,
+        arena.duel.player.pose,
+        arena.duel.player.pose != before_action || arena.duel.player.elapsed == 0.0,
+        delta,
+    ) {
+        arena.direction = heading;
+        arena.facing = heading;
+        rotate(&mut player, heading);
+    }
     if magician && arena.duel.player.pose == Move::Heavy && before_action != Move::Heavy {
         arena.player_cast_center = target.translation;
     }
@@ -727,8 +769,8 @@ fn update_duel(
             } else {
                 arena.duel.target.pose = Move::Idle;
             }
-        } else if back.length() > (if arena.duel.queen { 1.95 } else { 1.53 }) {
-            let approach = if arena.duel.queen { 1.95 } else { 1.53 };
+        } else if back.length() > encounter_approach(arena.duel.queen, ranged) {
+            let approach = encounter_approach(arena.duel.queen, ranged);
             target.translation = inside(
                 target.translation
                     + pursuit
@@ -1438,5 +1480,47 @@ fn update_duel(
     }
     if let Some(sound) = king_chain_sound {
         web::duel_sound(sound);
+    }
+}
+
+#[cfg(test)]
+mod melee_heading_tests {
+    use super::*;
+
+    #[test]
+    fn nearby_committed_melee_aim_is_locked_at_each_attack_start() {
+        let side_target = Vec3::new(0.0, 0.0, -2.0);
+        for class in [FighterClass::Samurai, FighterClass::Barbarian] {
+            for pose in [Move::Light(1), Move::Light(2), Move::Light(3), Move::Dash] {
+                assert_eq!(
+                    melee_attack_heading(class, pose, true, side_target),
+                    Some(Vec3::NEG_Z)
+                );
+                assert_eq!(melee_attack_heading(class, pose, false, side_target), None);
+                assert_eq!(
+                    melee_attack_heading(class, pose, true, Vec3::new(0., 0., -5.)),
+                    None
+                );
+                assert_eq!(melee_attack_heading(class, pose, true, Vec3::ZERO), None);
+            }
+            for pose in [Move::Idle, Move::Run, Move::Dodge, Move::Parry, Move::Heavy] {
+                assert_eq!(melee_attack_heading(class, pose, true, side_target), None);
+            }
+        }
+        for class in [FighterClass::Archer, FighterClass::Mage] {
+            assert_eq!(
+                melee_attack_heading(class, Move::Dash, true, side_target),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn queen_stops_within_melee_basic_reach_without_changing_ranged() {
+        assert_eq!(encounter_approach(true, false), 1.53);
+        assert!(encounter_approach(true, false) < 1.72);
+        assert_eq!(encounter_approach(true, true), 1.95);
+        assert_eq!(encounter_approach(false, false), 1.53);
+        assert_eq!(encounter_approach(false, true), 1.53);
     }
 }

@@ -874,6 +874,41 @@ console.log("PASS: verified reward metadata and rare/equip/dismantle feedback, r
 }
 console.log("PASS: 32 seeds span all cache bonuses and rare merchant variants; preview matches actual accrual, no reroll/replay, old fixed saves and NG+/checkpoint preserve contracts");
 
+// Merchant assortment uses actual owned artifacts and existing forge resources.
+// Seed/class/depth profiles cannot be rerolled by changing purse/ownership.
+{
+ const a=setup([]),classes=["samurai","barbarian","archer","mage"],nodes=["road-market","wood-market","black-market","citadel-smith","citadel-supply-rest"];
+ const base={campaign:2,routeVersion:2,routeSeed:"deadbeef",fighter:"samurai",cycle:0,inventory:[],gold:100,dust:10};
+ for(const id of nodes){
+  const variants=new Set();
+  for(const fighter of classes)for(let cycle=0;cycle<5;cycle++)for(let seed=0;seed<8;seed++){
+   const r={...base,fighter,cycle,routeSeed:seed.toString(16).padStart(8,"0")};
+   const stock=call(a,"merchantOffers",r,id),material=stock.find(o=>o.kind==="dust");
+   assert(material.amount>=2&&material.price<=30);assert.equal(new Set(stock.map(o=>o.id)).size,stock.length);
+   assert(stock.every(o=>o.kind==="dust"||o.price===25||o.price===55));
+   assert(!stock.some(o=>["crown","eclipse"].includes(o.id)),"boss rewards stay exclusive");
+   assert.deepEqual(json(stock),json(call(a,"merchantOffers",{...r,inventory:["fang","amber","oath"],gold:0,dust:999},id)));
+   if(id==="road-market")assert(!stock.some(o=>o.price===55));else assert.equal(stock.filter(o=>o.price===55).length,1);
+   variants.add(stock.map(o=>o.id).join(","));
+  }
+  assert(variants.size>1,id+" rotates across seed/class/NG");
+ }
+ assert.equal(new Set(nodes.map(id=>JSON.stringify(call(a,"merchantOffers",base,id)))).size,nodes.length,"merchant profiles are genuinely distinct");
+ const road={...base,path:["forest-track"],wounds:20};
+ const m=setup([[initialV4,JSON.stringify(road)]]);call(m,"enter","road-market");const stock=json(m.value('merchantOffers(run,"road-market")'));
+ const pre=state(m);m.value('globalThis.savedSetter=localStorage.setItem;localStorage.setItem=(k,v)=>{throw Error("quota")}');call(m,"purchase","forge-materials");assert.deepEqual(state(m),pre);m.value('localStorage.setItem=savedSetter');
+ call(m,"purchase","forge-materials");const bought=state(m);assert.equal(bought.gold,85);assert.equal(bought.dust,12);assert(bought.visit.bought);assert.deepEqual(bought.inventory,road.inventory);
+ const resumed=reload(m);assert.deepEqual(json(resumed.value('merchantOffers(run,"road-market")')),stock);call(resumed,"purchase","seal");assert.deepEqual(state(resumed),bought);
+ call(resumed,"heal");const healed=state(resumed);assert.equal(healed.gold,70);assert.equal(healed.wounds,0);assert(healed.visit.healed);call(resumed,"heal");assert.deepEqual(state(resumed),healed);
+ for(const r of [{...road,gold:14},{...road,dust:998}]){const no=setup([[initialV4,JSON.stringify(r)]]);call(no,"enter","road-market");const before=state(no);call(no,"purchase","forge-materials");assert.deepEqual(state(no),before);}
+ const later={...base,path:["north-gate","road-market","marsh-ambush"],inventory:["seal"],equipped:"seal"};
+ const late=setup([[initialV4,JSON.stringify(later)]]);call(late,"enter","wood-market");const epic=late.value('merchantOffers(run,"wood-market").find(o=>o.price===55).id');
+ assert.match(late.value('difficulty("wood-market")'),/55 монет/);call(late,"purchase",epic);assert.equal(state(late).gold,45);assert(state(late).inventory.includes(epic));assert.equal(state(late).equipped,"seal");
+ const broke=setup([[initialV4,JSON.stringify({...later,gold:54})]]);call(broke,"enter","wood-market");const before=state(broke);call(broke,"purchase",epic);assert.deepEqual(state(broke),before);
+ const old=setup([[initialV4,JSON.stringify({...road,routeSeed:null})]]);call(old,"enter","road-market");assert.deepEqual(json(old.value('merchantOffers(run,"road-market")')).map(o=>o.id),["seal","amber"]);const legacy=state(old);call(old,"purchase","forge-materials");assert.deepEqual(state(old),legacy);
+ console.log("PASS: 800 seeded merchant profiles, class/cycle variation, resource cap/affordability, premium relic purchase, one-purchase and separate heal, legacy stock, stable save/reload");
+}
+
 // Eight build guides only preview actual gear/technique/talent identifiers.
 // They never grant loot, change route or spend points; test fixtures represent
 // an already-earned progression state for each class, not played victories.

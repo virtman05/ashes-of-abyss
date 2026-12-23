@@ -115,7 +115,7 @@ function resumeVisit(){if(devMarketNode(run,run.visit?.id)){shop();return;}v3Res
     # Reachable noncombat continuation reuses canonical merchant UI, prices,
     # stock and accounting. Save detached state before the visible receipt.
     s=replace_once(s,'clearVisit();save();returned();','const draft=JSON.parse(JSON.stringify(run));clearVisit(draft);if(!save(draft)){notice("Выход от торговца не сохранён.");return;}run=draft;returned();')
-    s=replace_once(s,'run.gold-=25;grant(id);visit.bought=true;save();shop();campCue("reward","Куплено: "+gearList[id].name);notice("Куплено: "+gearList[id].name);','const draft=JSON.parse(JSON.stringify(run));draft.gold-=25;grant(id,draft);draft.visit.bought=true;if(!save(draft)){notice("Покупка не сохранена.");return;}run=draft;shop();campCue("reward","Куплено: "+gearList[id].name);notice("Куплено: "+gearList[id].name);')
+    # Canonical purchase now saves its detached draft first; no separate V3 mutation.
     s=replace_once(s,'const before=hp(run);run.gold-=15;run.wounds=Math.max(0,run.wounds-35);visit.healed=true;save();shop();','const before=hp(run),draft=JSON.parse(JSON.stringify(run));draft.gold-=15;draft.wounds=Math.max(0,draft.wounds-35);draft.visit.healed=true;if(!save(draft)){notice("Лечение не сохранено.");return;}run=draft;shop();')
     s=block(s,'// V7 codec/transport/settlement bridge intentionally absent. No rewards.','</script></body></html>',adapter)
     return s

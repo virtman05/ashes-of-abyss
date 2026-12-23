@@ -1682,6 +1682,11 @@ pub(super) fn update_view(
     } else if duel.chapter2 && !duel.mini && ongoing == Cue::Ready {
         text = "Цитадель пепла".to_owned();
     }
+    if ongoing == Cue::EliteOpen {
+        if let Some(remaining) = duel.melee_recovery_remaining() {
+            text = format!("Уворот успешен · контратака {:.1} с", remaining);
+        }
+    }
     if arena.campaign && ongoing == Cue::Loss {
         text = "Поражение · забег окончен".to_owned();
     }

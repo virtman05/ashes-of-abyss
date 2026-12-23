@@ -756,12 +756,42 @@ call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"equipment"
 call(ui,"chooseClass","archer");assert.equal(state(ui).weapon,"recurve");
 const beforePreview=state(ui);call(ui,"compareItem","longbow");
 assert.deepEqual(state(ui),beforePreview);assert.equal(ui.el["#compare-equip"].disabled,true);
-assert.deepEqual(json(ui.value('compareStats({...run,weapon:"longbow"}).slice(-5).map(x=>x[1])')),[9,0.34,12,48,14]);
-assert.deepEqual(json(ui.value('compareStats(run).slice(-5).map(x=>x[1])')),[7,0.24,9,43,14]);
+assert.deepEqual(json(ui.value('compareStats({...run,weapon:"longbow"}).slice(-6).map(x=>x[1])')),[9,0.34,12,48,14,14]);
+assert.deepEqual(json(ui.value('compareStats(run).slice(-6).map(x=>x[1])')),[7,0.24,9,43,14,14]);
 call(ui,"setCampPane","talents");assert.equal(ui.value("screen"),"map");
 call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(ui.el["#camp-nav"].hidden,true);
 call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"route");
 console.log("PASS: camp navigation isolated from campaign, preview never saves, Eirin static weapon numbers match Rust, locked confirmation, combat UI lock");
+
+// Damage/radius tradeoff mirrors actual Duel::heavy_damage, e_card_damage,
+// take_player_contact and forged_leading_damage. Forge only applies to
+// leading contact; echo reduces each Eirin wave separately.
+{
+ const key="ashes-harness-run-v4";
+ const archer=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],fighter:"archer",forge:{weapon:{recurve:3,longbow:1}},cards:["echo"]})]]);
+ const before=state(archer),saved=archer.store.get(key);
+ assert.deepEqual(json(archer.value('compareStats(run).slice(-6).map(x=>x[1])')),[7,0.24,15,49,17,11]);
+ assert.deepEqual(json(archer.value('compareStats({...run,weapon:"longbow"}).slice(-6).map(x=>x[1])')),[9,0.34,14,50,13,11]);
+ call(archer,"setCampPane","equipment");call(archer,"compareItem","longbow");
+ assert.equal(archer.el["#compare-equip"].disabled,false);
+ assert.deepEqual(state(archer),before);assert.equal(archer.store.get(key),saved);
+ for(const [fighter,base,alt,wantBase,wantAlt,r0,r1] of [
+  ["samurai","katana","storm",15,12,3.2,3.8],
+  ["barbarian","axe","maul",18,16,3.5,4.1]
+ ]){
+  const fresh=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],fighter})]]);
+  assert.deepEqual(json(fresh.value('compareStats(run).slice(-2).map(x=>x[1])')),[wantBase,r0]);
+  assert.deepEqual(json(fresh.value('compareStats({...run,weapon:'+JSON.stringify(alt)+'}).slice(-2).map(x=>x[1])')),[wantAlt,r1]);
+  const upgraded=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],fighter,forge:{weapon:{[base]:2,[alt]:1}},cards:["echo"]})]]);
+  const snapshot=state(upgraded),serialized=upgraded.store.get(key);
+  assert.deepEqual(json(upgraded.value('compareStats(run).slice(-2).map(x=>x[1])')),[wantBase-3+4,r0]);
+  assert.deepEqual(json(upgraded.value('compareStats({...run,weapon:'+JSON.stringify(alt)+'}).slice(-2).map(x=>x[1])')),[wantAlt-3+2,r1]);
+  call(upgraded,"setCampPane","equipment");call(upgraded,"compareItem",alt);
+  assert.equal(upgraded.el["#compare-equip"].disabled,false);
+  assert.deepEqual(state(upgraded),snapshot);assert.equal(upgraded.store.get(key),serialized);
+ }
+ console.log("PASS: lead/followup Eirin damage, independent per-weapon forge, echo, melee radius/damage tradeoffs and nonmutating comparisons");
+}
 
 // Presentation feedback accompanies committed results only; bridge fixture
 // remains explicitly a route protocol simulation, not actual combat.

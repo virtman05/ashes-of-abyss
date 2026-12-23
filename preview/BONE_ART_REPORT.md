@@ -40,3 +40,8 @@ screenshots on normal Bone Executioner and gated Sweeper; inspect shoulder
 clipping and weapon silhouette in real camera. If geometry visually clips,
 adjust art attachments only, never hitboxes/attacks. This is grounded
 procedural art, not final AAA guarantee.
+
+Actual acc8d38 archive17623288896 rendered redesigned Bone Executioner at
+960×720: broad asymmetric black plates, visible skull/ribs, ragged skirt,
+recognizable horizontal broad blade/haft. Asset rigs loaded, no errors.
+Idle screenshot is not an attack-contact or hardware proof.

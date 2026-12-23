@@ -119,13 +119,13 @@ pub enum EnemyPose {
 
 /// Independent defense pose. Holding/open bodies do not approach or
 /// claim an attack token; their heading remains the actual locked heading.
-/// The standard renderer never receives the development-only ShieldBearer.
+/// Only the explicitly gated armored renderer receives ShieldBearer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
     derive(serde::Serialize, serde::Deserialize)
 )]
-enum ShieldStance {
+pub enum ShieldStance {
     #[default]
     Absent,
     Neutral,
@@ -227,7 +227,10 @@ impl Enemy {
     pub fn recovery_for(self) -> f32 {
         self.recovery_for
     }
-    #[cfg(test)]
+    pub fn shield_stance(self) -> ShieldStance {
+        self.shield
+    }
+
     fn start_shield_guard(&mut self, player: Point) {
         assert_eq!(self.kind, EnemyKind::ShieldBearer);
         assert!(self.alive());
@@ -494,6 +497,16 @@ impl GroupTraining {
                 [EnemyKind::ShieldBearer, EnemyKind::Sweeper],
             )
         })
+    }
+
+    /// One exact class and standard loadout only, no campaign/ultimate/save.
+    pub fn armored_dev_core() -> Self {
+        let mut group = Self::new();
+        let mut shield = Enemy::new(EnemyKind::ShieldBearer, group.enemies[0].position);
+        shield.start_shield_guard(group.player.player_location);
+        group.enemies[0] = shield;
+        group.version = ARMORED_VERSION;
+        group
     }
 
     pub fn new() -> Self {
@@ -2510,6 +2523,57 @@ mod tests {
         assert!(restored.enemies[0].marks.archer_left > 0.);
         assert!(restored.enemies[0].rune.ticks < 3);
         assert_eq!(restored.player.start_hp, 73);
+    }
+
+    #[test]
+    fn armored_dev_real_controller_reaches_guard_window_and_breaks_it() {
+        for heavy in [false, true] {
+            let mut g = GroupTraining::armored_dev_core();
+            let mut pressed = false;
+            let mut confirmed = false;
+            for _ in 0..96 {
+                let delta = sub(g.enemies[0].position, g.player.player_location);
+                let dist = length(delta);
+                let aim = unit(delta);
+                let walk = if dist > 1.3 && !pressed {
+                    aim
+                } else {
+                    [0., 0.]
+                };
+                let keys = if !pressed && walk == [0., 0.] {
+                    pressed = true;
+                    Keys {
+                        light: !heavy,
+                        heavy,
+                        ..Default::default()
+                    }
+                } else {
+                    Keys::default()
+                };
+                g.locomotion(walk != [0., 0.]);
+                g.begin_input(keys, aim);
+                let p = g.controller_position(walk, DT);
+                let ev = g.resolve_after_move(DT, p);
+                if heavy && ev.shield_breaks[0] > 0 {
+                    assert!(ev.hits[0] > 0);
+                    confirmed = true;
+                    break;
+                }
+                if !heavy && ev.shield_blocks[0] > 0 {
+                    assert_eq!(ev.hits[0], 0);
+                    assert_eq!(g.enemies[0].hp, 124);
+                    confirmed = true;
+                    break;
+                }
+            }
+            assert!(
+                confirmed,
+                "real movement from initial spawn did not reach guarded contact; heavy={}",
+                heavy
+            );
+            assert!(!g.player.ultimate_available);
+            assert!(!g.validates_full_training_snapshot());
+        }
     }
 
     fn armored_melee_fixture(build: CuratedGroupBuild) -> GroupTraining {

@@ -10,3 +10,11 @@ Read-only FK audit `audit_run_clip.py` over full animated rig chains, 241 time s
 
 ## Verification
 3 native pure unit tests pass: same 4.65m travel at 60/20 updates produces same seek time, clipped step/zero/attack/restart reset, duration wrapping and invalid coordinate handling. `cargo check --locked --target wasm32-unknown-unknown` passed final isolated source (only preexisting Surface::Metal warning). Browser test `preview/tests/player-gait-browser.cjs` prepared for next exact compiled CI artifact: actual key movement/telemetry, seek log matches measured first step, wall zero-travel visual Idle, actual normal release and dodge cancel. It has NOT yet run on compiled candidate; no pretend actual animation visual proof/phone FPS. No game rules, assets, root or group branch changes, no publication.
+
+Exact actual Chromium: acc8d38, CI51240255390, normal archive17623288896,
+SHA256 5b3a70feb455eb5ea537397b12750ed53b09915d82d637f87b14115b6f80e269.
+Actual arrow-class Run step0.2454m /5.9 = seek0.0416s, play speed0.0;
+actual clamped wall with zero travel triggered visual Idle, actual ordinary
+release and held-attack dodge cancellation passed. No page/HTTP errors.
+This verifies source/runtime displacement clock, not a subjective human
+animation acceptance or physical-device performance measurement.

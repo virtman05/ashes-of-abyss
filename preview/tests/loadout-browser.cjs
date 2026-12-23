@@ -28,7 +28,8 @@ const url=process.env.LOADOUT_URL||'http://127.0.0.1:8265/preview/',save='ashes-
   assert.match(await p.locator('#gear-comparison').innerText(),/7 → 9/);
   assert.match(await p.locator('#gear-comparison').innerText(),/9 → 12/);
   assert.match(await p.locator('#gear-comparison').innerText(),/43 → 48/);
-  assert.match(await p.locator('#gear-comparison').innerText(),/Базовый урон E \(стрела\)\s+14/);
+  assert.match(await p.locator('#gear-comparison').innerText(),/Базовый урон E \(ведущий залп\)\s+14/);
+  assert.match(await p.locator('#gear-comparison').innerText(),/Базовый урон E \(2-й и 3-й залпы\)\s+14/);
   assert(await p.locator('#compare-equip').isEnabled());
   await p.screenshot({path:join(process.env.LOADOUT_SCREENSHOTS||tmpdir(),'a64-loadout-'+w+'x'+h+'.png'),fullPage:true});
   await p.locator('#compare-back').click();assert.equal(await p.locator('#doll-figure').getAttribute('data-preview'),'false');assert.equal(await p.evaluate(k=>localStorage.getItem(k),save),prior);

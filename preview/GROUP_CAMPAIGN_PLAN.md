@@ -281,3 +281,11 @@ V5 armored core legacy ordinary parity: independent 1280 complete normal
 standard/curated group frames plus real movement/contacts/projectile and
 incoming events byte-identical. The next gated renderer, if prepared,
 will be an explicit separate training mode, never a campaign node.
+
+Separate explicit DEV armored flag now has a narrow single-class standard
+Samurai renderer: IronBastion sculpt, mounted shield, actual local Guard/Open
+pose (authored BladeGuard/HeavyRecoil), exact front-sector presentation;
+actual block/break telemetry and sound. `armored` + `ultimate` disallowed,
+standard group unchanged, no campaign or arbitrary loadout query. 202 native,
+216 codec and both WASM checks passed; exact keyboard/visible rig test
+prepared, still pending artifact. No published multiplayer or ranked builds.

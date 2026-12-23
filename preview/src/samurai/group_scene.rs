@@ -7,7 +7,7 @@ mod group_sculpt;
 use super::{
     duel::{
         dodge_heading,
-        group_core::{EnemyKind, EnemyPose, FrameEvents, GroupTraining},
+        group_core::{EnemyKind, EnemyPose, FrameEvents, GroupTraining, ShieldStance},
         Cue, FighterClass, Keys, Move, Shot, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN,
         HEAVY_CONTACT, LIGHT_CONTACT,
     },
@@ -32,7 +32,11 @@ export function requested() {
   const q = new URLSearchParams(location.search);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
-    !q.has('lease') && (!q.has('class') || ['samurai','barbarian','archer','mage'].includes(q.get('class')));
+    !q.has('lease') && (!q.has('armored') || (!q.has('ultimate') && (!q.has('class') || q.get('class')==='samurai'))) &&
+    (!q.has('class') || ['samurai','barbarian','archer','mage'].includes(q.get('class')));
+}
+export function group_armored_requested(){
+  return requested() && new URLSearchParams(location.search).has('armored');
 }
 export function group_ultimate_requested(){
   const q=new URLSearchParams(location.search);return requested()&&q.has("ultimate");
@@ -46,19 +50,20 @@ export function group_controls_ready(){
   const sound=panel.querySelector('#ashes-duel-sound');
   if(sound&&!panel.classList.contains('is-touch')&&!group_ultimate_requested())sound.style.top='95px';
 }
-export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed) {
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady) {
   const statusEl=document.getElementById('ashes-duel-status');
   if(statusEl)statusEl.textContent=status;
   const panel=document.getElementById('ashes-duel-overlay');
   if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);}
   if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
-    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady
   }}));
 }
 "#)]
 extern "C" {
     pub fn requested() -> bool;
     fn group_ultimate_requested() -> bool;
+    fn group_armored_requested() -> bool;
     fn group_controls_ready();
     fn group_status(
         status: &str,
@@ -112,11 +117,20 @@ extern "C" {
         ultimate_x: f32,
         ultimate_z: f32,
         ultimate_elapsed: f32,
+        armored_dev: bool,
+        shield_pose: &str,
+        shield_left: f32,
+        shield_blocks: u8,
+        shield_breaks: u8,
+        shield_socket_ready: bool,
     );
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn requested() -> bool {
     std::env::args().any(|a| a == "--group-training")
+        && (!std::env::args().any(|a| a == "--armored")
+            || (!std::env::args().any(|a| a == "--ultimate")
+                && matches!(web::duel_class().as_str(), "" | "samurai")))
         && matches!(
             web::duel_class().as_str(),
             "" | "samurai" | "barbarian" | "archer" | "mage"
@@ -125,6 +139,10 @@ pub fn requested() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn group_ultimate_requested() -> bool {
     requested() && std::env::args().any(|a| a == "--ultimate")
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_armored_requested() -> bool {
+    requested() && std::env::args().any(|a| a == "--armored")
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_controls_ready() {}
@@ -182,6 +200,12 @@ fn group_status(
     _: f32,
     _: f32,
     _: f32,
+    _: bool,
+    _: &str,
+    _: f32,
+    _: u8,
+    _: u8,
+    _: bool,
 ) {
 }
 
@@ -200,6 +224,7 @@ impl Plugin for GroupScenePlugin {
                     drive,
                     animate,
                     update_visuals,
+                    armored_warning,
                     sync_arrows,
                     mage_fx,
                     ultimate_fx,
@@ -227,12 +252,19 @@ struct GroupArena {
     generation: u64,
     spell_flash: Option<([f32; 2], f32)>,
     ultimate_dev: bool,
+    armored_dev: bool,
+    shield_socket_ready: bool,
 }
 impl Default for GroupArena {
     fn default() -> Self {
         let ultimate_dev = group_ultimate_requested();
+        let armored_dev = group_armored_requested();
         Self {
-            core: selected_core(FighterClass::from_query(&web::duel_class()), ultimate_dev),
+            core: selected_core(
+                FighterClass::from_query(&web::duel_class()),
+                ultimate_dev,
+                armored_dev,
+            ),
             started: false,
             ready: [false; 3],
             model_failed: false,
@@ -247,10 +279,15 @@ impl Default for GroupArena {
             generation: 0,
             spell_flash: None,
             ultimate_dev,
+            armored_dev,
+            shield_socket_ready: false,
         }
     }
 }
-fn selected_core(class: FighterClass, ultimate_dev: bool) -> GroupTraining {
+fn selected_core(class: FighterClass, ultimate_dev: bool, armored_dev: bool) -> GroupTraining {
+    if armored_dev {
+        return GroupTraining::armored_dev_core();
+    }
     let core = if class == FighterClass::Archer {
         GroupTraining::archer_core()
     } else if class == FighterClass::Mage {
@@ -292,6 +329,8 @@ struct Marker(u8);
 struct Threat(u8);
 #[derive(Component)]
 struct SweepPreview;
+#[derive(Component)]
+struct ArmoredWarning;
 #[derive(Component)]
 struct GroupCamera;
 #[derive(Component)]
@@ -363,8 +402,14 @@ fn world_material(
 // This filled fan is the exact mathematical guard contact arc, not a generic
 // line that disagrees with EnemyKind::hits. Wide edge is real danger.
 fn guard_sector() -> Mesh {
-    let radius = EnemyKind::Guard.radius();
-    let half = 0.35_f32.acos();
+    sector_mesh(EnemyKind::Guard.radius(), 0.35)
+}
+fn armored_sector() -> Mesh {
+    // Exact angular boundary; radius is just a short visual floor cue.
+    sector_mesh(1.45, 0.25)
+}
+fn sector_mesh(radius: f32, min_dot: f32) -> Mesh {
+    let half = min_dot.acos();
     let mut positions = vec![[0., 0., 0.]];
     let mut indices = Vec::new();
     for i in 0..=32 {
@@ -535,6 +580,20 @@ fn setup(
         Transform::IDENTITY,
         Visibility::Hidden,
     ));
+    if arena.armored_dev {
+        commands.spawn((
+            ArmoredWarning,
+            Name::new("Shield front defense sector"),
+            Mesh3d(meshes.add(armored_sector())),
+            MeshMaterial3d(world_material(
+                &mut mats,
+                Color::srgba(0.25, 0.62, 1., 0.48),
+                true,
+            )),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+        ));
+    }
     let mage = arena.core.player().class == FighterClass::Mage;
     if mage {
         commands.insert_resource(super::MagicAssets {
@@ -941,6 +1000,12 @@ fn rig_ready(
         return;
     };
     let sculpt = match data.id {
+        1 if arena.armored_dev => Some(group_sculpt::Sculpt::new(
+            group_sculpt::Form::IronBastion,
+            &mut meshes,
+            &mut mats,
+            &assets,
+        )),
         1 => Some(group_sculpt::Sculpt::new(
             group_sculpt::Form::CoffinGuard,
             &mut meshes,
@@ -963,6 +1028,50 @@ fn rig_ready(
             } else if let Ok(name) = names.get(entity) {
                 sculpt.mount(&mut commands, entity, name.as_str());
             }
+        }
+        if data.id == 1
+            && arena.armored_dev
+            && names.get(entity).is_ok_and(|n| n.as_str() == "hand_l")
+        {
+            // Actual animated left-hand socket, not a floating marker.
+            let iron = mats.add(StandardMaterial {
+                base_color: Color::srgb(0.20, 0.27, 0.32),
+                metallic: 0.72,
+                perceptual_roughness: 0.45,
+                ..default()
+            });
+            let rim = mats.add(StandardMaterial {
+                base_color: Color::srgb(0.82, 0.56, 0.19),
+                metallic: 0.65,
+                perceptual_roughness: 0.38,
+                ..default()
+            });
+            let face = commands
+                .spawn((
+                    Name::new("Shield plate on left hand"),
+                    Mesh3d(meshes.add(Cuboid::new(0.62, 0.84, 0.10))),
+                    MeshMaterial3d(iron),
+                    Transform::from_xyz(0., 0.07, 0.14),
+                ))
+                .id();
+            commands.entity(entity).add_child(face);
+            for (x, y, w, h) in [
+                (0., 0.40, 0.65, 0.055),
+                (0., -0.40, 0.65, 0.055),
+                (-0.31, 0., 0.055, 0.80),
+                (0.31, 0., 0.055, 0.80),
+            ] {
+                let edge = commands
+                    .spawn((
+                        Name::new("Shield bronze edge"),
+                        Mesh3d(meshes.add(Cuboid::new(w, h, 0.12))),
+                        MeshMaterial3d(rim.clone()),
+                        Transform::from_xyz(x, y, 0.),
+                    ))
+                    .id();
+                commands.entity(face).add_child(edge);
+            }
+            arena.shield_socket_ready = true;
         }
         if data.id == 0 && arena.core.player().class == FighterClass::Barbarian {
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
@@ -1145,7 +1254,7 @@ fn rig_ready(
         ));
         count += 1;
     }
-    if count == 0 {
+    if count == 0 || (data.id == 1 && arena.armored_dev && !arena.shield_socket_ready) {
         arena.model_failed = true;
         return;
     }
@@ -1219,7 +1328,11 @@ fn drive(
         dodge: keyboard.just_pressed(KeyCode::Space) || has(256),
     };
     if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
-        arena.core = selected_core(arena.core.player().class, arena.ultimate_dev);
+        arena.core = selected_core(
+            arena.core.player().class,
+            arena.ultimate_dev,
+            arena.armored_dev,
+        );
         arena.generation = arena.generation.wrapping_add(1);
         arena.release_position = Vec3::ZERO;
         arena.strafing = false;
@@ -1387,6 +1500,15 @@ fn drive(
     if events.warning.is_some() {
         web::duel_sound("warning");
     }
+    if events.shield_breaks[0] > 0 {
+        arena.message = "Щит разбит · окно контратаки".into();
+        arena.message_left = 1.1;
+        web::duel_sound("parry");
+    } else if events.shield_blocks[0] > 0 {
+        arena.message = "Щит блокирует фронт · E или обойти".into();
+        arena.message_left = 1.1;
+        web::duel_sound("block");
+    }
     if events.hits != [0, 0] {
         for i in 0..2 {
             if events.hits[i] > 0 {
@@ -1400,9 +1522,13 @@ fn drive(
                 "hit-target"
             });
         }
-        arena.message = format!("Урон: Страж {} · Палач {}", events.hits[0], events.hits[1]);
+        if events.shield_breaks[0] == 0 && events.shield_blocks[0] == 0 {
+            arena.message = format!("Урон: Страж {} · Палач {}", events.hits[0], events.hits[1]);
+        }
         arena.message_left = 1.1;
-    } else if events.player_contact.is_some() || events.missed_waves > 0 {
+    } else if events.shield_blocks[0] == 0
+        && (events.player_contact.is_some() || events.missed_waves > 0)
+    {
         arena.message = "Промах".into();
         arena.message_left = 0.6;
         web::duel_sound("miss");
@@ -1570,26 +1696,32 @@ fn animate(
         } else {
             let i = rig.id as usize - 1;
             let e = arena.core.enemies()[i];
-            let (n, at) = if e.kind == EnemyKind::Guard {
+            let (n, at) = if e.kind != EnemyKind::Sweeper {
                 ("CombatSlash1", 0.41)
             } else {
                 ("AxeSlam", 0.596)
             };
-            match e.pose {
-                EnemyPose::Approach => (if arena.moved[i] { "Walk" } else { "Idle" }, true, 0.),
-                EnemyPose::Windup => (n, false, e.elapsed / e.kind.warning() * at),
-                EnemyPose::Recovery if e.recovery_contacted => (
-                    n,
-                    false,
-                    at + (1. - at) * e.elapsed / e.recovery_for().max(0.001),
-                ),
-                EnemyPose::Recovery => (
-                    "HitReaction",
-                    false,
-                    e.elapsed / e.recovery_for().max(0.001),
-                ),
-                EnemyPose::Stagger => ("HeavyRecoil", false, e.elapsed / 0.38),
-                EnemyPose::Down => ("Death", false, 0.92),
+            match (e.pose, e.shield_stance()) {
+                (EnemyPose::Approach, ShieldStance::Guard(_)) => ("BladeGuard", false, 0.46),
+                (EnemyPose::Approach, ShieldStance::Open(left)) => {
+                    ("HeavyRecoil", false, 1. - left / 0.60)
+                }
+                (pose, _) => match pose {
+                    EnemyPose::Approach => (if arena.moved[i] { "Walk" } else { "Idle" }, true, 0.),
+                    EnemyPose::Windup => (n, false, e.elapsed / e.kind.warning() * at),
+                    EnemyPose::Recovery if e.recovery_contacted => (
+                        n,
+                        false,
+                        at + (1. - at) * e.elapsed / e.recovery_for().max(0.001),
+                    ),
+                    EnemyPose::Recovery => (
+                        "HitReaction",
+                        false,
+                        e.elapsed / e.recovery_for().max(0.001),
+                    ),
+                    EnemyPose::Stagger => ("HeavyRecoil", false, e.elapsed / 0.38),
+                    EnemyPose::Down => ("Death", false, 0.92),
+                },
             }
         };
         let (node, asset) = &rig.binding.indices[name];
@@ -1930,6 +2062,25 @@ fn ultimate_fx(
     }
 }
 
+fn armored_warning(
+    arena: Res<GroupArena>,
+    mut warning: Query<(&mut Transform, &mut Visibility), With<ArmoredWarning>>,
+) {
+    if let Ok((mut tr, mut vis)) = warning.get_single_mut() {
+        let e = arena.core.enemies()[0];
+        *vis = if e.alive()
+            && matches!(e.shield_stance(), ShieldStance::Guard(_))
+            && !arena.core.lost()
+        {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        tr.translation = pt(e.position) + Vec3::Y * 0.04;
+        tr.rotation = heading_rotation(e.heading);
+    }
+}
+
 fn update_hud(
     arena: Res<GroupArena>,
     mut stats: Query<(&Stat, &mut Text), (Without<Message>, Without<NativeControls>)>,
@@ -1950,6 +2101,7 @@ fn update_hud(
         let i = id.0 as usize;
         let name = match i {
             0 => player.class.name(),
+            1 if arena.armored_dev => "Бастион",
             1 => "Страж",
             _ => "Палач",
         };
@@ -1974,12 +2126,22 @@ fn update_hud(
         "Победа над обоими · без наград · R заново".into()
     } else if arena.core.lost() {
         "Поражение · R заново".into()
+    } else if !arena.started && arena.armored_dev {
+        "Бастион DEV · фронт заблокирован, E ломает щит".into()
     } else if !arena.started {
         "Тренировка DEV · начни движение или атаку".into()
     } else if warning == Some(0) {
-        "Страж · выпад по сектору · вбок или C".into()
+        if arena.armored_dev {
+            "Бастион · выпад по сектору · вбок или C".into()
+        } else {
+            "Страж · выпад по сектору · вбок или C".into()
+        }
     } else if warning == Some(1) {
         "Палач · круговая атака · выйди или уворот".into()
+    } else if arena.armored_dev && matches!(enemies[0].shield_stance(), ShieldStance::Guard(_)) {
+        "Бастион держит щит · сломай E или обойди".into()
+    } else if arena.armored_dev && matches!(enemies[0].shield_stance(), ShieldStance::Open(_)) {
+        "Щит разбит · окно контратаки".into()
     } else if arena.message_left > 0. {
         arena.message.clone()
     } else if player.class == FighterClass::Mage {
@@ -2098,5 +2260,19 @@ fn update_hud(
         } else {
             0.
         },
+        arena.armored_dev,
+        match enemies[0].shield_stance() {
+            ShieldStance::Absent => "Absent",
+            ShieldStance::Neutral => "Neutral",
+            ShieldStance::Guard(_) => "Guard",
+            ShieldStance::Open(_) => "Open",
+        },
+        match enemies[0].shield_stance() {
+            ShieldStance::Guard(t) | ShieldStance::Open(t) => t,
+            _ => 0.,
+        },
+        arena.events.shield_blocks[0],
+        arena.events.shield_breaks[0],
+        arena.shield_socket_ready,
     );
 }

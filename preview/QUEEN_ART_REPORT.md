@@ -49,3 +49,8 @@ Next actual browser candidate screenshots in normal Queen idle, Seal, Nova,
 Meteor and Lunge; inspect silhouette/frame, robe around animated legs and
 staff ornament under real camera/lighting. No visual acceptance claimed
 until rendered artifact. Queen is original procedural art, not final AAA.
+
+Actual acc8d38 archive17623288896 rendered redesigned Ash Queen at 960×720:
+layered purple robe, gold crown and faceted open scepter distinguish her
+from the old armored humanoid. Rig and textures loaded with no errors.
+Idle screenshot proof; actual active movement follow-up pending.

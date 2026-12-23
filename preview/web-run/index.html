@@ -972,7 +972,7 @@ function renderBuildGuide(){
   line.className="build-stat";label.textContent=name;value.textContent=v+" → "+n;line.append(label,value);preview.append(line);
  }
  const sets=document.createElement("p");sets.className="build-note";sets.textContent="Страж: "+setCount(run,"guard")+"/4 → "+setCount(hypothetical,"guard")+"/4 · Ветер: "+setCount(run,"wind")+"/4 → "+setCount(hypothetical,"wind")+"/4.";
- const detail=document.createElement("small");detail.textContent="Только постоянные показатели с текущими ранами, ковкой выбранных вещей и картами. Ситуационные заряды, криты, таланты и стойка врага не входят в эти числа.";
+ const detail=document.createElement("small");detail.textContent="Постоянные показатели с текущими ранами, ковкой выбранных вещей и картами до брони и сопротивлений цели. Эффекты рун, временные заряды, криты и ситуационные таланты не входят в эти числа.";
  preview.append(sets,detail);root.append(preview);
 }
 
@@ -1527,8 +1527,8 @@ function smith(){
  const upgrades=document.createElement("div");upgrades.className="merchant smith-grid";
  for(const kind of ["weapon","armor"]){
   const rank=rankOf(run,kind),cost=rankCost[rank],card=document.createElement("section");card.className="gear-item";
-  gearInfo(card,equipment[kind][run[kind]].name+" +"+rank,(kind==="weapon"?"Базовый урон попаданий X/Q/E: +"+(rank*2)+" урона. Следующая ступень +2.":"Прямые физические попадания: −"+rank+" урона. Следующая ступень −1.")+" Максимум +3.");
-  const delta=document.createElement("p");delta.className="smith-rank";delta.textContent=cost?(kind==="weapon"?"Бонус X/Q/E: +"+(rank*2)+" → +"+((rank+1)*2):"Защита: −"+rank+" → −"+(rank+1)):"Достигнут максимальный ранг";card.append(delta);
+  gearInfo(card,equipment[kind][run[kind]].name+" +"+rank,(kind==="weapon"?"Бонус к ведущему попаданию X/Q/E: +"+(rank*2)+" урона. Следующая ступень +2."+(run.fighter==="archer"?" Второй и третий залпы E без бонуса ковки.":""):"Прямые физические попадания: −"+rank+" урона. Следующая ступень −1.")+" Максимум +3.");
+  const delta=document.createElement("p");delta.className="smith-rank";delta.textContent=cost?(kind==="weapon"?"Бонус ведущему попаданию X/Q/E: +"+(rank*2)+" → +"+((rank+1)*2):"Защита: −"+rank+" → −"+(rank+1)):"Достигнут максимальный ранг";card.append(delta);
   if(cost&&(run.dust<cost.dust||run.gold<cost.gold)){const lack=document.createElement("small");lack.className="smith-cost";lack.textContent="Не хватает: "+[run.dust<cost.dust?(cost.dust-run.dust)+" оскол.":"",run.gold<cost.gold?(cost.gold-run.gold)+" монет":""].filter(Boolean).join(" и ");card.append(lack);}
   card.append(action(cost?"Усилить до +"+(rank+1)+" · "+cost.dust+" оскол. / "+cost.gold+" монет":"Максимальный ранг",()=>upgrade(kind),{disabled:!cost||run.gold<cost.gold||run.dust<cost.dust}));upgrades.append(card);
  }
@@ -1702,13 +1702,17 @@ function compareStats(r){
   ["Восстановление вынос./с",(r.equipped==="scout"?40:29)+(r.head==="wind"?5:0)+(setCount(r,"wind")>=2?7:0),1],
   ["Снижение прямого урона",(r.armor==="guard"?3:0)+(r.head==="guard"?1:0)+(setCount(r,"guard")>=2?2:0)+(r.cards.includes("shell")?2:0)+rankOf(r,"armor"),1],
   ["Бонус обычного попадания",(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0),1],
-  ["Бонус ковки X / Q / E",rankOf(r,"weapon")*2,1],
+  ["Бонус ковки ведущему попаданию X / Q / E",rankOf(r,"weapon")*2,1],
   ...(["mage","archer"].includes(r.fighter)?[
    ["Дальность выстрела, м",r.weapon==="longbow"?9:r.weapon==="staff"?8:7,1],
    ...(r.fighter==="archer"?[["Натяжение X, с",r.weapon==="longbow"?0.34:0.24,-1]]:[]),
    ["Базовый урон X",Math.max(1,(r.fighter==="mage"?13:r.weapon==="longbow"?12:9)+(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0))+2*rankOf(r,"weapon"),1],
    ["Базовый урон Q",(r.fighter==="mage"?(r.weapon==="orb"?29:34):r.weapon==="longbow"?48:43)+(r.cards.includes("edge")?7:0)+2*rankOf(r,"weapon"),1],
-   ["Базовый урон E"+(r.fighter==="archer"?" (стрела)":""),Math.max(1,(r.fighter==="mage"?(r.weapon==="orb"?13:17):14)-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1]
+   ["Базовый урон E"+(r.fighter==="archer"?" (ведущий залп)":""),Math.max(1,(r.fighter==="mage"?(r.weapon==="orb"?13:17):14)-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1],
+   ...(r.fighter==="archer"?[["Базовый урон E (2-й и 3-й залпы)",14-(r.cards.includes("echo")?3:0),1]]:[])
+  ]:[]),
+  ...(["samurai","barbarian"].includes(r.fighter)?[
+   ["Базовый урон E",Math.max(1,({katana:15,storm:12,axe:18,maul:16})[r.weapon]-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1]
   ]:[]),
   ...(["samurai","barbarian","mage"].includes(r.fighter)?[["Базовый радиус E, м",({storm:3.8,axe:3.5,maul:4.1,orb:4})[r.weapon]||3.2,1]]:[])
  ];
@@ -1745,7 +1749,7 @@ function renderComparison(){
   const a=setCount(run,id),b=setCount(after,id),gain=[2,4].filter(t=>a<t&&b>=t),loss=[2,4].filter(t=>a>=t&&b<t);
   return (i?"Ветер":"Страж")+": "+a+"/4"+(a!==b?" → "+b+"/4":"")+(gain.length?" · включится "+gain.join("/"):loss.length?" · потеря "+loss.join("/"):"");
  }).join(" · ");box.append(sets);
- const note=document.createElement("small");note.textContent="Постоянные показатели экипировки и карт. Без временных зарядов, критов, стойки врага и ситуационных талантов.";box.append(note);
+ const note=document.createElement("small");note.textContent="Показатели экипировки и карт до брони и сопротивлений цели. Без эффектов рун, временных зарядов реликвий, критов и ситуационных талантов. У Эйрин каждое из трёх попаданий E проверяется отдельно.";box.append(note);
  const b=document.querySelector("#compare-equip");
  const available=key==="equipped"?owns(candidate):!!table[candidate]&&unlocked(run,table[candidate]);
  b.disabled=!(canEquip()&&comparison!==null&&candidate!==cur&&available);
@@ -1816,7 +1820,7 @@ function renderLoadout(refocus=""){
    const card=document.createElement("li");card.className="gear-item";
    const available=unlocked(run,piece),selected=run[kind]===id,rank=rankOf(run,kind,id);
    const tag=document.createElement("small");tag.className="loot-tier";tag.textContent=piece.set?"Комплект · "+(piece.set==="guard"?"Страж":"Ветер"):piece.unlock?"Альтернатива":"Стартовое";card.append(tag);
-   const b=gearCard(card,id,piece.name+(rank?" +"+rank:""),piece.effect+(rank?(kind==="weapon"?" Ковка: +"+(rank*2)+" к базовому урону попадания X/Q/E.":" Ковка: −"+rank+" к прямому входящему урону."):""),selected,!available);
+   const b=gearCard(card,id,piece.name+(rank?" +"+rank:""),piece.effect+(rank?(kind==="weapon"?" Ковка: +"+(rank*2)+" к ведущему попаданию X/Q/E."+(run.fighter==="archer"?" Второй и третий залпы E без бонуса ковки.":""):" Ковка: −"+rank+" к прямому входящему урону."):""),selected,!available);
    if(!available){const label=document.createElement("p");label.textContent="Открывается после "+(["нулевого узла","первого узла","второго узла","третьего узла"][piece.unlock]);card.append(label);}
    if(refocus==="slot:"+kind+":"+id)nextFocus=b;
    list.append(card);

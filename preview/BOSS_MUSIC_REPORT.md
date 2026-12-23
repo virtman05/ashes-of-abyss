@@ -6,3 +6,12 @@
 - Deterministic inline Node test: original 51 cue graphs all pass. New music PCM peaks .395/.260, RMS .139/.044; all finite, smooth loop seam derivative; phase gain changes, 1000 identical state calls no source allocations, 24 voice cap independent, master/music toggle, hidden, paused/failed checkpoint, denied autoplay, persisted off, pagehide/disconnect.
 - Isolated WASM cargo check --locked --target wasm32-unknown-unknown pass, only existing Surface::Metal warning.
 - Exact compiled artifact browser test staged at preview/tests/boss-music-browser.cjs; uses legitimate phase-II practice and actual input, observes native AudioBufferSourceNode start/stop and native gain calls, checks music/master toggle. NOT run yet; no live sound review, physical phone performance, real campaign phase transition or subjective music quality claim. Short generated motif is intentionally restrained ambience, not orchestral composition.
+
+Exact compiled Chromium: acc8d38, CI51240255390, normal archive17623288896,
+SHA256 5b3a70feb455eb5ea537397b12750ed53b09915d82d637f87b14115b6f80e269.
+Direct legitimate phase-II practice, real user-event input. Actual two
+16s native AudioBufferSourceNode loops at 12000Hz, gains .20/.12,
+10 actual SFX sources alongside music. Independent music toggle stopped
+loops, persisted off/on and started two updated loops, master sound stopped
+all. No page/asset errors. Actual graph/lifecycle verified, not a live
+subjective listening review or physical phone benchmark.

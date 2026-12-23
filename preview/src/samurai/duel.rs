@@ -501,6 +501,10 @@ pub const DASH_RECHARGE: f32 = 5.0;
 pub const HEAVY_RECHARGE: f32 = 8.0;
 pub const DODGE_COST: f32 = 26.0;
 pub const DODGE_RECHARGE: f32 = 1.8;
+// Rear sector ±60° around the actual target's local -Z direction.
+// This is an attack bearing gate, not an anatomical/extra hitbox.
+pub const BONE_WEAK_BEARING: f32 = -0.5;
+pub const BONE_WEAK_POSTURE: u8 = 20;
 pub const LIGHT_CONTACT: f32 = 0.25;
 pub const HEAVY_CONTACT: f32 = 0.59;
 pub const HEAVY_RADIUS: f32 = 3.20;
@@ -1120,10 +1124,21 @@ enum DamageKind {
 struct Posture {
     strain: u8,
     rest: f32,
+    // 0 inactive, 1 actual Bone recovery armed, 2 directional hit spent.
+    // Older ordinary/legacy saves omit this field and do not manufacture one.
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "Posture::weakpoint_inactive")
+    )]
+    bone_weakpoint: u8,
 }
 impl Posture {
     fn is_empty(&self) -> bool {
-        self.strain == 0 && self.rest == 0.0
+        self.strain == 0 && self.rest == 0.0 && self.bone_weakpoint == 0
+    }
+    #[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
+    fn weakpoint_inactive(state: &u8) -> bool {
+        *state == 0
     }
 }
 
@@ -2720,6 +2735,45 @@ impl Duel {
     /// other boss identities and the group sentinel retain existing rules.
     pub fn posture_enabled(&self) -> bool {
         self.executioner() || self.mini && self.elite && !self.chapter2
+    }
+    /// One directional leading contact can exploit a real Bone recovery.
+    /// A stance-finisher or phase-transition Open is NOT an armed recovery.
+    pub fn bone_weakpoint_available(&self) -> bool {
+        self.executioner()
+            && self.target.pose == Move::Open
+            && self.posture.bone_weakpoint == 1
+            && !self.won
+            && !self.lost
+    }
+    pub fn bone_weakpoint_remaining(&self) -> Option<f32> {
+        self.bone_weakpoint_available()
+            .then(|| (self.target_action_duration() - self.target.elapsed).max(0.0))
+    }
+    pub fn bone_weakpoint_spent(&self) -> bool {
+        self.executioner()
+            && self.target.pose == Move::Open
+            && self.posture.bone_weakpoint == 2
+            && !self.won
+            && !self.lost
+    }
+    fn bone_weakpoint_contact(
+        &self,
+        cue: Cue,
+        incoming: Option<(Shot, f32)>,
+        followup: bool,
+    ) -> bool {
+        if !self.bone_weakpoint_available() || followup {
+            return false;
+        }
+        let bearing = match (cue, incoming) {
+            (Cue::Light(..) | Cue::Dash(_), None) => self.target_bearing,
+            (
+                Cue::Arrow(Shot::Normal | Shot::Pierce, _),
+                Some((Shot::Normal | Shot::Pierce, bearing)),
+            ) => bearing,
+            _ => return false,
+        };
+        bearing <= BONE_WEAK_BEARING
     }
     pub fn posture_value(&self) -> u8 {
         self.posture.strain
@@ -4322,6 +4376,11 @@ impl Duel {
                     if counter {
                         self.riposte_left = 0.0;
                     }
+                    // Only this actual, unblocked leading contact can earn
+                    // the directional weakpoint. Read pose/bearing BEFORE
+                    // phase changes, damage or finisher mutate the target.
+                    let rear_weakpoint =
+                        self.bone_weakpoint_contact(cue, incoming, ranged_followup);
                     let finisher = self.posture_broken() && Self::posture_skill(cue);
                     let damage = if finisher {
                         (u16::from(damage) * 3 / 2).min(255) as u8
@@ -4351,6 +4410,10 @@ impl Duel {
                         self.target_missed = false;
                         outcome = Some(Cue::StanceFinisher(damage));
                     } else {
+                        if rear_weakpoint {
+                            self.posture.bone_weakpoint = 2;
+                            posture_gain = posture_gain.saturating_add(BONE_WEAK_POSTURE);
+                        }
                         posture_gain = posture_gain.saturating_add(chain_posture);
                         if Self::posture_skill(cue) {
                             posture_gain = posture_gain.saturating_add(
@@ -4874,6 +4937,21 @@ impl Duel {
                 // Carry the actual avoided-contact flag through this recovery
                 // (not another attack or an ordinary phase transition).
                 self.target_missed = next == Move::Open && self.target_missed && self.melee_boss();
+                // Arm at a completed enemy attack -> real recovery only.
+                // Countered, phase changes and finisher-generated Open do not
+                // reset/refresh this one opportunity.
+                self.posture.bone_weakpoint = u8::from(
+                    self.executioner()
+                        && next == Move::Open
+                        && matches!(
+                            state,
+                            Move::Cleave
+                                | Move::Windup
+                                | Move::AreaWindup
+                                | Move::Lunge
+                                | Move::CloseSlash(_)
+                        ),
+                );
                 self.target = Action::new(next);
             }
             if self.target.free() && self.mini && self.target_wait <= 0.0 {
@@ -4998,6 +5076,13 @@ impl Duel {
             && self.earn_posture(posture_gain)
         {
             outcome = Some(Cue::StanceBreak);
+        }
+        if self.target.pose != Move::Open
+            || self.boss_phase != phase_before
+            || self.won
+            || self.lost
+        {
+            self.posture.bone_weakpoint = 0;
         }
         if self.player.pose != Move::Heavy {
             self.rage_surge = false;
@@ -9840,6 +9925,10 @@ impl Duel {
             || (!self.hunter_read_enabled() && !self.hunter_read.is_empty())
             || (self.hunter_read.reactive_sweep && self.target.pose != Move::Cleave)
             || ((self.won || self.lost) && !self.hunter_read.is_empty())
+            || self.posture.bone_weakpoint > 2
+            || (self.posture.bone_weakpoint != 0
+                && (!self.executioner() || self.target.pose != Move::Open))
+            || (self.posture.bone_weakpoint == 2 && self.posture.strain < BONE_WEAK_POSTURE)
             || self.posture.strain > 100
             || !(0.0..=4.0).contains(&self.posture.rest)
             || (!self.posture_enabled() && !self.posture.is_empty())
@@ -11339,5 +11428,314 @@ mod telekinetic_tell_tests {
         assert!(d.reflects_arrow(Shot::Normal, 1.));
         assert!(!d.reflects_arrow(Shot::Pierce, 1.));
         assert_eq!(d.reflected_impact(), Some(Cue::Hurt(12)));
+    }
+}
+
+#[cfg(test)]
+mod bone_weakpoint_tests {
+    use super::*;
+    fn bone(class: FighterClass) -> Duel {
+        Duel::new(false).with_mini(true).with_class(class)
+    }
+    fn real_recovery(class: FighterClass) -> Duel {
+        let mut d = bone(class);
+        d.target_wait = 0.;
+        d.tick(0.01, 1.3, 1.);
+        assert_eq!(d.target.pose, Move::Cleave);
+        for _ in 0..100 {
+            d.tick(0.02, 4.0, 1.);
+            if d.bone_weakpoint_available() {
+                return d;
+            }
+        }
+        panic!("real committed Bone attack never recovered");
+    }
+    fn melee_hit(d: &mut Duel, bearing: f32, distance: f32, facing: f32, keys: Keys, contact: f32) {
+        d.target_bearing = bearing;
+        d.input(keys);
+        d.tick(contact + 0.01, distance, facing);
+    }
+    #[test]
+    fn actual_bone_rear_light_uses_geometry_without_damage_bonus_and_once_per_open() {
+        let seed = real_recovery(FighterClass::Samurai);
+        let before = seed.posture_value();
+        let light = Keys {
+            light: true,
+            ..Default::default()
+        };
+        let mut front = seed.clone();
+        melee_hit(&mut front, -0.49, 1.3, 1., light, LIGHT_CONTACT);
+        let mut rear = seed.clone();
+        melee_hit(&mut rear, -0.5, 1.3, 1., light, LIGHT_CONTACT);
+        assert_eq!(rear.target_hp, front.target_hp, "no direct HP bonus");
+        assert!(rear.target_hp < seed.target_hp);
+        assert_eq!(
+            rear.posture_value(),
+            front.posture_value() + BONE_WEAK_POSTURE
+        );
+        assert!(front.bone_weakpoint_available());
+        assert!(rear.bone_weakpoint_spent());
+        assert!(rear.posture_value() >= before + BONE_WEAK_POSTURE);
+        // Next actual directional contact in the same recovery cannot refresh.
+        rear.tick(0.45, 1.3, 1.);
+        front.tick(0.45, 1.3, 1.);
+        let diff = rear.posture_value() - front.posture_value();
+        melee_hit(&mut rear, -1., 1.3, 1., light, LIGHT_CONTACT);
+        melee_hit(&mut front, 1., 1.3, 1., light, LIGHT_CONTACT);
+        assert_eq!(rear.posture_value() - front.posture_value(), diff);
+        for _ in 0..140 {
+            rear.tick(0.02, 4., 1.);
+            if rear.target.pose != Move::Open {
+                break;
+            }
+        }
+        assert!(!rear.bone_weakpoint_available() && !rear.bone_weakpoint_spent());
+        // Next actual committed attack, not a key press or marker timer,
+        // rearms the opportunity only after its true recovery.
+        for _ in 0..100 {
+            rear.tick(0.02, 1.3, 1.);
+            if !rear.target.free() {
+                break;
+            }
+        }
+        assert!(!rear.target.free());
+        assert!(!rear.bone_weakpoint_available());
+        for _ in 0..150 {
+            rear.tick(0.02, 4.0, 1.);
+            if rear.bone_weakpoint_available() {
+                break;
+            }
+        }
+        assert!(rear.bone_weakpoint_available());
+        melee_hit(&mut rear, -1., 1.3, 1., light, LIGHT_CONTACT);
+        assert!(rear.bone_weakpoint_spent() || rear.posture_broken());
+    }
+    #[test]
+    fn actual_q_and_real_projectile_bearing_qualify_but_miss_radial_secondary_do_not() {
+        let seed = real_recovery(FighterClass::Barbarian);
+        let mut q = seed.clone();
+        let mut qfront = seed.clone();
+        let dash = Keys {
+            dash: true,
+            ..Default::default()
+        };
+        melee_hit(&mut q, -1., 1.3, 1., dash, 0.235);
+        melee_hit(&mut qfront, 1., 1.3, 1., dash, 0.235);
+        assert_eq!(q.target_hp, qfront.target_hp);
+        assert_eq!(
+            q.posture_value(),
+            qfront.posture_value() + BONE_WEAK_POSTURE
+        );
+        assert!(q.bone_weakpoint_spent());
+        for (distance, facing) in [(7., 1.), (1.3, -1.)] {
+            let mut d = seed.clone();
+            melee_hit(
+                &mut d,
+                -1.,
+                distance,
+                facing,
+                Keys {
+                    light: true,
+                    ..Default::default()
+                },
+                LIGHT_CONTACT,
+            );
+            assert_eq!(d.target_hp, seed.target_hp);
+            assert!(d.bone_weakpoint_available());
+        }
+        let mut area = seed.clone();
+        melee_hit(
+            &mut area,
+            -1.,
+            1.3,
+            1.,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            HEAVY_CONTACT,
+        );
+        assert!(area.target_hp < seed.target_hp);
+        assert!(area.bone_weakpoint_available());
+        for class in [FighterClass::Archer, FighterClass::Mage] {
+            let seed = real_recovery(class);
+            for shot in [Shot::Normal, Shot::Pierce] {
+                let mut a = seed.clone();
+                let mut b = seed.clone();
+                a.target_bearing = 1.;
+                b.target_bearing = -1.;
+                a.ranged_hit = Some((shot, -0.5));
+                b.ranged_hit = Some((shot, -0.49));
+                a.tick(0.01, 2.4, 1.);
+                b.tick(0.01, 2.4, 1.);
+                assert_eq!(a.target_hp, b.target_hp);
+                assert!(a.target_hp < seed.target_hp);
+                assert_eq!(a.posture_value(), b.posture_value() + BONE_WEAK_POSTURE);
+                assert!(a.bone_weakpoint_spent());
+                assert!(b.bone_weakpoint_available());
+            }
+            // No contact-bearing qualification from current player position,
+            // secondary wave or Venom's real periodic damage.
+            let mut b = seed.clone();
+            b.target_bearing = -1.;
+            b.ranged_hit = Some((Shot::Volley, -1.));
+            b.ranged_followup = true;
+            b.tick(0.01, 2.4, 1.);
+            assert!(b.bone_weakpoint_available());
+            let mut b = bone(class).with_rune(Rune::Venom);
+            b.target_wait = 0.;
+            b.tick(0.01, 1.3, 1.);
+            b.tick(0.8, 4.0, 1.0); // genuine warning progress before Venom hit
+            b.ranged_hit = Some((Shot::Normal, 1.));
+            b.tick(0.01, 4., 1.);
+            assert_eq!(b.rune_ticks, 4);
+            let mut ticked = false;
+            for _ in 0..100 {
+                let hp = b.target_hp;
+                let prior = b.posture_value();
+                b.tick(0.02, 4., 1.);
+                if b.periodic_damage > 0 && b.bone_weakpoint_available() {
+                    assert!(b.target_hp < hp);
+                    assert_eq!(b.posture_value(), prior);
+                    ticked = true;
+                    break;
+                }
+            }
+            assert!(ticked, "actual periodic tick during armed recovery");
+        }
+    }
+    #[test]
+    fn phase_and_finisher_open_never_arm_and_break_clears_actual_recovery() {
+        let mut d = real_recovery(FighterClass::Samurai);
+        d.posture.strain = 90;
+        d.posture.rest = 4.;
+        melee_hit(
+            &mut d,
+            -1.,
+            1.3,
+            1.,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            LIGHT_CONTACT,
+        );
+        assert!(d.posture_broken());
+        assert_eq!(d.posture.bone_weakpoint, 0);
+        // Wait for the actual light recovery, then spend the broken posture.
+        d.tick(0.5, 1.3, 1.);
+        assert!(d.player.free());
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert!(matches!(
+            d.tick(HEAVY_CONTACT + 0.01, 1.3, 1.),
+            Some(Cue::StanceFinisher(_))
+        ));
+        assert_eq!(d.target.pose, Move::Open);
+        assert!(!d.posture_broken());
+        assert!(!d.bone_weakpoint_available() && !d.bone_weakpoint_spent());
+        let mut d = real_recovery(FighterClass::Samurai);
+        d.target_hp = d.enemy_hp_max() * 2 / 3 + 1;
+        melee_hit(
+            &mut d,
+            -1.,
+            1.3,
+            1.,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            LIGHT_CONTACT,
+        );
+        assert_eq!(d.boss_phase, 2);
+        assert_eq!(d.target.pose, Move::Open);
+        assert_eq!(d.posture.bone_weakpoint, 0);
+        let mut d = real_recovery(FighterClass::Samurai);
+        d.target_hp = 1;
+        melee_hit(
+            &mut d,
+            -1.,
+            1.3,
+            1.,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            LIGHT_CONTACT,
+        );
+        assert!(d.won);
+        assert_eq!(d.posture.bone_weakpoint, 0);
+    }
+    #[test]
+    fn actual_ultimate_and_coffin_recovery_do_not_earn_bone_point() {
+        let mut d = real_recovery(FighterClass::Samurai);
+        d.target_bearing = -1.;
+        assert!(d.activate_ultimate([0., 0.]));
+        let hp = d.target_hp;
+        for _ in 0..30 {
+            d.tick(0.02, 1.3, 1.);
+            if d.target_hp < hp {
+                break;
+            }
+        }
+        assert!(d.target_hp < hp);
+        assert!(d.bone_weakpoint_available());
+        let mut coffin = Duel::new(false).with_elite_guard(true).with_mini(true);
+        coffin.target_wait = 0.;
+        coffin.tick(0.01, 1.3, 1.);
+        for _ in 0..100 {
+            coffin.tick(0.02, 4., 1.);
+            if coffin.target.pose == Move::Open {
+                break;
+            }
+        }
+        assert_eq!(coffin.target.pose, Move::Open);
+        assert!(coffin.posture_enabled());
+        assert!(!coffin.bone_weakpoint_available());
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn armed_and_spent_exact_checkpoint_no_replay_and_legacy_omission() {
+        let base = bone(FighterClass::Archer);
+        let mut d = real_recovery(FighterClass::Archer);
+        assert!(d.validates_checkpoint(&base));
+        let raw = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        assert_eq!(raw["posture"]["bone_weakpoint"], 1);
+        let mut resumed: Duel = serde_json::from_value(raw).unwrap();
+        assert!(resumed.validates_checkpoint(&base));
+        for q in [&mut d, &mut resumed] {
+            q.ranged_hit = Some((Shot::Pierce, -1.));
+            q.tick(0.01, 2.2, 1.);
+        }
+        assert!(d.bone_weakpoint_spent());
+        assert_eq!(
+            serde_json::to_value(d.checkpoint_copy()).unwrap(),
+            serde_json::to_value(resumed.checkpoint_copy()).unwrap()
+        );
+        let mut wire = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        assert_eq!(wire["posture"]["bone_weakpoint"], 2);
+        let mut again: Duel = serde_json::from_value(wire.clone()).unwrap();
+        assert!(again.validates_checkpoint(&base));
+        let before = again.posture_value();
+        again.ranged_hit = Some((Shot::Normal, -1.));
+        again.tick(0.01, 2.2, 1.);
+        assert!(again.posture_value() < before + BONE_WEAK_POSTURE);
+        wire["target"]["pose"] = serde_json::json!("Idle");
+        let bad: Duel = serde_json::from_value(wire).unwrap();
+        assert!(!bad.validates_checkpoint(&base));
+        assert!(serde_json::to_value(&base)
+            .unwrap()
+            .get("posture")
+            .is_none());
+        let mut legacy = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        legacy["posture"]
+            .as_object_mut()
+            .unwrap()
+            .remove("bone_weakpoint");
+        let old: Duel = serde_json::from_value(legacy).unwrap();
+        assert!(old.validates_checkpoint(&base));
+        assert!(!old.bone_weakpoint_available());
     }
 }

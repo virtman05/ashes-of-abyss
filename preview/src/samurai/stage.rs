@@ -21,6 +21,7 @@ pub(super) struct AreaRing {
     enemy: bool,
     wave: bool,
     annulus: bool,
+    bone_weakpoint: bool,
 }
 #[derive(Component)]
 pub(super) enum Readout {
@@ -764,6 +765,7 @@ pub(super) fn setup(
                     enemy,
                     wave,
                     annulus: false,
+                    bone_weakpoint: false,
                 },
                 Mesh3d(area_mesh.clone()),
                 MeshMaterial3d(material.clone()),
@@ -778,12 +780,33 @@ pub(super) fn setup(
                 enemy: true,
                 wave: false,
                 annulus: true,
+                bone_weakpoint: false,
             },
             Mesh3d(meshes.add(Torus::new(0.35, 1.0))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: Color::srgba(0.87, 0.27, 1.0, 0.55),
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
+                ..default()
+            })),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    }
+    if arena.duel.executioner() {
+        commands.spawn((
+            AreaRing {
+                enemy: true,
+                wave: false,
+                annulus: false,
+                bone_weakpoint: true,
+            },
+            Mesh3d(meshes.add(bone_weakpoint_mesh())),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::srgba(1.0, 0.79, 0.32, 0.42),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
                 ..default()
             })),
             Transform::default(),
@@ -803,6 +826,38 @@ pub(super) fn setup(
         arena.duel.posture_enabled(),
         &assets.load("fonts/Carlito-Regular.ttf"),
     );
+}
+
+// A direction marker, not a fictional collider. Sector edges share the
+// exact rear-contact dot threshold; actual X/Q reach still belongs to Duel.
+fn bone_weakpoint_mesh() -> Mesh {
+    use bevy::render::{
+        mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology,
+    };
+    let half = (-super::duel::BONE_WEAK_BEARING).acos();
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let segments = 16u32;
+    for i in 0..=segments {
+        let a = -half + 2.0 * half * i as f32 / segments as f32;
+        for radius in [0.88, 2.75] {
+            positions.push([a.sin() * radius, 0., -a.cos() * radius]);
+        }
+        if i < segments {
+            let n = i * 2;
+            indices.extend_from_slice(&[n, n + 1, n + 2, n + 1, n + 3, n + 2]);
+        }
+    }
+    let count = positions.len();
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; count]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.]; count]);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
 }
 
 fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font: &Handle<Font>) {
@@ -1575,6 +1630,21 @@ pub(super) fn update_view(
 
     // Visible exact collision radii, with separate expanding pulse for each area skill.
     for (ring, mut tr, mut visible) in &mut area_rings {
+        if ring.bone_weakpoint {
+            if duel.bone_weakpoint_available() {
+                if let Some((_, target)) = actors.iter().find(|(&a, _)| a == Actor::Target) {
+                    tr.translation = target.translation + Vec3::Y * 0.058;
+                    tr.rotation = target.rotation;
+                    tr.scale = Vec3::ONE;
+                    *visible = Visibility::Inherited;
+                } else {
+                    *visible = Visibility::Hidden;
+                }
+            } else {
+                *visible = Visibility::Hidden;
+            }
+            continue;
+        }
         if ring.annulus {
             let showing = duel.target.pose == Move::Nova
                 && !duel.won
@@ -1970,6 +2040,11 @@ pub(super) fn update_view(
             text = format!("Уворот успешен · контратака {:.1} с", remaining);
         }
     }
+    if matches!(ongoing, Cue::Ready | Cue::EliteOpen | Cue::StalkerOpen) {
+        if let Some(remaining) = duel.bone_weakpoint_remaining() {
+            text = format!("Слабая точка: тыл X/Q · {:.1} с", remaining);
+        }
+    }
     if let Some(remaining) = duel.posture_remaining() {
         text = format!("Стойка сломана · Q/E {:.1} с", remaining);
     }
@@ -2242,6 +2317,22 @@ pub(super) fn update_view(
     } else if !technique.is_empty() {
         build.push_str(" · ");
         build.push_str(&technique);
+    }
+    if duel.bone_weakpoint_available() || duel.bone_weakpoint_spent() {
+        if !build.is_empty() {
+            build.push_str(" · ");
+        }
+        build.push_str(if duel.bone_weakpoint_spent() {
+            "Тыл: +20 стойкости получено"
+        } else {
+            match duel.class {
+                super::duel::FighterClass::Samurai | super::duel::FighterClass::Barbarian => {
+                    "Тыл: удар/рывок +20 стойкости"
+                }
+                super::duel::FighterClass::Archer => "Тыл: стрела/пробой +20 стойкости",
+                super::duel::FighterClass::Mage => "Тыл: искра/копьё +20 стойкости",
+            }
+        });
     }
     let counter = duel.counter_status();
     if !counter.is_empty() {

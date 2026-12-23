@@ -1270,11 +1270,14 @@ pub(super) fn update_meteors(
                 && t <= ENEMY_AREA_CONTACT + 0.13
                 && !d.won
                 && !d.lost;
-            *visibility = if active {
+            visibility.set_if_neq(if active {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
-            };
+            });
+            if !active {
+                continue;
+            }
             let radius = d.enemy_area_radius();
             let extent = radius * (t / ENEMY_AREA_CONTACT).clamp(0.03, 1.0);
             let angle = visual.index as f32 * std::f32::consts::TAU / 3.0;
@@ -1284,22 +1287,30 @@ pub(super) fn update_meteors(
             continue;
         }
         if matches!(visual.kind, MeteorKind::CoreBeacon) {
-            *visibility = if d.king_core && !d.won && !d.lost {
+            let active = d.king_core && !d.won && !d.lost;
+            visibility.set_if_neq(if active {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
-            };
+            });
+            if !active {
+                continue;
+            }
             transform.translation = Vec3::new(d.target_location[0], 0.10, d.target_location[1]);
             transform.scale = Vec3::new(1.15, 0.5, 1.15);
             continue;
         }
         if matches!(visual.kind, MeteorKind::RotPool | MeteorKind::RotPoolRim) {
             let pool = d.rot_pools[visual.index];
-            *visibility = if pool.left > 0.0 && !d.won && !d.lost {
+            let active = pool.left > 0.0 && !d.won && !d.lost;
+            visibility.set_if_neq(if active {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
-            };
+            });
+            if !active {
+                continue;
+            }
             transform.translation = Vec3::new(
                 pool.center[0],
                 0.052 + visual.index as f32 * 0.004,
@@ -1322,7 +1333,7 @@ pub(super) fn update_meteors(
         if rot_warning && d.ground_hazard() != super::duel::GroundHazard::Rot
             || rift && d.ground_hazard() != super::duel::GroundHazard::Rift
         {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
         let start = METEOR_WARN[visual.index];
@@ -1334,7 +1345,7 @@ pub(super) fn update_meteors(
             && t >= start
             && t <= contact + 0.25;
         if !active || center.is_none() {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
         let [x, z] = center.unwrap();
@@ -1342,13 +1353,13 @@ pub(super) fn update_meteors(
         let landed = t >= contact;
         let pulse = ((t - contact) / 0.25).clamp(0.0, 1.0);
         let y = 5.0 * (1.0 - p).powf(1.22) + 0.16;
-        *visibility = Visibility::Inherited;
+        visibility.set_if_neq(Visibility::Inherited);
         match visual.kind {
             MeteorKind::RotWarning | MeteorKind::RotWarningRim => {
                 transform.translation = Vec3::new(x, 0.07 + visual.index as f32 * 0.004, z);
                 transform.scale = Vec3::new(rot, 1.0, rot);
                 if landed {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
             MeteorKind::RotPool
@@ -1387,7 +1398,7 @@ pub(super) fn update_meteors(
                     RIFT_HALF_LENGTH * 2.0,
                 );
                 if (impact && !landed) || (!impact && landed) {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
             MeteorKind::OrbitBand => {
@@ -1398,7 +1409,7 @@ pub(super) fn update_meteors(
                     Vec3::ONE
                 };
                 if landed {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
             MeteorKind::OrbitOuter | MeteorKind::OrbitInner | MeteorKind::OrbitFall => {
@@ -1423,7 +1434,7 @@ pub(super) fn update_meteors(
                 if falling && landed
                     || (visual.index == 1 && matches!(visual.kind, MeteorKind::OrbitInner))
                 {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
             MeteorKind::Ring => {
@@ -1436,7 +1447,7 @@ pub(super) fn update_meteors(
                 transform.translation = Vec3::new(x, 0.042 + 0.004 * visual.index as f32, z);
                 transform.scale = Vec3::new(METEOR_RADIUS, 1.0, METEOR_RADIUS);
                 if landed {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
             MeteorKind::Core => {
@@ -1445,21 +1456,21 @@ pub(super) fn update_meteors(
                     Quat::from_rotation_x(t * 2.7) * Quat::from_rotation_y(t * 2.1);
                 transform.scale = Vec3::splat(0.36);
                 if landed {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
             MeteorKind::Glow => {
                 transform.translation = Vec3::new(x + 0.08, y - 0.08, z + 0.10);
                 transform.scale = Vec3::splat(0.27);
                 if landed {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
             MeteorKind::Trail => {
                 transform.translation = Vec3::new(x, y + 0.48, z);
                 transform.scale = Vec3::new(0.22, 0.78, 0.22);
                 if landed {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
         }
@@ -1618,6 +1629,22 @@ pub(super) fn update_ultimates(
 ) {
     let d = &arena.duel;
     let active = matches!(d.player.pose, Move::Ultimate(_)) && !d.lost && !d.won;
+    // Archer uses this same pool for Q/E charge, but not for idle, movement or X.
+    let charging = d.class == FighterClass::Archer
+        && matches!(d.player.pose, Move::Shoot(Shot::Pierce | Shot::Volley))
+        && !d.lost
+        && !d.won;
+    if !active && !charging {
+        if let Ok((mut lamp, _)) = lighting.get_single_mut() {
+            if lamp.intensity != 0.0 {
+                lamp.intensity = 0.0;
+            }
+        }
+        for (_, _, mut vis) in &mut q {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     let Some((_, player)) = actors.iter().find(|(kind, _)| **kind == Actor::Player) else {
         return;
     };
@@ -1655,33 +1682,37 @@ pub(super) fn update_ultimates(
                 } else {
                     0.0
                 };
-        } else {
+        } else if lamp.intensity != 0.0 {
             lamp.intensity = 0.0;
         }
     }
     for (UltimateVisual(i), mut tr, mut vis) in &mut q {
         if class == FighterClass::Archer {
-            *vis = if !d.lost
-                && !d.won
-                && archer_spectacle(
-                    *i,
-                    &mut tr,
-                    d.player,
-                    bow_pose.release,
-                    target,
-                    impact_radius,
-                ) {
+            // Evaluate in a local copy. Hidden pool entries must not dirty ECS transforms.
+            let mut next = *tr;
+            let showing = archer_spectacle(
+                *i,
+                &mut next,
+                d.player,
+                bow_pose.release,
+                target,
+                impact_radius,
+            );
+            if showing {
+                tr.set_if_neq(next);
+            }
+            vis.set_if_neq(if showing {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
-            };
+            });
             continue;
         }
         if !active || t > duration {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
             continue;
         }
-        *vis = Visibility::Inherited;
+        vis.set_if_neq(Visibility::Inherited);
         tr.rotation = Quat::IDENTITY;
         let phase = (t / duration).clamp(0.0, 1.0);
         let ring = |r: f32| Vec3::new(r, 0.7, r);
@@ -1716,7 +1747,7 @@ pub(super) fn update_ultimates(
                         * Quat::from_rotation_z((n % 3.0 - 1.0) * 0.6);
                     tr.scale = Vec3::new(0.09, 0.10, 1.6 * (1.0 - age / 0.24).max(0.02));
                 } else {
-                    *vis = Visibility::Hidden;
+                    vis.set_if_neq(Visibility::Hidden);
                 }
             }
             FighterClass::Barbarian => {
@@ -1737,7 +1768,7 @@ pub(super) fn update_ultimates(
                     if n < 11.0 {
                         // The contact event emits a single branching ground fracture;
                         // avoid a second set of straight glowing placeholder bars.
-                        *vis = Visibility::Hidden;
+                        vis.set_if_neq(Visibility::Hidden);
                         continue;
                     }
                     tr.translation = center
@@ -1746,7 +1777,7 @@ pub(super) fn update_ultimates(
                     tr.rotation = Quat::from_rotation_y(a) * Quat::from_rotation_z(age * 3.0);
                     tr.scale = Vec3::new(0.24, 0.42, 0.7) * (1.0 - age / 0.56).max(0.03);
                 } else {
-                    *vis = Visibility::Hidden;
+                    vis.set_if_neq(Visibility::Hidden);
                 }
             }
             FighterClass::Archer => unreachable!(),
@@ -1771,7 +1802,7 @@ pub(super) fn update_ultimates(
                     }
                 } else if *i == 2 {
                     if t > 1.34 {
-                        *vis = Visibility::Hidden;
+                        vis.set_if_neq(Visibility::Hidden);
                         continue;
                     }
                     let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
@@ -2040,4 +2071,179 @@ pub(super) fn archer_skill_projectile(
             effects.skill_arrow_material.clone(),
         )
     })
+}
+
+#[cfg(test)]
+mod idle_change_tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Dirty {
+        transforms: usize,
+        visibility: usize,
+        lamps: usize,
+    }
+
+    fn observe_ultimate(
+        transforms: Query<Entity, (With<UltimateVisual>, Changed<Transform>)>,
+        visibility: Query<Entity, (With<UltimateVisual>, Changed<Visibility>)>,
+        lamps: Query<Entity, (With<UltimateLight>, Changed<PointLight>)>,
+        mut dirty: ResMut<Dirty>,
+    ) {
+        dirty.transforms = transforms.iter().count();
+        dirty.visibility = visibility.iter().count();
+        dirty.lamps = lamps.iter().count();
+    }
+
+    fn assert_clean(app: &App) {
+        let d = app.world().resource::<Dirty>();
+        assert_eq!((d.transforms, d.visibility, d.lamps), (0, 0, 0));
+    }
+
+    #[test]
+    fn archer_pool_idle_does_not_dirty_transforms_and_preserves_charge_and_ultimate() {
+        let mut app = App::new();
+        let mut arena = Arena::default();
+        arena.duel = arena.duel.with_class(FighterClass::Archer);
+        app.insert_resource(arena)
+            .insert_resource(crate::bow_visual::BowVisualPose {
+                release: Some(crate::bow_visual::BowReleasePose {
+                    position: Vec3::Y,
+                    orientation: Quat::IDENTITY,
+                }),
+            })
+            .init_resource::<Dirty>()
+            .add_systems(Update, (update_ultimates, observe_ultimate).chain());
+        app.world_mut().spawn((Actor::Player, Transform::IDENTITY));
+        let lamp = app
+            .world_mut()
+            .spawn((
+                UltimateLight,
+                PointLight {
+                    intensity: 0.0,
+                    ..default()
+                },
+                Transform::IDENTITY,
+            ))
+            .id();
+        let pool: Vec<_> = (0..48)
+            .map(|i| {
+                app.world_mut()
+                    .spawn((
+                        UltimateVisual(i),
+                        Transform::from_rotation(Quat::from_rotation_x(0.7)),
+                        Visibility::Hidden,
+                    ))
+                    .id()
+            })
+            .collect();
+        app.update();
+        app.update();
+        assert_clean(&app);
+        assert_eq!(
+            app.world().get::<Transform>(pool[0]).unwrap().rotation,
+            Quat::from_rotation_x(0.7)
+        );
+        // Real authored Q charge path and F path, not a game-rule outcome.
+        for pose in [
+            Move::Shoot(Shot::Pierce),
+            Move::Shoot(Shot::Volley),
+            Move::Ultimate(FighterClass::Archer),
+        ] {
+            {
+                let mut a = app.world_mut().resource_mut::<Arena>();
+                a.duel.player.pose = pose;
+                a.duel.player.elapsed = 0.1;
+            }
+            app.update();
+            assert_eq!(
+                app.world().get::<Visibility>(pool[0]),
+                Some(&Visibility::Inherited)
+            );
+            assert_ne!(
+                app.world().get::<Transform>(pool[0]).unwrap().rotation,
+                Quat::from_rotation_x(0.7)
+            );
+            if matches!(pose, Move::Ultimate(_)) {
+                assert!(app.world().get::<PointLight>(lamp).unwrap().intensity > 0.0);
+            } else {
+                assert_eq!(app.world().get::<PointLight>(lamp).unwrap().intensity, 0.0);
+                assert_eq!(
+                    app.world().get::<Visibility>(pool[47]),
+                    Some(&Visibility::Hidden)
+                );
+            }
+        }
+        app.world_mut().resource_mut::<Arena>().duel.player.pose = Move::Idle;
+        app.update();
+        assert!(pool
+            .iter()
+            .all(|&id| app.world().get::<Visibility>(id) == Some(&Visibility::Hidden)));
+        assert_eq!(app.world().get::<PointLight>(lamp).unwrap().intensity, 0.0);
+        app.update();
+        assert_clean(&app);
+    }
+
+    fn observe_meteors(
+        transforms: Query<Entity, (With<MeteorVisual>, Changed<Transform>)>,
+        visibility: Query<Entity, (With<MeteorVisual>, Changed<Visibility>)>,
+        mut dirty: ResMut<Dirty>,
+    ) {
+        dirty.transforms = transforms.iter().count();
+        dirty.visibility = visibility.iter().count();
+    }
+
+    #[test]
+    fn king_inactive_hazards_do_not_dirty_and_active_roots_are_restored() {
+        let mut app = App::new();
+        let mut arena = Arena::default();
+        arena.duel = arena.duel.with_elite_guard(true).with_boss(true);
+        assert!(arena.duel.is_king());
+        app.insert_resource(arena)
+            .init_resource::<Dirty>()
+            .add_systems(Update, (update_meteors, observe_meteors).chain());
+        let ids: Vec<_> = [
+            MeteorKind::RootSpoke,
+            MeteorKind::CoreBeacon,
+            MeteorKind::RotPool,
+            MeteorKind::RotPoolRim,
+            MeteorKind::RiftStrip,
+        ]
+        .into_iter()
+        .map(|kind| {
+            app.world_mut()
+                .spawn((
+                    MeteorVisual { index: 0, kind },
+                    Transform::IDENTITY,
+                    Visibility::Hidden,
+                ))
+                .id()
+        })
+        .collect();
+        app.update();
+        app.update();
+        assert_clean(&app);
+        {
+            let mut a = app.world_mut().resource_mut::<Arena>();
+            a.duel.target.pose = Move::AreaWindup;
+            a.duel.target.elapsed = ENEMY_AREA_CONTACT * 0.5;
+            a.duel.target_location = [2.0, -3.0];
+        }
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(ids[0]),
+            Some(&Visibility::Inherited)
+        );
+        let root = app.world().get::<Transform>(ids[0]).unwrap();
+        assert_eq!(root.translation, Vec3::new(2.0, 0.08, -3.0));
+        assert!(root.scale.x > 0.0);
+        app.world_mut().resource_mut::<Arena>().duel.target.pose = Move::Idle;
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(ids[0]),
+            Some(&Visibility::Hidden)
+        );
+        app.update();
+        assert_clean(&app);
+    }
 }

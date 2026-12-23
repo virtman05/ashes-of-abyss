@@ -95,6 +95,133 @@ fn armor_block() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
+/// Stylized bone head with a broad brow, narrow cheek and squared rear.
+/// Rigidly skinned by the existing head joint; this is art, not a hitbox.
+fn skull_mesh() -> Mesh {
+    let profiles = [
+        (-0.48, 0.26, 0.30, 0.09),
+        (-0.27, 0.40, 0.40, 0.06),
+        (0.03, 0.48, 0.43, 0.02),
+        (0.31, 0.44, 0.44, -0.02),
+        (0.49, 0.23, 0.29, -0.05),
+    ];
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let point = |ring: usize, k: usize| {
+        let (y, rx, rz, shift) = profiles[ring];
+        let a = TAU * k as f32 / 10.0;
+        Vec3::new(rx * a.sin(), y, shift + rz * a.cos())
+    };
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, outward: Vec3| {
+        if (b - a).cross(c - a).dot(outward) < 0.0 {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+        }
+    };
+    for r in 0..profiles.len() - 1 {
+        for k in 0..10 {
+            let a = point(r, k);
+            let b = point(r, (k + 1) % 10);
+            let c = point(r + 1, (k + 1) % 10);
+            let d = point(r + 1, k);
+            let v = (a + b + c + d) * 0.25;
+            let out = Vec3::new(v.x, 0.0, v.z);
+            tri(a, b, c, out);
+            tri(a, c, d, out);
+        }
+    }
+    for k in 0..10 {
+        for (r, out) in [(0, Vec3::NEG_Y), (profiles.len() - 1, Vec3::Y)] {
+            tri(
+                Vec3::new(0.0, profiles[r].0, profiles[r].3),
+                point(r, k),
+                point(r, (k + 1) % 10),
+                out,
+            );
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
+/// Original broad-bearded executioner's axe, a single low-poly art mesh.
+/// The perimeter wraps halfway around the haft; the blade fills a distinct
+/// silhouette instead of reading as another plain rectangular sword.
+fn executioner_blade() -> Mesh {
+    // yz silhouette ordered around the perimeter; x is thickness.
+    let perimeter = [
+        (-0.25, -0.43),
+        (-0.02, -0.35),
+        (0.14, -0.25),
+        (0.39, -0.48),
+        (0.48, -0.30),
+        (0.53, 0.02),
+        (0.48, 0.34),
+        (0.30, 0.49),
+        (0.07, 0.35),
+        (-0.22, 0.23),
+        (-0.24, 0.02),
+    ];
+    let center = Vec3::new(0.0, 0.10, 0.0);
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3| {
+        if (b - a).cross(c - a).dot(out) < 0.0 {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+        }
+    };
+    let p = |i: usize, sign: f32, inner: bool| {
+        let (y, z) = perimeter[i];
+        let v = Vec3::new(0.0, y, z);
+        let v = if inner {
+            center + (v - center) * 0.77
+        } else {
+            v
+        };
+        Vec3::new(sign * if inner { 0.5 } else { 0.12 }, v.y, v.z)
+    };
+    for k in 0..perimeter.len() {
+        let j = (k + 1) % perimeter.len();
+        for sign in [-1.0, 1.0] {
+            let a = p(k, sign, true);
+            let b = p(j, sign, true);
+            let c = p(j, sign, false);
+            let d = p(k, sign, false);
+            let face = Vec3::X * sign;
+            tri(Vec3::new(sign * 0.5, center.y, center.z), a, b, face);
+            tri(a, b, c, face);
+            tri(a, c, d, face);
+        }
+        let a = p(k, -1.0, false);
+        let b = p(j, -1.0, false);
+        let c = p(j, 1.0, false);
+        let d = p(k, 1.0, false);
+        let v = (a + b + c + d) * 0.25 - center;
+        let out = Vec3::new(0.0, v.y, v.z);
+        tri(a, b, c, out);
+        tri(a, c, d, out);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Form {
     RotKing,
@@ -137,6 +264,8 @@ impl Form {
 pub(super) struct Sculpt {
     f: Form,
     box_mesh: Handle<Mesh>,
+    skull: Handle<Mesh>,
+    executioner: Handle<Mesh>,
     ball: Handle<Mesh>,
     cylinder: Handle<Mesh>,
     cone: Handle<Mesh>,
@@ -219,6 +348,8 @@ impl Sculpt {
         Self {
             f,
             box_mesh: meshes.add(armor_block()),
+            skull: meshes.add(skull_mesh()),
+            executioner: meshes.add(executioner_blade()),
             ball: meshes.add(Sphere::new(0.5).mesh().uv(10, 6)),
             cylinder: meshes.add(Cylinder::new(0.5, 1.).mesh().resolution(8)),
             cone: meshes.add(
@@ -308,7 +439,7 @@ impl Sculpt {
                     if bone || f == Form::GreyHunter {
                         add(
                             "Skull cranium",
-                            o,
+                            &self.skull,
                             bone_surface,
                             v(0., 0.07, 0.015),
                             v(0.26, 0.25, 0.23),
@@ -337,6 +468,24 @@ impl Sculpt {
                                 glow,
                                 v(s * 0.058, 0.07, 0.14),
                                 v(0.026, 0.027, 0.025),
+                                id,
+                            );
+                        }
+                        if bone {
+                            add(
+                                "Nasal aperture",
+                                t,
+                                dark,
+                                v(0., 0.014, 0.126),
+                                v(0.041, 0.055, 0.027),
+                                Quat::from_rotation_z(std::f32::consts::PI),
+                            );
+                            add(
+                                "Fractured jaw seam",
+                                b,
+                                dark,
+                                v(0., -0.052, 0.151),
+                                v(0.11, 0.012, 0.019),
                                 id,
                             );
                         }
@@ -827,6 +976,15 @@ impl Sculpt {
                                 trim,
                                 v(0., 0.04, 0.23),
                                 v(0.14, 0.48, 0.085),
+                                id,
+                            );
+                        } else if bone {
+                            add(
+                                "Curved executioner blade",
+                                &self.executioner,
+                                trim,
+                                v(0., 0.18, length * 0.81),
+                                v(0.12, 0.80, 0.59),
                                 id,
                             );
                         } else {

@@ -45,6 +45,10 @@ const rects=async p=>p.evaluate(()=>{
   await summary.click();assert.equal(await readout.isVisible(),true);assert.deepEqual((await rects(p)).overlaps,[]);
   assert(await readout.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'readout text fits its summary');
   await samples(12,0.1);assert.equal(await readout.textContent(),'10 FPS · 100мс');
+  await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await samples(2,0.794);assert.equal(await readout.textContent(),'1.3 FPS · 794мс');assert(await readout.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'slow renderer timing still fits');
+  await p.evaluate(()=>{controls.duel_ultimate_hud(0);window.__ultimateMutations=0;new MutationObserver(records=>window.__ultimateMutations+=records.length).observe(document.querySelector('#ashes-ultimate'),{attributes:true,childList:true,subtree:true});});
+  await p.evaluate(()=>{for(let i=0;i<60;i++)controls.duel_ultimate_hud(0);});assert.equal(await p.evaluate(()=>window.__ultimateMutations),0,'60 unchanged ultimate updates should not dirty DOM');
+  await p.evaluate(()=>controls.duel_ultimate_hud(2));assert(await p.evaluate(()=>window.__ultimateMutations)>0);assert.equal(await p.locator('#ashes-ultimate').getAttribute('data-ready'),'false');assert.match(await p.locator('#ashes-ultimate').innerText(),/Откат: 1 бой/);
   await p.screenshot({path:join(tmpdir(),'a64-frame-fixture-'+w+'x'+h+'.png')});
   await p.reload();await p.waitForFunction(()=>window.__ready);assert.equal(await readout.isVisible(),true);assert.equal(await readout.textContent(),'Измерение…');
   await summary.click();assert.equal(await toggle.isChecked(),true);await toggle.uncheck();await summary.click();
@@ -54,6 +58,9 @@ const rects=async p=>p.evaluate(()=>{
   await p.goto(url+'?group-training&samurai');await p.waitForFunction(()=>window.__ready);await summary.click();
   const unavailable=p.getByLabel('FPS недоступен в групповой тренировке');assert.equal(await unavailable.isDisabled(),true);assert.equal(await readout.isVisible(),false);
   assert.equal(await p.evaluate(()=>localStorage.getItem('ashes-duel-frame-readout-v1')),'on','group training never changes saved preference');
+  await p.goto(url+'?samurai&class=mage');await p.waitForFunction(()=>window.__ready);
+  await p.evaluate(()=>{window.__manaMutations=0;new MutationObserver(records=>window.__manaMutations+=records.length).observe(document.querySelector('#ashes-duel-mana'),{attributes:true});for(let i=0;i<60;i++)controls.duel_hud(.75,1,1,1,30,1,50);});assert.equal(await p.evaluate(()=>window.__manaMutations),0,'60 unchanged mana meter updates should not dirty DOM');
+  await p.evaluate(()=>controls.duel_hud(.75,1,1,1,30,1,49));assert(await p.evaluate(()=>window.__manaMutations)>0);assert.equal(await p.locator('#ashes-duel-mana').evaluate(e=>e.value),49);
   assert.deepEqual(errors,[]);await c.close();
   console.log('PASS synthetic frame timing UI',w,h,'off by default, sample averaging, retained preference, no collision, gated group disabled');
  }

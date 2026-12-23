@@ -1,9 +1,9 @@
 //! Two-enemy migration core, not a shipped arena. No second player/Duel is
-//! created. The one standard melee fighter uses the exact existing input, contact and
+//! created. The one standard fighter uses the existing input, contact and
 //! cooldown clock; separate enemy records own only their own geometry/HP/AI.
 //! This feature stays out of normal builds and is not connected to rewards,
-//! the map, projectiles, equipment, talents or campaign saves.
-// The feature is intentionally not called by Bevy until the migration is done.
+//! the map, equipment, talents or campaign saves. Archer flights are core-only.
+// Bevy exposes only gated standard melee training.
 #![cfg_attr(not(test), allow(dead_code))]
 use super::*;
 
@@ -168,8 +168,48 @@ pub struct FrameEvents {
     pub player_contact: Option<PlayerContact>,
     pub incoming: Option<EnemyContact>,
     pub warning: Option<usize>,
+    pub release: Option<(u64, Shot)>,
+    pub impacts: Vec<(u64, usize, u16)>,
+    pub missed_waves: u8,
+    pub release_missing: bool,
 }
 
+/// One rendered arrow. Siblings in a wave share a single damage budget.
+#[derive(Clone, Copy, Debug)]
+pub struct ArrowFlight {
+    pub index: u8,
+    pub position: Point,
+    pub heading: Point,
+    pub remaining: f32,
+}
+#[derive(Clone, Debug)]
+pub struct ArrowWave {
+    pub id: u64,
+    pub shot: Shot,
+    pub linked: bool,
+    pub followup: bool,
+    pub arrows: Vec<ArrowFlight>,
+}
+
+fn rotate_heading(dir: Point, angle: f32) -> Point {
+    let (sin, cos) = angle.sin_cos();
+    [dir[0] * cos + dir[1] * sin, dir[1] * cos - dir[0] * sin]
+}
+/// Exact earliest entry along a swept segment that has already intersected the
+/// shared production circle predicate. The start-inside case is zero.
+fn entry_distance(from: Point, to: Point, center: Point, radius: f32) -> Option<f32> {
+    if !arrow_intersects(from, to, center, radius) {
+        return None;
+    }
+    let d = sub(center, from);
+    if length(d) <= radius {
+        return Some(0.);
+    }
+    let heading = unit(sub(to, from));
+    let along = dot(d, heading);
+    let cross_sq = (dot(d, d) - along * along).max(0.);
+    Some((along - (radius * radius - cross_sq).max(0.).sqrt()).max(0.))
+}
 /// Training-only, pure simulation. The Duel subobject is the existing player
 /// engine adapter, never ticked as an autonomous duel. Its legacy target
 /// remains an inert compatibility sentinel (not one of these two enemies).
@@ -188,6 +228,11 @@ pub struct GroupTraining {
     active: Option<usize>,
     next_attacker: usize,
     grace: f32,
+    // Not serializable: current group training checkpoints are melee-only.
+    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
+    flights: Vec<ArrowWave>,
+    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
+    next_wave: u64,
 }
 impl Default for GroupTraining {
     fn default() -> Self {
@@ -207,9 +252,18 @@ impl GroupTraining {
         if !matches!(class, FighterClass::Samurai | FighterClass::Barbarian) {
             return None;
         }
+        Some(Self::new_class(class))
+    }
+
+    /// Archer simulation development only. No renderer or save entry.
+    pub fn archer_core() -> Self {
+        Self::new_class(FighterClass::Archer)
+    }
+
+    fn new_class(class: FighterClass) -> Self {
         let mut player = Self::base_player().with_class(class);
         player.player_location = [0.0, 3.8];
-        Some(Self {
+        Self {
             version: VERSION,
             player,
             facing: [0., -1.],
@@ -220,11 +274,16 @@ impl GroupTraining {
             active: None,
             next_attacker: 0,
             grace: 0.45,
-        })
+            flights: Vec::new(),
+            next_wave: 0,
+        }
     }
 
     pub fn player(&self) -> &Duel {
         &self.player
+    }
+    pub fn flights(&self) -> &[ArrowWave] {
+        &self.flights
     }
     pub fn enemies(&self) -> &[Enemy; 2] {
         &self.enemies
@@ -282,7 +341,23 @@ impl GroupTraining {
         let a = self.player.player;
         let dir = self.facing;
         let step = match a.pose {
-            Move::Idle | Move::Walk | Move::Run => mul(walk, 4.65 * dt),
+            Move::Idle | Move::Walk | Move::Run => mul(
+                walk,
+                (if self.player.class == FighterClass::Archer {
+                    5.3
+                } else {
+                    4.65
+                }) * dt,
+            ),
+            Move::Shoot(shot) if self.player.class == FighterClass::Archer => mul(
+                walk,
+                match shot {
+                    Shot::Normal => 3.9,
+                    Shot::Pierce => 2.7,
+                    Shot::Volley => 3.2,
+                } * dt,
+            ),
+            Move::Backstep if a.elapsed < 0.32 => mul(dir, -2.1 / 0.32 * dt.min(0.32 - a.elapsed)),
             Move::Dodge if a.elapsed < DODGE_MOVEMENT => mul(
                 dir,
                 roll_distance(a.elapsed + dt) - roll_distance(a.elapsed),
@@ -323,6 +398,17 @@ impl GroupTraining {
     /// One authoritative clock/contact update after the real controller has
     /// moved the player root. The adapter calls begin_input then this once.
     pub fn resolve_after_move(&mut self, dt: f32, position: Point) -> FrameEvents {
+        self.resolve_after_move_with_release(dt, position, None)
+    }
+
+    /// The future renderer must supply the actual nock projected to arena XZ
+    /// on release frames. No synthetic fallback projectile for missing nock.
+    pub fn resolve_after_move_with_release(
+        &mut self,
+        dt: f32,
+        position: Point,
+        nock: Option<Point>,
+    ) -> FrameEvents {
         let mut events = FrameEvents::default();
         if self.won() || self.lost() || !dt.is_finite() || dt <= 0.0 || !point_valid(position) {
             return events;
@@ -331,8 +417,12 @@ impl GroupTraining {
         self.player.player_location = position;
         self.player.tick_player_timers(dt);
         self.player.advance_player_action(dt);
+        let release_action = self.player.player;
         self.grace = (self.grace - dt).max(0.0);
         self.advance_approach(dt);
+        if self.player.class == FighterClass::Archer {
+            self.advance_flights(dt, &mut events);
+        }
 
         // A single call consumes the real ContactDone bit. X and Q choose one
         // qualified opponent; E checks all actual positions independently.
@@ -391,9 +481,115 @@ impl GroupTraining {
             }
         }
         if !self.won() && !self.lost() {
+            if let Some(shot) = self.player.released_shot.take() {
+                if self.player.class == FighterClass::Archer {
+                    self.launch_wave(shot, release_action, nock, &mut events);
+                }
+            }
             self.player.finish_player_action();
         }
+        if self.won() || self.lost() {
+            self.flights.clear();
+            self.player.released_shot = None;
+        }
         events
+    }
+
+    fn launch_wave(
+        &mut self,
+        shot: Shot,
+        action: Action,
+        nock: Option<Point>,
+        events: &mut FrameEvents,
+    ) {
+        let Some(nock) = nock.filter(|p| {
+            projectile_in_arena(p[0], p[1]) && length(sub(*p, self.player.player_location)) <= 1.5
+        }) else {
+            // Real asset not ready or no socket: consume release, do not fake a hit.
+            events.release_missing = true;
+            return;
+        };
+        let direction = self
+            .enemies
+            .iter()
+            .filter(|e| e.alive())
+            .min_by(|a, b| length(sub(a.position, nock)).total_cmp(&length(sub(b.position, nock))))
+            .map(|e| unit(sub(e.position, nock)))
+            .unwrap_or(self.facing);
+        if direction == [0., 0.] {
+            events.release_missing = true;
+            return;
+        }
+        self.next_wave += 1;
+        let id = self.next_wave;
+        self.flights.push(ArrowWave {
+            id,
+            shot,
+            linked: action.linked,
+            followup: shot == Shot::Volley && action.volley_waves > 1,
+            arrows: action
+                .projectile_angles(shot)
+                .iter()
+                .enumerate()
+                .map(|(index, &angle)| ArrowFlight {
+                    index: index as u8,
+                    position: nock,
+                    heading: rotate_heading(direction, angle),
+                    remaining: self.player.shot_range(),
+                })
+                .collect(),
+        });
+        events.release = Some((id, shot));
+    }
+
+    fn advance_flights(&mut self, dt: f32, events: &mut FrameEvents) {
+        // Each wave can hit one nearest actual body; never damage per sibling.
+        // Process stable launch order even if several waves contact this frame.
+        for mut wave in std::mem::take(&mut self.flights) {
+            let mut first: Option<(f32, usize, usize)> = None;
+            for (j, a) in wave.arrows.iter_mut().enumerate() {
+                let travel = (22. * dt).min(a.remaining);
+                let next = add(a.position, mul(a.heading, travel));
+                for (i, e) in self.enemies.iter().enumerate().filter(|(_, e)| e.alive()) {
+                    if let Some(at) = entry_distance(a.position, next, e.position, 0.44) {
+                        let candidate = (at, j, i);
+                        if first.is_none_or(|old| candidate < old) {
+                            first = Some(candidate);
+                        }
+                    }
+                }
+                a.position = next;
+                a.remaining -= travel;
+            }
+            if let Some((_, j, i)) = first {
+                let bearing = dot(self.enemies[i].heading, mul(wave.arrows[j].heading, -1.));
+                let mut contact = self
+                    .player
+                    .take_player_contact(Some((wave.shot, bearing)), wave.followup)
+                    .unwrap();
+                if !wave.followup {
+                    contact.damage = contact
+                        .damage
+                        .saturating_add(self.player.archer_combo_hit(contact.cue, wave.linked));
+                }
+                contact.cue = Cue::Arrow(wave.shot, contact.damage);
+                let damage = self.damage_enemy(i, contact);
+                events.hits[i] = events.hits[i].saturating_add(damage);
+                events.impacts.push((wave.id, i, damage));
+                events.player_contact = Some(contact);
+                self.player.signal(contact.cue);
+            } else {
+                wave.arrows.retain(|a| {
+                    a.remaining > 0. && projectile_in_arena(a.position[0], a.position[1])
+                });
+                if wave.arrows.is_empty() {
+                    events.missed_waves = events.missed_waves.saturating_add(1);
+                    self.player.signal(Cue::Miss);
+                } else {
+                    self.flights.push(wave);
+                }
+            }
+        }
     }
 
     fn release_token(&mut self) {
@@ -411,7 +607,9 @@ impl GroupTraining {
             if token {
                 self.release_token();
             }
-        } else if e.pose == EnemyPose::Windup && matches!(contact.cue, Cue::Heavy(_)) {
+        } else if e.pose == EnemyPose::Windup
+            && matches!(contact.cue, Cue::Heavy(_) | Cue::Arrow(Shot::Pierce, _))
+        {
             // A committed ordinary jab is not stunlocked by repeated X.
             // A correctly timed E interrupts the warning but still enforces
             // the encounter recovery window before any other enemy attacks.
@@ -500,6 +698,8 @@ impl GroupTraining {
             let p = self.player.player_location;
             let cue = if !kind.hits(origin, heading, p) {
                 Cue::AreaBlast
+            } else if kind == EnemyKind::Guard && self.player.precise_backstep() {
+                Cue::DodgeAvoided
             } else if self.player.player.pose == Move::Dodge
                 && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.player.elapsed)
             {
@@ -557,6 +757,7 @@ impl GroupTraining {
                 });
                 self.player.buffered = false;
                 self.player.break_flow();
+                self.player.archer_focus_hits = 0;
                 if self.player.lost {
                     Cue::Loss
                 } else {
@@ -660,6 +861,218 @@ mod tests {
         for _ in 0..n {
             g.step(DT, Keys::default(), P, FORWARD);
         }
+    }
+
+    fn archer_fixture() -> GroupTraining {
+        let mut g = GroupTraining::archer_core();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -5.0];
+        g.enemies[1].position = [4., -6.0];
+        g.grace = HANDOFF_GRACE;
+        g
+    }
+    fn ranged_frame(g: &mut GroupTraining, keys: Keys, nock: Option<Point>) -> FrameEvents {
+        g.begin_input(keys, FORWARD);
+        g.resolve_after_move_with_release(DT, P, nock)
+    }
+    #[test]
+    fn archer_actual_release_then_swept_hit_not_instant_and_cancel() {
+        let mut g = archer_fixture();
+        assert_eq!(g.player.max_hp(), 90);
+        assert!(!g.validates_training_snapshot()); // intentionally gated off
+        let mut release = 0;
+        for i in 0..10 {
+            let e = ranged_frame(
+                &mut g,
+                Keys {
+                    light: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if e.release.is_some() {
+                release += 1;
+                assert_eq!(e.hits, [0, 0]);
+                assert_eq!(g.flights.len(), 1);
+                assert_eq!(g.flights[0].arrows[0].position, P);
+            }
+            if release == 0 {
+                assert_eq!(e.hits, [0, 0]);
+            }
+        }
+        assert_eq!(release, 1);
+        assert_eq!(g.enemies[0].hp, 87);
+        assert_eq!(g.enemies[1].hp, 112);
+        assert_eq!(g.player.archer_focus_hits, 1);
+        let mut g = archer_fixture();
+        ranged_frame(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            Some(P),
+        );
+        for _ in 0..8 {
+            let e = ranged_frame(
+                &mut g,
+                Keys {
+                    light: true,
+                    dodge: true,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            assert!(e.release.is_none());
+            assert_eq!(e.hits, [0, 0]);
+        }
+        assert!(g.flights.is_empty());
+        assert_eq!(g.player.dodge_left > 0., true);
+    }
+
+    #[test]
+    fn archer_q_and_c_use_actual_costs_release_and_movement() {
+        let mut g = archer_fixture();
+        let mut first_release = None;
+        let mut hits = 0;
+        for i in 0..28 {
+            let e = ranged_frame(
+                &mut g,
+                Keys {
+                    dash: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if let Some((_, shot)) = e.release {
+                assert_eq!(shot, Shot::Pierce);
+                assert_eq!(e.hits, [0, 0]);
+                first_release = Some(g.player.combat_time);
+            }
+            hits += e.hits[0];
+        }
+        let release = first_release.unwrap();
+        assert!((0.62..=0.67).contains(&release));
+        assert_eq!(hits, 43);
+        assert!(g.player.dash_left > 5.);
+        let mut g = archer_fixture();
+        assert!(g.begin_input(
+            Keys {
+                parry: true,
+                ..Default::default()
+            },
+            FORWARD
+        ));
+        assert_eq!(g.player.player.pose, Move::Backstep);
+        assert_eq!(g.player.parry_left, 4.);
+        for _ in 0..8 {
+            let next = g.controller_position([0., 0.], DT);
+            g.resolve_after_move_with_release(DT, next, Some(next));
+        }
+        assert!((g.player.player_location[1] - 2.1).abs() < 0.001);
+        assert!(g.player.parry_left > 3.5);
+    }
+
+    #[test]
+    fn archer_three_real_volley_waves_each_have_one_hit_budget() {
+        let mut g = archer_fixture();
+        let mut ids = Vec::new();
+        let mut impacts = Vec::new();
+        for i in 0..45 {
+            let e = ranged_frame(
+                &mut g,
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if let Some((id, shot)) = e.release {
+                assert_eq!(shot, Shot::Volley);
+                assert_eq!(g.flights.last().unwrap().arrows.len(), 3);
+                ids.push(id);
+            }
+            impacts.extend(e.impacts);
+        }
+        assert_eq!(ids, vec![1, 2, 3]);
+        assert_eq!(impacts.len(), 3);
+        assert!(impacts.iter().all(|(_, _, d)| *d == 14));
+        assert_eq!(g.enemies.iter().map(|e| e.hp).sum::<u16>(), 166);
+        assert!(g.player.heavy_left > 5.);
+    }
+
+    #[test]
+    fn archer_missing_nock_no_phantom_arrow_and_miss_expires() {
+        let mut g = archer_fixture();
+        let mut missing = 0;
+        for i in 0..15 {
+            let e = ranged_frame(
+                &mut g,
+                Keys {
+                    light: i == 0,
+                    ..Default::default()
+                },
+                None,
+            );
+            missing += usize::from(e.release_missing);
+            assert!(e.release.is_none() && e.impacts.is_empty());
+        }
+        assert_eq!(missing, 1);
+        assert_eq!(g.enemies[0].hp, 96);
+        // Geometric unit fixture: enemy has crossed out of the committed line
+        // after release. Locked heading must not follow it.
+        let mut g = archer_fixture();
+        for i in 0..15 {
+            let e = ranged_frame(
+                &mut g,
+                Keys {
+                    light: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if e.release.is_some() {
+                break;
+            }
+        }
+        g.enemies[0].position = [-4., -5.];
+        g.enemies[1].position = [4., -6.];
+        let mut misses = 0;
+        for _ in 0..8 {
+            let e = ranged_frame(&mut g, Keys::default(), Some(P));
+            misses += e.missed_waves;
+            assert!(e.impacts.is_empty());
+        }
+        assert_eq!(misses, 1);
+        assert!(g.flights.is_empty());
+    }
+
+    #[test]
+    fn group_arrow_first_circle_entry_not_index_or_duplicate_siblings() {
+        assert!((entry_distance(P, [0., -6.], [0., -3.], 0.44).unwrap() - 2.56).abs() < 0.001);
+        assert!(entry_distance(P, [0., -6.], [0.6, -3.], 0.44).is_none());
+        let mut g = archer_fixture();
+        // Sweep across two collinear enemies: nearer stable ID 1, not ID 0.
+        g.enemies[0].position = [0., -4.0];
+        g.enemies[1].position = [0., -2.6];
+        let a = ArrowFlight {
+            index: 0,
+            position: [0., -1.6],
+            heading: FORWARD,
+            remaining: 7.,
+        };
+        g.flights.push(ArrowWave {
+            id: 1,
+            shot: Shot::Volley,
+            linked: false,
+            followup: false,
+            arrows: vec![a, a, a],
+        });
+        let mut e = FrameEvents::default();
+        g.advance_flights(DT, &mut e);
+        assert_eq!(e.impacts, vec![(1, 1, 14)]);
+        assert_eq!(e.hits, [0, 14]);
+        assert!(g.flights.is_empty());
     }
 
     #[test]

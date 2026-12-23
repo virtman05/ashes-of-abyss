@@ -219,7 +219,7 @@ export function duel_shake_enabled(){return fx.shake;}
 export function duel_flashes_enabled(){return fx.flashes;}
 const FRAME_PREF='ashes-duel-frame-readout-v1';
 const frameQuery=new URLSearchParams(location.search);
-const frameSupported=!(self===top&&frameQuery.has('group-training')&&!frameQuery.has('run')&&!frameQuery.has('visit')&&!frameQuery.has('lease')&&(!frameQuery.has('class')||['samurai','barbarian'].includes(frameQuery.get('class'))));
+const frameSupported=!(self===top&&frameQuery.has('group-training')&&!frameQuery.has('run')&&!frameQuery.has('visit')&&!frameQuery.has('lease')&&(!frameQuery.has('class')||['samurai','barbarian','archer'].includes(frameQuery.get('class'))));
 let frameEnabled=false,frameReadout,frameElapsed=0,frameCount=0;
 try{frameEnabled=frameSupported&&localStorage.getItem(FRAME_PREF)==='on'}catch{}
 function resetFrameReadout(){
@@ -238,7 +238,7 @@ export function duel_frame_timing(seconds){
 document.addEventListener('visibilitychange',resetFrameReadout);
 function installEffects(panel){
  const box=document.createElement('details');box.id='ashes-effects';box.style.cssText='position:absolute;pointer-events:auto;z-index:15;color:#f5e4ce;font:600 11px system-ui';
- const summary=document.createElement('summary');summary.textContent='Эффекты';summary.setAttribute('aria-label','Эффекты');summary.style.cssText='list-style:none;padding:7px 9px;border:1px solid #9c794b;border-radius:4px;background:#211916ed;cursor:pointer;min-height:44px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex-direction:column;height:44px';box.append(summary);
+ const summary=document.createElement('summary');summary.textContent='Эффекты';summary.setAttribute('aria-label','Эффекты');summary.style.cssText='list-style:none;padding:7px 4px;border:1px solid #9c794b;border-radius:4px;background:#211916ed;cursor:pointer;min-height:44px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex-direction:column;height:44px';box.append(summary);
  frameReadout=document.createElement('span');frameReadout.style.cssText='font-size:9px;white-space:nowrap;line-height:1.2;color:#dbcbab;max-width:100%;overflow:hidden;text-overflow:ellipsis';frameReadout.title='Частота обновления игры и средний интервал кадра; не измерение частоты дисплея';summary.append(frameReadout);resetFrameReadout();
  const content=document.createElement('div');content.style.cssText='padding:8px;background:#1a1715f2;border:1px solid #9c794b;border-radius:5px;margin-top:3px;box-shadow:0 3px 14px #0008';
  for(const [key,name] of [['shake','Тряска камеры'],['flashes','Вспышки попаданий']]){
@@ -699,7 +699,7 @@ export function duel_hud(stamina, dodge, skill1, skill2, rage, defense, mana) {
     const pct = Math.round(Math.max(0, Math.min(1, stamina)) * 100);
     if (ui.meter.value !== pct) ui.meter.value = pct;
     const rageMeter=document.getElementById("ashes-duel-rage"); if(rageMeter && rageMeter.value!==rage)rageMeter.value=rage;
-    const manaMeter=document.getElementById("ashes-duel-mana");if(manaMeter)manaMeter.value=Math.round(mana);
+    const manaMeter=document.getElementById("ashes-duel-mana");if(manaMeter&&manaMeter.value!==Math.round(mana))manaMeter.value=Math.round(mana);
     for (const [bit, seconds] of [[256,dodge],[64,skill1],[512,skill2],[32,defense]]) {
         const {b,hint,key,name} = ui.statuses.get(bit);
         const remaining = seconds > 0 ? (Math.ceil(seconds * 10) / 10).toFixed(1) : '';
@@ -716,7 +716,8 @@ export function duel_hud(stamina, dodge, skill1, skill2, rage, defense, mana) {
     }
 }
 export function duel_ultimate_hud(state) {
-    if (!ui) return;
+    if (!ui || ui.ultimateState===state) return;
+    ui.ultimateState=state;
     const label=state===0?'Готова':state===1?'Потрачена':state===2?'Откат: 1 бой':state===3?'Выполняется':state===5?'В очереди':'Можно подготовить';
     ui.ultimateButton.dataset.ready=String(state===0||state===4);
     if(ui.ultimateHint.textContent!==label)ui.ultimateHint.textContent=label;

@@ -23,25 +23,38 @@ pub(super) fn slab_mesh() -> Mesh {
         uv.extend(mapping);
         indices.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
     };
-    for x in -5i32..=5 {
-        for z in -5i32..=5 {
-            // Fixed grid pitch, uneven bevels/edges within each cell. Nothing enters
-            // the next cell, and all top faces meet the same gameplay plane.
+    // Stagger courses and vary block width: masonry rather than a square
+    // checkerboard. Row pitch is fixed; every row covers the same outer bounds.
+    for z in -5i32..=5 {
+        let start = -7.92;
+        let width = 15.84;
+        let cols = if z.rem_euclid(2) == 0 { 11 } else { 12 };
+        let mut left = start;
+        for x in 0..cols {
             let seed = (x * 131 + z * 79 + 961).rem_euclid(997);
             let variant = seed.rem_euclid(16);
-            let edge = 0.695 - (seed.rem_euclid(5) as f32) * 0.004;
-            let bevel = 0.028 + (seed.rem_euclid(4) as f32) * 0.007;
-            let center = Vec3::new(x as f32 * 1.44, 0.0, z as f32 * 1.44 - 0.62);
-            let corners = |e: f32, y: f32| {
+            let end = if x == cols - 1 {
+                start + width
+            } else {
+                start
+                    + width * (x + 1) as f32 / cols as f32
+                    + (seed.rem_euclid(17) as f32 - 8.0) * 0.036
+            };
+            let edge_x = (end - left) * 0.5 - 0.012 - seed.rem_euclid(3) as f32 * 0.003;
+            let edge_z = 0.72 - 0.013 - seed.rem_euclid(4) as f32 * 0.002;
+            let bevel = 0.012 + seed.rem_euclid(4) as f32 * 0.005;
+            let center = Vec3::new((left + end) * 0.5, 0.0, z as f32 * 1.44 - 0.62);
+            left = end;
+            let corners = |ex: f32, ez: f32, y: f32| {
                 [
-                    (center + Vec3::new(-e, y, -e)).to_array(),
-                    (center + Vec3::new(-e, y, e)).to_array(),
-                    (center + Vec3::new(e, y, e)).to_array(),
-                    (center + Vec3::new(e, y, -e)).to_array(),
+                    (center + Vec3::new(-ex, y, -ez)).to_array(),
+                    (center + Vec3::new(-ex, y, ez)).to_array(),
+                    (center + Vec3::new(ex, y, ez)).to_array(),
+                    (center + Vec3::new(ex, y, -ez)).to_array(),
                 ]
             };
-            let outer = corners(edge, -0.032);
-            let inner = corners(edge - bevel, 0.0);
+            let outer = corners(edge_x, edge_z, -0.021);
+            let inner = corners(edge_x - bevel, edge_z - bevel, 0.0);
             let u = (variant % 4) as f32 * 0.25;
             let v = (variant / 4) as f32 * 0.25;
             let inset = 0.005;
@@ -69,5 +82,35 @@ pub(super) fn slab_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normal)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// Mobile-friendly contact shadow. One shared 96-triangle feathered mesh,
+/// no texture fetch, shadow map, or interaction with game collision.
+pub(super) fn contact_shadow_mesh() -> Mesh {
+    let n = 32u32;
+    let mut positions = vec![[0.0, 0.0, 0.0]];
+    let mut colors = vec![[0.018, 0.015, 0.012, 0.52]];
+    let mut indices = Vec::new();
+    for (radius, alpha) in [(0.52, 0.34), (1.0, 0.0)] {
+        for i in 0..n {
+            let angle = std::f32::consts::TAU * i as f32 / n as f32;
+            positions.push([radius * angle.cos(), 0.0, radius * angle.sin()]);
+            colors.push([0.018, 0.015, 0.012, alpha]);
+        }
+    }
+    for i in 0..n {
+        let a = 1 + i;
+        let b = 1 + (i + 1) % n;
+        indices.extend([0, b, a, a, b, n + b, a, n + b, n + a]);
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(Indices::U32(indices))
 }

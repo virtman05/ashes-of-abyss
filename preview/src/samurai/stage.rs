@@ -111,13 +111,14 @@ pub(super) fn setup(
         Color::srgb(0.095, 0.10, 0.125)
     }));
     commands.insert_resource(AmbientLight {
-        color: Color::srgb(0.79, 0.83, 1.0),
-        brightness: 158.0,
+        color: Color::srgb(0.73, 0.79, 0.92),
+        brightness: 123.0,
         ..default()
     });
     commands.spawn((
         DirectionalLight {
-            illuminance: 5_000.0,
+            illuminance: 4_300.0,
+            color: Color::srgb(0.94, 0.91, 0.84),
             shadows_enabled: false,
             ..default()
         },
@@ -519,6 +520,14 @@ pub(super) fn setup(
             ));
         }
     }
+    let shadow_mesh = meshes.add(super::floor_mesh::contact_shadow_mesh());
+    let shadow_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        ..default()
+    });
     let ring = meshes.add(Torus::new(0.39, 0.47));
     let ring_mat = |c| StandardMaterial {
         base_color: c,
@@ -563,7 +572,18 @@ pub(super) fn setup(
                 .entity(root)
                 .insert(crate::character::PlayerCharacter);
         }
+        let large = actor == Actor::Target && (arena.duel.boss || arena.duel.mini);
         commands.entity(root).with_children(|c| {
+            c.spawn((
+                Name::new("Soft actor contact shadow"),
+                Mesh3d(shadow_mesh.clone()),
+                MeshMaterial3d(shadow_material.clone()),
+                Transform::from_xyz(0.0, 0.037, 0.0).with_scale(if large {
+                    Vec3::new(0.96, 1.0, 0.71)
+                } else {
+                    Vec3::new(0.71, 1.0, 0.48)
+                }),
+            ));
             c.spawn((
                 BuildRing(actor),
                 Mesh3d(ring.clone()),

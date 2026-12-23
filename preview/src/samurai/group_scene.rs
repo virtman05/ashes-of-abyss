@@ -8,8 +8,8 @@ use super::{
     duel::{
         dodge_heading,
         group_core::{EnemyKind, EnemyPose, FrameEvents, GroupTraining},
-        Cue, FighterClass, Keys, Move, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN, HEAVY_CONTACT,
-        LIGHT_CONTACT,
+        Cue, FighterClass, Keys, Move, Shot, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN,
+        HEAVY_CONTACT, LIGHT_CONTACT,
     },
     floor_mesh, web,
 };
@@ -32,7 +32,7 @@ export function requested() {
   const q = new URLSearchParams(location.search);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
-    !q.has('lease') && (!q.has('class') || ['samurai','barbarian'].includes(q.get('class')));
+    !q.has('lease') && (!q.has('class') || ['samurai','barbarian','archer'].includes(q.get('class')));
 }
 export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
@@ -43,13 +43,13 @@ export function group_controls_ready(){
   const sound=panel.querySelector('#ashes-duel-sound');
   if(sound&&!panel.classList.contains('is-touch'))sound.style.top='95px';
 }
-export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage) {
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered) {
   const statusEl=document.getElementById('ashes-duel-status');
   if(statusEl)statusEl.textContent=status;
   const panel=document.getElementById('ashes-duel-overlay');
   if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);}
   if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
-    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered
   }}));
 }
 "#)]
@@ -81,12 +81,25 @@ extern "C" {
         target0: &str,
         target1: &str,
         rage: u8,
+        released: &str,
+        flights: u32,
+        impacts: u32,
+        misses: u8,
+        missing: bool,
+        release_x: f32,
+        release_y: f32,
+        release_z: f32,
+        defense: f32,
+        rendered: u32,
     );
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn requested() -> bool {
     std::env::args().any(|a| a == "--group-training")
-        && matches!(web::duel_class().as_str(), "" | "samurai" | "barbarian")
+        && matches!(
+            web::duel_class().as_str(),
+            "" | "samurai" | "barbarian" | "archer"
+        )
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_controls_ready() {}
@@ -117,17 +130,38 @@ fn group_status(
     _: &str,
     _: &str,
     _: u8,
+    _: &str,
+    _: u32,
+    _: u32,
+    _: u8,
+    _: bool,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: u32,
 ) {
 }
 
 pub struct GroupScenePlugin;
 impl Plugin for GroupScenePlugin {
     fn build(&self, app: &mut App) {
+        if web::duel_class() == "archer" {
+            app.add_plugins(crate::bow_visual::BowVisualPlugin);
+        }
         app.init_resource::<GroupArena>()
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (load_rigs, drive, animate, update_visuals, update_hud).chain(),
+                (
+                    load_rigs,
+                    drive,
+                    animate,
+                    update_visuals,
+                    sync_arrows,
+                    update_hud,
+                )
+                    .chain(),
             );
     }
 }
@@ -144,12 +178,14 @@ struct GroupArena {
     events: FrameEvents,
     message: String,
     message_left: f32,
+    strafing: bool,
+    release_position: Vec3,
+    generation: u64,
 }
 impl Default for GroupArena {
     fn default() -> Self {
         Self {
-            core: GroupTraining::with_class(FighterClass::from_query(&web::duel_class()))
-                .unwrap_or_default(),
+            core: selected_core(FighterClass::from_query(&web::duel_class())),
             started: false,
             ready: [false; 3],
             model_failed: false,
@@ -159,9 +195,27 @@ impl Default for GroupArena {
             events: FrameEvents::default(),
             message: String::new(),
             message_left: 0.,
+            strafing: false,
+            release_position: Vec3::ZERO,
+            generation: 0,
         }
     }
 }
+fn selected_core(class: FighterClass) -> GroupTraining {
+    if class == FighterClass::Archer {
+        GroupTraining::archer_core()
+    } else {
+        GroupTraining::with_class(class).unwrap_or_default()
+    }
+}
+#[derive(Component)]
+struct GroupArrow {
+    generation: u64,
+    wave: u64,
+    index: u8,
+    height: f32,
+}
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 struct GroupActor(u8); // 0 player; enemy IDs 1 and 2, never query order.
 #[derive(Component)]
@@ -181,7 +235,7 @@ struct Message;
 #[derive(Component)]
 struct NativeControls;
 #[derive(Resource)]
-struct LoadRigs(Handle<Gltf>, Handle<Gltf>);
+struct LoadRigs(Handle<Gltf>, Handle<Gltf>, Option<Handle<Gltf>>);
 #[derive(Clone)]
 struct Binding {
     graph: Handle<AnimationGraph>,
@@ -349,16 +403,23 @@ fn setup(
         } else {
             arena.core.enemies()[id as usize - 1].heading
         };
-        commands.spawn((
-            GroupActor(id),
-            Name::new(match id {
-                0 => "Authoritative melee player",
-                1 => "Enemy 1: thrust guard",
-                _ => "Enemy 2: sweeper",
-            }),
-            Transform::from_translation(pt(p)).with_rotation(heading_rotation(aim)),
-            Visibility::Inherited,
-        ));
+        let root = commands
+            .spawn((
+                GroupActor(id),
+                Name::new(match id {
+                    0 => "Authoritative melee player",
+                    1 => "Enemy 1: thrust guard",
+                    _ => "Enemy 2: sweeper",
+                }),
+                Transform::from_translation(pt(p)).with_rotation(heading_rotation(aim)),
+                Visibility::Inherited,
+            ))
+            .id();
+        if id == 0 && arena.core.player().class == FighterClass::Archer {
+            commands
+                .entity(root)
+                .insert(crate::character::PlayerCharacter);
+        }
         commands.spawn((
             Marker(id),
             Mesh3d(ring.clone()),
@@ -399,6 +460,8 @@ fn setup(
     commands.insert_resource(LoadRigs(
         assets.load("models/characters/samurai/samurai.glb"),
         assets.load("models/characters/samurai/combat-clips.glb"),
+        (arena.core.player().class == FighterClass::Archer)
+            .then(|| assets.load("models/characters/archer/eirin.glb")),
     ));
     let font = assets.load::<Font>("fonts/Carlito-Regular.ttf");
     let font_at = |size| TextFont {
@@ -519,7 +582,7 @@ fn load_rigs(
     let Some(pending) = pending else {
         return;
     };
-    for handle in [&pending.0, &pending.1] {
+    for handle in [&pending.0, &pending.1].into_iter().chain(pending.2.iter()) {
         if matches!(assets.load_state(handle.id()), LoadState::Failed(_)) {
             arena.model_failed = true;
             commands.remove_resource::<LoadRigs>();
@@ -580,14 +643,68 @@ fn load_rigs(
             .map(|((n, h), node)| (n, (node, h)))
             .collect(),
     };
+    let archer_binding = if let Some(h) = &pending.2 {
+        let Some(gltf) = gltfs.get(h) else {
+            return;
+        };
+        let Some(scene) = gltf.default_scene.as_ref().or_else(|| gltf.scenes.first()) else {
+            arena.model_failed = true;
+            commands.remove_resource::<LoadRigs>();
+            return;
+        };
+        let mut names: Vec<_> = BASE
+            .into_iter()
+            .filter_map(|n| gltf.named_animations.get(n).map(|h| (n, h.clone())))
+            .collect();
+        const BOW: [&str; 9] = [
+            "CombatRoll",
+            "CombatBackstep",
+            "HeavyRecoil",
+            "BowFocus",
+            "BowPierce",
+            "BowVolley",
+            "BowStrafe",
+            "BowStrafePierce",
+            "BowStrafeVolley",
+        ];
+        names.extend(
+            BOW.into_iter()
+                .filter_map(|n| combat.named_animations.get(n).map(|h| (n, h.clone()))),
+        );
+        if names.len() != BASE.len() + BOW.len() {
+            arena.model_failed = true;
+            commands.remove_resource::<LoadRigs>();
+            return;
+        }
+        let (graph, nodes) = AnimationGraph::from_clips(names.iter().map(|(_, h)| h.clone()));
+        let binding = Binding {
+            graph: graphs.add(graph),
+            indices: names
+                .into_iter()
+                .zip(nodes)
+                .map(|((n, h), node)| (n, (node, h)))
+                .collect(),
+        };
+        Some((scene.clone(), binding))
+    } else {
+        None
+    };
     for (root, actor) in &roots {
+        let (chosen_scene, chosen_binding) = if actor.0 == 0 {
+            archer_binding
+                .as_ref()
+                .map(|(s, b)| (s, b))
+                .unwrap_or((scene, &binding))
+        } else {
+            (scene, &binding)
+        };
         let child = commands
             .spawn((
                 PendingRig {
                     id: actor.0,
-                    binding: binding.clone(),
+                    binding: chosen_binding.clone(),
                 },
-                SceneRoot(scene.clone()),
+                SceneRoot(chosen_scene.clone()),
                 Visibility::Hidden,
             ))
             .observe(rig_ready)
@@ -764,7 +881,10 @@ fn drive(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     camera: Query<&Transform, With<GroupCamera>>,
+    mut bow: Option<ResMut<crate::bow_visual::BowVisualInput>>,
+    release: Option<Res<crate::bow_visual::BowVisualPose>>,
 ) {
+    let archer = arena.core.player().class == FighterClass::Archer;
     let touch = web::duel_read_controls();
     let has = |mask| touch & mask != 0;
     let input = |names: [KeyCode; 2], mask| keyboard.any_pressed(names) || has(mask);
@@ -787,9 +907,11 @@ fn drive(
     }
     let walk = if stick != Vec3::ZERO { stick } else { walk }.normalize_or_zero();
     let keys = Keys {
-        light: keyboard.just_pressed(KeyCode::KeyX)
-            || mouse.just_pressed(MouseButton::Left)
-            || has(16),
+        light: (if archer {
+            keyboard.pressed(KeyCode::KeyX) || mouse.pressed(MouseButton::Left)
+        } else {
+            keyboard.just_pressed(KeyCode::KeyX) || mouse.just_pressed(MouseButton::Left)
+        }) || has(16),
         dash: keyboard.just_pressed(KeyCode::KeyQ) || has(64),
         heavy: keyboard.just_pressed(KeyCode::KeyE) || has(512),
         parry: keyboard.just_pressed(KeyCode::KeyC)
@@ -798,7 +920,13 @@ fn drive(
         dodge: keyboard.just_pressed(KeyCode::Space) || has(256),
     };
     if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
-        arena.core = GroupTraining::with_class(arena.core.player().class).unwrap_or_default();
+        arena.core = selected_core(arena.core.player().class);
+        arena.generation = arena.generation.wrapping_add(1);
+        arena.release_position = Vec3::ZERO;
+        arena.strafing = false;
+        if let Some(b) = bow.as_mut() {
+            **b = Default::default();
+        }
         arena.started = false;
         arena.events = FrameEvents::default();
         arena.flash = [0.; 2];
@@ -814,6 +942,9 @@ fn drive(
         walk != Vec3::ZERO || keys.light || keys.dash || keys.heavy || keys.parry || keys.dodge;
     if !arena.started || arena.core.won() || arena.core.lost() {
         arena.events = FrameEvents::default();
+        if let Some(b) = bow.as_mut() {
+            **b = Default::default();
+        }
         return;
     }
     let dt = time.delta_secs().min(0.05);
@@ -835,6 +966,8 @@ fn drive(
         && arena.core.player().player.can_dodge()
     {
         pt(dodge_heading(xy(walk), xy(enemy_dir), xy(old_facing)))
+    } else if archer && (keys.light || keys.dash || keys.heavy || keys.parry) {
+        enemy_dir
     } else if walk != Vec3::ZERO {
         walk
     } else if keys.light || keys.dash || keys.heavy || keys.parry {
@@ -850,7 +983,35 @@ fn drive(
         arena.core.enemies()[0].position,
         arena.core.enemies()[1].position,
     ];
-    let events = arena.core.resolve_after_move(dt, position);
+    let actual_nock = release.as_ref().and_then(|r| r.release.map(|p| p.position));
+    let events = if archer {
+        arena
+            .core
+            .resolve_after_move_with_release(dt, position, actual_nock.map(xy))
+    } else {
+        arena.core.resolve_after_move(dt, position)
+    };
+    arena.strafing = archer && walk != Vec3::ZERO;
+    if let Some(b) = bow.as_mut() {
+        let target = nearest(&arena.core)
+            .map(|i| pt(arena.core.enemies()[i].position))
+            .unwrap_or(pt(position) + enemy_dir);
+        **b = super::archer_bow(arena.core.player(), target);
+    }
+    if let Some((_, shot)) = events.release {
+        if let Some(p) = actual_nock {
+            arena.release_position = p;
+        }
+        web::duel_sound(match shot {
+            Shot::Normal => "arrow",
+            Shot::Pierce => "arrow-pierce",
+            Shot::Volley => "arrow-volley",
+        });
+    }
+    if events.release_missing {
+        warn!("Group Eirin real bow nock unavailable on contact");
+    }
+
     let moved = std::array::from_fn(|i| {
         pt(previous[i]).distance_squared(pt(arena.core.enemies()[i].position)) > 0.000001
     });
@@ -872,6 +1033,7 @@ fn drive(
                 })
             }
             Move::Dodge => web::duel_sound("dodge"),
+            Move::Backstep => web::duel_sound("backstep"),
             Move::Heavy => {
                 web::duel_sound(if arena.core.player().class == FighterClass::Barbarian {
                     "axe-sweep"
@@ -899,7 +1061,7 @@ fn drive(
         });
         arena.message = format!("Урон: Страж {} · Палач {}", events.hits[0], events.hits[1]);
         arena.message_left = 1.1;
-    } else if events.player_contact.is_some() {
+    } else if events.player_contact.is_some() || events.missed_waves > 0 {
         arena.message = "Промах".into();
         arena.message_left = 0.6;
         web::duel_sound("miss");
@@ -951,6 +1113,7 @@ fn animate(
         let (name, looping, phase) = if rig.id == 0 {
             let a = arena.core.player().player;
             let axe = arena.core.player().class == FighterClass::Barbarian;
+            let archer = arena.core.player().class == FighterClass::Archer;
             match a.pose {
                 Move::Idle | Move::Walk | Move::Run => {
                     (if a.pose == Move::Idle { "Idle" } else { "Run" }, true, 0.)
@@ -977,8 +1140,41 @@ fn animate(
                     false,
                     action_phase(a.elapsed, a.duration(), HEAVY_CONTACT, 0.596),
                 ),
+                Move::Shoot(shot) if archer => {
+                    let name = match (arena.strafing, shot) {
+                        (true, Shot::Normal) => "BowStrafe",
+                        (true, Shot::Pierce) => "BowStrafePierce",
+                        (true, Shot::Volley) => "BowStrafeVolley",
+                        (false, Shot::Normal) => "BowFocus",
+                        (false, Shot::Pierce) => "BowPierce",
+                        (false, Shot::Volley) => "BowVolley",
+                    };
+                    let at = a.shot_contact(shot);
+                    let phase = match shot {
+                        Shot::Volley => {
+                            if a.elapsed <= at {
+                                0.422 * a.elapsed / at
+                            } else if a.elapsed <= at + 0.52 {
+                                0.422 + 0.406 * (a.elapsed - at) / 0.52
+                            } else {
+                                0.828
+                                    + 0.171 * (a.elapsed - at - 0.52)
+                                        / (a.duration() - at - 0.52).max(0.001)
+                            }
+                        }
+                        _ => action_phase(a.elapsed, a.duration(), at, 0.74),
+                    };
+                    (name, false, phase)
+                }
+                Move::Backstep if archer => ("CombatBackstep", false, a.elapsed / a.duration()),
                 Move::Dodge => (
-                    if axe { "AxeRoll" } else { "BladeRoll" },
+                    if archer {
+                        "CombatRoll"
+                    } else if axe {
+                        "AxeRoll"
+                    } else {
+                        "BladeRoll"
+                    },
                     false,
                     a.elapsed / a.duration(),
                 ),
@@ -1200,12 +1396,61 @@ fn update_visuals(
     }
 }
 
+fn sync_arrows(
+    mut commands: Commands,
+    arena: Res<GroupArena>,
+    assets: Option<Res<crate::bow_visual::BowVisualAssets>>,
+    mut visuals: Query<(Entity, &GroupArrow, &mut Transform)>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let mut existing = HashMap::new();
+    for (entity, id, mut tr) in &mut visuals {
+        let live = (id.generation == arena.generation)
+            .then(|| arena.core.flights().iter().find(|w| w.id == id.wave))
+            .flatten()
+            .and_then(|w| w.arrows.iter().find(|a| a.index == id.index));
+        if let Some(a) = live {
+            tr.translation = pt(a.position) + Vec3::Y * id.height;
+            tr.rotation = Quat::from_rotation_arc(Vec3::Z, pt(a.heading));
+            existing.insert((id.wave, id.index), entity);
+        } else {
+            commands.entity(entity).despawn();
+        }
+    }
+    for w in arena.core.flights() {
+        for a in &w.arrows {
+            if existing.contains_key(&(w.id, a.index)) {
+                continue;
+            }
+            // The released arrow starts at the actual sampled socket height. The
+            // physical core is planar: rendering follows its exact XZ trajectory.
+            let height = arena.release_position.y;
+            commands.spawn((
+                Name::new("Group Eirin real projectile"),
+                GroupArrow {
+                    generation: arena.generation,
+                    wave: w.id,
+                    index: a.index,
+                    height,
+                },
+                Mesh3d(assets.arrow_mesh.clone()),
+                MeshMaterial3d(assets.arrow_material.clone()),
+                Transform::from_translation(pt(a.position) + Vec3::Y * height)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Z, pt(a.heading))),
+            ));
+        }
+    }
+}
+
 fn update_hud(
     arena: Res<GroupArena>,
     mut stats: Query<(&Stat, &mut Text), (Without<Message>, Without<NativeControls>)>,
     mut bars: Query<(&HpFill, &mut Node)>,
     mut message: Query<&mut Text, (With<Message>, Without<Stat>, Without<NativeControls>)>,
     mut controls: Query<&mut Text, (With<NativeControls>, Without<Stat>, Without<Message>)>,
+    rendered: Query<(), With<GroupArrow>>,
 ) {
     let player = arena.core.player();
     let enemies = arena.core.enemies();
@@ -1251,6 +1496,8 @@ fn update_hud(
         "Палач · круговая атака · выйди или уворот".into()
     } else if arena.message_left > 0. {
         arena.message.clone()
+    } else if player.class == FighterClass::Archer {
+        "X / Q — стрелы · E — три волны · C отскок".into()
     } else {
         "X / Q — одна цель · E — круг по обеим".into()
     };
@@ -1304,5 +1551,24 @@ fn update_hud(
         &format!("{:?}", enemies[0].pose),
         &format!("{:?}", enemies[1].pose),
         player.rage,
+        &arena
+            .events
+            .release
+            .map(|(id, shot)| format!("{id}:{shot:?}"))
+            .unwrap_or_default(),
+        arena
+            .core
+            .flights()
+            .iter()
+            .map(|w| w.arrows.len() as u32)
+            .sum(),
+        arena.events.impacts.len() as u32,
+        arena.events.missed_waves,
+        arena.events.release_missing,
+        arena.release_position.x,
+        arena.release_position.y,
+        arena.release_position.z,
+        player.parry_left,
+        rendered.iter().count() as u32,
     );
 }

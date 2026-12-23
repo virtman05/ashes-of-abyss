@@ -8,3 +8,14 @@ Isolated copy from current integrated source. Only group_core.rs, group_scene.rs
 - Native Rust 149/149 PASS (two new class/rage/area/defense tests). Gated offline wasm32 cargo check PASS, existing Metal warning only. Browser acceptance script tests actual X/Q/E contacts and rage, timed partial block, reset, no campaign-save mutation, no asset/page errors; syntax checked, **not actually run against this new binary**. Earlier exact Samurai browser tests remain separate and don't prove this Barbarian variant.
 
 Copy sources and tests/group-barbarian-browser.cjs; web.rs patch is a single line. Candidate exact SHA256 recorded in parent message. Do not copy native test binaries or local build logs.
+
+
+## Exact CI browser verification
+
+Commit `6c2644d6254df386118cbc1c67ecc14f0fb8a4a8`; [workflow 51231222927](https://github.com/virtman05/ashes-of-abyss/actions/runs/51231222927), gated artifact 17620422773, SHA256 `47c8210b49e28f941ee02296123edfd75e9ba9194d392c5145de1849698549fd`. Normal artifact compiled separately, no public deployment. Chromium, unmodified binary, 720×540 real keyboard events:
+- Three rigs ready, HP 120/96/112.
+- X 22 on guard only; Q 27 on one actual target, cooldown 4.75s.
+- E 18+18 distinctly on two living enemies, cooldown 7.3855s.
+- Independent incoming guard 18 / executioner 14 on same player.
+- Timed C direction block: 6 damage, HP 114, rage 25.
+- Training did not mutate campaign save/checkpoint; no page/asset errors. This proves these contacts, not a full Barbarian victory or campaign implementation.

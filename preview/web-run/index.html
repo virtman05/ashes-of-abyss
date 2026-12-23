@@ -1113,11 +1113,11 @@ function normalizeTalents(raw,budget){
 function learnTalent(index){
  if(!canEquip()||!Number.isInteger(index)||index<0||index>=16||!talentAllowed(run.talents,index)||run.talents&(1<<index)||
   talentCount(run.talents)>=talentBudget(run)||!talentPrerequisite(run.talents,index))return;
- run.talents|=1<<index;save();renderTalents(index);renderBuildGuide();syncCampNav();campCue("equip","Талант изучен");notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
+ run.talents|=1<<index;save();renderLoadout("",index);campCue("equip","Талант изучен");notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
 }
 function resetTalents(){
  if(!canEquip()||run.path.length||run.visit||run.cycle===0||!run.talents)return;
- run.talents=0;save();renderTalents();renderBuildGuide();syncCampNav();notice("Таланты перераспределены перед началом NG+.");
+ run.talents=0;save();renderLoadout("",0);notice("Таланты перераспределены перед началом NG+.");
 }
 function renderTalents(refocus=-1){
  const panel=document.querySelector("#talent-tree");panel.replaceChildren();
@@ -1952,8 +1952,8 @@ function gearCard(card,id,name,effect,active,locked=false){
  }else b.append(title,desc,tag);
  card.addEventListener("click",event=>{if(!b.contains(event.target))compareItem(id);});card.dataset.locked=String(locked);card.dataset.selected=String(active);card.append(b);return b;
 }
-function renderLoadout(refocus=""){
- renderRunes();renderBossRelics();renderTalents();
+function renderLoadout(refocus="",talentRefocus=-1){
+ renderRunes();renderBossRelics();renderTalents(talentRefocus);
  slot.replaceChildren();items.replaceChildren();techniquesPanel.replaceChildren();equipmentPanel.replaceChildren();
  const activeCards=document.querySelector("#active-cards");activeCards.replaceChildren();
  const cardHeading=document.createElement("h3");cardHeading.className="gear-section-title";cardHeading.textContent="Карты забега "+run.cards.length+"/3";activeCards.append(cardHeading);

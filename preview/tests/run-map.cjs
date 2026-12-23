@@ -618,6 +618,13 @@ for(const fighter of ["samurai","barbarian","archer","mage"]){
  if(fighter==="mage")assert.equal(stat("Мана C"),30);
  call(oath,"resetTalents");assert.equal(state(oath).talents,0);
  call(oath,"learnTalent",14);assert.equal(state(oath).talents,16384);
+ // The actual comparison DOM must reflect the change without another slot click or reload.
+ call(oath,"setCampPane","equipment");
+ const rendered=oath.el["#gear-comparison"].children.find(x=>x.className==="compare-stats");
+ const shown=name=>rendered.children.find(x=>x.children[0].textContent===name).children[1].textContent;
+ const metric=fighter==="mage"?"Мана C":fighter==="archer"?"Откат C, с":"Расход выносливости на кувырок";
+ assert.equal(shown(metric),String(stat(metric)));
+ assert.match(oath.el["#locked-class-note"].textContent,/Цена:/);
  call(oath,"learnTalent",15);assert.equal(state(oath).talents,16384);
  if(fighter==="samurai")assert.equal(stat("Расход выносливости на кувырок"),34);
  if(fighter==="barbarian")assert.equal(stat("Расход выносливости на кувырок"),36);

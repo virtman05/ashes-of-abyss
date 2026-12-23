@@ -44,6 +44,7 @@ jobs:
           node preview/tests/group-dev-harness.test.cjs
           node preview/tests/group-entry.test.cjs
           node preview/tests/group-settlement.test.cjs
+          node preview/tests/group-v7-parent.test.cjs
           python3 preview/tools/check_combat_clips.py
           python3 preview/tools/check_forest_prop_bounds.py
           rustc --test preview/src/samurai/duel.rs -o "$RUNNER_TEMP/duel-tests"

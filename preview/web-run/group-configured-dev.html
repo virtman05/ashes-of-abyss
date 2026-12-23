@@ -31,7 +31,7 @@ function settle(r,s){
 }
 function ready(r){
  if(accepted||!sceneReady||!frame.contentWindow.__ashesV7Codec)return;
- const currentRaw=localStorage.getItem(cp(r.token,r.lease));
+ const basis=localStorage.getItem(key),currentRaw=localStorage.getItem(cp(r.token,r.lease));
  if(rotation){
   if(r.pendingLease!==rotation.newLease||currentRaw!==rotation.raw){fail('Старый снимок изменился; обнови страницу для повторной проверки.');return;}
   const old=decode(currentRaw,r);if(!old){fail('Снимок Rust недействителен.');return;}

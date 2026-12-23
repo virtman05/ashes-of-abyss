@@ -850,3 +850,16 @@ terminal только от текущего frame + настоящий Rust summ
 Node проверяет отсутствие раннего write/ошибочный Start/stale/pending
 freeze/F regression/pagehide, отдельный path выпускается только gated.
 Реальный WASM/browser ещё необходимы, не утверждаем рабочий маршрут.
+Exact830f1eee normal actual natural campaign Gate PASS (CI51257507426),
+real D кратко t0→.0261 и F, без fallback X/Q/E. READY t0 HP90/96,
+реальное F уведомление .0761 уже имело durable Rust ultimate_used=true
+и точный visit, затем parent persist true. Реальные пульсы .8658 bit1
+40→56,1.1658 bit2 40→16,1.5158 bit4 Win→0, герой90. Перед обработчиком
+точный terminal cp won=true/target0/player90. После: path north-gate,
+gold30, Seal, wounds0, pendingCard north-gate, F rest true, visit null,
+cp removed, реальная reward UI, reload byte-equivalent без дубликата,
+нулевые HTTP/page errors. /tmp/a64-accounting-gate-real images/logs.
+Это настоящий первый бой кампании, не весь chapter.
+V7 source audit исправил недостающую const basis в ready/rotation,
+до реального браузера и не в публичной версии. Новый test target для
+actual parent rotation, пока ждём точный артефакт исправления.

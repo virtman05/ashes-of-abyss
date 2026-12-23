@@ -14943,7 +14943,10 @@ mod snare_star_tests {
         d.target_hp = start_hp;
 
         // X: a real Crossbow release, then a confirmed contact.
-        d.input(Keys { light: true, ..Default::default() });
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
         let x = d.player.shot_contact(Shot::Normal);
         d.tick(x + 0.01, 4.0, 1.0);
         assert_eq!(d.released_shot.take(), Some(Shot::Normal));
@@ -14956,7 +14959,10 @@ mod snare_star_tests {
         d.target = Action::new(Move::Cast);
         d.target.elapsed = 0.05;
         d.tick(0.10, 4.0, 1.0); // finish X's link window; Q still lands inside the tell
-        d.input(Keys { dash: true, ..Default::default() });
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
         assert_eq!(d.player.pose, Move::Shoot(Shot::Pierce));
         assert!(d.player.linked);
         let q = d.player.shot_contact(Shot::Pierce);
@@ -14969,7 +14975,10 @@ mod snare_star_tests {
         d.tick(0.45, 4.0, 1.0); // MoonThread has a second wave; wait through its full link window
 
         // E: the selected Snare Star lands once on its real marked area.
-        d.input(Keys { heavy: true, ..Default::default() });
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
         assert_eq!(d.player.pose, Move::Heavy);
         assert!(d.player.linked);
         d.player_spell_distance = 1.0;

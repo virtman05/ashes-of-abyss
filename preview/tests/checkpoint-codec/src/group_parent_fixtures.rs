@@ -1,0 +1,192 @@
+// Test-only generation of real full-health group snapshots.
+// Set GROUP_PARENT_FIXTURE_DIR to export exact JSON files for the parent
+// validator. Otherwise runs the same native contact assertions without I/O.
+use crate::duel::{
+    clamp_arena,
+    group_core::{EnemyPose, GroupTraining},
+    FighterClass, Keys,
+};
+use std::path::PathBuf;
+
+type Point = [f32; 2];
+fn sub(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn add(a: Point, b: Point) -> Point {
+    [a[0] + b[0], a[1] + b[1]]
+}
+fn mul(a: Point, s: f32) -> Point {
+    [a[0] * s, a[1] * s]
+}
+fn length(a: Point) -> f32 {
+    a[0].hypot(a[1])
+}
+fn unit(a: Point) -> Point {
+    let len = length(a);
+    if len > 0.0001 && len.is_finite() {
+        mul(a, 1.0 / len)
+    } else {
+        [0., 0.]
+    }
+}
+
+fn standard(class: FighterClass) -> GroupTraining {
+    match class {
+        FighterClass::Archer => GroupTraining::archer_core(),
+        FighterClass::Mage => GroupTraining::mage_core(),
+        _ => GroupTraining::with_class(class).unwrap(),
+    }
+}
+
+fn dump(
+    dir: &Option<PathBuf>,
+    name: &str,
+    group: &GroupTraining,
+    class: FighterClass,
+    armored: bool,
+) {
+    let raw = group.encode_dev_checkpoint(class, armored).unwrap();
+    let restored = GroupTraining::decode_dev_checkpoint(&raw, class, armored).unwrap();
+    assert_eq!(restored.encode_dev_checkpoint(class, armored).unwrap(), raw);
+    if let Some(dir) = dir {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.json")), raw).unwrap();
+    }
+}
+
+#[test]
+fn parent_fixtures_from_full_health_group_contacts() {
+    let dir = std::env::var_os("GROUP_PARENT_FIXTURE_DIR").map(PathBuf::from);
+    for class in [
+        FighterClass::Samurai,
+        FighterClass::Barbarian,
+        FighterClass::Archer,
+        FighterClass::Mage,
+    ] {
+        dump(
+            &dir,
+            &format!("initial-{class:?}"),
+            &standard(class),
+            class,
+            false,
+        );
+    }
+
+    // Actual movement from spawn and one E guard break. No state writes.
+    let mut shield = GroupTraining::armored_dev_core();
+    dump(
+        &dir,
+        "initial-armored",
+        &shield,
+        FighterClass::Samurai,
+        true,
+    );
+    let mut pressed = false;
+    let mut broke = false;
+    for _ in 0..96 {
+        let delta = sub(
+            shield.enemies()[0].position,
+            shield.player().player_location,
+        );
+        let d = length(delta);
+        let aim = unit(delta);
+        let walk = if d > 1.3 && !pressed { aim } else { [0., 0.] };
+        let keys = if !pressed && walk == [0., 0.] {
+            pressed = true;
+            Keys {
+                heavy: true,
+                ..Default::default()
+            }
+        } else {
+            Keys::default()
+        };
+        shield.locomotion(walk != [0., 0.]);
+        shield.begin_input(keys, aim);
+        let p = shield.controller_position(walk, 0.05);
+        let ev = shield.resolve_after_move(0.05, p);
+        if ev.shield_breaks[0] > 0 {
+            dump(&dir, "actual-open", &shield, FighterClass::Samurai, true);
+            broke = true;
+            break;
+        }
+    }
+    assert!(broke);
+
+    // Drive actual full-health Archer: no direct HP, pose, coordinates,
+    // cooldowns or resource writes. The planar native release socket at the
+    // current player location is a core test fixture, not a renderer claim.
+    let class = FighterClass::Archer;
+    let mut g = standard(class);
+    let mut one = false;
+    let mut total = 0u32;
+    for _ in 0..30000 {
+        let p = g.player().player_location;
+        let nearest = g
+            .enemies()
+            .iter()
+            .filter(|e| e.alive())
+            .min_by(|a, b| length(sub(a.position, p)).total_cmp(&length(sub(b.position, p))))
+            .copied();
+        let Some(e) = nearest else {
+            break;
+        };
+        let d = length(sub(e.position, p));
+        let aim = unit(sub(e.position, p));
+        let outward = mul(aim, -1.);
+        let retreat = add(p, mul(outward, 0.5));
+        let clamped = clamp_arena(retreat[0], retreat[1]);
+        let walk = if d < 4.2 {
+            if length(sub(clamped, p)) < 0.24 {
+                [aim[1], -aim[0]]
+            } else {
+                outward
+            }
+        } else if d > 5.0 {
+            aim
+        } else {
+            [0., 0.]
+        };
+        let danger = g.active().is_some_and(|i| {
+            let t = g.enemies()[i];
+            t.pose == EnemyPose::Windup
+                && t.elapsed >= t.kind.warning() - 0.20
+                && t.kind.hits(t.position, t.heading, p)
+        });
+        let dodge = danger && g.player().dodge_left <= 0. && g.player().player.can_dodge();
+        let free = g.player().player.free();
+        let keys = Keys {
+            light: !dodge,
+            dash: !dodge && free && g.player().dash_left <= 0.,
+            heavy: !dodge && free && g.player().heavy_left <= 0. && g.player().dash_left > 0.,
+            dodge,
+            ..Default::default()
+        };
+        g.locomotion(walk != [0., 0.]);
+        g.begin_input(keys, if dodge { outward } else { aim });
+        let p = g.controller_position(walk, 0.05);
+        let ev = g.resolve_after_move_with_socket(0.05, p, Some((p, 1.2)));
+        total += ev.hits.iter().map(|x| *x as u32).sum::<u32>();
+        if !one && g.enemies().iter().filter(|e| !e.alive()).count() == 1 {
+            dump(&dir, "actual-one-dead", &g, class, false);
+            one = true;
+        }
+        if g.won() || g.lost() {
+            break;
+        }
+    }
+    assert!(one && g.won() && g.player().player_hp > 0);
+    assert_eq!(total, 208);
+    dump(&dir, "actual-win", &g, class, false);
+
+    // Separate actual idle loss, still a single real player and both enemies.
+    let mut g = standard(FighterClass::Samurai);
+    for _ in 0..6000 {
+        let p = g.player().player_location;
+        g.step(0.05, Keys::default(), p, [0., -1.]);
+        if g.lost() {
+            break;
+        }
+    }
+    assert!(g.lost() && g.enemies().iter().all(|e| e.alive()));
+    dump(&dir, "actual-idle-loss", &g, FighterClass::Samurai, false);
+}

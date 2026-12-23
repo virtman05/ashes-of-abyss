@@ -307,3 +307,16 @@ an attack. Invalid/oversized/wrong class/kinds/F data rejected, invalid
 slot freezes until explicit reset; local DEV slot only, no campaign
 save/lease/rewards. Native/codec source tests 202/217 including live
 Archer/Mage flights and armored Open restore parity, actual browser pending.
+
+Exact 2218f41 gated CI51242779889 artifact17624813729 SHA256
+5601ba09820ae933796313f4095131352c1bff258079cb0f48a1b684fff608c8:
+all three real browser profiles PASS (original controller, no retry/state writes).
+Armored E real6+15, K saves t1.1551 Open.6/CD7.3999, reload freezes entire
+vector, Continue t1.2051 Open.55. Archer real Q arrow still in flight at
+.665/CD5.835; reload exactly same, actual rendered count matches flight
+count, Continue .715 and same wave resolves ≤1 contact (could miss).
+Mage real E pre-contact saved mana59.4304 t.1192/CD8.8808, locked center
+(-1.2,-.5), reload exactly, Continue .1692 mana60.0304 and same Heavy/cast
+center. Mage browser does not claim full hit parity, native tests do.
+No page/resource errors, campaign saves unchanged. Manual isolated DEV
+checkpoint only, no campaign exposure/rewards.

@@ -275,3 +275,22 @@ Actual trusted portrait/rotated touch movement DPR1 1.275/.416m; DPR3
 1.334/1.060m after real incoming hit HP90→66 and free Idle. First short
 DPR3 rotated sample was insufficient; retry held through legal game time.
 No page/asset errors. Not a real phone performance benchmark.
+
+Exact 4ad925c normal artifact17625080794 (CI51241511268) re-tested lowered
+aerial visuals in actual practice: Mage UltimateStar two real impact bits
+(HP61), Eirin UltimateRain three bits before interruption (HP66), no
+page/asset errors. Actual 720×540 screencast frames show star/halo below
+previous high crop and the warning remains readable above ground hazards;
+software screencast reused frames, so not precise contact-frame proof.
+New Bone Executioner axe silhouette renders clearly during window/windup.
+
+Exact 2218 normal King DPR3 portrait and rotated landscape passed actual
+GL/UiScale and movement; boss and player health, phase dividers, warning
+and utility rows visible. Real new Ash Eater idle and MeteorRain cast
+shown in exact rendered screenshots; the old opaque-orange meteor looked
+flat, so next candidate reuses one faceted stone mesh and a tapered
+alpha wake (same 15 meteor drawables, untouched actual warning radii and
+contact clock). Ash woodland sanctuary gains three existing ruin props
+and two unlit ritual crystals entirely outside the movement clamp,
+no extra dynamic lights or colliders. Both WASM typechecks pass,
+exact updated art/runtime pending.

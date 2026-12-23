@@ -9,3 +9,12 @@ North Gate naturally won, Eirin HP90, gold30, F unspent. Actual market exit path
 Fresh campaign, same actual keyboard inputs. North Gate enemy HP96→82→54→11→0, Eirin HP90, gold30, F unspent. Actual market exit. Bastion entry HP90; actual damage 90→78 at t1.2413999, F committed at t1.9571992, enemy HP7209, landed mask0. Actual page reload: same visit token, changed lease, HP66, enemy HP7209, t1.9571992, phase1, spent=true, available=false. Position [0,0,3.8] vs [0,0,1.26904], ultLanded0, flights0. All path/gold/no-heal/no-reset/lease/frozen pause checks passed. Clicked actual Continue, combat clock advanced and F remained spent. Clicked explicit abandon and confirmed without reward; outcome=abandoned, visit=null, gold still30, checkpoint deleted; outcome persisted after reload. No HTTP 4xx/page errors. Exit0. `retry.log`, `checkpoint-retry.cjs`, `retry-http.log` contain exact evidence. No screenshot claimed; browser closed.
 
 No production publication or source edits performed.
+
+Latest repeat exact normal 4ad925c, CI51241511268 artifact17625080794
+SHA256 89c952c58025488c1ae9dae71d27da6ac9939914241a6dded17c5a962bc9da3e:
+real North Gate96→54→2→0, HP90, gold30, actual market, actual Bastion
+wound90→78 and committed F at1.6783996. Reload freeze HP66, enemy7209,
+phase1, same clock, spent/unavailable, new lease. No native music loops
+while restored checkpoint paused; real Continue starts exact two phase-I
+music loops; explicit abandon and no rewards PASS. Real native audio
+observation read-only. No screenshot required and no public deployment.

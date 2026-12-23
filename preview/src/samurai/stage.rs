@@ -264,6 +264,13 @@ pub(super) fn setup(
         .into_iter()
         .enumerate()
         {
+            // Reserve the distant central backdrop for the sorcerer's
+            // ruined sanctuary instead of putting a tree through its arch.
+            if arena.duel.mage
+                && (file == "spruce.glb" && x > 0.0 || file == "shrub.glb" && x > -1.0 && x < 1.0)
+            {
+                continue;
+            }
             commands.spawn((
                 SceneRoot(
                     assets
@@ -273,6 +280,41 @@ pub(super) fn setup(
                     .with_scale(Vec3::splat(scale))
                     .with_rotation(Quat::from_rotation_y(i as f32 * 0.81)),
             ));
+        }
+        if arena.duel.mage {
+            // Distinct corrupted woodland sanctuary: these are restrained
+            // existing ruin props entirely behind the gameplay clamp.
+            // No new colliders, projected shadows or point lights.
+            for (file, x, z, sx, sy, sz, yaw) in [
+                ("arch.glb", 0.0, -10.6, 3.6, 3.8, 0.70, 0.0),
+                ("pillar.glb", -5.3, -9.7, 0.85, 3.0, 0.85, -0.15),
+                ("pillar.glb", 5.3, -9.9, 0.80, 2.45, 0.80, 0.45),
+            ] {
+                commands.spawn((
+                    Name::new("Ash woodland sanctuary"),
+                    SceneRoot(assets.load(
+                        GltfAssetLabel::Scene(0).from_asset(format!("models/environment/{file}")),
+                    )),
+                    Transform::from_xyz(x, 0.0, z)
+                        .with_scale(Vec3::new(sx, sy, sz))
+                        .with_rotation(Quat::from_rotation_y(yaw)),
+                ));
+            }
+            let shard = meshes.add(super::floor_mesh::crystal_mesh());
+            let ritual = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.55, 0.37, 0.82),
+                unlit: true,
+                emissive: Color::srgb(0.28, 0.16, 0.50).to_linear(),
+                ..default()
+            });
+            for (x, z, height, size) in [(-5.3, -9.7, 3.12, 0.42), (5.3, -9.9, 2.52, 0.34)] {
+                commands.spawn((
+                    Name::new("Ash woodland ritual focus"),
+                    Mesh3d(shard.clone()),
+                    MeshMaterial3d(ritual.clone()),
+                    Transform::from_xyz(x, height, z).with_scale(Vec3::splat(size)),
+                ));
+            }
         }
         let line = materials.add(StandardMaterial {
             base_color: Color::srgba(1.0, 0.31, 0.12, 0.44),

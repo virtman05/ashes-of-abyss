@@ -1029,9 +1029,9 @@ fn setup_meteor_visuals(
     };
     let rim = mat(materials, Color::srgb(1.0, 0.24, 0.06), false);
     let danger = mat(materials, Color::srgba(1.0, 0.17, 0.035, 0.23), true);
-    let rock = mat(materials, Color::srgb(0.92, 0.24, 0.055), false);
+    let rock = mat(materials, Color::srgb(0.67, 0.24, 0.12), false);
     let glow = mat(materials, Color::srgb(1.0, 0.75, 0.22), false);
-    let trail = mat(materials, Color::srgba(1.0, 0.43, 0.07, 0.46), true);
+    let trail = mat(materials, Color::srgba(1.0, 0.48, 0.13, 0.72), true);
     use super::duel::{GroundHazard, ORBIT_INNER, ORBIT_OUTER};
     if hazard != GroundHazard::Meteor {
         let block = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
@@ -1206,6 +1206,11 @@ fn setup_meteor_visuals(
         }
         return;
     }
+    // Render the falling hot stone and tapered translucent wake as distinct
+    // meshes, rather than three flat orange spheres. Same fifteen entities,
+    // same contacts and exact marked ground circle.
+    let meteor_stone = meshes.add(super::floor_mesh::crystal_mesh());
+    let meteor_wake = meshes.add(sky_streak_mesh());
     for index in 0..3 {
         for (kind, mesh, material, name) in [
             (
@@ -1222,7 +1227,7 @@ fn setup_meteor_visuals(
             ),
             (
                 MeteorKind::Core,
-                core.clone(),
+                meteor_stone.clone(),
                 rock.clone(),
                 "Falling meteor",
             ),
@@ -1234,7 +1239,7 @@ fn setup_meteor_visuals(
             ),
             (
                 MeteorKind::Trail,
-                core.clone(),
+                meteor_wake.clone(),
                 trail.clone(),
                 "Meteor falling trail",
             ),
@@ -1454,7 +1459,7 @@ pub(super) fn update_meteors(
                 transform.translation = Vec3::new(x, y, z);
                 transform.rotation =
                     Quat::from_rotation_x(t * 2.7) * Quat::from_rotation_y(t * 2.1);
-                transform.scale = Vec3::splat(0.36);
+                transform.scale = Vec3::new(0.76, 0.72, 0.69);
                 if landed {
                     visibility.set_if_neq(Visibility::Hidden);
                 }
@@ -1467,8 +1472,9 @@ pub(super) fn update_meteors(
                 }
             }
             MeteorKind::Trail => {
-                transform.translation = Vec3::new(x, y + 0.48, z);
-                transform.scale = Vec3::new(0.22, 0.78, 0.22);
+                transform.translation = Vec3::new(x, y + 0.62, z);
+                transform.rotation = Quat::from_rotation_arc(Vec3::Z, Vec3::NEG_Y);
+                transform.scale = Vec3::new(0.48, 0.48, 1.58);
                 if landed {
                     visibility.set_if_neq(Visibility::Hidden);
                 }

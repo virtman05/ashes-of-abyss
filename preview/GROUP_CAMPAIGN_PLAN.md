@@ -289,3 +289,21 @@ actual block/break telemetry and sound. `armored` + `ultimate` disallowed,
 standard group unchanged, no campaign or arbitrary loadout query. 202 native,
 216 codec and both WASM checks passed; exact keyboard/visible rig test
 prepared, still pending artifact. No published multiplayer or ranked builds.
+
+Exact actual gated 4ad925c0, CI51241511268 artifact17624376560 SHA256
+42c3c22681a7e42a7a3e40baea6b36f821d86dbc3671be0ee108311ea4de1d9a:
+real X blocked at t0.9935, shield HP124 unchanged, zero hit; real E after
+training restart at t1.1667 dealt6 shield and15 Sweeper simultaneously,
+shield Open .6, single E cooldown7.3833. Final screenshot and reset/save
+assertions passed, no assets or page errors. Two inspected actual captures
+show shield mounted on real left-hand socket and open recoil, color-coded
+front guard and counters. No campaign or F combination exposure.
+
+A separate test-only local checkpoint gate now supports explicit standard
+class or armored Samurai, incompatible with F mode. Manual K/save freezes
+before next tick, validated V4/V5 snapshot restored before rigs, actual
+existing flight IDs/locked actions rebuild; Continue is explicit and not
+an attack. Invalid/oversized/wrong class/kinds/F data rejected, invalid
+slot freezes until explicit reset; local DEV slot only, no campaign
+save/lease/rewards. Native/codec source tests 202/217 including live
+Archer/Mage flights and armored Open restore parity, actual browser pending.

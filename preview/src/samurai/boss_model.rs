@@ -897,12 +897,24 @@ struct QueenGear {
     gold: Handle<StandardMaterial>,
 }
 
+// The ritual sorcerer uses worn cloth and broken steel, not the
+// Queen's symmetrical gilded mantle. The geometry is decorative only.
+struct AshGear {
+    hood: Handle<Mesh>,
+    robe: Handle<Mesh>,
+    rag: Handle<Mesh>,
+    crystal: Handle<Mesh>,
+    cloth: Handle<StandardMaterial>,
+    leather: Handle<StandardMaterial>,
+    iron: Handle<StandardMaterial>,
+}
 pub(super) struct Sculpt {
     f: Form,
     box_mesh: Handle<Mesh>,
     skull: Handle<Mesh>,
     bone_gear: Option<BoneGear>,
     queen_gear: Option<QueenGear>,
+    ash_gear: Option<AshGear>,
     rot_gear: Option<RotGear>,
     ball: Handle<Mesh>,
     cylinder: Handle<Mesh>,
@@ -959,10 +971,10 @@ impl Sculpt {
                 [1.0, 0.68, 0.19],
             ),
             Form::AshEater => (
-                [0.18, 0.12, 0.25],
-                [0.35, 0.20, 0.54],
-                [0.65, 0.52, 0.84],
-                [0.75, 0.32, 1.0],
+                [0.12, 0.12, 0.18],
+                [0.24, 0.22, 0.33],
+                [0.47, 0.47, 0.61],
+                [0.56, 0.67, 1.0],
             ),
             Form::GreyHunter => (
                 [0.31, 0.36, 0.29],
@@ -1125,12 +1137,67 @@ impl Sculpt {
                 gold,
             }
         });
+        let ash_gear = (f == Form::AshEater).then(|| {
+            let ct = assets.load::<Image>("textures/arena/enemy-cloth.jpg");
+            let it = assets.load::<Image>("textures/arena/enemy-iron.jpg");
+            let mut fabric = |color| {
+                mats.add(StandardMaterial {
+                    base_color: color,
+                    base_color_texture: Some(ct.clone()),
+                    perceptual_roughness: 0.94,
+                    cull_mode: None,
+                    ..default()
+                })
+            };
+            let cloth = fabric(Color::srgb(0.19, 0.17, 0.24));
+            let leather = fabric(Color::srgb(0.28, 0.23, 0.28));
+            drop(fabric);
+            let iron = mats.add(StandardMaterial {
+                base_color: Color::srgb(0.47, 0.46, 0.53),
+                base_color_texture: Some(it),
+                metallic: 0.56,
+                perceptual_roughness: 0.76,
+                ..default()
+            });
+            AshGear {
+                hood: meshes.add(queen_shell(
+                    &[
+                        [-0.115, 0.19, 0.16, -0.01],
+                        [0.06, 0.18, 0.195, -0.015],
+                        [0.20, 0.14, 0.155, -0.035],
+                        [0.34, 0.035, 0.06, -0.09],
+                    ],
+                    0.77,
+                    14,
+                    0.075,
+                    0.045,
+                )),
+                robe: meshes.add(queen_shell(
+                    &[
+                        [0.035, 0.19, 0.145, 0.],
+                        [-0.13, 0.23, 0.19, 0.],
+                        [-0.36, 0.29, 0.22, -0.03],
+                        [-0.50, 0.34, 0.27, -0.06],
+                    ],
+                    0.52,
+                    16,
+                    0.16,
+                    0.078,
+                )),
+                rag: meshes.add(executioner_rag()),
+                crystal: meshes.add(queen_crystal()),
+                cloth,
+                leather,
+                iron,
+            }
+        });
         Self {
             f,
             box_mesh: meshes.add(armor_block()),
             skull: meshes.add(skull_mesh()),
             bone_gear,
             queen_gear,
+            ash_gear,
             rot_gear: (f == Form::RotKing).then(|| RotGear {
                 mantle: meshes.add(rot_mantle_mesh()),
                 crown: meshes.add(rot_crown()),
@@ -1381,38 +1448,56 @@ impl Sculpt {
                                 Quat::from_rotation_z(s * 0.45),
                             );
                         }
-                    } else if caster {
+                    } else if let Some(g) = &self.ash_gear {
                         add(
-                            "Hollow hood",
-                            o,
-                            plate,
-                            v(0., 0.065, 0.),
-                            v(0.36, 0.35, 0.34),
+                            "Deep pointed ritual hood",
+                            &g.hood,
+                            &g.cloth,
+                            Vec3::ZERO,
+                            Vec3::ONE,
                             id,
                         );
                         add(
-                            "Faceless shadow",
+                            "Hollow ritualist face",
                             o,
                             dark,
-                            v(0., 0.055, 0.132),
-                            v(0.23, 0.23, 0.08),
+                            v(0., 0.055, 0.125),
+                            v(0.24, 0.27, 0.10),
                             id,
                         );
                         add(
-                            "Arcane face crystal",
-                            o,
+                            "Ritualist iron brow",
+                            b,
+                            &g.iron,
+                            v(0., 0.125, 0.182),
+                            v(0.22, 0.046, 0.04),
+                            Quat::from_rotation_z(-0.15),
+                        );
+                        for sign in [-1., 1.] {
+                            add(
+                                "Cold luminous eye",
+                                b,
+                                glow,
+                                v(sign * 0.056, 0.088, 0.184),
+                                v(0.040, 0.017, 0.02),
+                                Quat::from_rotation_z(sign * 0.18),
+                            );
+                        }
+                        add(
+                            "Suspended central face sigil",
+                            &g.crystal,
                             glow,
-                            v(0., 0.06, 0.185),
-                            v(0.064, 0.14, 0.045),
+                            v(0., 0.01, 0.187),
+                            v(0.040, 0.071, 0.024),
                             id,
                         );
                         add(
-                            "Ash eater halo",
-                            ring,
-                            trim,
-                            v(0., 0.20, -0.10),
-                            v(0.62, 0.9, 0.62),
-                            Quat::from_rotation_x(FRAC_PI_2),
+                            "Weathered hood clasp",
+                            b,
+                            &g.iron,
+                            v(-0.135, -0.075, 0.106),
+                            v(0.065, 0.13, 0.042),
+                            Quat::from_rotation_z(-0.25),
                         );
                     } else if let Some(g) = &self.rot_gear {
                         add(
@@ -1696,51 +1781,67 @@ impl Sculpt {
                             v(0.52 * w, 0.43, 0.29 * w),
                             id,
                         );
-                        if caster {
-                            for side in [-1., 1.] {
+                        if let Some(g) = &self.ash_gear {
+                            // Cloth trails stay above knees, with a split silhouette.
+                            for sign in [-1., 1.] {
                                 add(
-                                    "Frayed rear cloak",
-                                    b,
-                                    skin,
-                                    v(side * 0.15, -0.23, -0.18),
-                                    v(0.30, 0.74, 0.055),
-                                    Quat::from_rotation_z(side * 0.13),
-                                );
-                                add(
-                                    "Cloak pointed hem",
-                                    t,
-                                    plate,
-                                    v(side * 0.20, -0.64, -0.18),
-                                    v(0.24, 0.27, 0.055),
-                                    Quat::from_rotation_z(std::f32::consts::PI - side * 0.13),
+                                    "Torn rear ritual cloth",
+                                    &g.rag,
+                                    &g.cloth,
+                                    v(sign * 0.142, 0.15, -0.174),
+                                    v(0.30, if sign < 0. { 0.64 } else { 0.51 }, 0.12),
+                                    Quat::from_rotation_y(std::f32::consts::PI)
+                                        * Quat::from_rotation_z(sign * 0.19),
                                 );
                             }
                             add(
-                                "Sorcerer collar",
-                                ring,
-                                trim,
-                                v(0., 0.17, 0.),
-                                v(0.60, 0.30, 0.40),
-                                id,
+                                "Ritual sash",
+                                b,
+                                &g.leather,
+                                v(-0.035, 0.025, 0.137),
+                                v(0.10, 0.41, 0.055),
+                                Quat::from_rotation_z(-0.51),
                             );
                             add(
-                                "Obsidian heart",
-                                o,
+                                "Broken left ritual pauldron",
+                                b,
+                                &g.iron,
+                                v(-0.20, 0.155, -0.01),
+                                v(0.27, 0.16, 0.30),
+                                Quat::from_rotation_z(0.31),
+                            );
+                            add(
+                                "Left ritual shard",
+                                t,
+                                &g.iron,
+                                v(-0.27, 0.235, -0.05),
+                                v(0.10, 0.31, 0.12),
+                                Quat::from_rotation_z(0.51),
+                            );
+                            add(
+                                "Right cloth shoulder flap",
+                                &g.rag,
+                                &g.leather,
+                                v(0.17, 0.20, 0.01),
+                                v(0.28, 0.29, 0.17),
+                                Quat::from_rotation_z(-0.68),
+                            );
+                            add(
+                                "Iron-bound ritual focus",
+                                b,
+                                &g.iron,
+                                v(0., 0.075, 0.174),
+                                v(0.15, 0.15, 0.055),
+                                Quat::from_rotation_z(FRAC_PI_4),
+                            );
+                            add(
+                                "Cold obsidian heart",
+                                &g.crystal,
                                 glow,
-                                v(0., 0.075, 0.14),
-                                v(0.10, 0.14, 0.065),
+                                v(0., 0.075, 0.218),
+                                v(0.049, 0.075, 0.035),
                                 id,
                             );
-                            for s in [-1., 1.] {
-                                add(
-                                    "High mantle wing",
-                                    t,
-                                    plate,
-                                    v(s * 0.22, 0.17, -0.03),
-                                    v(0.18, 0.42, 0.18),
-                                    Quat::from_rotation_z(-0.56 * s),
-                                );
-                            }
                         } else {
                             add(
                                 "Forged cuirass",
@@ -1920,17 +2021,31 @@ impl Sculpt {
                                 );
                             }
                         }
-                        if caster {
-                            for s in [-1., 1.] {
-                                add(
-                                    "Hanging mantle panel",
-                                    b,
-                                    plate,
-                                    v(s * 0.16, -0.26, -0.1),
-                                    v(0.24, 0.50, 0.08),
-                                    Quat::from_rotation_z(0.16 * s),
-                                );
-                            }
+                        if let Some(g) = &self.ash_gear {
+                            add(
+                                "Tattered split sorcerer robe",
+                                &g.robe,
+                                &g.cloth,
+                                Vec3::ZERO,
+                                Vec3::ONE,
+                                id,
+                            );
+                            add(
+                                "Short torn apron",
+                                &g.rag,
+                                &g.leather,
+                                v(0., -0.01, 0.169),
+                                v(0.27, 0.35, 0.1),
+                                Quat::from_rotation_z(0.13),
+                            );
+                            add(
+                                "Iron ritual belt",
+                                y,
+                                &g.iron,
+                                v(0., 0.045, 0.),
+                                v(0.38, 0.066, 0.28),
+                                id,
+                            );
                         }
                     }
                 }
@@ -2120,6 +2235,25 @@ impl Sculpt {
                         v(0.12 * w, 0.15, 0.11 * w),
                         id,
                     );
+                    if name == "hand_l" && self.ash_gear.is_some() {
+                        let g = self.ash_gear.as_ref().unwrap();
+                        add(
+                            "Ritual binding on casting hand",
+                            b,
+                            &g.iron,
+                            v(0., 0.055, 0.048),
+                            v(0.12, 0.105, 0.04),
+                            id,
+                        );
+                        add(
+                            "Telekinetic hand focus",
+                            &g.crystal,
+                            glow,
+                            v(0., 0.065, 0.077),
+                            v(0.047, 0.050, 0.023),
+                            id,
+                        );
+                    }
                     if f == Form::GreyHunter {
                         for i in [-1., 0., 1.] {
                             add(
@@ -2133,7 +2267,6 @@ impl Sculpt {
                         }
                     } else if name == "hand_r" {
                         let rot = Quat::from_rotation_x(FRAC_PI_2);
-                        let staff = caster;
                         let length = if f == Form::RotKing {
                             1.30
                         } else if f == Form::IronBastion {
@@ -2183,22 +2316,43 @@ impl Sculpt {
                                 v(0.13, 0.13, 0.13),
                                 id,
                             );
-                        } else if staff {
+                        } else if let Some(g) = &self.ash_gear {
+                            let focus = v(0., 0.04, length * 0.88);
                             add(
-                                "Staff head ring",
-                                ring,
-                                trim,
-                                v(0., 0.04, length * 0.88),
-                                v(0.35, 0.5, 0.35),
-                                rot,
-                            );
-                            add(
-                                "Staff floating core",
-                                o,
+                                "Cold telekinetic staff crystal",
+                                &g.crystal,
                                 glow,
-                                v(0., 0.04, length * 0.88),
-                                v(0.22, 0.22, 0.22),
+                                focus,
+                                v(0.092, 0.092, 0.127),
                                 id,
+                            );
+                            for i in 0..3 {
+                                let angle = i as f32 * TAU / 3.;
+                                let turn = Quat::from_rotation_z(angle);
+                                add(
+                                    "Broken trident cage shard",
+                                    b,
+                                    &g.iron,
+                                    focus + turn * v(0., 0.146, -0.035),
+                                    v(0.070, 0.075, 0.245),
+                                    turn * Quat::from_rotation_x(-0.19),
+                                );
+                                add(
+                                    "Inward trident tooth",
+                                    t,
+                                    &g.iron,
+                                    focus + turn * v(0., 0.13, 0.114),
+                                    v(0.073, 0.14, 0.073),
+                                    turn * Quat::from_rotation_x(FRAC_PI_2 - 0.35),
+                                );
+                            }
+                            add(
+                                "Staff cold ferrule",
+                                y,
+                                &g.iron,
+                                v(0., 0.045, length * 0.69),
+                                v(0.095, 0.12, 0.095),
+                                rot,
                             );
                         } else if f == Form::IronBastion {
                             add(
@@ -2385,14 +2539,14 @@ impl Sculpt {
                             v(0.73, 1.55, 0.74),
                             id,
                         );
-                    } else if caster {
+                    } else if let Some(g) = &self.ash_gear {
                         add(
-                            "Split robe panel",
-                            b,
-                            plate,
-                            v(side * 0.035, 0.18, 0.07),
-                            v(0.20, 0.43, 0.07),
-                            id,
+                            "Short hanging thigh cloth",
+                            &g.rag,
+                            &g.leather,
+                            v(side * 0.035, 0.04, 0.085),
+                            v(0.19, 0.29, 0.075),
+                            Quat::from_rotation_x(std::f32::consts::PI),
                         );
                     }
                 }

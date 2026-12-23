@@ -54,3 +54,10 @@ Actual acc8d38 archive17623288896 rendered redesigned Ash Queen at 960×720:
 layered purple robe, gold crown and faceted open scepter distinguish her
 from the old armored humanoid. Rig and textures loaded with no errors.
 Idle screenshot proof; actual active movement follow-up pending.
+
+Follow-up exact acc8d38: actual phase-I QueenSeal clip observed at game
+0.935s, player HP90; genuine screenshot still Cast at1.824s, scepter
+raised, robe follows skeleton and red lock-circle visible. Actual phase-II
+QueenMeteor authored clip also logged, but optional screenshot timed out
+at 30s in software rendering. No page/asset errors; mark the second capture
+partial, not a meteor screenshot or complete boss fight.

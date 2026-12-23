@@ -15,3 +15,13 @@ Direct legitimate phase-II practice, real user-event input. Actual two
 loops, persisted off/on and started two updated loops, master sound stopped
 all. No page/asset errors. Actual graph/lifecycle verified, not a live
 subjective listening review or physical phone benchmark.
+
+Actual WebAudio audio capture (same acc8 exact archive) via parallel native
+MediaStreamDestination after genuine compressor/limiter: WebM Opus stereo
+48kHz 18.759s, unnormalized MP3 SHA256
+3e82dc9513ffc5d7ffe2cc25eca6b83675d6026fe81ecbf42b9c01df13a2d978.
+Two native phase-II loops and six native SFX sources during actual
+Idle→Shoot(Normal)→Dodge. Software rendering only .1578→.7015 in-game
+seconds; no actual shot release or Q/E in this excerpt. Mean -30.7dBFS,
+integrated -29.8LUFS, peak -16.3dBFS, no clipping. No page/asset errors.
+Actual capture is available to listen; subjective device review pending.

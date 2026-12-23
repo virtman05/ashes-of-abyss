@@ -267,3 +267,11 @@ cache resolution/DPI and retry temporarily mismatched aspect; no change to
 render buffer/camera/input. Local exact JS math tests DPR1, actual and
 native DPR3, resize/stale/invalid PASS, WASM typecheck PASS. Corrected
 compiled DPR screenshots pending; do not claim physical phone FPS.
+
+Exact 08e7 mobile retest passed on DPR1 and DPR3. DPR1 scale1 and DPR3
+.333 at both portrait360×800/landscape800×360 with actual GL buffers 1×.
+All four screenshots show both health cards, cue and controls correctly.
+Actual trusted portrait/rotated touch movement DPR1 1.275/.416m; DPR3
+1.334/1.060m after real incoming hit HP90→66 and free Idle. First short
+DPR3 rotated sample was insufficient; retry held through legal game time.
+No page/asset errors. Not a real phone performance benchmark.

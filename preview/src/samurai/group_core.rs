@@ -1411,6 +1411,48 @@ impl GroupTraining {
         self.validates_snapshot_for(Rune::None)
     }
 
+    /// Local development checkpoint only. The selected class/profile is trusted
+    /// configuration from the fixed gate, never inferred from untrusted JSON.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    fn valid_dev_checkpoint(&self, class: FighterClass, armored: bool) -> bool {
+        if armored && class != FighterClass::Samurai {
+            return false;
+        }
+        let base = Self::base_player().with_class(class);
+        let kinds = if armored {
+            [EnemyKind::ShieldBearer, EnemyKind::Sweeper]
+        } else {
+            [EnemyKind::Guard, EnemyKind::Sweeper]
+        };
+        self.validates_snapshot_against_kinds(&base, kinds)
+    }
+
+    /// Keep V4/V5 core serialization exactly as before. No map/run/lease or
+    /// rewards. The separate DEV storage slot belongs to a fixed profile.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn encode_dev_checkpoint(&self, class: FighterClass, armored: bool) -> Option<String> {
+        let mut copy = self.clone();
+        copy.player = copy.player.checkpoint_copy();
+        if !copy.valid_dev_checkpoint(class, armored) {
+            return None;
+        }
+        let raw = serde_json::to_string(&copy).ok()?;
+        (raw.len() <= 65536).then_some(raw)
+    }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn decode_dev_checkpoint(raw: &str, class: FighterClass, armored: bool) -> Option<Self> {
+        if raw.len() > 65536 {
+            return None;
+        }
+        let mut group: Self = serde_json::from_str(raw).ok()?;
+        if !group.valid_dev_checkpoint(class, armored) {
+            return None;
+        }
+        group.player = group.player.checkpoint_copy();
+        Some(group)
+    }
+
     /// Expected rune belongs to trusted configuration, not the snapshot.
     /// The public training gate only ever accepts standard Rune::None.
     #[cfg(any(target_arch = "wasm32", test))]
@@ -2526,6 +2568,49 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "checkpoint-codec")]
+    fn dev_checkpoint_validates_explicit_profile_not_json_class_or_gear() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let group = GroupTraining::new_class(class);
+            let raw = group.encode_dev_checkpoint(class, false).unwrap();
+            let restored = GroupTraining::decode_dev_checkpoint(&raw, class, false).unwrap();
+            assert_eq!(restored.encode_dev_checkpoint(class, false).unwrap(), raw);
+            assert!(GroupTraining::decode_dev_checkpoint(&raw, class, true).is_none());
+            let wrong = if class == FighterClass::Samurai {
+                FighterClass::Archer
+            } else {
+                FighterClass::Samurai
+            };
+            assert!(GroupTraining::decode_dev_checkpoint(&raw, wrong, false).is_none());
+            assert!(group
+                .with_test_ultimate()
+                .encode_dev_checkpoint(class, false)
+                .is_none());
+        }
+        let group = GroupTraining::armored_dev_core();
+        let raw = group
+            .encode_dev_checkpoint(FighterClass::Samurai, true)
+            .unwrap();
+        assert!(GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Samurai, false).is_none());
+        assert!(GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Archer, true).is_none());
+        assert!(GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Samurai, true).is_some());
+        assert!(GroupTraining::decode_dev_checkpoint(
+            &"x".repeat(65537),
+            FighterClass::Samurai,
+            true
+        )
+        .is_none());
+        assert!(
+            GroupTraining::decode_dev_checkpoint("broken", FighterClass::Samurai, true).is_none()
+        );
+    }
+
+    #[test]
     fn armored_dev_real_controller_reaches_guard_window_and_breaks_it() {
         for heavy in [false, true] {
             let mut g = GroupTraining::armored_dev_core();
@@ -2556,6 +2641,25 @@ mod tests {
                 let ev = g.resolve_after_move(DT, p);
                 if heavy && ev.shield_breaks[0] > 0 {
                     assert!(ev.hits[0] > 0);
+                    #[cfg(feature = "checkpoint-codec")]
+                    {
+                        let raw = g
+                            .encode_dev_checkpoint(FighterClass::Samurai, true)
+                            .unwrap();
+                        let mut restored =
+                            GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Samurai, true)
+                                .unwrap();
+                        for _ in 0..20 {
+                            let a = g.resolve_after_move(DT, p);
+                            let b = restored.resolve_after_move(DT, p);
+                            assert_eq!(a.shield_breaks, b.shield_breaks);
+                            assert_eq!(a.hits, b.hits);
+                            assert_eq!(
+                                g.encode_dev_checkpoint(FighterClass::Samurai, true),
+                                restored.encode_dev_checkpoint(FighterClass::Samurai, true)
+                            );
+                        }
+                    }
                     confirmed = true;
                     break;
                 }
@@ -4583,6 +4687,8 @@ mod tests {
                     let keys = if i == 0 { keys } else { Keys::default() };
                     let snapshot = serde_json::to_string(&g).unwrap();
                     let mut restore: GroupTraining = serde_json::from_str(&snapshot).unwrap();
+                    let raw = g.encode_dev_checkpoint(class, false).unwrap();
+                    let mut dev = GroupTraining::decode_dev_checkpoint(&raw, class, false).unwrap();
                     assert!(
                         restore.validates_full_training_snapshot(),
                         "{class:?} {i}: {snapshot}"
@@ -4591,8 +4697,18 @@ mod tests {
                     let socket = Some((P, 1.2 + i as f32 * 0.01));
                     g.begin_input(keys, FORWARD);
                     restore.begin_input(keys, FORWARD);
+                    dev.begin_input(keys, FORWARD);
                     let a = g.resolve_after_move_with_socket(DT, P, socket);
                     let b = restore.resolve_after_move_with_socket(DT, P, socket);
+                    let c = dev.resolve_after_move_with_socket(DT, P, socket);
+                    assert_eq!(a.impacts, c.impacts);
+                    assert_eq!(a.hits, c.hits);
+                    assert_eq!(a.release, c.release);
+                    assert_eq!(a.spell_impact, c.spell_impact);
+                    assert_eq!(
+                        g.encode_dev_checkpoint(class, false),
+                        dev.encode_dev_checkpoint(class, false)
+                    );
                     assert_eq!(a.release, b.release);
                     assert_eq!(a.impacts, b.impacts);
                     assert_eq!(a.hits, b.hits);

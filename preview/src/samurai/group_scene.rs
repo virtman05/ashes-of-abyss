@@ -32,7 +32,7 @@ export function requested() {
   const q = new URLSearchParams(location.search);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
-    !q.has('lease') && (!q.has('armored') || (!q.has('ultimate') && (!q.has('class') || q.get('class')==='samurai'))) &&
+    !q.has('lease') && (!q.has('checkpoint') || !q.has('ultimate')) && (!q.has('armored') || (!q.has('ultimate') && (!q.has('class') || q.get('class')==='samurai'))) &&
     (!q.has('class') || ['samurai','barbarian','archer','mage'].includes(q.get('class')));
 }
 export function group_armored_requested(){
@@ -40,6 +40,49 @@ export function group_armored_requested(){
 }
 export function group_ultimate_requested(){
   const q=new URLSearchParams(location.search);return requested()&&q.has("ultimate");
+}
+// Explicit local-only training slot, separate from campaign keys. No automatic
+// replay, checkpoint upload, cross-tab ownership, or reward bridge.
+export function group_checkpoint_requested(){
+  return requested() && new URLSearchParams(location.search).has('checkpoint');
+}
+const checkpointQuery=new URLSearchParams(location.search);
+const groupCheckpointKey='ashes-group-training-dev-v1:'+
+  (checkpointQuery.has('armored')?'armored-samurai':(checkpointQuery.get('class')||'samurai'));
+let checkpointAction=0;
+export function group_checkpoint_read(){
+  if(!group_checkpoint_requested())return '';
+  try{return localStorage.getItem(groupCheckpointKey)||'';}catch{return '!storage-unavailable';}
+}
+export function group_checkpoint_write(raw){
+  if(!group_checkpoint_requested())return false;
+  try{localStorage.setItem(groupCheckpointKey,raw);return true;}catch{return false;}
+}
+export function group_checkpoint_clear(){
+  if(!group_checkpoint_requested())return false;
+  try{localStorage.removeItem(groupCheckpointKey);return true;}catch{return false;}
+}
+export function group_checkpoint_take_action(){
+  const action=checkpointAction;checkpointAction=0;return action;
+}
+export function group_checkpoint_ui(state,ready){
+  if(!group_checkpoint_requested())return;
+  const panel=document.getElementById('ashes-duel-overlay');if(!panel)return;
+  let section=document.getElementById('group-dev-checkpoint');
+  if(!section){
+    section=document.createElement('section');section.id='group-dev-checkpoint';
+    section.style.cssText='position:absolute;pointer-events:auto;z-index:18;right:10px;top:104px;max-width:180px;background:#171919ee;color:#fff4d8;border:1px solid #aa8b52;border-radius:6px;padding:5px;text-align:right;font:600 11px system-ui';
+    section.innerHTML='<small id="group-dev-checkpoint-state"></small><br><button id="group-dev-checkpoint-action" style="padding:6px;background:#4b3822;color:#fff3d4;border:1px solid #b39461;border-radius:4px;cursor:pointer"></button>';
+    for(const ev of ['pointerdown','pointerup','mousedown','mouseup'])section.addEventListener(ev,e=>e.stopPropagation());
+    section.querySelector('button').addEventListener('click',e=>{e.stopPropagation();checkpointAction=Number(e.currentTarget.dataset.action)||0;});
+    panel.append(section);
+  }
+  const b=section.querySelector('button'),msg=section.querySelector('small');
+  section.dataset.state=String(state);
+  msg.textContent=state===3?'Снимок недействителен / недоступен':state===2?'DEV · бой на паузе':'DEV · отдельный снимок';
+  b.textContent=state===3?'Сбросить снимок':state===2?'Продолжить':'Сохранить / пауза (K)';
+  b.dataset.action=state===3?'3':state===2?'2':'1';
+  b.disabled=!ready;
 }
 export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
@@ -65,6 +108,12 @@ extern "C" {
     fn group_ultimate_requested() -> bool;
     fn group_armored_requested() -> bool;
     fn group_controls_ready();
+    fn group_checkpoint_requested() -> bool;
+    fn group_checkpoint_read() -> String;
+    fn group_checkpoint_write(raw: &str) -> bool;
+    fn group_checkpoint_clear() -> bool;
+    fn group_checkpoint_take_action() -> u8;
+    fn group_checkpoint_ui(state: u8, ready: bool);
     fn group_status(
         status: &str,
         hp: u8,
@@ -144,6 +193,20 @@ fn group_ultimate_requested() -> bool {
 fn group_armored_requested() -> bool {
     requested() && std::env::args().any(|a| a == "--armored")
 }
+#[cfg(not(target_arch = "wasm32"))]
+fn group_checkpoint_requested() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_checkpoint_clear() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_checkpoint_take_action() -> u8 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_checkpoint_ui(_: u8, _: bool) {}
 #[cfg(not(target_arch = "wasm32"))]
 fn group_controls_ready() {}
 #[cfg(not(target_arch = "wasm32"))]
@@ -254,18 +317,65 @@ struct GroupArena {
     ultimate_dev: bool,
     armored_dev: bool,
     shield_socket_ready: bool,
+    checkpoint: DevCheckpoint,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DevCheckpoint {
+    Off = 0,
+    Ready = 1,
+    Paused = 2,
+    Invalid = 3,
+}
+
+fn load_dev_checkpoint(core: GroupTraining, armored: bool) -> (GroupTraining, DevCheckpoint) {
+    if !group_checkpoint_requested() {
+        return (core, DevCheckpoint::Off);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let raw = group_checkpoint_read();
+        if raw.is_empty() {
+            return (core, DevCheckpoint::Ready);
+        }
+        if let Some(restored) =
+            GroupTraining::decode_dev_checkpoint(&raw, core.player().class, armored)
+        {
+            return (restored, DevCheckpoint::Paused);
+        }
+    }
+    let _ = armored;
+    (core, DevCheckpoint::Invalid)
+}
+
+fn save_dev_checkpoint(core: &GroupTraining, armored: bool) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        core.encode_dev_checkpoint(core.player().class, armored)
+            .is_some_and(|raw| group_checkpoint_write(&raw))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (core, armored);
+        false
+    }
+}
+
 impl Default for GroupArena {
     fn default() -> Self {
         let ultimate_dev = group_ultimate_requested();
         let armored_dev = group_armored_requested();
-        Self {
-            core: selected_core(
+        let (core, checkpoint) = load_dev_checkpoint(
+            selected_core(
                 FighterClass::from_query(&web::duel_class()),
                 ultimate_dev,
                 armored_dev,
             ),
-            started: false,
+            armored_dev,
+        );
+        let started = core.player().combat_time > 0.;
+        Self {
+            core,
+            started,
             ready: [false; 3],
             model_failed: false,
             mobile: false,
@@ -281,6 +391,7 @@ impl Default for GroupArena {
             ultimate_dev,
             armored_dev,
             shield_socket_ready: false,
+            checkpoint,
         }
     }
 }
@@ -1327,7 +1438,23 @@ fn drive(
             || has(32),
         dodge: keyboard.just_pressed(KeyCode::Space) || has(256),
     };
-    if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
+    let checkpoint_action = if arena.checkpoint == DevCheckpoint::Off {
+        0
+    } else {
+        group_checkpoint_take_action()
+    };
+    let rigs_ready = !arena.model_failed && arena.ready.iter().all(|v| *v);
+    if keyboard.just_pressed(KeyCode::KeyR)
+        || has(128)
+        || (rigs_ready && checkpoint_action == 3 && arena.checkpoint == DevCheckpoint::Invalid)
+    {
+        if arena.checkpoint != DevCheckpoint::Off {
+            if !group_checkpoint_clear() {
+                arena.checkpoint = DevCheckpoint::Invalid;
+                return;
+            }
+            arena.checkpoint = DevCheckpoint::Ready;
+        }
         arena.core = selected_core(
             arena.core.player().class,
             arena.ultimate_dev,
@@ -1350,6 +1477,38 @@ fn drive(
     }
     if arena.model_failed || !arena.ready.iter().all(|v| *v) {
         return;
+    }
+    if arena.checkpoint != DevCheckpoint::Off {
+        let save = checkpoint_action == 1 || keyboard.just_pressed(KeyCode::KeyK);
+        if arena.checkpoint == DevCheckpoint::Ready && save {
+            // Previous complete frame; no input, timer advance or contact replay.
+            arena.checkpoint = if save_dev_checkpoint(&arena.core, arena.armored_dev) {
+                DevCheckpoint::Paused
+            } else {
+                DevCheckpoint::Invalid
+            };
+            arena.events = FrameEvents::default();
+            return;
+        }
+        if matches!(
+            arena.checkpoint,
+            DevCheckpoint::Paused | DevCheckpoint::Invalid
+        ) {
+            arena.events = FrameEvents::default();
+            // The authored pose/socket remains driven by the restored action while
+            // physics is frozen; visual wave entities rebuild by stable IDs.
+            if let Some(b) = bow.as_mut() {
+                let target = nearest(&arena.core)
+                    .map(|i| pt(arena.core.enemies()[i].position))
+                    .unwrap_or(pt(arena.core.player().player_location) + pt(arena.core.facing()));
+                **b = super::archer_bow(arena.core.player(), target);
+            }
+            if arena.checkpoint == DevCheckpoint::Paused && checkpoint_action == 2 {
+                arena.checkpoint = DevCheckpoint::Ready;
+            }
+            // Continue click itself is never interpreted as an attack.
+            return;
+        }
     }
     arena.started |= walk != Vec3::ZERO
         || keys.light
@@ -2089,6 +2248,12 @@ fn update_hud(
     mut controls: Query<&mut Text, (With<NativeControls>, Without<Stat>, Without<Message>)>,
     rendered: Query<(), With<GroupArrow>>,
 ) {
+    if arena.checkpoint != DevCheckpoint::Off {
+        group_checkpoint_ui(
+            arena.checkpoint as u8,
+            !arena.model_failed && arena.ready.iter().all(|v| *v),
+        );
+    }
     let player = arena.core.player();
     let enemies = arena.core.enemies();
     let hp = [u16::from(player.player_hp), enemies[0].hp, enemies[1].hp];

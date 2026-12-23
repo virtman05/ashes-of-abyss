@@ -294,3 +294,12 @@ contact clock). Ash woodland sanctuary gains three existing ruin props
 and two unlit ritual crystals entirely outside the movement clamp,
 no extra dynamic lights or colliders. Both WASM typechecks pass,
 exact updated art/runtime pending.
+
+Exact 2218 actual AshEater phase-II test PASS for new model, mechanics and
+real authored EaterMeteor/EaterRitual. Two ordinary projectiles were
+actually reflected during the natural Cast (t6.406/6.756), both real
+returned contacts hurt player12 each at t7.256/7.606, not claimed evaded.
+Meteor avoidance maintained HP90. The cast capture at distant arena edge
+showed a large foreground enemy partly obscured by camera; next visual
+pass uses smooth foreground-aware elevation and focuses more on hero
+without changing fixed world-facing input or combat. Exact retest pending.

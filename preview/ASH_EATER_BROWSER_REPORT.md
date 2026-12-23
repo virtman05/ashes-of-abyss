@@ -1,0 +1,11 @@
+# Exact 2218 AshEater real Chromium practice
+Normal CI artifact 17625322587 SHA256 b1ee578002be9d77b9a2c5a94e570eb6328e9f7fc89fc3f8fd6383f6a9b06f1f verified by root. Served local port8286 from exact extracted package, standalone phase-II practice query quality=low&samurai&mage&mini&phase=2&class=archer. No campaign, synthetic HP, time edits, fake projectile or collision. Real keyboard movement and held X; initial aborted run waited telemetry before first input, exit130, no claimed result. Corrected real KeyD starts simulation.
+
+Loaded actual AshEater sculpture, player and target animated rigs. Ready screenshot depicts new pointed dark hood, cold face/chest/offhand and staff crystal accents and asymmetric dark layered robe, distinct from Queen. EaterMeteor and EaterRitual clips actually logged as playing. Meteor screenshot shows real airborne meteor, two separate marked zones, Eirin running. Phase II at t=.05 to 8.106 simulation seconds; actual 163 telemetry samples. Eirin HP 90 remained unchanged through meteor sequence; held ordinary shots fired 14 times and dealt enemy HP4788→4736 (52 total damage over this brief sample). Two genuine reflected arrows at t6.406 and6.756 during Cast, enemy HP unchanged at4739. Hit trace:
+- t6.906: ordinary enemy Cast Hurt18; Eirin90→72 (not reflected impact).
+- t7.256: returnedHit=true, Hurt12, 72→60, original first reflected arrow naturally hit.
+- t7.606: returnedHit=true, Hurt12, 60→48, second naturally hit during EchoCast.
+- t8.006: ordinary EchoCast Hurt13, 48→35 (not reflected impact).
+No claim of a successful sidestep against returned arrows; delayed movement was too late. No death or victory. No errors. Browser captures have before/after telemetry brackets and are actual frames, not necessarily event-frame exact; cast/reflect captures taken after detecting event may not show the actual reflection at the instant. Evidence is telemetry+engine logs, separately from screenshots. Software Chromium only, not physical phone or full campaign/difficulty acceptance.
+
+Files: ash-eater-ready.png, ash-eater-meteor.png, ash-eater-cast.png, ash-eater-reflect.png, captures.json, summary.json, input.json, telemetry.json, console.log, browser.log, ash-eater-browser.cjs.

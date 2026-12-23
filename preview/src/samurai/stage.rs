@@ -1132,10 +1132,19 @@ pub(super) fn update_view(
         let separation = player.distance(enemy);
         let spread = ((separation - 4.3) / 8.0).clamp(0.0, 1.0);
         let toward = (enemy - player).clamp_length_max(6.0);
-        let focus = player + toward * if arena.mobile { 0.17 } else { 0.32 };
+        // Keep the fixed world-facing controls, but when the enemy is
+        // between the positive-Z camera and a hero near the distant edge,
+        // frame the hero more closely and lift the view. This prevents a
+        // huge foreground boss covering the controls/hero and eases back
+        // through the existing smoothing rather than flipping the camera.
+        let foreground = ((enemy.z - player.z - 1.2) / 3.2).clamp(0.0, 1.0);
+        let base_focus = if arena.mobile { 0.17 } else { 0.32 };
+        let focus = player + toward * base_focus * (1.0 - foreground * 0.64);
         let wall_blend = ((focus.x + 1.5) / 6.7).clamp(0.0, 1.0);
         let wall_blend = wall_blend * wall_blend * (3.0 - 2.0 * wall_blend);
-        let side = (1.0 - 2.0 * wall_blend) * if arena.mobile { 1.8 } else { 2.8 };
+        let side = (1.0 - 2.0 * wall_blend)
+            * if arena.mobile { 1.8 } else { 2.8 }
+            * (1.0 - foreground * 0.58);
         // Lift and widen the view a little during the actual aerial
         // ultimate wind-up, so the star/rain is not cropped above the
         // target. Still keep the fighter and every ground threat in view.
@@ -1153,7 +1162,7 @@ pub(super) fn update_view(
         let depth = if arena.mobile { 7.1 } else { 6.7 };
         let position = Vec3::new(
             (focus.x + side).clamp(-ARENA_HALF_WIDTH + 0.48, ARENA_HALF_WIDTH - 0.48),
-            height + spread * 1.35 + aerial * 0.26,
+            height + spread * 1.35 + aerial * 0.26 + foreground * 1.35,
             focus.z + depth + spread * 1.25 + aerial * 0.68,
         ) + shake;
         cam.translation = cam

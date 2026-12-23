@@ -304,6 +304,17 @@ clips['PostureBreak']=[
  (.43,posture_breathe),(.66,posture_low),(.80,posture_breathe),
  (.91,posture_rise),(1,idle)]
  
+# Terminal celebration only: settle the existing strike, then lower the
+# blade beside the body. No new windup, attack or translated actor root.
+settled = sample('Light1', .65)
+blade_rest = aim_staff(blend(idle, settled, .2), [-.58, -.64, .48])
+clips['BladeVictory']=[(0,settled),(.18,sample('Light1', .78)),
+ (.38,blade_rest),(.72,blade_rest),(1,idle)]
+# The enemy's licensed death motion is retimed into a readable fall, then
+# grounded hold; actual game HP/result are already terminal.
+clips['BossCollapse']=retime('Death',[(0,0),(.18,.15),(.39,.30),
+ (.62,.50),(.83,.75),(1,1)])
+
 # The few dozen samples per clip only include skeleton curves. Keep the scene
 # root/names unchanged so Bevy hashes precisely the same AnimationTargetId.
 newnodes=[]

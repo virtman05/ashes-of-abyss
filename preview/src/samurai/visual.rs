@@ -48,7 +48,7 @@ const NAMES: [&str; 14] = [
 ];
 
 const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
-const AUTHORED: [&str; 50] = [
+const AUTHORED: [&str; 52] = [
     "CoffinChop",
     "ObsidianCleave",
     "ExecutionerSweep",
@@ -67,6 +67,8 @@ const AUTHORED: [&str; 50] = [
     "EaterMeteor",
     "HunterPounce",
     "PostureBreak",
+    "BladeVictory",
+    "BossCollapse",
     "UltimateMoon",
     "UltimateQuake",
     "UltimateRain",
@@ -1253,7 +1255,13 @@ pub(super) fn animate(
                 && arena.duel.mini
                 && !arena.duel.stalker
                 && !arena.duel.mage;
+        let reveal = arena.victory_reveal.phase();
         let authored = match pose {
+            _ if reveal.is_some() => Some(if target {
+                "BossCollapse"
+            } else {
+                "BladeVictory"
+            }),
             Move::Countered if broken_posture => Some("PostureBreak"),
             Move::Guard if bastion => Some("BastionBrace"),
             Move::Lunge if bastion => Some("BastionCharge"),
@@ -1339,8 +1347,9 @@ pub(super) fn animate(
         };
         let (name, node, asset) = actor.clips.choose_authored(pose, authored);
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
-        let looping =
-            matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat) || name == "Idle";
+        let looping = reveal.is_none()
+            && (matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat)
+                || name == "Idle");
         // Only the measured player Run clip uses this distance clock. The
         // authored attack/dodge/hit frames and enemy gait stay untouched.
         let distance_clocked = actor.actor == Actor::Player && pose == Move::Run && name == "Run";
@@ -1416,7 +1425,9 @@ pub(super) fn animate(
                     ],
                 )
             };
-            let phase = if broken_posture {
+            let phase = if let Some(phase) = reveal {
+                phase
+            } else if broken_posture {
                 sample(
                     t,
                     &[
@@ -1614,7 +1625,10 @@ pub(super) fn emphasize_pose(
         };
         let t = action.elapsed;
         let mut pose = Transform::IDENTITY;
-        if let Some(flinch) = arena.flinches[scene.actor.index()].filter(|_| {
+        if arena.victory_reveal.phase().is_some() {
+            // The authored collapse is already grounded; do not add the old
+            // Down tilt or frozen strike reach. Retain the boss scale below.
+        } else if let Some(flinch) = arena.flinches[scene.actor.index()].filter(|_| {
             !matches!(action.pose, Move::Down | Move::Dodge | Move::Backstep)
                 && (scene.actor == Actor::Target || action.pose == Move::Hit)
         }) {

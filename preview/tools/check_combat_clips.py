@@ -22,7 +22,7 @@ j,b=read(root/'samurai/combat-clips.glb')
 assert not j.get('meshes')
 path=paths(j)
 required={'CombatRoll','BladeRoll','AxeRoll','MageRoll','BladeGuard','AxeGuard','HeavyRecoil','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley','BowStrafe','BowStrafePierce','BowStrafeVolley','UltimateMoon','UltimateQuake','UltimateRain','UltimateStar'}
-required |= {'CoffinChop','ObsidianCleave','ExecutionerSweep','BastionBrace','BastionCharge','BastionSlam','BastionStuck','BastionSweep','QueenSeal','QueenEcho','QueenNova','QueenMeteor','QueenLunge','QueenOpen','EaterRitual','EaterMeteor','HunterPounce','PostureBreak'}
+required |= {'CoffinChop','ObsidianCleave','ExecutionerSweep','BastionBrace','BastionCharge','BastionSlam','BastionStuck','BastionSweep','QueenSeal','QueenEcho','QueenNova','QueenMeteor','QueenLunge','QueenOpen','EaterRitual','EaterMeteor','HunterPounce','PostureBreak','BladeVictory','BossCollapse'}
 assert {a['name'] for a in j['animations']}==required
 targets={path[c['target']['node']] for a in j['animations'] for c in a['channels']}
 for ref in ['samurai/samurai.glb','archer/eirin.glb']:
@@ -109,3 +109,20 @@ for t in (.22,.43,.66,.80):
 end=frame('PostureBreak',1)
 assert all(abs(x-y)<1e-5 for x,y in zip(end('pelvis')[0],stand('pelvis')[0]))
 print('PASS: grounded low posture break, clear two-second hold, weapon floor clearance and neutral recovery.')
+
+# Terminal clips carry no actor-root curve. The blade relaxes with grounded
+# feet, and the enemy goes from standing to a low held collapse.
+for clip in ('BladeVictory','BossCollapse'):
+ a=next(x for x in j['animations'] if x['name']==clip)
+ assert all(j['nodes'][c['target']['node']]['name']!='root' for c in a['channels'])
+for t in (0,.18,.38,.72,1):
+ p=frame('BladeVictory',t)
+ for foot in ('foot_l','foot_r'):
+  assert .02<p(foot)[0][1]<.18,(t,foot,p(foot)[0])
+ _,blade=socket('BladeVictory',.38,'hand_r',(0,0,0))
+ assert blade[1]<-.6
+assert frame('BossCollapse',0)('neck_01')[0][1]>1.3
+for t in (.83,1):
+ p=frame('BossCollapse',t)
+ assert .02<p('pelvis')[0][1]<.14 and .08<p('neck_01')[0][1]<.24
+print('PASS: terminal-only grounded blade settlement and held boss collapse, no actor-root motion.')

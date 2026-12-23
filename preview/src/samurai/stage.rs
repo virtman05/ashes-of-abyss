@@ -40,6 +40,15 @@ pub(super) enum HealthBar {
 }
 
 #[derive(Component)]
+pub(super) struct HudThreat {
+    posture: bool,
+}
+#[derive(Component)]
+pub(super) struct HudTarget {
+    phases: u8,
+}
+
+#[derive(Component)]
 pub(super) struct LungeMark;
 #[derive(Component)]
 pub(super) struct BuildRing(Actor);
@@ -816,7 +825,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font
         ))
         .with_children(|row| {
             for left in [true, false] {
-                row.spawn((
+                let mut panel = row.spawn((
                     Node {
                         min_width: Val::Px(if mobile { 112. } else { 200. }),
                         width: if !left && phases > 1 {
@@ -834,8 +843,11 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font
                     BackgroundColor(Color::srgba(0.07, 0.055, 0.05, 0.92)),
                     BorderColor(Color::srgb(0.50, 0.36, 0.22)),
                     BorderRadius::all(Val::Px(5.0)),
-                ))
-                .with_children(|col| {
+                ));
+                if !left {
+                    panel.insert(HudTarget { phases });
+                }
+                panel.with_children(|col| {
                     col.spawn((
                         if left {
                             Readout::Player
@@ -924,6 +936,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font
         });
     commands
         .spawn((
+            HudThreat { posture },
             Node {
                 width: Val::Percent(100.),
                 top: Val::Px((if mobile { 78. } else { 68. }) + if posture { 26. } else { 0. }),
@@ -984,6 +997,49 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, posture: bool, font
         },
         GlobalZIndex(2),
     ));
+}
+
+/// On a touch landscape viewport the center gap between the two health
+/// panels is free. Move warnings INTO that gap rather than over the enemy.
+/// Re-evaluate only on orientation change, preserving portrait and desktop.
+pub(super) fn responsive_hud(
+    arena: Res<Arena>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut threats: Query<(&HudThreat, &mut Node), Without<HudTarget>>,
+    mut targets: Query<(&HudTarget, &mut Node), Without<HudThreat>>,
+    mut previous: Local<Option<bool>>,
+) {
+    if !arena.mobile {
+        return;
+    }
+    let Ok(window) = windows.get_single() else {
+        return;
+    };
+    let wide = window.width() >= 1.5 * window.height();
+    if *previous == Some(wide) {
+        return;
+    }
+    if threats.is_empty() || targets.is_empty() {
+        return;
+    }
+    *previous = Some(wide);
+    for (threat, mut node) in &mut threats {
+        node.top = Val::Px(if wide {
+            12.
+        } else {
+            78. + if threat.posture { 26. } else { 0. }
+        });
+        node.left = Val::Percent(if wide { 26. } else { 0. });
+        node.width = Val::Percent(if wide { 36. } else { 100. });
+    }
+    for (target, mut node) in &mut targets {
+        node.max_width = Val::Percent(if wide { 36. } else { 53. });
+        node.width = if target.phases > 1 {
+            node.max_width
+        } else {
+            Val::Auto
+        };
+    }
 }
 
 fn cue_text(cue: Cue) -> (String, Color) {

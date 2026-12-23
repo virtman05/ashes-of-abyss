@@ -8,6 +8,7 @@ mod group_scene;
 #[cfg(feature = "group-core")]
 pub use group_scene::{requested as group_requested, GroupScenePlugin};
 mod stage;
+mod victory_reveal;
 mod visual;
 mod web;
 
@@ -56,7 +57,14 @@ impl Plugin for SamuraiPlugin {
                 PostUpdate,
                 effects::weapon_ribbons.after(TransformSystem::TransformPropagate),
             )
-            .add_systems(Update, (effects::update_particles, report_frame_timing))
+            .add_systems(
+                Update,
+                (
+                    effects::update_particles,
+                    report_frame_timing,
+                    stage::responsive_hud,
+                ),
+            )
             .add_systems(
                 Update,
                 (
@@ -159,6 +167,7 @@ struct Arena {
     flash: Option<(Cue, Vec3, f32)>,
     flinches: [Option<Flinch>; 2],
     result_posted: bool,
+    victory_reveal: victory_reveal::VictoryReveal,
     #[cfg(target_arch = "wasm32")]
     checkpoint_loaded: bool,
     #[cfg(target_arch = "wasm32")]
@@ -250,6 +259,7 @@ impl Default for Arena {
             flash: None,
             flinches: [None; 2],
             result_posted: false,
+            victory_reveal: Default::default(),
             #[cfg(target_arch = "wasm32")]
             checkpoint_loaded: false,
             #[cfg(target_arch = "wasm32")]
@@ -370,6 +380,7 @@ fn archer_bow(duel: &Duel, target: Vec3) -> crate::bow_visual::BowVisualInput {
 fn update_duel(
     mut commands: Commands,
     time: Res<Time>,
+    real_time: Res<Time<bevy::time::Real>>,
     effects: Res<effects::Effects>,
     mut bow: ResMut<crate::bow_visual::BowVisualInput>,
     release: Res<crate::bow_visual::BowVisualPose>,
@@ -435,6 +446,7 @@ fn update_duel(
         }
         *bow = Default::default();
         arena.result_posted = false;
+        arena.victory_reveal = Default::default();
         arena.flash = None;
         arena.footstep_distance = 0.0;
         arena.roll_start = None;
@@ -484,19 +496,27 @@ fn update_duel(
         if !web::duel_checkpoint_can_run() {
             return;
         }
-        // A terminal checkpoint is written before the result message. Closing
-        // the page in that narrow interval must replay the result only once.
-        if arena.duel.won || arena.duel.lost {
-            if !arena.result_posted {
-                arena.result_posted = true;
-                web::duel_result(
-                    arena.duel.won,
-                    arena.duel.player_hp,
-                    arena.duel.ultimate_used,
-                );
-            }
-            return;
+    }
+    // Once terminal, never process another simulation/input frame. A restored
+    // terminal checkpoint carries no presentation clock and settles directly.
+    if arena.duel.won || arena.duel.lost {
+        // Presentation timers may finish, but no combat clock or action does.
+        if let Some((_, _, remaining)) = &mut arena.flash {
+            *remaining -= time.delta_secs();
         }
+        let already_posted = arena.result_posted;
+        if arena
+            .victory_reveal
+            .result_due(real_time.delta_secs(), already_posted)
+        {
+            arena.result_posted = true;
+            web::duel_result(
+                arena.duel.won,
+                arena.duel.player_hp,
+                arena.duel.ultimate_used,
+            );
+        }
+        return;
     }
     arena.started |= walk != Vec3::ZERO
         || keys.light
@@ -1475,12 +1495,26 @@ fn update_duel(
         };
         arena.flash = Some((cue, center, 0.48));
         if matches!(cue, Cue::Win | Cue::Loss) && !arena.result_posted {
-            arena.result_posted = true;
-            web::duel_result(
-                cue == Cue::Win,
-                arena.duel.player_hp,
-                arena.duel.ultimate_used,
-            );
+            // Terminal state has already been durably written above. This
+            // optional presentation never changes positions, damage or rewards.
+            if cue == Cue::Win
+                && arena.duel.won
+                && victory_reveal::eligible(
+                    arena.duel.class == FighterClass::Samurai,
+                    arena.duel.boss || arena.duel.mini,
+                    arena.campaign,
+                    arena.model_ready.iter().all(|&ready| ready),
+                )
+            {
+                arena.victory_reveal.begin();
+            } else {
+                arena.result_posted = true;
+                web::duel_result(
+                    cue == Cue::Win,
+                    arena.duel.player_hp,
+                    arena.duel.ultimate_used,
+                );
+            }
         }
     }
     if let Some(sound) = king_chain_sound {

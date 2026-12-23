@@ -1267,6 +1267,55 @@ mod enemy_locator_tests {
     }
 }
 
+/// Add a modest terminal-only oblique view along the existing inward side.
+/// If the current side is nearly centred, choose the inward wall direction.
+fn victory_side_offset(focus_x: f32, base_side: f32, mobile: bool) -> f32 {
+    let direction = if base_side.abs() > 0.1 {
+        base_side.signum()
+    } else if focus_x > 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    base_side + direction * if mobile { 1.25 } else { 1.65 }
+}
+
+#[cfg(test)]
+mod victory_camera_tests {
+    use super::*;
+
+    #[test]
+    fn aligned_practice_pair_has_more_horizontal_separation() {
+        // The e50 real win had both actor X=0 and Z difference 1.0575m.
+        // Orthogonal horizontal projection grows with the oblique side angle.
+        let depth: f32 = 6.7;
+        let base: f32 = 2.08;
+        let final_side = victory_side_offset(0., base, false);
+        let across = |side: f32| 1.0575 * side.abs() / side.hypot(depth);
+        assert!(across(final_side) > across(base) * 1.5);
+    }
+
+    #[test]
+    fn final_view_keeps_existing_side_and_wall_clamp() {
+        for mobile in [false, true] {
+            for (x, base) in [
+                (-ARENA_HALF_WIDTH, 2.8),
+                (0.0, 2.0),
+                (3.0, -0.5),
+                (ARENA_HALF_WIDTH, -2.8),
+            ] {
+                let side = victory_side_offset(x, base, mobile);
+                assert_eq!(side.signum(), base.signum());
+                assert!(side.abs() > base.abs());
+                let camera = (x + side).clamp(-ARENA_HALF_WIDTH + 0.48, ARENA_HALF_WIDTH - 0.48);
+                assert!(camera.abs() <= ARENA_HALF_WIDTH - 0.48);
+            }
+            assert!(victory_side_offset(3.0, 0.0, mobile) < 0.0);
+            assert!(victory_side_offset(-3.0, 0.0, mobile) > 0.0);
+        }
+    }
+}
+
 pub(super) fn update_view(
     time: Res<Time>,
     arena: Res<Arena>,
@@ -1370,8 +1419,12 @@ pub(super) fn update_view(
             .map(|f| f.elapsed)
             .filter(|&t| t < 0.17)
             .reduce(f32::min);
+        let motion_enabled = web::duel_shake_enabled();
+        let victory_frame = arena.victory_reveal.phase().is_some() && motion_enabled;
         let shake = impact
-            .filter(|_| web::duel_shake_enabled())
+            // Terminal combat flinches stop advancing; never preserve the
+            // last impact shake as a permanent camera displacement.
+            .filter(|_| motion_enabled && !duel.won && !duel.lost)
             .map_or(Vec3::ZERO, |t| {
                 let fade = 1.0 - t / 0.17;
                 let amplitude = if arena.mobile { 0.045 } else { 0.09 };
@@ -1390,12 +1443,23 @@ pub(super) fn update_view(
         // through the existing smoothing rather than flipping the camera.
         let foreground = ((enemy.z - player.z - 1.2) / 3.2).clamp(0.0, 1.0);
         let base_focus = if arena.mobile { 0.17 } else { 0.32 };
-        let focus = player + toward * base_focus * (1.0 - foreground * 0.64);
+        let focus = if victory_frame {
+            // Both the standing hero and grounded enemy deserve space in the
+            // final image, including when the enemy was previously foreground.
+            player + toward * 0.5
+        } else {
+            player + toward * base_focus * (1.0 - foreground * 0.64)
+        };
         let wall_blend = ((focus.x + 1.5) / 6.7).clamp(0.0, 1.0);
         let wall_blend = wall_blend * wall_blend * (3.0 - 2.0 * wall_blend);
         let side = (1.0 - 2.0 * wall_blend)
             * if arena.mobile { 1.8 } else { 2.8 }
             * (1.0 - foreground * 0.58);
+        let side = if victory_frame {
+            victory_side_offset(focus.x, side, arena.mobile)
+        } else {
+            side
+        };
         // Lift and widen the view a little during the actual aerial
         // ultimate wind-up, so the star/rain is not cropped above the
         // target. Still keep the fighter and every ground threat in view.
@@ -1413,13 +1477,26 @@ pub(super) fn update_view(
         let depth = if arena.mobile { 7.1 } else { 6.7 };
         let position = Vec3::new(
             (focus.x + side).clamp(-ARENA_HALF_WIDTH + 0.48, ARENA_HALF_WIDTH - 0.48),
-            height + spread * 1.35 + aerial * 0.26 + foreground * 1.35,
+            height
+                + spread * 1.35
+                + aerial * 0.26
+                + foreground * 1.35
+                + if victory_frame { 0.80 } else { 0.0 },
             focus.z + depth + spread * 1.25 + aerial * 0.68,
         ) + shake;
         cam.translation = cam
             .translation
             .lerp(position, 1.0 - (-time.delta_secs().min(0.12) * 6.0).exp());
-        let look = focus + Vec3::new(0.0, 0.68 + aerial * 0.42, 0.0);
+        let look = focus
+            + Vec3::new(
+                0.0,
+                if victory_frame {
+                    0.46
+                } else {
+                    0.68 + aerial * 0.42
+                },
+                0.0,
+            );
         // Smooth both rotation and translation: rapid reversals at the clamp
         // cannot snap the camera orientation while target position is moving.
         let desired_rotation = Transform::from_translation(cam.translation)

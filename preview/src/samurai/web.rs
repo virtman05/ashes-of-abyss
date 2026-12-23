@@ -490,7 +490,7 @@ export function duel_controls(gearId, gearLabel) {
             if (movement) b.style.gridArea=detail;
             else {
                 const hint = document.createElement('small');
-                const tracked = bit === 64 || bit === 256 || bit === 512 || ((archer||magician) && bit === 32);
+                const tracked = bit === 64 || bit === 256 || bit === 512 || bit === 32;
                 hint.textContent = touch ? (tracked ? 'Готов' : '') : detail;
                 if (hint.textContent || tracked) b.append(hint);
                 if (tracked) statuses.set(bit,{b,hint,key:touch ? '' : detail,name});
@@ -545,7 +545,7 @@ export function duel_hud(stamina, dodge, skill1, skill2, rage, defense, mana) {
     if (ui.meter.value !== pct) ui.meter.value = pct;
     const rageMeter=document.getElementById("ashes-duel-rage"); if(rageMeter && rageMeter.value!==rage)rageMeter.value=rage;
     const manaMeter=document.getElementById("ashes-duel-mana");if(manaMeter)manaMeter.value=Math.round(mana);
-    for (const [bit, seconds] of [[256,dodge],[64,skill1],[512,skill2],...(["archer","mage"].includes(duel_class())?[[32,defense]]:[])]) {
+    for (const [bit, seconds] of [[256,dodge],[64,skill1],[512,skill2],[32,defense]]) {
         const {b,hint,key,name} = ui.statuses.get(bit);
         const remaining = seconds > 0 ? (Math.ceil(seconds * 10) / 10).toFixed(1) : '';
         const status = seconds < 0 ? 'Не готов' : remaining ? remaining.replace('.', ',') + ' с' : 'Готов';

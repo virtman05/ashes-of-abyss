@@ -439,6 +439,21 @@ fn update_duel(
         arena.direction = dodge_dir;
         rotate(&mut player, dodge_dir);
     }
+    // A defensive cancel must face the direction intended at C press, not
+    // inherit the now-abandoned attack's heading. Neutral input faces the
+    // nearby opponent just as a free parry does; movement input still wins.
+    if !archer && keys.parry && arena.duel.can_cancel_parry() && !keys.dodge {
+        let heading = if walk != Vec3::ZERO {
+            walk
+        } else if delta.length() < 4.65 && enemy_dir != Vec3::ZERO {
+            enemy_dir
+        } else {
+            arena.facing
+        };
+        arena.facing = heading;
+        arena.direction = heading;
+        rotate(&mut player, heading);
+    }
     let before_action = arena.duel.player.pose;
     if ultimate_pressed && !keys.dodge {
         arena.duel.request_ultimate();

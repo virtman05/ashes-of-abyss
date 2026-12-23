@@ -1,7 +1,7 @@
 //! Deterministic diagnostic, not Bevy/native rendering or browser acceptance.
 //! Build with `rustc --edition 2021 -O tests/combat-matrix.rs -o /tmp/ashes-combat-matrix`.
 //! Imports the actual game rules unchanged. See combat-matrix.md for model limitations.
-#![allow(dead_code)]
+#![allow(dead_code, unexpected_cfgs)]
 mod duel {
     // Include unchanged production code; these child-module diagnostics only read
     // private action flags, and never write combat state or replace damage rules.
@@ -18,6 +18,21 @@ mod duel {
                 _ => return None,
             };
             (self.player.elapsed + dt >= contact).then_some(source)
+        }
+        pub fn diagnostic_rot_due(&self, dt: f32) -> bool {
+            self.is_king()
+                && self.elite_phase() == 2
+                && self.rot_pulse_left <= dt
+                && self.rot_pools.iter().any(|pool| {
+                    pool.left > dt
+                        && GroundHazard::Rot.contains(
+                            0,
+                            [
+                                self.player_location[0] - pool.center[0],
+                                self.player_location[1] - pool.center[1],
+                            ],
+                        )
+                })
         }
     }
 }
@@ -227,6 +242,13 @@ struct Counts {
     c: u32,
     meteor_impacts: u32,
     player_loss_net: u32,
+    incoming_direct: u32,
+    incoming_area: u32,
+    incoming_cleave: u32,
+    incoming_rot_or_coincident: u32,
+    incoming_other: u32,
+    incoming_returned: u32,
+    death_pose: String,
     player_heal_net: u32,
     min_stamina: f32,
     min_mana: f32,
@@ -279,6 +301,7 @@ struct Arena {
     last_pose: Move,
     tactic: Tactic,
     controller: Controller,
+    trace: bool,
 }
 fn shot_index(s: Shot) -> usize {
     match s {
@@ -316,6 +339,7 @@ impl Arena {
             last_pose: Move::Idle,
             tactic,
             controller,
+            trace: false,
         }
     }
     // Same deterministic steering/defense policy for both attack tactics. It sees
@@ -517,12 +541,40 @@ impl Arena {
     }
     // Current-position geometry with a small navigation margin. This is a
     // deterministic input policy, NOT the damage rule; Duel still determines contact.
+    fn pool_contains(&self, pos: V) -> bool {
+        self.d.rot_pools.iter().any(|pool| {
+            pool.left > 0.
+                && GroundHazard::Rot.contains(0, (pos - V(pool.center[0], pool.center[1])).arr())
+        })
+    }
+    fn pool_on_path(&self, start: V, dir: V, distance: f32) -> bool {
+        (1..=5).any(|n| self.pool_contains((start + dir * (distance * n as f32 / 5.)).inside()))
+    }
+    fn steer_clear_of_pools(&self, walk: V) -> V {
+        if walk.zero() || self.pool_contains(self.p) || !self.pool_on_path(self.p, walk, 0.8) {
+            return walk;
+        }
+        [0.785, -0.785, 1.57, -1.57, 2.35, -2.35, 3.14]
+            .into_iter()
+            .map(|angle| walk.rotate(angle))
+            .find(|&dir| {
+                !self.pool_on_path(self.p, dir, 0.8)
+                    && (self.p + dir * 0.8).inside().dist(self.p) > 0.25
+            })
+            .unwrap_or(V(0., 0.))
+    }
     fn danger_at(&self, pos: V, pose: Move) -> bool {
         let d = &self.d;
         let v = pos - self.enemy;
         let distance = v.len();
         let bearing = self.enemy_heading.dot(v.unit());
         let across = distance * (1. - bearing.clamp(-1., 1.).powi(2)).max(0.).sqrt();
+        if d.rot_pools.iter().any(|pool| {
+            pool.left > 0.
+                && GroundHazard::Rot.contains(0, (pos - V(pool.center[0], pool.center[1])).arr())
+        }) {
+            return true;
+        }
         match pose {
             Move::Windup => distance <= 2.14,
             Move::Lunge => distance <= 1.9 && bearing >= -0.1 && across <= 0.7,
@@ -657,6 +709,7 @@ impl Arena {
             V(0., 0.)
         };
         let danger = self.danger_at(self.p, pose) || direct && pose == Move::Lunge && dist < 3.3;
+        let pool_danger = self.pool_contains(self.p);
         let escape = if danger || aoe && warning {
             self.escape(pose, 1.8)
         } else {
@@ -664,15 +717,19 @@ impl Arena {
         };
         // Don't begin an attack with a visible threat pending. The exact
         // elapsed time is known to the diagnostic controller, unlike a human.
-        let threat = warning
-            && (danger
-                || aoe && dist < d.enemy_area_radius() + 0.6
-                || pose == Move::Cleave && dist < CLEAVE_REACH + 0.3);
+        let threat = pool_danger
+            || warning
+                && (danger
+                    || aoe && dist < d.enemy_area_radius() + 0.6
+                    || pose == Move::Cleave && dist < CLEAVE_REACH + 0.3);
         if threat {
             walk = escape;
         }
         if archer && d.reflection_left > 0. {
             walk = (tangent + toward * (dist - 3.8).clamp(-0.6, 0.6)).unit();
+        }
+        if !pool_danger {
+            walk = self.steer_clear_of_pools(walk);
         }
         let able_to_attack = if archer {
             dist <= d.shot_range() - 0.35
@@ -690,20 +747,40 @@ impl Arena {
             // Press dodge for actual pending danger, not merely on cooldown.
             // Retain melee parry / barbarian block / mage ward for direct close
             // threats; backstep is immediately interruptible for archer.
-            let can_c = direct
-                && d.parry_left <= 0.
-                && (d.player.free() || archer && matches!(d.player.pose, Move::Shoot(_)));
-            if can_c && (archer || d.class == FighterClass::Samurai || d.dodge_left > 0.) {
+            // Query legal action options, not a fictional C command while locked.
+            // Baseline knows only its existing Archer exception, candidate also exposes general cancel.
+            #[cfg(not(balance_cancel))]
+            let can_c_pose = d.player.free() || archer && matches!(d.player.pose, Move::Shoot(_));
+            #[cfg(balance_cancel)]
+            let can_c_pose = d.player.free() || d.can_cancel_parry();
+            let can_c = direct && d.parry_left <= 0. && can_c_pose;
+            if can_c
+                && (!mage || d.mana >= 20.)
+                && (archer || d.class == FighterClass::Samurai || d.dodge_left > 0.)
+            {
                 keys.parry = true;
                 keys.light = false;
                 walk = V(0., 0.);
-                self.defense_for = Some((pose, self.pose_instance));
+                // Record only actual C/roll activation after Duel::input; a rejected request is not a defense.
             } else if d.dodge_left <= 0. && d.stamina >= d.dodge_cost() && d.player.can_dodge() {
                 keys.dodge = true;
                 keys.light = false;
                 walk = self.escape(pose, DODGE_DISTANCE);
                 self.defense_for = Some((pose, self.pose_instance));
             }
+        }
+        // Corruption can persist into otherwise safe openings. Do not repeatedly
+        // rush back through an active patch, and abandon a locked attack to exit.
+        if pool_danger
+            && !d.player.free()
+            && d.player.can_dodge()
+            && d.dodge_left <= 0.
+            && d.stamina >= d.dodge_cost()
+        {
+            keys.dodge = true;
+            keys.parry = false;
+            keys.light = false;
+            walk = self.escape(pose, DODGE_DISTANCE);
         }
         // Enemy threat owns priority even if the current action cannot cancel.
         let mut ultimate = false;
@@ -752,6 +829,7 @@ impl Arena {
                 }
             } else if qready
                 && (!front_guard || archer)
+                && (ranged || !self.pool_on_path(self.p, toward, 2.5))
                 && dist <= if ranged { d.shot_range() - 0.45 } else { 3.4 }
             {
                 keys.dash = true;
@@ -815,6 +893,18 @@ impl Arena {
             self.facing = dodge_dir;
             self.direction = dodge_dir;
         }
+        #[cfg(balance_facing)]
+        if !archer && keys.parry && self.d.can_cancel_parry() && !keys.dodge {
+            let heading = if !walk.zero() {
+                walk
+            } else if delta.len() < 4.65 && !enemy_dir.zero() {
+                enemy_dir
+            } else {
+                self.facing
+            };
+            self.facing = heading;
+            self.direction = heading;
+        }
         let previous = self.d.player.pose;
         let (stam, mana, rage) = (self.d.stamina, self.d.mana, self.d.rage);
         let (qcd, ecd, ccd) = (self.d.dash_left, self.d.heavy_left, self.d.parry_left);
@@ -844,6 +934,7 @@ impl Arena {
         }
         if self.d.parry_left > ccd + 0.01 {
             self.stats.c += 1;
+            self.defense_for = Some((self.d.target.pose, self.pose_instance));
         }
         if self.d.player.pose == Move::Dodge && previous != Move::Dodge {
             self.stats.dodge += 1;
@@ -933,7 +1024,10 @@ impl Arena {
                 };
                 self.enemy = (self.enemy
                     + pursuit
-                        * ((pursuit_speed(dist, false) + bonus) * walk_dt).min(dist - approach))
+                        * ((pursuit_speed(dist, false) + bonus)
+                            * walk_dt
+                            * self.d.king_stride_scale())
+                        .min(dist - approach))
                 .inside();
                 self.d.target.pose = Move::Walk;
             } else {
@@ -973,16 +1067,52 @@ impl Arena {
         let phase = self.d.elite_phase();
         let hp = self.d.player_hp;
         let ehp = self.d.target_hp;
+        let before_target_elapsed = self.d.target.elapsed;
+        let before_pose_elapsed = self.d.player.elapsed;
+        let before_c_cd = self.d.parry_left;
+        let before_roll_cd = self.d.dodge_left;
         let incoming = self.d.ranged_hit.map(|(s, _)| s);
         self.d.hazard_distance = self.p.dist(self.cast_center);
         self.d.player_location = self.p.arr();
         self.d.target_location = self.enemy.arr();
         self.d.player_spell_distance = self.enemy.dist(self.player_cast_center);
         let melee_attempt = self.d.diagnostic_melee_attempt(DT);
+        let rot_due = self.d.diagnostic_rot_due(DT);
         let mut cue = self.d.tick(DT, delta.len(), facing);
         let attack_cue = cue;
+        let before_return = self.d.player_hp;
+        let loss = u32::from(hp.saturating_sub(before_return));
+        if self.trace && loss > 0 {
+            eprintln!("HURT t={:.3} phase={} enemy={:?}@{:.3} player={:?}@{:.3} dist={:.3} face={:.3} bearing={:.3} hp={}→{} cue={:?} Ccd={:.3} rollcd={:.3} stamina={:.1} keys=({},{},{},{},{}) rot={}",self.d.combat_time,phase,pre_pose,before_target_elapsed,a.pose,before_pose_elapsed,delta.len(),facing,self.d.target_bearing,hp,before_return,attack_cue,before_c_cd,before_roll_cd,self.d.stamina,keys.light,keys.parry,keys.dodge,keys.dash,keys.heavy,rot_due);
+        }
+        if rot_due {
+            self.stats.incoming_rot_or_coincident += loss;
+        } else {
+            match pre_pose {
+                Move::Windup | Move::Lunge | Move::CloseSlash(_) => {
+                    self.stats.incoming_direct += loss
+                }
+                Move::Cleave => self.stats.incoming_cleave += loss,
+                Move::AreaWindup | Move::MeteorRain | Move::Cast | Move::Nova | Move::EchoCast => {
+                    self.stats.incoming_area += loss
+                }
+                _ => self.stats.incoming_other += loss,
+            }
+        }
+        if self.d.lost {
+            self.stats.death_pose = if rot_due {
+                "rot-or-coincident".to_owned()
+            } else {
+                format!("{pre_pose:?}")
+            };
+        }
         if returned_hit {
             cue = self.d.reflected_impact().or(cue);
+            self.stats.incoming_returned +=
+                u32::from(before_return.saturating_sub(self.d.player_hp));
+            if self.d.lost && before_return > 0 {
+                self.stats.death_pose = "returned-arrow".to_owned();
+            }
         }
         let ndmg = u32::from(ehp.saturating_sub(self.d.target_hp));
         let periodic = u32::from(self.d.periodic_damage).min(ndmg);
@@ -1224,6 +1354,9 @@ fn run(
 ) -> (u32, u32, bool, bool, f32) {
     let build = build(c, t);
     let mut a = Arena::new(build.create(c, e), policy, controller);
+    a.trace = std::env::var("MATRIX_TRACE_CASE")
+        .ok()
+        .is_some_and(|s| s == format!("{c:?},{t:?},{e:?},{policy:?}"));
     let max_hp = a.d.max_hp();
     let hp_enemy = a.d.enemy_hp_max();
     // Fixed frame count prevents clock accumulation rounding from extending the deadline.
@@ -1334,7 +1467,17 @@ fn run(
             s.open_seconds,
         ];
         columns.extend(floats.iter().map(|n| format!("{n:.3}")));
-        columns.extend([s.player_loss_net.to_string(), s.player_heal_net.to_string()]);
+        columns.extend([
+            s.player_loss_net.to_string(),
+            s.player_heal_net.to_string(),
+            s.incoming_direct.to_string(),
+            s.incoming_area.to_string(),
+            s.incoming_cleave.to_string(),
+            s.incoming_rot_or_coincident.to_string(),
+            s.incoming_other.to_string(),
+            s.incoming_returned.to_string(),
+            s.death_pose.clone(),
+        ]);
         for sample in [s.sample10, s.sample20] {
             if let Some((damage, hp)) = sample {
                 columns.extend([damage.to_string(), hp.to_string()]);
@@ -1357,7 +1500,7 @@ fn main() {
         Some("initial") => Controller::Initial,
         Some(_) => panic!("controller must be initial or revised"),
     };
-    println!("class,tier,encounter,tactic,outcome,seconds,max_player_hp,player_hp,max_enemy_hp,enemy_hp,damage,X_damage,Q_damage,E_damage,F_damage,rune_periodic_damage,coincident_damage,unassigned_damage,damage_frames,X_releases,Q_releases,E_releases,projectile_groups_hit,projectile_groups_missed,reflections,returned_hits,returned_misses,miss_cues,shield_block_cues,melee_attempts,melee_damaging_attempts,melee_no_damage_attempts,melee_miss_cues,melee_block_cues,Q_casts,E_casts,F_casts,F_impacts,F_zero_damage_impacts,dodges,C_casts,evade_cues,parry_cues,defensive_block_cues,meteor_impacts,pending_projectile_groups,pending_reflections,open_damage,guard_damage,min_stamina,min_mana,final_stamina,final_mana,final_rage,stamina_spent_input,mana_spent_input,rage_spent_input,player_distance_m,enemy_distance_m,phase1_seconds,phase2_seconds,phase3_seconds,open_seconds,net_hp_lost,net_hp_healed,damage_10s,hp_10s,damage_20s,hp_20s");
+    println!("class,tier,encounter,tactic,outcome,seconds,max_player_hp,player_hp,max_enemy_hp,enemy_hp,damage,X_damage,Q_damage,E_damage,F_damage,rune_periodic_damage,coincident_damage,unassigned_damage,damage_frames,X_releases,Q_releases,E_releases,projectile_groups_hit,projectile_groups_missed,reflections,returned_hits,returned_misses,miss_cues,shield_block_cues,melee_attempts,melee_damaging_attempts,melee_no_damage_attempts,melee_miss_cues,melee_block_cues,Q_casts,E_casts,F_casts,F_impacts,F_zero_damage_impacts,dodges,C_casts,evade_cues,parry_cues,defensive_block_cues,meteor_impacts,pending_projectile_groups,pending_reflections,open_damage,guard_damage,min_stamina,min_mana,final_stamina,final_mana,final_rage,stamina_spent_input,mana_spent_input,rage_spent_input,player_distance_m,enemy_distance_m,phase1_seconds,phase2_seconds,phase3_seconds,open_seconds,net_hp_lost,net_hp_healed,incoming_direct_net,incoming_area_net,incoming_cleave_net,incoming_rot_or_coincident_net,incoming_other_net,incoming_returned_net,death_pose,damage_10s,hp_10s,damage_20s,hp_20s");
     for c in [
         FighterClass::Samurai,
         FighterClass::Barbarian,
@@ -1441,12 +1584,12 @@ mod harness_tests {
     #[test]
     fn death_is_terminal_without_restoration() {
         let mut a = Arena::new(
-            build(FighterClass::Samurai, Tier::Starter)
-                .create(FighterClass::Samurai, Encounter::King),
+            build(FighterClass::Archer, Tier::Starter)
+                .create(FighterClass::Archer, Encounter::Bastion),
             Tactic::Basic,
             Controller::Revised,
         );
-        for _ in 0..3600 {
+        for _ in 0..(60 * 245) {
             a.step();
         }
         assert!(a.d.lost && !a.d.won);

@@ -387,9 +387,9 @@ pub(super) fn setup(
         drop(block);
         let slab_material = materials.add(StandardMaterial {
             base_color: if arena.duel.chapter2 {
-                Color::srgb(0.82, 0.76, 0.95)
+                Color::srgb(0.61, 0.56, 0.73)
             } else {
-                Color::srgb(0.91, 0.87, 0.78)
+                Color::srgb(0.65, 0.63, 0.57)
             },
             base_color_texture: Some(assets.load("textures/arena/stone-slabs.jpg")),
             perceptual_roughness: 0.96,
@@ -986,37 +986,36 @@ pub(super) fn update_view(
                 let amplitude = if arena.mobile { 0.045 } else { 0.09 };
                 Vec3::new((t * 45.0).sin(), (t * 32.0).cos() * 0.35, 0.0) * amplitude * fade
             });
-        // Preserve the arena's readable close view; only lift and pull the
-        // camera a little wider when fighters separate. On portrait screens
-        // prioritize the player's warning circles without showing tiny actors.
+        // Centre around the hero and the nearby opposing actor, not the
+        // origin of the room. When approaching a side wall, smoothly move
+        // the camera inward so pillars cannot sit in front of the hero.
         let separation = player.distance(enemy);
         let spread = ((separation - 4.3) / 8.0).clamp(0.0, 1.0);
-        let shift = (enemy - player).clamp_length_max(6.0) * (spread * 0.22);
-        let side = if arena.mobile { 2.35 } else { 2.85 };
+        let toward = (enemy - player).clamp_length_max(6.0);
+        let focus = player + toward * if arena.mobile { 0.17 } else { 0.32 };
+        let wall_blend = ((focus.x + 1.5) / 6.7).clamp(0.0, 1.0);
+        let wall_blend = wall_blend * wall_blend * (3.0 - 2.0 * wall_blend);
+        let side = (1.0 - 2.0 * wall_blend) * if arena.mobile { 1.8 } else { 2.8 };
         let height = if arena.mobile { 4.85 } else { 4.55 };
-        let depth = if arena.mobile { 7.10 } else { 6.70 };
+        let depth = if arena.mobile { 7.1 } else { 6.7 };
         let position = Vec3::new(
-            (player.x * 0.68 + side + shift.x).clamp(-ARENA_HALF_WIDTH, ARENA_HALF_WIDTH),
-            height + spread * 1.2,
-            player.z * 0.65 + depth + shift.z + spread * 1.25,
+            (focus.x + side).clamp(-ARENA_HALF_WIDTH + 0.48, ARENA_HALF_WIDTH - 0.48),
+            height + spread * 1.35,
+            focus.z + depth + spread * 1.25,
         ) + shake;
         cam.translation = cam
             .translation
-            .lerp(position, 1.0 - (-time.delta_secs() * 6.0).exp());
-        let look = if arena.mobile {
-            Vec3::new(
-                player.x + shift.x * 0.15,
-                0.68,
-                player.z - 0.35 + shift.z * 0.20,
-            )
-        } else {
-            Vec3::new(
-                player.x * 0.67 + shift.x,
-                0.68,
-                player.z * 0.69 - 0.55 + shift.z,
-            )
-        };
-        cam.look_at(look, Vec3::Y);
+            .lerp(position, 1.0 - (-time.delta_secs().min(0.12) * 6.0).exp());
+        let look = focus + Vec3::new(0.0, 0.68, 0.0);
+        // Smooth both rotation and translation: rapid reversals at the clamp
+        // cannot snap the camera orientation while target position is moving.
+        let desired_rotation = Transform::from_translation(cam.translation)
+            .looking_at(look, Vec3::Y)
+            .rotation;
+        cam.rotation = cam.rotation.slerp(
+            desired_rotation,
+            1.0 - (-time.delta_secs().min(0.1) * 8.0).exp(),
+        );
     }
     if let Ok((mut tr, mut visible, material)) = feedback.get_single_mut() {
         let flash = arena.flash.filter(|(cue, _, timer)| {
@@ -1613,12 +1612,19 @@ pub(super) fn update_view(
         ),
         mana_available(duel.heavy_left, 42.0, Some(super::duel::Link::E)),
         duel.rage,
-        mana_available(
-            duel.parry_left,
-            20.0,
-            (duel.class == super::duel::FighterClass::Archer)
-                .then_some(super::duel::Link::Backstep),
-        ),
+        if duel.won || duel.lost {
+            -1.0
+        } else if duel.parry_left > 0.0 {
+            duel.parry_left
+        } else if duel.can_cancel_parry() {
+            0.0
+        } else if duel.player.free()
+            && (duel.class != super::duel::FighterClass::Mage || duel.mana >= 20.0)
+        {
+            0.0
+        } else {
+            -1.0
+        },
         duel.mana,
     );
     let mut build = duel.rune_status();

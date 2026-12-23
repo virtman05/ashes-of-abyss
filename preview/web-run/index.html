@@ -224,9 +224,57 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 #talents-pane .talent-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
 @media(max-width:680px){#camp-nav{gap:.3rem}#camp-nav button{padding:.5rem .3rem;font-size:.76rem}#camp-nav small{display:none}.equipment-layout,.gear-extra{grid-template-columns:1fr;gap:.5rem}.class-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:350px){.gear-compare{padding:.6rem}.compare-columns{grid-template-columns:1fr}.set-meter{gap:.25rem}}
+/* Camp feedback: short accents, not intrusive modal or full-screen flashes. */
+#camp-audio-settings{display:flex;justify-content:flex-end;margin:0 0 0 auto;flex:none}
+#camp-sound{letter-spacing:normal;text-transform:none;font-size:.77rem;min-height:44px;padding:.3rem .6rem;color:#dec6a6;background:#221a17}
+#camp-sound[aria-pressed=false]{color:#acada2;border-color:#514b43}
+main.arena #camp-audio-settings,main.arena #camp-feedback{display:none!important}
+#camp-feedback{position:fixed;z-index:20;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));max-width:min(360px,calc(100vw - 24px));display:flex;align-items:center;gap:.45rem;background:#231b16f5;border:1px solid #bf985c;border-radius:8px;box-shadow:0 6px 24px #0007;color:#f4dfbc;padding:.65rem .85rem;font-size:.88rem;pointer-events:none}
+#camp-feedback[data-cue=rare]{border-color:#b989e2;background:#271c30fa}
+#camp-feedback[data-cue=forge]{border-color:#e4a775;background:#362719fa}
+#camp-feedback[data-cue=dismantle]{border-color:#b0a290}
+#camp-feedback[data-cue=defeat]{border-color:#a66b62;background:#2c1a19fa}
+#camp-feedback strong{color:inherit}
+#camp-feedback[data-motion=true]{animation:campArrive .25s ease-out}
+@keyframes campSelect{from{outline:2px solid #e4b96e;outline-offset:3px}to{outline-offset:1px}}
+#app[data-camp-cue=select][data-camp-motion=true] .gear-card-button[aria-pressed=true],
+#app[data-camp-cue=select][data-camp-motion=true] .doll-slot[aria-pressed=true]{animation:campSelect .22s ease-out}
+@keyframes campArrive{from{transform:translateY(-7px);opacity:0}to{transform:none;opacity:1}}
+.result-hero{position:relative;overflow:hidden;padding:clamp(.85rem,3vw,2rem);background:radial-gradient(ellipse at 9% 5%,#5f412e75,transparent 58%),linear-gradient(145deg,#30251d,#1a1718 70%);border:1px solid #a17340;border-radius:12px}
+.result-hero[data-result=lost],.result-hero[data-result=abandoned]{background:radial-gradient(ellipse at 9% 5%,#6a3b385f,transparent 58%),linear-gradient(145deg,#33201f,#1a1718 70%);border-color:#99645c}
+.result-top{display:flex;gap:.85rem;align-items:center}
+.result-emblem{display:grid;place-items:center;flex:none;width:64px;height:64px;border:1px solid #b88e56;border-radius:8px;background:#1a1715}
+.result-emblem svg{width:42px;height:42px;margin:0;color:#e3b46e}
+.result-hero[data-result=lost] .result-emblem,.result-hero[data-result=abandoned] .result-emblem{border-color:#99645c}
+.result-hero[data-result=lost] .result-emblem svg,.result-hero[data-result=abandoned] .result-emblem svg{color:#e8a398}
+.result-kicker{display:block;color:#dbb57c;font-size:.75rem;letter-spacing:.11em;text-transform:uppercase;margin-bottom:.3rem}
+.result-hero[data-result=lost] .result-kicker,.result-hero[data-result=abandoned] .result-kicker{color:#e8a398}
+.result-title{font:500 clamp(1.35rem,4vw,2.4rem)/1.16 Georgia,serif;color:#f5e1bc;margin:.05rem 0}
+.result-hero p{margin:.65rem 0 .25rem}
+.result-receipt{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0 0;font-size:.82rem}
+.result-receipt span{padding:.32rem .55rem;border:1px solid #776044;border-radius:5px;background:#251f1b;color:#e6d3ad}
+.result-hero .loot-tier{margin:.65rem 0 .15rem}
+.result-item{margin-top:.65rem}.result-loot-card{padding:.35rem .65rem}
+.result-item strong{display:block;color:#f2d69a}.result-loot-card+.result-loot-card{border-top:1px solid #6f5741;margin-top:.7rem;padding-top:.45rem}
+.result-hero[data-rarity="2"] .result-item{border-color:#65b8e3}
+.result-hero[data-rarity="3"] .result-item{border-color:#b27ada}
+.result-hero[data-rarity="4"] .result-item{border-color:#e6b568}
+.result-actions{margin-top:.8rem;display:flex;gap:.6rem;flex-wrap:wrap}
+.result-actions button{flex:1;min-width:min(100%,160px)}
+.result-history{margin-top:.8rem}.result-history summary{cursor:pointer;min-height:44px;color:#d9b477}
+.smith-intro{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;margin:.75rem 0}
+.smith-resource{padding:.65rem;background:#2c231b;border:1px solid #7d5f3c;border-radius:6px;color:#dcc3a0}
+.smith-resource strong{display:block;font:500 1.65rem Georgia,serif;color:#f1d59d}
+.smith-rank{color:#d5c6ab;font-size:.84rem;margin:.45rem 0}
+.smith-rank strong{display:inline;color:#f3c77e}
+.smith-cost{color:#b9a891;font-size:.76rem;margin:.35rem 0}
+#view[data-result-screen=finish]>.cards,#view[data-result-screen=reward]>.cards{margin-top:.8rem}
+#view[data-result-screen=finish]>.cards button,#view[data-result-screen=reward]>.cards button{flex:1;min-width:min(100%,160px)}
+@media(max-width:680px){#camp-feedback{right:12px;left:12px;bottom:calc(76px + env(safe-area-inset-bottom));max-width:none;padding:.55rem .7rem}.result-emblem{width:48px;height:48px}.result-emblem svg{width:32px;height:32px}.result-top{gap:.65rem}#camp-audio-settings{margin:0 0 0 auto}}
+@media(prefers-reduced-motion:reduce){#camp-feedback[data-motion=true]{animation:none}}
 </style></head>
 <body><main id="app">
-<div class="chapter">Пепел Бездны · Alpha 0.63-dev · Проклятый лес</div>
+<div class="chapter"><span>Пепел Бездны · Alpha 0.63-dev · Проклятый лес</span><div id="camp-audio-settings"><button type="button" id="camp-sound" aria-pressed="true" aria-label="Звук игры">Звук: вкл.</button></div></div>
 <h1 id="screenTitle" tabindex="-1">Карта забега</h1>
 <div id="summary" class="legend"></div>
 <nav id="camp-nav" aria-label="Подготовка к бою" hidden>
@@ -299,7 +347,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
  </div>
 </details>
 </div>
-<p id="notices" class="dim summary-note" role="status" aria-live="polite"></p>
+<aside id="camp-feedback" role="status" aria-live="polite" hidden></aside><p id="notices" class="dim summary-note" role="status" aria-live="polite"></p>
 <p class="dim foot">Экипировка и реликвии сохраняются на следующую сложность после победы. Монеты и раны не переносятся. На телефоне удобнее играть горизонтально.</p>
 </main>
 <script>
@@ -308,6 +356,71 @@ const view=document.querySelector("#view"), summary=document.querySelector("#sum
 const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items"), techniquesPanel=document.querySelector("#techniques"), equipmentPanel=document.querySelector("#equipment");
 const wide=matchMedia("(min-width: 781px) and (hover: hover) and (pointer: fine)");
 let selectedSlot="weapon",campPane="route",routeTitle="Карта забега",comparison=null,showLocked=false;
+// Same persisted preference as the arena; no autoplay request before a trusted
+// gesture. The camp bus stays silent when the browser denies audio activation.
+const CAMP_AUDIO_PREF="ashes-duel-audio",CAMP_FX_PREF="ashes-duel-fx-v1";
+const campSoundButton=document.querySelector("#camp-sound"),campFeedback=document.querySelector("#camp-feedback");
+const CampAudio=window.AudioContext||window.webkitAudioContext;
+let campAudio,campBus,campResume,campPending,campTimer,lastCampCueAt=0,lastCampCue="",campLocalSound=true,campPrefBlocked=false;
+function campSoundOn(){if(campPrefBlocked)return campLocalSound;try{return localStorage.getItem(CAMP_AUDIO_PREF)!=="off";}catch{campPrefBlocked=true;return campLocalSound;}}
+function campMotionOn(){try{return JSON.parse(localStorage.getItem(CAMP_FX_PREF)||"null")?.flashes!==false&&!matchMedia("(prefers-reduced-motion: reduce)").matches;}catch{return false;}}
+function syncCampSound(){
+ const enabled=!!CampAudio&&campSoundOn();campSoundButton.textContent=!CampAudio?"Звук недоступен":enabled?"Звук: вкл.":"Звук: выкл.";
+ campSoundButton.disabled=!CampAudio;campSoundButton.setAttribute("aria-pressed",String(enabled));
+ if(campBus&&campAudio?.state==="running"){
+  campBus.gain.cancelScheduledValues(campAudio.currentTime);campBus.gain.setTargetAtTime(enabled ? .18 : 0,campAudio.currentTime,.012);
+ }
+ if(!enabled)campPending=null;
+}
+function unlockCampAudio(e){
+ if(!CampAudio||!campSoundOn()||!e?.isTrusted||e.repeat||app.classList.contains?.("arena")||(e.target===campSoundButton&&e.type!=="click"))return;
+ if(campAudio?.state==="running"||campResume)return;
+ try{
+  if(!campAudio||campAudio.state==="closed"){campAudio=new CampAudio();campBus=campAudio.createGain();campBus.gain.value=.18;campBus.connect(campAudio.destination);}
+  campResume=Promise.resolve(campAudio.resume()).then(()=>{
+   const pending=campPending;campPending=null;if(pending&&Date.now()-pending.at<240&&campSoundOn())playCampCue(pending.kind);
+  }).catch(()=>{campPending=null;}).finally(()=>{campResume=null;});
+ }catch{campPending=null;}
+}
+const campNotes={
+ select:[[0,470,610,.07,"triangle",.19]],
+ equip:[[0,360,560,.12,"triangle",.28],[.075,780,635,.14,"sine",.14]],
+ forge:[[0,150,95,.21,"triangle",.38],[.025,1100,540,.15,"triangle",.22],[.14,520,760,.17,"sine",.15]],
+ dismantle:[[0,440,185,.12,"sawtooth",.13],[.075,250,105,.14,"triangle",.23]],
+ reward:[[0,260,330,.18,"triangle",.25],[.10,392,523,.20,"sine",.22]],
+ rare:[[0,293.66,293.66,.25,"triangle",.23],[.10,440,440,.30,"triangle",.22],[.22,587.33,659.25,.36,"sine",.25]],
+ victory:[[0,196,196,.24,"triangle",.24],[.12,294,294,.27,"triangle",.24],[.24,392,523,.34,"sine",.24]],
+ defeat:[[0,147,110,.25,"triangle",.27],[.12,98,73,.34,"sine",.24]]
+};
+function playCampCue(kind){
+ if(!campSoundOn()||!campAudio||!campNotes[kind])return;
+ if(campAudio.state!=="running"){if(campResume)campPending={kind,at:Date.now()};return;}
+ try{
+  const time=campAudio.currentTime+.008;
+  for(const [offset,start,end,length,type,volume] of campNotes[kind]){
+   const at=time+offset,o=campAudio.createOscillator(),g=campAudio.createGain();o.type=type;
+   o.frequency.setValueAtTime(start,at);o.frequency.exponentialRampToValueAtTime(end,at+length);
+   g.gain.setValueAtTime(.0001,at);g.gain.linearRampToValueAtTime(volume,at+.013);g.gain.exponentialRampToValueAtTime(.0001,at+length);
+   o.connect(g);g.connect(campBus);o.start(at);o.stop(at+length+.01);o.onended=()=>{o.disconnect();g.disconnect();};
+  }
+ }catch{}
+}
+function campCue(kind,message=""){
+ const now=Date.now();if(kind!==lastCampCue||now-lastCampCueAt>90){lastCampCue=kind;lastCampCueAt=now;playCampCue(kind);}
+ app.dataset.campCue=kind;app.dataset.campMotion=String(campMotionOn());
+ if(!message)return;
+ campFeedback.dataset.cue=kind;campFeedback.dataset.motion=String(campMotionOn());campFeedback.textContent=message;campFeedback.hidden=false;
+ window.clearTimeout?.(campTimer);campTimer=window.setTimeout?.(()=>{campFeedback.hidden=true;},2400);
+}
+campSoundButton.addEventListener("click",e=>{
+ if(!e.isTrusted||!CampAudio)return;
+ campLocalSound=!campSoundOn();try{localStorage.setItem(CAMP_AUDIO_PREF,campLocalSound?"on":"off");campPrefBlocked=false;}catch{campPrefBlocked=true;}
+ syncCampSound();if(campSoundOn()){unlockCampAudio(e);campCue("select");}
+});
+window.addEventListener("pointerdown",unlockCampAudio,{capture:true});
+window.addEventListener("keydown",unlockCampAudio,{capture:true});
+window.addEventListener("storage",e=>{if(e.key===CAMP_AUDIO_PREF||e.key===null)syncCampSound();});
+window.addEventListener("pagehide",e=>{if(!e.persisted)campAudio?.close().catch(()=>{});});
 const campNav=document.querySelector("#camp-nav"),campButtons=Object.fromEntries(["route","equipment","talents","smith"].map(id=>[id,document.querySelector("#camp-"+id)]));
 const filterButton=document.querySelector("#gear-filter"),rarityFilter=document.querySelector("#rarity-filter");
 rarityFilter.addEventListener("change",()=>{comparison=null;renderLoadout();rarityFilter.focus();});
@@ -336,7 +449,7 @@ function setCampPane(id){
  if(loadout.hidden||!Object.hasOwn(campButtons,id)||id==="smith"&&!canSmith())return;
  if(id==="smith"&&screen!=="smith"){smith();return;}
  if(id==="route"&&screen==="smith"){returned();return;}
- campPane=id;loadout.open=true;syncCampNav();
+ campPane=id;loadout.open=true;syncCampNav();campCue("select");
 }
 const classButtons={samurai:document.querySelector("#class-samurai"),barbarian:document.querySelector("#class-barbarian"),archer:document.querySelector("#class-archer"),mage:document.querySelector("#class-mage")};
 for(const [id,b] of Object.entries(classButtons))b.addEventListener("click",()=>chooseClass(id));
@@ -344,7 +457,7 @@ const slotButtons=Object.fromEntries(["weapon","armor","head","hands","feet","ta
 for(const [kind,b] of Object.entries(slotButtons))b.addEventListener("click",()=>selectSlot(kind));
 function selectSlot(kind){
  if(!Object.hasOwn(slotButtons,kind)||loadout.hidden)return;
- selectedSlot=kind;showLocked=false;comparison=kind==="talisman"?([...run.inventory].sort(artifactSort)[0]||null):Object.keys(equipment[kind]).find(id=>unlocked(run,equipment[kind][id]))||null;
+ campCue("select");selectedSlot=kind;showLocked=false;comparison=kind==="talisman"?([...run.inventory].sort(artifactSort)[0]||null):Object.keys(equipment[kind]).find(id=>unlocked(run,equipment[kind][id]))||null;
  renderLoadout();slotButtons[kind].focus();if(!wide.matches)document.querySelector("#equipment-choice-title").scrollIntoView?.({block:"start"});
 }
 let mobileOpen=false;
@@ -606,7 +719,7 @@ function normalizeTalents(raw,budget){
 function learnTalent(index){
  if(!canEquip()||!Number.isInteger(index)||index<0||index>=14||!talentAllowed(run.talents,index)||run.talents&(1<<index)||
   talentCount(run.talents)>=talentBudget(run)||(index%2===1&&!(run.talents&(1<<(index-1)))))return;
- run.talents|=1<<index;save();renderTalents(index);syncCampNav();notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
+ run.talents|=1<<index;save();renderTalents(index);syncCampNav();campCue("equip","Талант изучен");notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
 }
 function resetTalents(){
  if(!canEquip()||run.path.length||run.visit||run.cycle===0||!run.talents)return;
@@ -804,7 +917,7 @@ function page(next,label,html,cardActions=[]){
  campPane=next==="smith"?(screen==="smith"?campPane:"smith"):"route";comparison=null;showLocked=false;screen=next;routeTitle=label;title.textContent=label;app.classList.toggle("arena",arenaPage);
  const showLoadout=["map","reward","finish","chest","shop","event","smith"].includes(next);
  loadout.hidden=!showLoadout;app.classList.toggle("has-loadout",showLoadout);
- view.innerHTML=html;notice("");status();
+ view.innerHTML=html;view.dataset.resultScreen=next;app.dataset.campCue="";campFeedback.hidden=true;notice("");status();syncCampSound();
  if(showLoadout){loadout.open=true;renderLoadout();}syncCampNav();
  if(cardActions.length){const row=document.createElement("div");row.className="cards";row.append(...cardActions);view.append(row);}
 }
@@ -889,18 +1002,25 @@ function map(){
  for(const id of ["marsh-ambush","old-bridge","shield-watch","glass-archive","ruin-elite","obsidian-warden"])labGrid.append(action(stops[id].name,()=>training(id)));
  lab.append(labTitle,labGrid);view.append(lab);
 }
-function finish(){
+function finish(feedback=""){
  const won=run.outcome==="won", lost=run.outcome==="lost";
  const heading=won?"Забег пройден":lost?className(run.fighter)+" повержен":"Забег прекращён";
  const text=won
   ?(run.cycle<MAX_NG?(chapter2(run)?"Королева пепла повержена. ":"Король гнили повержен. ")+"Открыт "+cycleName(run.cycle+1)+". В следующем круге враги сильнее, экипировка переносится, здоровье восстанавливается.":(chapter2(run)?"Королева пепла повержена":"Король гнили повержен")+" на максимальной сложности этой версии.")
-  :lost?"Поражение завершило этот забег. Можно повторить текущую сложность с её стартовым снаряжением."
+  :lost?"Поражение завершило этот забег. Повтори текущую сложность с её стартовым снаряжением."
   :"Ты вышел из боя. Узел не пройден, награда не получена.";
  const buttons=[];
  if(won&&run.cycle<MAX_NG)buttons.push(action("Начать "+cycleName(run.cycle+1),advanceCycle,{primary:true}));
  buttons.push(action(run.cycle>0?"Повторить "+cycleName(run.cycle):"Новый забег",reset,{primary:buttons.length===0}));
- const echoes=run.best>=3?"<p class='build-note'>NG+3 пройден: условие для будущих встреч с эхо игроков выполнено. Рейтинг и сетевые эхо ещё не подключены.</p>":"";
- page("finish",heading,trail()+"<p>"+text+"</p>"+(won?"<p class='loot'>Реликвия: "+(chapter2(run)?"Сердце затмения":"Корона гнили")+". Можно надеть перед NG+.</p>":"")+echoes,buttons);
+ page("finish",heading,resultMarkup(won?"boss":"loss",run.outcome)+(won&&run.best>=3?"<p class='build-note'>NG+3 пройден: условие для будущих встреч с эхо игроков выполнено. Рейтинг и сетевые эхо ещё не подключены.</p>":""),buttons);
+ view.querySelector(".result-kicker").textContent=cycleName(run.cycle)+" · "+(won?"Победа":lost?"Поражение":"Завершён досрочно");
+ view.querySelector(".loot").textContent=heading;view.querySelector(".dim").textContent=text;
+ const relic=chapter2(run)?"eclipse":"crown";
+ if(won&&run.bossLoot.includes(relic))resultItem(relic);
+ resultReceipt();
+ const history=document.createElement("details");history.className="result-history";
+ const caption=document.createElement("summary");caption.textContent="Пройденный маршрут";const map=document.createElement("div");map.innerHTML=trail();history.append(caption,map);view.append(history);
+ if(feedback)campCue(feedback,won?"Забег пройден":lost?"Забег завершён: поражение":"Забег прекращён");
  if(won&&!wide.matches){loadout.open=true;mobileOpen=true;}
  if(abandonBack){notice(abandonBack);abandonBack=null;}
 }
@@ -980,7 +1100,7 @@ function clearVisit(){
 function collectChest(){
  if(screen!=="chest"||stops[run.visit?.id]?.kind!=="chest")return;
  const s=clearVisit(), fresh=grant(s.reward);run.gold+=10;save();
- reward(fresh?gearList[s.reward].name+" · +10 монет":"+10 монет","Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",fresh);
+ reward(fresh?gearList[s.reward].name+" · +10 монет":"+10 монет",fresh?"":"Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",fresh,fresh?s.reward:null);
 }
 function chest(){
  const s=stops[run.visit.id];
@@ -1002,7 +1122,7 @@ function chooseAltar(choice){
  if(choice==="ash"){run.wounds=Math.min(140,run.wounds+15);grant("ash");message="Печать пепла получена · −15 HP";}
  else if(choice==="heal"){const before=hp(run);run.wounds=Math.max(0,run.wounds-25);message="Восстановлено "+(hp(run)-before)+" HP";}
  else{run.gold+=15;message="+15 монет";}
- clearVisit();save();reward(message);
+ clearVisit();save();reward(message,"",true,choice==="ash"?"ash":null);
 }
 function leaveShop(){
  if(screen!=="shop"||stops[run.visit?.id]?.kind!=="shop")return;
@@ -1011,7 +1131,7 @@ function leaveShop(){
 function purchase(id){
  const visit=run.visit,s=stops[visit?.id];
  if(screen!=="shop"||s?.kind!=="shop"||visit.bought||!s.stock.includes(id)||owns(id)||run.gold<25)return;
- run.gold-=25;grant(id);visit.bought=true;save();shop();notice("Куплено: "+gearList[id].name);
+ run.gold-=25;grant(id);visit.bought=true;save();shop();campCue("reward","Куплено: "+gearList[id].name);notice("Куплено: "+gearList[id].name);
 }
 function heal(){
  const visit=run.visit;
@@ -1039,7 +1159,7 @@ function salvage(id){
  if(!canEquip()||!owns(id)||id===run.equipped||!isOwn(gearList,id))return;
  run.inventory=run.inventory.filter(x=>x!==id);run.dust=Math.min(999,run.dust+artifactMeta[id].dust);save();
  if(screen==="smith")smith();else{status();renderLoadout();}
- notice("Разобрано: "+gearList[id].name+" · +"+artifactMeta[id].dust+" осколков");
+ campCue("dismantle","Разобрано: "+gearList[id].name+" · +"+artifactMeta[id].dust+" осколков");notice("Разобрано: "+gearList[id].name+" · +"+artifactMeta[id].dust+" осколков");
 }
 function confirmSalvage(id){
  if(!canEquip()||!owns(id)||id===run.equipped)return;
@@ -1050,21 +1170,23 @@ function upgrade(kind){
  if(screen!=="smith"||!canSmith()||!["weapon","armor"].includes(kind))return;
  const id=run[kind],rank=rankOf(run,kind),cost=rankCost[rank];
  if(!cost||run.gold<cost.gold||run.dust<cost.dust)return;
- run.gold-=cost.gold;run.dust-=cost.dust;run.forge[kind][id]=rank+1;save();smith();notice("Усилено: "+equipment[kind][id].name+" +"+(rank+1));
+ run.gold-=cost.gold;run.dust-=cost.dust;run.forge[kind][id]=rank+1;save();smith();campCue("forge","Усилено: "+equipment[kind][id].name+" +"+(rank+1));notice("Усилено: "+equipment[kind][id].name+" +"+(rank+1));
 }
 function craft(id){
  if(screen!=="smith"||!canSmith()||!["seal","fang","amber","scout","ash"].includes(id)||owns(id))return;
  const dust=artifactMeta[id].dust*2, gold=30;
  if(run.dust<dust||run.gold<gold)return;
- run.dust-=dust;run.gold-=gold;grant(id);save();smith();notice("Выковали: "+gearList[id].name);
+ run.dust-=dust;run.gold-=gold;grant(id);save();smith();campCue("forge","Выковали: "+gearList[id].name);notice("Выковали: "+gearList[id].name);
 }
 function smith(){
  if(!canSmith())return;
- page("smith","Кузница следопыта",'<p>Кузнец работает между боями. Разбери лишние артефакты и потрать осколки с монетами. Улучшение закреплено за конкретной вещью и переносится в следующий NG+.</p><p class="build-note">Ресурсы: '+run.dust+' осколков · '+run.gold+' монет. Надетые талисманы и уникальные реликвии боссов защищены от разбора.</p>');
+ page("smith","Кузница следопыта",'<p>Кузнец работает между боями. Разбери лишние артефакты и потрать осколки с монетами. Улучшение закреплено за конкретной вещью и переносится в следующий NG+.</p><div class="smith-intro"><div class="smith-resource">Осколки<strong>'+run.dust+'</strong></div><div class="smith-resource">Монеты<strong>'+run.gold+'</strong></div></div><p class="build-note">Надетые талисманы и уникальные реликвии боссов защищены от разбора.</p>');
  const upgrades=document.createElement("div");upgrades.className="merchant smith-grid";
  for(const kind of ["weapon","armor"]){
   const rank=rankOf(run,kind),cost=rankCost[rank],card=document.createElement("section");card.className="gear-item";
   gearInfo(card,equipment[kind][run[kind]].name+" +"+rank,(kind==="weapon"?"Базовый урон попаданий X/Q/E: +"+(rank*2)+" урона. Следующая ступень +2.":"Прямые физические попадания: −"+rank+" урона. Следующая ступень −1.")+" Максимум +3.");
+  const delta=document.createElement("p");delta.className="smith-rank";delta.textContent=cost?(kind==="weapon"?"Бонус X/Q/E: +"+(rank*2)+" → +"+((rank+1)*2):"Защита: −"+rank+" → −"+(rank+1)):"Достигнут максимальный ранг";card.append(delta);
+  if(cost&&(run.dust<cost.dust||run.gold<cost.gold)){const lack=document.createElement("small");lack.className="smith-cost";lack.textContent="Не хватает: "+[run.dust<cost.dust?(cost.dust-run.dust)+" оскол.":"",run.gold<cost.gold?(cost.gold-run.gold)+" монет":""].filter(Boolean).join(" и ");card.append(lack);}
   card.append(action(cost?"Усилить до +"+(rank+1)+" · "+cost.dust+" оскол. / "+cost.gold+" монет":"Максимальный ранг",()=>upgrade(kind),{disabled:!cost||run.gold<cost.gold||run.dust<cost.dust}));upgrades.append(card);
  }
  const craftHeading=document.createElement("h3");craftHeading.textContent="Ковка талисманов";
@@ -1082,12 +1204,43 @@ function smith(){
  if(!run.inventory.length){const empty=document.createElement("p");empty.textContent="Нет артефактов для разбора.";salvageList.append(empty);}
  view.append(upgrades,craftHeading,crafts,breakHeading,salvageList,action(run.visit?.id==="citadel-smith"?"Вернуться к торговому двору":"Вернуться на карту",returned,{primary:true}));
 }
-function reward(name,duplicate="",fresh=true){
- page("reward","Награда",'<p class="loot"></p><p class="dim"></p>',[action("Вернуться на карту",returned,{primary:true})]);
+const resultGlyphs={
+ win:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z',
+ loss:'M4 19L19 4 M7 4l13 13 M16 20l5-5 M3 16l5 5',
+ chest:'M3 7l4-4h10l4 4v13H3Z M3 9h18 M12 9v5 M10 14h4 M3 16h18',
+ boss:'M3 6l5 4 4-7 4 7 5-4-3 14H6Z M9 15h6',
+ item:'M12 2 21 9 12 22 3 9Z M3 9h18 M12 2v20',
+ event:'M12 2 21 12 12 22 3 12Z M12 7v7 M12 17v.5'
+};
+function resultMarkup(icon,state){
+ return '<section class="result-hero" data-result="'+state+'"><div class="result-top"><div class="result-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+resultGlyphs[icon]+'"/></svg></div><div><span class="result-kicker"></span><h2 class="result-title loot"></h2></div></div><div class="result-item" hidden></div><p class="dim"></p><div class="result-receipt"></div></section>';
+}
+function resultReceipt(){
+ const out=view.querySelector(".result-receipt");out.replaceChildren();
+ for(const label of ["Узлы "+run.path.length+"/"+(run.campaign===2?11:6),"Здоровье "+hp(run)+"/"+maxHp(run),"Монеты "+run.gold,"Осколки "+run.dust]){
+  const chip=document.createElement("span");chip.textContent=label;out.append(chip);
+ }
+}
+function resultItem(id,append=false){
+ const data=gearList[id]||bossRelics[id],meta=artifactMeta[id];
+ if(!data||!meta)return;
+ const hero=view.querySelector(".result-hero"),item=view.querySelector(".result-item");
+ hero.dataset.rarity=String(Math.max(meta.level,Number(hero.dataset.rarity)||0));item.hidden=false;if(!append)item.replaceChildren();
+ const card=document.createElement("div");card.className="result-loot-card";artifactInfo(card,id,data);item.append(card);
+}
+function reward(name,duplicate="",fresh=true,lootId=null,secondaryLootId=null){
+ const completed=stops[run.path.at(-1)],combatReward=isCombat(completed);
+ const actualLoot=[fresh?lootId:null,secondaryLootId].filter((id,i,all)=>id&&all.indexOf(id)===i&&(owns(id)||run.bossLoot.includes(id))).sort((a,b)=>artifactMeta[b].level-artifactMeta[a].level);
+ const icon=actualLoot.length&&artifactMeta[actualLoot[0]].level===4?"boss":combatReward?"win":completed?.kind==="chest"?"chest":"event";
+ page("reward","Награда",resultMarkup(icon,"reward"),[action("Вернуться на карту",returned,{primary:true})]);
+ view.querySelector(".result-kicker").textContent=(combatReward?"Победа":completed?.kind==="chest"?"Тайник открыт":"Событие завершено")+(completed?" · "+completed.name:"");
  view.querySelector(".loot").textContent=name;
  const unlocked=run.path.length===1?" Открыт "+(run.fighter==="mage"?"Сфера пепла":run.fighter==="archer"?"Янтарный лук":run.fighter==="barbarian"?"Боевой молот":"Клинок шквала")+".":run.path.length===2?" Открыты доспехи и головные уборы комплектов.":run.path.length===3?" Открыты сапоги комплектов.":"";
- view.querySelector(".dim").textContent=(fresh?"":duplicate)+unlocked;
- renderCardOffer();
+ view.querySelector(".dim").textContent=(storageBlocked?"Хранилище недоступно: прогресс пока только в этой вкладке. ":fresh?"Полученное сохранено. ":"")+duplicate+unlocked+(run.pendingCard?" Выбери карту здесь или на карте до следующего узла.":"");
+ actualLoot.forEach((id,index)=>resultItem(id,index>0));
+ resultReceipt();renderCardOffer();
+ const rare=actualLoot.length&&artifactMeta[actualLoot[0]].level>=2;
+ campCue(rare?"rare":combatReward?"victory":"reward",rare?"Добыча: "+(gearList[actualLoot[0]]||bossRelics[actualLoot[0]]).name:"Награда получена");
  if(!wide.matches){loadout.open=true;mobileOpen=true;}
  focus();
 }
@@ -1144,7 +1297,7 @@ const canEquip=()=>!loadout.hidden&&!run.outcome&&["map","reward","chest","shop"
 function equip(id){
  if(!canEquip()||!owns(id))return;
  selectedSlot="talisman";comparison=null;run.equipped=run.equipped===id?null:id;
- save();if(screen==="smith")smith();else{status();renderLoadout("gear:"+id);}
+ save();if(screen==="smith")smith();else{status();renderLoadout("gear:"+id);}campCue("equip",run.equipped===id?"Надето: "+gearList[id].name:"Снято: "+gearList[id].name);
 }
 function chooseClass(fighter){
  if(!canEquip()||!isOwn(classButtons,fighter)||run.path.length||run.visit||run.cycle!==0||run.fighter===fighter)return;
@@ -1156,12 +1309,12 @@ function chooseTechnique(id){
 }
 function equipSlot(kind,id){
  if(!canEquip()||!isOwn(equipment,kind)||!isOwn(equipment[kind],id)||!unlocked(run,equipment[kind][id]))return;
- selectedSlot=kind;comparison=null;run[kind]=id;save();if(screen==="smith")smith();else renderLoadout("slot:"+kind+":"+id);notice("Надето: "+equipment[kind][id].name);
+ selectedSlot=kind;comparison=null;const changed=run[kind]!==id;run[kind]=id;save();if(screen==="smith")smith();else renderLoadout("slot:"+kind+":"+id);if(changed)campCue("equip","Надето: "+equipment[kind][id].name);notice("Надето: "+equipment[kind][id].name);
 }
 function equipBossRelic(id){
  if(!(canEquip()||screen==="finish"&&run.outcome==="won")||!run.bossLoot.includes(id))return;
  run.bossRelic=run.bossRelic===id?null:id;
- save();renderLoadout();
+ save();renderLoadout();campCue("equip",run.bossRelic===id?"Надета реликвия: "+bossRelics[id].name:"Реликвия снята");
  document.querySelector("#boss-relics summary").focus();
 }
 function renderBossRelics(){
@@ -1182,7 +1335,7 @@ function renderBossRelics(){
 }
 function equipRune(id){
  if(!canEquip()||!isOwn(runes,id))return;
- run.rune=run.rune===id?null:id;save();renderLoadout();
+ run.rune=run.rune===id?null:id;save();renderLoadout();campCue("equip",run.rune===id?"Вставлена руна: "+runes[id].name:"Руна снята");
  document.querySelector("#runes summary").focus();
 }
 function renderRunes(){
@@ -1254,7 +1407,7 @@ function renderComparison(){
  b.textContent=!available?"Закрыто":candidate===cur?"Уже надето":"Надеть";
 }
 function compareItem(id){
- comparison=id;renderComparison();
+ campCue("select");comparison=id;renderComparison();
  for(const card of document.querySelectorAll?.(".gear-card-button")||[]){
   const active=card.dataset.item===id;card.setAttribute("aria-pressed",String(active));card.querySelector(".gear-state").textContent=active?"Сравнение выбрано · "+card.dataset.state:card.dataset.state;
  }
@@ -1414,7 +1567,7 @@ window.addEventListener("message",e=>{
  if(d.type==="ashes-samurai-loss"){
   if(!checkpoint?.duel.lost)return;
   if(checkpoint.duel.ultimate_used)run.ultimateRest=true;
-  run.visit=null;run.outcome="lost";if(save())removeCombatCheckpoint(token);finish();focus();return;
+  run.visit=null;run.outcome="lost";if(save())removeCombatCheckpoint(token);finish("defeat");focus();return;
  }
  if(d.type!=="ashes-samurai-win"||!Number.isInteger(d.hp)||d.hp<1||d.hp>run.visit.hp||
     !checkpoint?.duel.won||checkpoint.duel.player_hp!==d.hp)return;
@@ -1423,26 +1576,27 @@ window.addEventListener("message",e=>{
  run.wounds=Math.min(140,run.wounds+(run.visit.hp-d.hp));
  clearVisit();run.gold+=30;
  if(s.kind!=="boss"&&run.cards.length<3)run.pendingCard=run.path.at(-1);
+ let awardedBoss=null;
  if(s.kind==="boss"){
   const id=s.queen?"eclipse":"crown";
-  if(!run.bossLoot.includes(id))run.bossLoot.push(id);
+  if(!run.bossLoot.includes(id)){run.bossLoot.push(id);awardedBoss=id;}
  }
  if(s.kind==="boss"&&run.campaign===2&&run.path.at(-1)==="rot-king"){
-  run.wounds=Math.max(0,run.wounds-30);if(save())removeCombatCheckpoint(token);reward("Король гнили повержен · Корона гнили · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!");return;
+  run.wounds=Math.max(0,run.wounds-30);if(save())removeCombatCheckpoint(token);reward("Король гнили повержен · "+(awardedBoss?"Корона гнили":"Корона гнили уже в инвентаре")+" · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!","",true,awardedBoss);return;
  }
- if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);if(save())removeCombatCheckpoint(token);finish();focus();return;}
+ if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);if(save())removeCombatCheckpoint(token);finish(awardedBoss?"rare":"victory");focus();return;}
  if(s.mini){
-  const freshRelic=grant(s.mini);grant(s.reward);
+  const freshRelic=grant(s.mini),freshSecondary=grant(s.reward);
   if(s.kind==="elite")run.wounds=Math.max(0,run.wounds-25);
   if(save())removeCombatCheckpoint(token);
   selectedSlot="talisman";
-  reward("Реликвия: "+gearList[s.mini].name+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":""), "Дубликат разобран: +"+artifactMeta[s.mini].dust+" осколков. "+gearList[s.mini].effect,freshRelic);
-  if(freshRelic)view.querySelector(".dim").textContent=gearList[s.mini].effect+" "+view.querySelector(".dim").textContent;
+  const salvageText=[!freshRelic?gearList[s.mini].name+" → +"+artifactMeta[s.mini].dust+" оскол.":null,!freshSecondary&&isOwn(gearList,s.reward)?gearList[s.reward].name+" → +"+artifactMeta[s.reward].dust+" оскол.":null].filter(Boolean).join("; ");
+  reward((freshRelic?"Реликвия: "+gearList[s.mini].name:"Дубликат реликвии разобран")+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":""),salvageText?("Разбор дубликатов: "+salvageText+". "):"",freshRelic,freshRelic?s.mini:null,freshSecondary?s.reward:null);
   return;
  }
  if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);if(save())removeCombatCheckpoint(token);reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
  const newItem=grant(s.reward);if(save())removeCombatCheckpoint(token);
- reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет","Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",newItem);
+ reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет",newItem?"":"Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",newItem,newItem?s.reward:null);
 });
 map();
 if(loadingRecovery)notice("Загрузка арены прервана. Можно выбрать тот же узел, прогресс сохранён.");

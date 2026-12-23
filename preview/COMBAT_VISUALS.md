@@ -31,3 +31,24 @@ Primary owner acceptance: issue #1, comment 7974900311. No public deployment.
   evidence with optional actual browser screencast and WebAudio recording.
   The evidence script does not claim a full campaign phase transition unless
   actual telemetry shows it. tests/loadout-natural.cjs exercises earned gear.
+
+## Integrated follow-up
+
+- Actual CI artifact a12af01b, run 51222336234: natural North Gate victory
+  at 90 HP, obtained the second bow, compared then equipped, entered Bastion
+  through campaign. A real reflected ordinary arrow was observed; normal,
+  volley, pierce releases and a real ultimate impact were recorded, no injected
+  HP or victory. Final player 54 HP, enemy 7116 HP, phase I only. Browser
+  screencast and genuine WebAudio captured; software rendering was slow,
+  so this is not physical-device performance or a full boss win.
+- Defensive cancellation is immediate for non-ultimate attacks using real
+  stamina, mana and cooldown; directional facing follows current input.
+  See BALANCE_REPORT.md for paired endurance results and unresolved gaps.
+- Camera follows the player/nearby opponent with a smooth side blend near the
+  arena wall; floor tint darkened for visual readability. Further live
+  visual acceptance is pending.
+- Camp feedback: distinct original WebAudio cues for select/equip, forge,
+  dismantle, rarity, victory and defeat, sharing the persistent sound toggle.
+  Correct loot receipts, no duplicate reward on reload, explicit forge preview
+  and reset actions; browser fixture at 1366x900, 360x800 and 800x360 plus
+  real forest-track victory and scout-cache loot path.

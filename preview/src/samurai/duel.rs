@@ -296,12 +296,17 @@ impl Action {
     pub fn free(self) -> bool {
         matches!(self.pose, Move::Idle | Move::Walk | Move::Run)
     }
+    /// Abandon a normal attack to defend. The abandoned contact never happens,
+    /// the spent skill remains spent, and existing projectiles continue flying.
+    /// A committed ultimate, hit-stun, roll/backstep or defense is not cancellable.
+    pub fn can_defensive_cancel(self) -> bool {
+        matches!(
+            self.pose,
+            Move::Light(_) | Move::Dash | Move::Heavy | Move::Shoot(_)
+        )
+    }
     pub fn can_dodge(self) -> bool {
-        self.free()
-            || matches!(self.pose, Move::Light(_)) && self.elapsed >= LIGHT_CONTACT + 0.06
-            // Eirin can abandon a draw or volley at any frame. Already flying arrows
-            // remain physical; interrupted draws never create extra projectiles.
-            || matches!(self.pose, Move::Shoot(shot) if self.archery || self.elapsed >= self.shot_contact(shot)+0.06)
+        self.free() || self.can_defensive_cancel()
     }
 }
 
@@ -1772,6 +1777,18 @@ impl Duel {
                 0.0
             }
     }
+    pub fn can_cancel_parry(&self) -> bool {
+        !self.won
+            && !self.lost
+            && self.parry_left <= 0.0
+            && self.player.can_defensive_cancel()
+            && match self.class {
+                FighterClass::Samurai | FighterClass::Barbarian => self.stamina >= 12.0,
+                FighterClass::Mage => self.mana >= 20.0,
+                FighterClass::Archer => true,
+            }
+    }
+
     pub fn dodge_cost(&self) -> f32 {
         self.gear.dodge_cost()
             + match self.armor {
@@ -2437,22 +2454,48 @@ impl Duel {
             self.dodge_left = DODGE_RECHARGE;
             self.stamina_delay = 0.72;
             self.player = Action::new(Move::Dodge);
+            self.rage_surge = false;
             self.player.talent_recover = self.talents.has(4);
             self.break_flow();
             self.buffered = false;
             self.signal(Cue::Dodge);
             return;
         }
-        // The defensive input has priority over a held attack. A precise C cannot
-        // wait behind a bow wind-up: the enemy contact would already have happened.
-        if self.class == FighterClass::Archer
-            && keys.parry
-            && self.parry_left <= 0.0
-            && matches!(self.player.pose, Move::Shoot(_))
-        {
-            self.ultimate_requested = false;
-            self.begin_action(Move::Backstep, false);
-            self.parry_left = 4.0;
+        // A timely defensive input owns priority over a normal attack or held X.
+        // Unlike a free cancel into damage, the discarded attack keeps its spent
+        // cooldown, mana or rage. Melee emergency C costs 12 stamina; mage pays
+        // the existing ward mana cost; Eirin's approved defense is unchanged.
+        if keys.parry && self.parry_left <= 0.0 && self.player.can_defensive_cancel() {
+            match self.class {
+                FighterClass::Samurai | FighterClass::Barbarian => {
+                    const CANCEL_STAMINA: f32 = 12.0;
+                    if self.stamina < CANCEL_STAMINA {
+                        self.signal(Cue::NoStamina);
+                        return;
+                    }
+                    self.stamina -= CANCEL_STAMINA;
+                    self.stamina_delay = self.stamina_delay.max(0.35);
+                    self.ultimate_requested = false;
+                    self.begin_action(Move::Parry, false);
+                    self.parry_left = PARRY_RECHARGE;
+                }
+                FighterClass::Mage => {
+                    if self.mana < 20.0 {
+                        self.signal(Cue::NoMana);
+                        return;
+                    }
+                    self.mana -= 20.0;
+                    self.ultimate_requested = false;
+                    self.begin_action(Move::Parry, false);
+                    self.parry_left = 5.0;
+                }
+                FighterClass::Archer => {
+                    self.ultimate_requested = false;
+                    self.begin_action(Move::Backstep, false);
+                    self.parry_left = 4.0;
+                }
+            }
+            self.rage_surge = false;
             self.buffered = false;
             return;
         }
@@ -3960,7 +4003,7 @@ mod tests {
     }
 
     #[test]
-    fn dodge_cancels_only_light_recovery_and_discards_buffered_combo() {
+    fn emergency_roll_cancels_normal_attack_before_or_after_contact_without_refund() {
         let dodge = Keys {
             dodge: true,
             ..Default::default()
@@ -3972,21 +4015,120 @@ mod tests {
         d.input(LIGHT);
         run(&mut d, 8, 1.4, 1.0);
         d.input(dodge);
-        assert_eq!(d.player.pose, Move::Light(1));
-        assert_eq!(d.stamina, 100.0);
+        assert_eq!(d.player.pose, Move::Dodge);
+        assert_eq!(d.stamina, 74.0);
+        assert_eq!(d.dodge_left, DODGE_RECHARGE);
+        run(&mut d, 75, 1.4, 1.0);
+        assert!(d.player.free());
+        assert_eq!(
+            d.target_hp, 96,
+            "discarded pre-contact attack must never hit"
+        );
+        // Wait for the real cooldown, then allow one normal contact and discard its combo.
+        run(&mut d, 110, 1.4, 1.0);
         d.input(LIGHT);
-        run(&mut d, 26, 1.4, 1.0);
+        d.input(LIGHT);
+        run(&mut d, 34, 1.4, 1.0);
         assert_eq!(d.target_hp, 80);
         d.input(dodge);
         assert_eq!(d.player.pose, Move::Dodge);
-        assert_eq!(d.stamina, 74.0);
         run(&mut d, 75, 1.4, 1.0);
-        assert!(d.player.free());
-        assert_eq!(d.target_hp, 80);
+        assert_eq!(
+            d.target_hp, 80,
+            "landed attack must not duplicate and queued combo is gone"
+        );
+        run(&mut d, 110, 3.0, 1.0);
         d.input(DASH);
-        run(&mut d, 33, 3.0, 1.0);
+        let dash_cd = d.dash_left;
         d.input(dodge);
-        assert_eq!(d.player.pose, Move::Dash);
+        assert_eq!(d.player.pose, Move::Dodge);
+        assert_eq!(d.dash_left, dash_cd, "roll never refunds Q");
+        assert_eq!(d.target_hp, 80);
+    }
+
+    #[test]
+    fn emergency_c_has_class_cost_and_cancels_only_normal_attacks() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Mage,
+            FighterClass::Archer,
+        ] {
+            let mut d = Duel::default().with_class(class);
+            d.target_wait = 5.0;
+            if class == FighterClass::Barbarian {
+                d.rage = 60;
+            }
+            d.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            assert!(d.can_cancel_parry());
+            let skill_cd = d.heavy_left;
+            let rage = d.rage;
+            let mana = d.mana;
+            d.input(Keys {
+                parry: true,
+                light: true,
+                ..Default::default()
+            });
+            assert_eq!(d.heavy_left, skill_cd);
+            assert_eq!(d.rage, rage, "spent rage remains spent");
+            match class {
+                FighterClass::Samurai | FighterClass::Barbarian => {
+                    assert_eq!(d.player.pose, Move::Parry);
+                    assert_eq!(d.stamina, 88.0);
+                    assert_eq!(d.parry_left, PARRY_RECHARGE);
+                }
+                FighterClass::Mage => {
+                    assert_eq!(d.player.pose, Move::Parry);
+                    assert_eq!(d.mana, mana - 20.0);
+                    assert_eq!(d.parry_left, 5.0);
+                }
+                FighterClass::Archer => {
+                    assert_eq!(d.player.pose, Move::Backstep);
+                    assert_eq!(d.stamina, 100.0);
+                    assert_eq!(d.parry_left, 4.0);
+                }
+            }
+            // Holding C through the action cannot restart its timer, spend
+            // resources again, or extend the defense window.
+            let (stamina, mana, cooldown, pose) = (d.stamina, d.mana, d.parry_left, d.player.pose);
+            for _ in 0..10 {
+                d.input(Keys {
+                    light: true,
+                    parry: true,
+                    ..Default::default()
+                });
+            }
+            assert_eq!(
+                (d.stamina, d.mana, d.parry_left, d.player.pose),
+                (stamina, mana, cooldown, pose)
+            );
+            assert!(!d.can_cancel_parry());
+            run(&mut d, 65, 1.4, 1.0);
+            assert_eq!(d.target_hp, MAX_TARGET_HP);
+            assert!(d.released_shot.is_none());
+            assert!(d.player.free());
+            assert!(d.activate_ultimate([0.0, 0.0]));
+            d.input(Keys {
+                dodge: true,
+                parry: true,
+                ..Default::default()
+            });
+            assert_eq!(d.player.pose, Move::Ultimate(class));
+        }
+        let mut d = Duel::default().with_class(FighterClass::Samurai);
+        d.stamina = 11.0;
+        d.input(LIGHT);
+        assert!(!d.can_cancel_parry());
+        d.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        assert_eq!(d.player.pose, Move::Light(1));
+        assert_eq!(d.stamina, 11.0);
+        assert_eq!(d.cue, Cue::NoStamina);
     }
 
     #[test]

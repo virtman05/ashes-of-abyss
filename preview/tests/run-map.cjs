@@ -762,3 +762,27 @@ call(ui,"setCampPane","talents");assert.equal(ui.value("screen"),"map");
 call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(ui.el["#camp-nav"].hidden,true);
 call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"route");
 console.log("PASS: camp navigation isolated from campaign, preview never saves, Eirin static weapon numbers match Rust, locked confirmation, combat UI lock");
+
+// Presentation feedback accompanies committed results only; bridge fixture
+// remains explicitly a route protocol simulation, not actual combat.
+{
+ const camp=setup();
+ assert.equal(camp.el["#app"].dataset.campCue,"");
+ open(camp,"north-gate");win(camp,85);
+ assert.equal(state(camp).inventory.includes("seal"),true);
+ assert.equal(camp.el["#app"].dataset.campCue,"victory");
+ assert.equal(camp.selectors[".result-hero"].dataset.rarity,"1");
+ assert.doesNotMatch(camp.selectors[".dim"].textContent,/Дубликат/);
+ call(camp,"returned");call(camp,"enter","amber-cache");call(camp,"collectChest");
+ assert.equal(state(camp).inventory.includes("amber"),true);
+ assert.equal(camp.el["#app"].dataset.campCue,"rare");
+ assert.equal(camp.selectors[".result-hero"].dataset.rarity,"2");
+ assert.doesNotMatch(camp.selectors[".dim"].textContent,/Дубликат/);
+ const prior=state(camp);call(camp,"collectChest");assert.deepEqual(state(camp),prior,"reward cannot be replayed");
+ assert.equal(reload(camp).el["#app"].dataset.campCue,"","no reward cue on reload");
+ call(camp,"returned");call(camp,"equip","amber");assert.equal(camp.el["#app"].dataset.campCue,"equip");
+ call(camp,"smith");const noFunds=state(camp);call(camp,"upgrade","weapon");assert.deepEqual(state(camp),noFunds);assert.equal(camp.el["#app"].dataset.campCue,"");
+ call(camp,"salvage","seal");assert.equal(camp.el["#app"].dataset.campCue,"dismantle");
+ const protectedState=state(camp);call(camp,"salvage","amber");assert.deepEqual(state(camp),protectedState);
+}
+console.log("PASS: verified reward metadata and rare/equip/dismantle feedback, refused upgrade/protected salvage, reload and duplicate reward safe");

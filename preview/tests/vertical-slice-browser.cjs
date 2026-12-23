@@ -16,7 +16,8 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
  const options={headless:true};if(process.env.CHROMIUM_SPARTICUZ==='1'){const C=require('@sparticuz/chromium').default;options.executablePath=await C.executablePath();options.args=C.args;}else if(process.env.CHROMIUM_PATH)options.executablePath=process.env.CHROMIUM_PATH;
  const browser=await chromium.launch(options);
  const c=await browser.newContext({viewport:{width:720,height:540}});
- const p=await c.newPage(),errors=[],frames=[],audios={};let screencast;
+ const p=await c.newPage(),errors=[],frames=[],audios={},allTelemetry=[];let screencast;
+ await p.exposeFunction('sliceTelemetry',row=>allTelemetry.push(row));
  p.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url());});
  p.on('pageerror',e=>{if(!e.message.startsWith('Using exceptions for control flow'))errors.push(String(e));});
  if(out){
@@ -30,7 +31,7 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
   await screencast.send('Page.startScreencast',{format:'jpeg',quality:75,maxWidth:720,maxHeight:540,everyNthFrame:1});
  }
  await c.addInitScript(record=>{
-   if(self!==top){window.__ashesTelemetry=true;window.sliceSamples=[];window.addEventListener('ashes-combat-telemetry',e=>window.sliceSamples.push(e.detail));}
+   if(self!==top){window.__ashesTelemetry=true;window.sliceSamples=[];window.addEventListener('ashes-combat-telemetry',e=>{window.sliceSamples.push(e.detail);void top.sliceTelemetry({arena:location.search,...e.detail});});}
    if(!record||!window.AudioNode||!window.MediaRecorder)return;
    const orig=AudioNode.prototype.connect,seen=new WeakMap(),recordings=[];
    AudioNode.prototype.connect=function(destination,...args){
@@ -93,12 +94,22 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
    await p.keyboard.press('Space');
    const dodge=await wait(p,async()=>(await samples(p)).find(x=>x.playerPose==='Dodge'));
    assert(dodge.stamina<=74.1);
-   await p.keyboard.down('KeyD');
+   // Circle the enemy, reversing at real arena boundaries rather than
+   // feeding a held movement key into a wall. Read-only telemetry guides UI input.
+   const directions=['KeyD','KeyW','KeyA','KeyS'];let activeDir=null;
    try{
     const last={},end=Date.now()+150000;
     while(Date.now()<end){
+     const run=await state(p);if(run.outcome||!run.visit)break;
      const s=await samples(p),lastSample=s.at(-1),q=s.some(x=>x.released==='Pierce'),e=s.some(x=>x.released==='Volley'),f=s.some(x=>x.ultimateBits!==0);
      if(lastSample?.playerHp===0)break;
+     if(lastSample){
+      const desired=directions[Math.floor(Math.max(0,lastSample.t-dodge.t)/1.5)%4];
+      if(desired!==activeDir){if(activeDir)await p.keyboard.up(activeDir);await p.keyboard.down(desired);activeDir=desired;}
+      const danger=['Lunge','AreaWindup','Cleave','Windup'].includes(lastSample.enemyPose);
+      const ready=await p.frameLocator('iframe').locator('[data-action="256"]').getAttribute('data-ready').catch(()=>null);
+      if(danger&&ready==='true'&&Date.now()-(last.dodge||0)>1000){await p.keyboard.press('Space');last.dodge=Date.now();}
+     }
      if(q&&e&&f)break;
      for(const [key,bit] of [['KeyQ',64],['KeyE',512]]){
       const control=p.frameLocator('iframe').locator('[data-action="'+bit+'"]');
@@ -110,9 +121,9 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
      if(q&&e&&!f&&Date.now()-(last.F||0)>1200){await p.keyboard.press('KeyF');last.F=Date.now();}
      await p.waitForTimeout(180);
     }
-   }finally{await p.keyboard.up('KeyD');}
+   }finally{if(activeDir)await p.keyboard.up(activeDir);}
   }finally{await p.keyboard.up('KeyX');}
-  let evidence=await samples(p);
+  let evidence=allTelemetry.filter(x=>x.arena.includes('shield')&&x.arena.includes('mini'));
   assert(evidence.some(x=>x.reflected),'actual reflection');
   assert(evidence.some(x=>x.playerPose==='Dodge'),'actual dodge');
   assert(evidence.some(x=>x.released==='Pierce'),'actual Q');
@@ -120,7 +131,7 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
   assert(evidence.some(x=>x.ultimateBits!==0),'actual F');
   // Wait for four scheduled impacts or an actual interruption, not synthetic damage.
   await p.waitForTimeout(1000);
-  evidence=await samples(p);
+  evidence=allTelemetry.filter(x=>x.arena.includes('shield')&&x.arena.includes('mini'));
   const result={last:evidence.at(-1),reflections:evidence.filter(x=>x.reflected).length,impacts:evidence.filter(x=>x.ultimateBits).map(x=>[x.t,x.ultimateBits,x.enemyHp]),released:evidence.filter(x=>x.released).map(x=>[x.t,x.released]),phaseReached:Math.max(...evidence.map(x=>x.phase))};
   log('PASS actual campaign inventory and abilities',JSON.stringify(result));
   if(out){fs.writeFileSync(path.join(out,'telemetry.json'),JSON.stringify(evidence));fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(result));}
@@ -130,7 +141,7 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
    for(const f of p.frames())try{await f.evaluate(()=>window.sliceStopAudio?.());}catch{}
    await p.waitForTimeout(600).catch(()=>{});
    await screencast?.send('Page.stopScreencast').catch(()=>{});
-   fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify({frames,audios,errors}));
+   fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify({frames,audios,errors}));fs.writeFileSync(path.join(out,'all-telemetry.json'),JSON.stringify(allTelemetry));
   }
   await browser.close();
  }

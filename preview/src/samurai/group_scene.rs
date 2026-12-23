@@ -7,7 +7,9 @@ mod group_sculpt;
 use super::{
     duel::{
         dodge_heading,
-        group_core::{EnemyKind, EnemyPose, FrameEvents, GroupTraining, ShieldStance},
+        group_core::{
+            EnemyKind, EnemyPose, FrameEvents, GroupTraining, ShieldStance, StandardGroupEntry,
+        },
         Cue, FighterClass, Keys, Move, Shot, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN,
         HEAVY_CONTACT, LIGHT_CONTACT,
     },
@@ -33,6 +35,9 @@ use wasm_bindgen::prelude::*;
 const devParams=new URLSearchParams(location.search);
 const devToken=devParams.get('visit')||'',devLease=devParams.get('lease')||'',devFighter=devParams.get('class')||'';
 const devRunKey='ashes-group-campaign-dev-v1';
+const devProfile=devParams.has('entry')?devParams.get('entry'):'full';
+const devProfileOf=x=>x?.entryProfile===undefined?'full':x.entryProfile;
+const devEntryHp=Object.freeze({samurai:100,barbarian:120,archer:90,mage:85});
 const devTokenValid=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
 export function group_campaign_requested(){
   try{
@@ -40,8 +45,9 @@ export function group_campaign_requested(){
       /\/group-campaign-dev\/(?:index\.html)?$/.test(parent.location.pathname) &&
       ['samurai','barbarian','archer','mage'].includes(devFighter) && devParams.has('group-campaign-dev') &&
       devTokenValid(devToken)&&devTokenValid(devLease) &&
-      [...devParams.keys()].every(k=>['group-campaign-dev','class','visit','lease'].includes(k)) &&
-      ['group-campaign-dev','class','visit','lease'].every(k=>devParams.getAll(k).length===1);
+      [...devParams.keys()].every(k=>['group-campaign-dev','class','visit','lease','entry'].includes(k)) &&
+      ['group-campaign-dev','class','visit','lease'].every(k=>devParams.getAll(k).length===1) &&
+      devParams.getAll('entry').length<=1 && (!devParams.has('entry')||devProfile==='wounded');
   }catch{return false;}
 }
 const devCPKey=()=> 'ashes-group-campaign-dev-cp-v1:'+devToken+':'+devLease;
@@ -49,16 +55,19 @@ function devCurrent(){
   if(!group_campaign_requested())return null;
   try{
     const r=JSON.parse(localStorage.getItem(devRunKey)||'null');
-    return r?.version===1&&r.status==='active'&&r.fighter===devFighter&&r.reward===0&&r.token===devToken&&r.lease===devLease&&typeof r.started==='boolean'?r:null;
+    return r?.version===1&&r.status==='active'&&r.fighter===devFighter&&devProfileOf(r)===devProfile&&r.reward===0&&r.token===devToken&&r.lease===devLease&&typeof r.started==='boolean'?r:null;
   }catch{return null;}
 }
 let devAccepted=false,devFailed=false,devLatest='',devLastWrite=-Infinity,devTerminalSent=false;
 function devPost(type,extra={}){
-  parent.postMessage({type,visit:devToken,lease:devLease,fighter:devFighter,...extra},location.origin);
+  parent.postMessage({type,visit:devToken,lease:devLease,fighter:devFighter,...(devProfile==='wounded'?{entryProfile:'wounded'}:{}),...extra},location.origin);
 }
 function devFail(){
   if(!devFailed&&devCurrent())devPost('ashes-group-dev-invalid');
   devFailed=true;return false;
+}
+export function group_campaign_entry_hp(){
+  return devCurrent()?devEntryHp[devFighter]-(devProfile==='wounded'?19:0):0;
 }
 export function group_campaign_read(){
   const r=devCurrent();if(!r)return '!invalid';
@@ -67,13 +76,13 @@ export function group_campaign_read(){
     const raw=localStorage.getItem(devCPKey())||'';
     if(raw.length>100000)return '!invalid';
     const e=JSON.parse(raw);
-    return e?.token===devToken&&e?.lease===devLease&&typeof e.state==='string'&&e.state.length>0&&e.state.length<=65536?e.state:'!invalid';
+    return e?.token===devToken&&e?.lease===devLease&&devProfileOf(e)===devProfile&&typeof e.state==='string'&&e.state.length>0&&e.state.length<=65536?e.state:'!invalid';
   }catch{return '!invalid';}
 }
 function devFlush(){
   if(devFailed||!devCurrent()||!devLatest)return false;
   try{
-    localStorage.setItem(devCPKey(),JSON.stringify({token:devToken,lease:devLease,state:devLatest}));
+    localStorage.setItem(devCPKey(),JSON.stringify({token:devToken,lease:devLease,state:devLatest,...(devProfile==='wounded'?{entryProfile:'wounded'}:{})}));
     devLastWrite=performance.now();return true;
   }catch{return devFail();}
 }
@@ -100,7 +109,7 @@ export function group_campaign_invalid(){devFail();}
 if(group_campaign_requested()){
   window.addEventListener('message',e=>{
     if(e.origin===location.origin&&e.source===parent&&e.data?.type==='ashes-group-dev-start'&&
-       e.data.visit===devToken&&e.data.lease===devLease&&e.data.fighter===devFighter&&devCurrent()?.started)devAccepted=true;
+       e.data.visit===devToken&&e.data.lease===devLease&&e.data.fighter===devFighter&&devProfileOf(e.data)===devProfile&&devCurrent()?.started)devAccepted=true;
   });
   window.addEventListener('pagehide',()=>{if(devLatest)devFlush();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&devLatest)devFlush();});
@@ -193,6 +202,7 @@ extern "C" {
     fn group_checkpoint_requested() -> bool;
     fn group_campaign_requested() -> bool;
     fn group_campaign_read() -> String;
+    fn group_campaign_entry_hp() -> u8;
     fn group_campaign_offer(raw: &str) -> bool;
     fn group_campaign_can_run() -> bool;
     fn group_campaign_frame(raw: &str, terminal: u8, hp: u8) -> bool;
@@ -280,6 +290,10 @@ fn group_ultimate_requested() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn group_armored_requested() -> bool {
     requested() && std::env::args().any(|a| a == "--armored")
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_campaign_entry_hp() -> u8 {
+    0
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_campaign_requested() -> bool {
@@ -417,7 +431,7 @@ struct GroupArena {
     shield_socket_ready: bool,
     checkpoint: DevCheckpoint,
     campaign_dev: bool,
-    campaign_class: FighterClass,
+    campaign_entry: Option<StandardGroupEntry>,
     campaign_failed: bool,
     campaign_offered: bool,
     campaign_terminal_sent: bool,
@@ -463,41 +477,41 @@ fn save_dev_checkpoint(core: &GroupTraining, armored: bool) -> bool {
     }
 }
 
-fn load_campaign_core(core: GroupTraining, expected_class: FighterClass) -> (GroupTraining, bool) {
-    if core.player().class != expected_class {
+fn load_campaign_core(core: GroupTraining, entry: StandardGroupEntry) -> (GroupTraining, bool) {
+    // Construct exactly one player at the fixed persisted-entry HP; never
+    // use a clamped query or a snapshot's claimed starting health.
+    let Some(fresh) = GroupTraining::from_standard_entry(entry) else {
         return (core, true);
-    }
+    };
     #[cfg(target_arch = "wasm32")]
     {
         let raw = group_campaign_read();
         if raw.is_empty() {
-            return (core, false);
+            return (fresh, false);
         }
-        if let Some(restored) = GroupTraining::decode_dev_checkpoint(&raw, expected_class, false) {
+        if let Some(restored) = GroupTraining::decode_standard_entry_checkpoint(&raw, entry) {
             return (restored, false);
         }
     }
-    let _ = expected_class;
-    (core, true)
+    (fresh, true)
 }
-fn offer_campaign_core(core: &GroupTraining, expected_class: FighterClass) -> bool {
+fn offer_campaign_core(core: &GroupTraining, entry: Option<StandardGroupEntry>) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        core.encode_dev_checkpoint(expected_class, false)
+        entry
+            .and_then(|e| core.encode_standard_entry_checkpoint(e))
             .is_some_and(|raw| group_campaign_offer(&raw))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (core, expected_class);
+        let _ = (core, entry);
         false
     }
 }
-fn write_campaign_core(core: &GroupTraining, expected_class: FighterClass) -> bool {
+fn write_campaign_core(core: &GroupTraining, entry: Option<StandardGroupEntry>) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        // Derived only from the actual core terminal bodies/player; not the
-        // sentinel Duel.won or iframe/Dom telemetry. Terminal checkpoint must
-        // validate and persist before JS emits any terminal message.
+        // Only actual two bodies/player determine the terminal result.
         let terminal = if core.won() {
             1
         } else if core.lost() {
@@ -505,12 +519,13 @@ fn write_campaign_core(core: &GroupTraining, expected_class: FighterClass) -> bo
         } else {
             0
         };
-        core.encode_dev_checkpoint(expected_class, false)
+        entry
+            .and_then(|e| core.encode_standard_entry_checkpoint(e))
             .is_some_and(|raw| group_campaign_frame(&raw, terminal, core.player().player_hp))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (core, expected_class);
+        let _ = (core, entry);
         false
     }
 }
@@ -528,14 +543,19 @@ impl Default for GroupArena {
             armored_dev,
         );
         let campaign_dev = group_campaign_requested();
-        // Captured from the fixed query before restore. JS read/offer/tick
-        // independently binds that query class to the persisted token+lease;
-        // the expected Rust class is never inferred from restored JSON.
-        let campaign_class = FighterClass::from_query(&web::duel_class());
-        let (core, campaign_failed) = if campaign_dev {
-            load_campaign_core(core, campaign_class)
+        // JS binds class/profile to persisted token + lease and returns a
+        // fixed entry HP, never an arbitrary URL or saved snapshot value.
+        let campaign_entry = if campaign_dev {
+            StandardGroupEntry::new(
+                FighterClass::from_query(&web::duel_class()),
+                group_campaign_entry_hp(),
+            )
         } else {
-            (core, false)
+            None
+        };
+        let (core, campaign_failed) = match campaign_entry {
+            Some(entry) => load_campaign_core(core, entry),
+            None => (core, campaign_dev),
         };
         let started = core.player().combat_time > 0.;
         Self {
@@ -558,7 +578,7 @@ impl Default for GroupArena {
             shield_socket_ready: false,
             checkpoint,
             campaign_dev,
-            campaign_class,
+            campaign_entry,
             campaign_failed,
             campaign_offered: false,
             campaign_terminal_sent: false,
@@ -1623,7 +1643,7 @@ fn drive(
             return;
         }
         if !arena.campaign_offered {
-            arena.campaign_offered = offer_campaign_core(&arena.core, arena.campaign_class);
+            arena.campaign_offered = offer_campaign_core(&arena.core, arena.campaign_entry);
             if !arena.campaign_offered {
                 arena.campaign_failed = true;
                 group_campaign_invalid();
@@ -1643,7 +1663,7 @@ fn drive(
         if arena.core.won() || arena.core.lost() {
             if !arena.campaign_terminal_sent {
                 arena.campaign_terminal_sent =
-                    write_campaign_core(&arena.core, arena.campaign_class);
+                    write_campaign_core(&arena.core, arena.campaign_entry);
                 if !arena.campaign_terminal_sent {
                     arena.campaign_failed = true;
                     group_campaign_invalid();
@@ -1927,7 +1947,7 @@ fn drive(
     }
     arena.events = events;
     if arena.campaign_dev {
-        let ok = write_campaign_core(&arena.core, arena.campaign_class);
+        let ok = write_campaign_core(&arena.core, arena.campaign_entry);
         if !ok {
             arena.campaign_failed = true;
             group_campaign_invalid();

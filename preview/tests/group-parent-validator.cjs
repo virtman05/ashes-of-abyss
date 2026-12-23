@@ -32,17 +32,20 @@ const profiles=Object.freeze({
 
 // Current supported DEV profiles only. Map descriptor is a closed enum chosen
 // outside the checkpoint, not a kind guessed from JSON or iframe message.
-// Full-health standard, cycle0, no arbitrary equipment/runes/talents/F.
+// Full or fixed wounded (maxHP−19) standard, cycle0; no arbitrary gear/runes/talents/F.
 // A future group campaign must supply a real configured expected Rust loadout.
 function fixedGroupHeader(snapshot,visit,expected) {
   if(!Object.hasOwn(profiles,expected.fighter)||expected.cycle!==0||expected.ultimateAvailable!==false)return null;
   const p=profiles[expected.fighter], armored=expected.kind==='group-v5-armored';
   if(armored&&expected.fighter!=='samurai')return null;
   if(!armored&&expected.kind!=='group-v4-ordinary')return null;
-  if(expected.entryHp!==p.hp||visit.hp!==expected.entryHp||visit.ultimateUsed!==false||typeof visit.ultimateBlocked!=='boolean')return null;
+  const profile=expected.entryProfile===undefined?'full':expected.entryProfile;
+  if(!['full','wounded'].includes(profile)||armored&&profile!=='full')return null;
+  const entryHp=p.hp-(profile==='wounded'?19:0);
+  if(expected.entryHp!==entryHp||visit.hp!==entryHp||visit.ultimateUsed!==false||typeof visit.ultimateBlocked!=='boolean')return null;
   if(!object(snapshot)||snapshot.version!==(armored?5:4)||Object.hasOwn(snapshot,'duel')||!object(snapshot.player))return null;
   const d=snapshot.player;
-  if(d.class!==p.class||d.start_hp!==p.hp||!intIn(d.player_hp,0,p.hp)||!finiteIn(d.combat_time,0,172800)||
+  if(d.class!==p.class||d.start_hp!==entryHp||!intIn(d.player_hp,0,entryHp)||!finiteIn(d.combat_time,0,172800)||
      d.gear!=='Standard'||d.boss_relic!=='None'||d.rune!=='None'||d.talents!==0||d.cards!==0||
      d.technique!=='None'||d.weapon!==p.weapon||d.armor!=='Ronin'||d.forge_weapon!==0||d.forge_armor!==0||
      !object(d.kit)||['head','hands','feet'].some(k=>d.kit[k]!=='Plain')||
@@ -97,7 +100,8 @@ function parseGroupPacket(raw,visit,expected){
   if(!object(visit)||!object(expected)||!['group-v4-ordinary','group-v5-armored'].includes(expected.kind)||!tokenValid(visit.checkpointToken)||typeof raw!=='string'||raw.length>100000)return null;
   try{
     const e=JSON.parse(raw);
-    if(!object(e)||e.token!==visit.checkpointToken||typeof e.state!=='string'||e.state.length>65536)return null;
+    if(!object(e)||e.token!==visit.checkpointToken||typeof e.state!=='string'||e.state.length>65536||
+       (e.entryProfile===undefined?'full':e.entryProfile)!==(expected.entryProfile===undefined?'full':expected.entryProfile))return null;
     return checkpointSummary(JSON.parse(e.state),visit,expected);
   }catch{return null;}
 }

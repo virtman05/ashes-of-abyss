@@ -8,7 +8,7 @@ const {pathToFileURL}=require('node:url');
 const here=__dirname,web=path.join(here,'../web-run');
 const fixture=name=>fs.readFileSync(path.join(here,'group-parent-fixtures',name+'.json'),'utf8');
 const token='1234567890abcdef1234567890abcdef',lease='abcdef0123456789abcdef0123456789',newLease='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-const packet=(state,l=lease)=>JSON.stringify({token,lease:l,state});
+const packet=(state,l=lease,profile='full')=>JSON.stringify({token,lease:l,state,...(profile==='wounded'?{entryProfile:'wounded'}:{})});
 (async()=>{
  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'ashes-group-dev-test-'));
  try{
@@ -150,6 +150,76 @@ const packet=(state,l=lease)=>JSON.stringify({token,lease:l,state});
   assert.equal(api.createEncounter(token,lease,'rogue'),null);
   assert.equal(api.createEncounter(token,lease,'__proto__'),null);
   assert.equal(api.createEncounter(token,lease,{name:'archer'}),null);
-  console.log('PASS four fixed standard classes: actual Rust win/loss/one-dead fixtures, class-bound token/lease/Ready/Start/restore/terminal, duplicate and stale rejection; no campaign integration');
+  // Explicit wounded fixture: entry HP is fixed per class, never from raw
+  // snapshot/query. Old full records/envelopes remain byte-compatible.
+  assert.deepEqual(api.createEncounter(token,lease,'archer','full'),api.createEncounter(token,lease));
+  assert.equal(Object.hasOwn(api.createEncounter(token,lease),'entryProfile'),false);
+  assert.equal(api.createEncounter(token,lease,'archer','71'),null);
+  assert.equal(api.createEncounter(token,lease,'archer',null),null);
+  for(const [fighter,Class,max] of [['samurai','Samurai',100],['barbarian','Barbarian',120],['archer','Archer',90],['mage','Mage',85]]){
+    const hp=max-19, fresh=api.createEncounter(token,lease,fighter,'wounded');
+    const init=fixture('wounded-initial-'+Class),incoming=fixture('wounded-incoming-'+Class),
+      partial=fixture('wounded-one-dead-'+Class),victory=fixture('wounded-win-'+Class),defeat=fixture('wounded-loss-'+Class);
+    const pack=s=>packet(s,lease,'wounded');
+    assert.equal(fresh.entryProfile,'wounded');assert.equal(api.descriptorFor(fighter,'wounded').entryHp,hp);
+    const active=api.readyRecord(fresh,pack(init));
+    assert.equal(active.fighter,fighter);assert.equal(active.entryProfile,'wounded');assert.equal(active.started,true);
+    assert.equal(api.readSummary(pack(init),active).playerHp,hp);
+    const woundedHp=api.readSummary(pack(incoming),active).playerHp;
+    assert(woundedHp<hp&&woundedHp>0);
+    assert.equal(api.readyRecord(fresh,pack(incoming)),null);
+    assert.equal(api.readSummary(pack(partial),active).outcome,'in-progress');
+    const remaining=JSON.parse(victory).player.player_hp;
+    assert(remaining<=woundedHp&&remaining>0);
+    const msg={type:'ashes-group-dev-terminal',visit:token,lease,fighter,entryProfile:'wounded',outcome:'win',hp:remaining};
+    assert.equal(api.resultRecord(active,msg,pack(partial)),null);
+    const won=api.resultRecord(active,msg,pack(victory));
+    assert.equal(won.status,'win');assert.equal(won.reward,1);assert.equal(won.entryProfile,'wounded');
+    assert.equal(api.resultRecord(won,msg,pack(victory)),null);
+    const lost=api.resultRecord(active,{...msg,outcome:'loss',hp:0},pack(defeat));
+    assert.equal(lost.status,'loss');assert.equal(lost.reward,0);
+    const rotated=api.rotateRecord(active,newLease,pack(incoming));
+    assert.equal(rotated.record.entryProfile,'wounded');assert.equal(rotated.record.fighter,fighter);
+    assert.equal(JSON.parse(rotated.raw).entryProfile,'wounded');assert.equal(JSON.parse(rotated.raw).state,incoming);
+    assert.equal(api.resultRecord(rotated.record,msg,pack(victory)),null);
+    const full=api.createEncounter(token,lease,fighter);
+    assert.equal(api.readyRecord(full,pack(init)),null);
+    assert.equal(api.readyRecord(fresh,pack(fixture('initial-'+Class))),null);
+    assert.equal(api.readSummary(packet(incoming),active),null,'missing envelope profile cannot restore wounded');
+    assert.equal(api.resultRecord(active,{...msg,entryProfile:'full'},pack(victory)),null);
+    assert.equal(api.resultRecord(active,{...msg,entryProfile:undefined},pack(victory)),null);
+    assert.equal(api.readSummary(pack(incoming),{...active,entryProfile:'full'}),null);
+    const healed=JSON.parse(incoming);healed.player.player_hp=hp+1;
+    assert.equal(api.readSummary(pack(JSON.stringify(healed)),active),null);
+    healed.player.start_hp=max;healed.player.player_hp=max;
+    assert.equal(api.readSummary(pack(JSON.stringify(healed)),active),null);
+    const cq=q.replace('archer',fighter)+'&entry=wounded';
+    const c=child('/preview/group-campaign-dev/index.html',cq,true,active);
+    c.store.set(api.cpKey(token,lease),pack(incoming));
+    assert.equal(c.context.requested(),true);assert.equal(c.context.group_campaign_entry_hp(),hp);
+    assert.equal(c.context.group_campaign_read(),incoming);
+    assert.equal(c.context.group_campaign_offer(incoming),true);
+    assert.equal(c.messages[0].data.entryProfile,'wounded');
+    assert.equal(JSON.parse(c.store.get(api.cpKey(token,lease))).entryProfile,'wounded');
+    c.events.get('message')({origin:'http://localhost',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease,fighter}});
+    assert.equal(c.context.group_campaign_can_run(),false,'missing wounded profile cannot start');
+    c.events.get('message')({origin:'http://localhost',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease,fighter,entryProfile:'wounded'}});
+    assert.equal(c.context.group_campaign_can_run(),true);
+    assert.equal(c.context.group_campaign_frame(victory,1,remaining),true);
+    assert.equal(c.messages.at(-1).data.entryProfile,'wounded');
+    c.store.set(api.runKey,JSON.stringify({...active,entryProfile:'full'}));
+    assert.equal(c.context.group_campaign_can_run(),false);
+    assert.equal(c.context.group_campaign_entry_hp(),0);
+    assert.equal(c.context.group_campaign_frame(victory,1,remaining),false);
+  }
+  assert.equal(child('/preview/group-campaign-dev/index.html',q+'&entry=71').context.requested(),false);
+  assert.equal(child('/preview/group-campaign-dev/index.html',q+'&entry=wounded&hp=71').context.requested(),false);
+  assert.equal(child('/preview/group-campaign-dev/index.html',q+'&entry=wounded&entry=wounded').context.requested(),false);
+  const mismatch=child('/preview/group-campaign-dev/index.html',q+'&entry=wounded',true,r);
+  assert.equal(mismatch.context.requested(),true);
+  assert.equal(mismatch.context.group_campaign_entry_hp(),0);
+  assert.equal(mismatch.context.group_campaign_read(),'!invalid');
+  assert.equal(mismatch.context.group_campaign_offer(initial),false);
+  console.log('PASS full and fixed wounded standard classes: actual Rust incoming/win/loss/one-dead, class/profile-bound token/lease/Ready/Start/restore/terminal, duplicate/stale/forged HP rejected; no campaign integration');
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

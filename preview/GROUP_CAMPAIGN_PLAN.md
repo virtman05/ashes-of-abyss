@@ -374,3 +374,16 @@ Abandon persists Mage/0 reward and clears checkpoint, reload unchanged,
 production campaign bytes unchanged and no page/resource errors. Exit0.
 No claim of a full Mage victory; earlier actual Archer victory and native
 all four wins separate. Reproduction tests/group-dev-mage-harness-browser.cjs.
+
+Gated DEV entry fixture follow-up: default Full (old record/envelope/query
+shape exactly unchanged) or clearly labeled Wounded=maxHP−19. Parent
+and child bind class+fixed profile through token/lease/Ready/Start/restore/
+terminal; arbitrary query HP/duplicate/missing profile rejected. Actual
+StandardGroupEntry + trusted profile strict V4 codec. Native real
+wounded incoming: Samurai81→67, Barbarian101→87, Archer71→57, Mage66→52;
+all four actual contact controllers then win with those HP, both targets
+zero and 208 total damage. Per-class genuine separate initial, hurt,
+one-dead/loss/win 20 fixtures, old fixture bytes unchanged. Node harness
+and 148 direct validator checks pass. This is a fixed DEV fixture, not
+actual earned campaign wounds; browser proof pending. Main route, real
+rewards, arbitrary builds and NG scaling remain unconnected.

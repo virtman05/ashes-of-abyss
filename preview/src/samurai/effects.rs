@@ -1627,6 +1627,128 @@ fn sky_streak_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
+/// The sky-volley's actual descending visual arrows have a pointed head,
+/// slim shaft, feathered tail and fading trail, rather than broad neon
+/// cones. Two crossed silhouettes make them legible at the arena camera.
+/// 14 triangles, fewer than the shared 16-triangle streak.
+fn sky_arrow_mesh() -> Mesh {
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    for axis in [Vec3::X, Vec3::Y] {
+        let n = axis.cross(Vec3::Z).normalize_or_zero().to_array();
+        let mut tri = |v: [(f32, f32, f32); 3]| {
+            for (w, z, alpha) in v {
+                positions.push((axis * w + Vec3::Z * z).to_array());
+                normals.push(n);
+                colors.push([1.0, 0.86 + 0.14 * (z + 0.5), 0.85 + 0.15 * (z + 0.5), alpha]);
+            }
+        };
+        // Faint wake beneath the opaque shaft; the alpha fades to zero.
+        tri([(-0.02, -0.5, 0.0), (0.02, -0.5, 0.0), (0.27, -0.19, 0.24)]);
+        tri([
+            (-0.02, -0.5, 0.0),
+            (0.27, -0.19, 0.24),
+            (-0.27, -0.19, 0.24),
+        ]);
+        // Shaft, distinct fletching and triangular arrowhead.
+        tri([
+            (-0.075, -0.29, 0.75),
+            (0.075, -0.29, 0.75),
+            (0.075, 0.24, 0.98),
+        ]);
+        tri([
+            (-0.075, -0.29, 0.75),
+            (0.075, 0.24, 0.98),
+            (-0.075, 0.24, 0.98),
+        ]);
+        tri([
+            (-0.075, -0.31, 0.70),
+            (-0.34, -0.31, 0.46),
+            (-0.075, -0.08, 0.88),
+        ]);
+        tri([
+            (0.075, -0.31, 0.70),
+            (0.34, -0.31, 0.46),
+            (0.075, -0.08, 0.88),
+        ]);
+        tri([(-0.46, 0.20, 0.91), (0.46, 0.20, 0.91), (0.0, 0.50, 1.0)]);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
+/// Fixed-size open celestial bow sigil: bent limbs, drawn string and one
+/// downward-pointing arrow. Replaces the generic floating sphere in F only;
+/// the normal Q/E gathering spark and all gameplay hit clocks are untouched.
+fn sky_bow_emblem() -> Mesh {
+    let mut vertices = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    let mut push = |tri: [Vec2; 3], tint: [f32; 4]| {
+        for p in tri {
+            vertices.push([p.x, p.y, 0.]);
+            colors.push(tint);
+        }
+    };
+    let white = [1., 1., 0.9, 1.];
+    let gold = [1., 0.75, 0.50, 1.];
+    {
+        let mut strip = |a: Vec2, b: Vec2, w: f32, tint| {
+            let d = b - a;
+            let n = Vec2::new(-d.y, d.x).normalize_or_zero() * w;
+            push([a - n, a + n, b + n], tint);
+            push([a - n, b + n, b - n], tint);
+        };
+        let limb = |i: usize| {
+            let x = (i as f32 / 16.0) * 1.8 - 0.9;
+            Vec2::new(x, -0.24 + 0.58 * (x / 0.9).powi(2))
+        };
+        for i in 0..16 {
+            let w = 0.035 + 0.035 * (1.0 - ((i as f32 + 0.5) / 8.0 - 1.0).abs());
+            strip(
+                limb(i),
+                limb(i + 1),
+                w,
+                if i % 2 == 0 { white } else { gold },
+            );
+        }
+        let string = Vec2::new(0., 0.67);
+        strip(limb(0), string, 0.018, white);
+        strip(string, limb(16), 0.018, white);
+        strip(Vec2::new(0., 0.72), Vec2::new(0., -0.77), 0.045, white);
+    }
+    push(
+        [
+            Vec2::new(-0.18, -0.61),
+            Vec2::new(0.18, -0.61),
+            Vec2::new(0., -0.94),
+        ],
+        white,
+    );
+    for sign in [-1., 1.] {
+        push(
+            [
+                Vec2::new(0., 0.60),
+                Vec2::new(sign * 0.17, 0.79),
+                Vec2::new(0., 0.84),
+            ],
+            gold,
+        );
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; vertices.len()])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vertices)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 /// A faceted six-point star for the mage's descending focus. It has a
 /// compact bright body and long tapering points, with no collision/trigger.
 fn astral_star_mesh() -> Mesh {
@@ -1702,6 +1824,8 @@ fn setup_ultimate_visuals(
         meshes.add(Cuboid::new(1.0, 1.0, 1.0))
     };
     let thin_ring = (class == FighterClass::Archer).then(|| meshes.add(Torus::new(0.974, 1.0)));
+    let sky_arrow = (class == FighterClass::Archer).then(|| meshes.add(sky_arrow_mesh()));
+    let sky_emblem = (class == FighterClass::Archer).then(|| meshes.add(sky_bow_emblem()));
     let crescent = if class == FighterClass::Samurai {
         Some(meshes.add(moon_crescent(true)))
     } else {
@@ -1783,6 +1907,10 @@ fn setup_ultimate_visuals(
             shadow_mesh.as_ref().unwrap().clone()
         } else if i < 2 && crescent.is_some() {
             crescent.as_ref().unwrap().clone()
+        } else if class == FighterClass::Archer && i == 27 {
+            sky_emblem.as_ref().unwrap().clone()
+        } else if class == FighterClass::Archer && (10..27).contains(&i) {
+            sky_arrow.as_ref().unwrap().clone()
         } else if class == FighterClass::Archer && (i == 1 || i >= 28) {
             thin_ring.as_ref().unwrap().clone()
         } else if i < 2 {
@@ -1798,6 +1926,8 @@ fn setup_ultimate_visuals(
             Mesh3d(mesh),
             MeshMaterial3d(if i >= 32 {
                 shadow_material.as_ref().unwrap().clone()
+            } else if class == FighterClass::Archer && i == 27 {
+                accent.clone()
             } else if matches!(class, FighterClass::Archer | FighterClass::Mage)
                 && (3..28).contains(&i)
             {
@@ -2149,8 +2279,15 @@ fn archer_spectacle(
                 return true;
             }
             if i == 2 {
-                tr.translation = target + Vec3::Y * (2.55 + 0.25 * (t * 4.0).sin());
-                tr.scale = Vec3::splat(0.28 + 0.12 * (t * 11.0).sin().abs());
+                // Generic sphere remains the nock-charge spark, not the
+                // ultimate's celestial source.
+                return false;
+            }
+            if i == 27 {
+                tr.translation = target + Vec3::Y * (2.48 + 0.14 * (t * 4.0).sin());
+                tr.rotation =
+                    Quat::from_rotation_x(-0.22) * Quat::from_rotation_y(0.18 * (t * 3.0).sin());
+                tr.scale = Vec3::splat(0.54 + 0.08 * (t * 9.0).sin().abs());
                 return t < times.last().unwrap().0;
             }
             if i >= 28 {
@@ -2328,6 +2465,44 @@ mod idle_change_tests {
                 assert!((b - a).cross(c - a).y > 0.0);
             }
         }
+    }
+
+    #[test]
+    fn sky_bow_and_arrow_meshes_are_bounded_and_f_only_slots() {
+        use bevy::render::mesh::VertexAttributeValues;
+        for (mesh, count) in [(sky_arrow_mesh(), 14 * 3), (sky_bow_emblem(), 41 * 3)] {
+            let Some(VertexAttributeValues::Float32x3(verts)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            assert_eq!(verts.len(), count);
+            for v in verts {
+                assert!(v.iter().all(|p| p.is_finite() && p.abs() <= 1.0));
+            }
+        }
+        let mut tr = Transform::IDENTITY;
+        let mut action = Action::default();
+        action.pose = Move::Ultimate(FighterClass::Archer);
+        action.elapsed = 0.2;
+        assert!(!archer_spectacle(2, &mut tr, action, None, Vec3::ZERO, 3.0));
+        assert!(archer_spectacle(27, &mut tr, action, None, Vec3::ZERO, 3.0));
+        assert!(tr.translation.y < 2.8);
+        action = Action::default();
+        action.pose = Move::Shoot(Shot::Pierce);
+        let nock = Some(crate::bow_visual::BowReleasePose {
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+        });
+        assert!(archer_spectacle(2, &mut tr, action, nock, Vec3::ZERO, 3.0));
+        assert!(!archer_spectacle(
+            27,
+            &mut tr,
+            action,
+            nock,
+            Vec3::ZERO,
+            3.0
+        ));
     }
 
     #[test]

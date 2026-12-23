@@ -5,7 +5,7 @@
 main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;margin-top:1.1rem;align-items:start}.play-grid>.panel{margin-top:0;min-width:0}
 #loadout{padding:1rem;margin:0;min-width:0;background:#202927}
 #loadout summary{display:flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:44px;font-weight:700;cursor:pointer;list-style:none}
-#loadout summary::-webkit-details-marker{display:none}#loadout summary::after{content:"＋";color:var(--gold)}#loadout[open] summary::after{content:"−"}
+#loadout summary::-webkit-details-marker{display:none}#loadout summary::after{content:"＋";color:var(--gold)}#loadout[open]>summary::after,#loadout details[open]>summary::after{content:"−"}
 #loadout summary:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 #loadout-heading{display:none;margin:0 0 .85rem;font-size:1.27rem}.gear-section-title{margin:.8rem 0 .35rem;font-family:inherit;font-size:.73rem;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
 .gear-list{list-style:none;display:grid;gap:.48rem;padding:0;margin:0}.gear-item{overflow-wrap:anywhere;border:1px solid var(--line);border-radius:.68rem;padding:.65rem;background:#1a2220}
@@ -33,7 +33,13 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 .class-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:8px}
 .class-choices button{padding:.35rem;font-size:.81rem;min-height:44px}
 .class-choices button[aria-pressed=true]{border-color:var(--gold);background:#494333}
-#class-note{font-size:.77rem;color:var(--dim);margin:.3rem 0 .7rem}
+#class-note,#locked-class-note{font-size:.77rem;color:var(--dim);margin:.3rem 0 .7rem}
+#locked-class-summary{display:none;margin:.4rem 0 .55rem;padding:.1rem .6rem;border:1px solid #73573d;background:#211b18;border-radius:6px}
+#locked-class-summary>summary{font-size:.84rem;color:#eac48f}
+@media(max-width:1050px),(max-height:599px),(hover:none),(pointer:coarse){
+ #class-controls[data-locked=true]{display:none}
+ #locked-class-summary:not([hidden]){display:block}
+}
 .doll-figure .axe,.doll-figure .bare-head{display:none}
 .doll-figure[data-fighter=barbarian] .axe,.doll-figure[data-fighter=barbarian] .bare-head{display:block}
 .doll-figure[data-fighter=barbarian] .blade,.doll-figure[data-fighter=barbarian] .hat{display:none}
@@ -370,12 +376,14 @@ main.arena #arena-fullscreen{position:absolute;z-index:6;top:calc(max(0px,env(sa
  <summary><span>Инвентарь и экипировка<br><small id="active-build"></small></span></summary>
  <div>
   <h2 id="loadout-heading">Инвентарь и экипировка</h2>
-  <div class="class-choices" aria-label="Класс персонажа">
+  <div id="class-controls"><div class="class-choices" aria-label="Класс персонажа">
   <button type="button" id="class-samurai" aria-pressed="true">Самурай</button>
   <button type="button" id="class-barbarian" aria-pressed="false">Варвар</button>
   <button type="button" id="class-archer" aria-pressed="false">Эйрин</button>
   <button type="button" id="class-mage" aria-pressed="false">Маг</button>
-  </div><p id="class-note"></p><details id="build-guide" aria-label="Рекомендуемые пути класса"><summary id="build-guide-summary">Сборки класса · два пути</summary><div id="build-guide-content"></div></details>
+  </div><p id="class-note"></p></div>
+  <details id="locked-class-summary" hidden><summary id="locked-class-title">Класс закреплён</summary><p id="locked-class-note"></p></details>
+  <details id="build-guide" aria-label="Рекомендуемые пути класса"><summary id="build-guide-summary">Сборки класса · два пути</summary><div id="build-guide-content"></div></details>
   <section id="equipment-pane"><div class="equipment-layout"><section class="equipment-figure">
   <div class="paper-doll" aria-label="Расположение экипировки персонажа">
     <button class="doll-slot head" type="button" data-slot="head" aria-controls="equipment"><strong>Голова</strong><span id="doll-head"></span></button>
@@ -1802,11 +1810,20 @@ function renderLoadout(refocus=""){
  figure.querySelector("svg").setAttribute("aria-label",className(run.fighter)+": "+equipment.weapon[run.weapon].name+", "+equipment.armor[run.armor].name);
  techniquesPanel.setAttribute("aria-label","Техника: "+className(run.fighter));
  figure.dataset.weapon=run.weapon;figure.dataset.armor=run.armor;figure.dataset.charm=run.equipped||"";figure.dataset.fighter=run.fighter;for(const k of ["head","hands","feet"])figure.dataset[k]=run[k];
+ const classLocked=!!(run.path.length||run.visit||run.outcome||run.cycle!==0);
  for(const [id,b] of Object.entries(classButtons)){
-  b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=!!(run.path.length||run.visit||run.outcome||run.cycle!==0);
+  b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=classLocked;
  }
  document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q 30, E 42, C 20. Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E три веера. Слабость: точный отскок C заменяет парирование только против прямых ударов; опасны атаки по площади и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Против босса точная защита заряжает следующий Q/E (+25 до брони, пробитие стойки, 4 с). Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
  document.querySelector("#class-note").textContent+=" Ульта F: "+classUltimate[run.fighter].join(" · ")+" "+(run.ultimateRest?"Откат: одна победа в следующем бою.":"Готова; после применения пропускает следующий бой.");
+ // When class selection is no longer possible, compact screens prioritize
+ // the silhouette and gear. The full explanation is still one native tap,
+ // and the selected disclosure remains open through comparison renders.
+ document.querySelector("#class-controls").dataset.locked=String(classLocked);
+ const lockedClass=document.querySelector("#locked-class-summary");
+ lockedClass.hidden=!classLocked;if(!classLocked)lockedClass.open=false;
+ document.querySelector("#locked-class-title").textContent=className(run.fighter)+" · класс закреплён";
+ document.querySelector("#locked-class-note").textContent=document.querySelector("#class-note").textContent;
  for(const [name,b] of Object.entries(slotButtons))b.setAttribute("aria-pressed",String(name===kind));
  document.querySelector("#equipment-choice-title").textContent={weapon:"Оружие · выбор",armor:"Броня · выбор",talisman:"Артефакты · уровень ↓",head:"Головной убор · выбор",hands:"Наручи · выбор",feet:"Сапоги · выбор"}[kind];
  document.querySelector("#talisman-choices").hidden=kind!=="talisman";

@@ -3,7 +3,7 @@
 // validator. Otherwise runs the same native contact assertions without I/O.
 use crate::duel::{
     clamp_arena,
-    group_core::{EnemyPose, GroupTraining},
+    group_core::{EnemyPose, GroupTraining, StandardGroupEntry},
     FighterClass, Keys,
 };
 use std::path::PathBuf;
@@ -326,5 +326,136 @@ fn parent_fixtures_from_full_health_group_contacts() {
             class,
             false,
         );
+    }
+}
+
+#[test]
+fn parent_wounded_fixtures_from_real_contacts() {
+    let dir = std::env::var_os("GROUP_PARENT_FIXTURE_DIR").map(PathBuf::from);
+    for (class, max) in [
+        (FighterClass::Samurai, 100),
+        (FighterClass::Barbarian, 120),
+        (FighterClass::Archer, 90),
+        (FighterClass::Mage, 85),
+    ] {
+        let entry_hp = max - 19;
+        let entry = StandardGroupEntry::new(class, entry_hp).unwrap();
+        let full = StandardGroupEntry::new(class, max).unwrap();
+        let dump_wounded = |name: &str, g: &GroupTraining| {
+            let raw = g.encode_standard_entry_checkpoint(entry).unwrap();
+            let restore = GroupTraining::decode_standard_entry_checkpoint(&raw, entry).unwrap();
+            assert_eq!(
+                restore.encode_standard_entry_checkpoint(entry).unwrap(),
+                raw
+            );
+            assert!(GroupTraining::decode_standard_entry_checkpoint(&raw, full).is_none());
+            assert!(GroupTraining::decode_dev_checkpoint(&raw, class, false).is_none());
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&raw).unwrap()["player"]["start_hp"],
+                entry_hp
+            );
+            assert!(restore.player().player_hp <= entry_hp);
+            if let Some(dir) = &dir {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join(format!("wounded-{name}-{class:?}.json")), raw).unwrap();
+            }
+        };
+        let mut g = GroupTraining::from_standard_entry(entry).unwrap();
+        dump_wounded("initial", &g);
+        // Wait for the first actual incoming enemy contact; no direct health
+        // changes. Then play the same real fight from that damaged state.
+        for _ in 0..6000 {
+            let p = g.player().player_location;
+            g.step(0.05, Keys::default(), p, [0., -1.]);
+            if g.player().player_hp < entry_hp {
+                break;
+            }
+        }
+        let hurt_hp = g.player().player_hp;
+        assert!(hurt_hp > 0 && hurt_hp < entry_hp);
+        dump_wounded("incoming", &g);
+        let ranged = matches!(class, FighterClass::Archer | FighterClass::Mage);
+        let mut one = false;
+        let mut total = 0u32;
+        for _ in 0..30000 {
+            let p = g.player().player_location;
+            let nearest = g
+                .enemies()
+                .iter()
+                .filter(|e| e.alive())
+                .min_by(|a, b| length(sub(a.position, p)).total_cmp(&length(sub(b.position, p))))
+                .copied();
+            let Some(e) = nearest else {
+                break;
+            };
+            let d = length(sub(e.position, p));
+            let aim = unit(sub(e.position, p));
+            let outward = mul(aim, -1.);
+            let retreat = add(p, mul(outward, 0.5));
+            let clamped = clamp_arena(retreat[0], retreat[1]);
+            let walk = if ranged {
+                if d < 4.2 {
+                    if length(sub(clamped, p)) < 0.24 {
+                        [aim[1], -aim[0]]
+                    } else {
+                        outward
+                    }
+                } else if d > 5.0 {
+                    aim
+                } else {
+                    [0., 0.]
+                }
+            } else if d > 1.3 {
+                aim
+            } else {
+                [0., 0.]
+            };
+            let danger = g.active().is_some_and(|i| {
+                let t = g.enemies()[i];
+                t.pose == EnemyPose::Windup
+                    && t.elapsed >= t.kind.warning() - 0.20
+                    && t.kind.hits(t.position, t.heading, p)
+            });
+            let dodge = danger && g.player().dodge_left <= 0. && g.player().player.can_dodge();
+            let free = g.player().player.free();
+            let keys = Keys {
+                light: !dodge && (ranged || d <= 1.55),
+                dash: !dodge && free && g.player().dash_left <= 0. && (ranged || d <= 2.6),
+                heavy: !dodge
+                    && free
+                    && g.player().heavy_left <= 0.
+                    && g.player().dash_left > 0.
+                    && (ranged || d <= 2.8),
+                dodge,
+                ..Default::default()
+            };
+            g.locomotion(walk != [0., 0.]);
+            g.begin_input(keys, if dodge { outward } else { aim });
+            let p = g.controller_position(walk, 0.05);
+            let ev = g.resolve_after_move_with_socket(0.05, p, Some((p, 1.2)));
+            total += ev.hits.iter().map(|x| *x as u32).sum::<u32>();
+            if !one && g.enemies().iter().filter(|e| !e.alive()).count() == 1 {
+                dump_wounded("one-dead", &g);
+                one = true;
+            }
+            if g.won() || g.lost() {
+                break;
+            }
+        }
+        eprintln!("wounded {class:?}: entry {entry_hp}, incoming {hurt_hp}, terminal {}, enemies {:?}, damage {total}",g.player().player_hp,g.enemies().map(|e|e.hp));
+        assert!(one && g.won(), "actual wounded {class:?} group win");
+        assert_eq!(total, 208);
+        assert!(g.player().player_hp <= hurt_hp);
+        dump_wounded("win", &g);
+        let mut g = GroupTraining::from_standard_entry(entry).unwrap();
+        for _ in 0..6000 {
+            let p = g.player().player_location;
+            g.step(0.05, Keys::default(), p, [0., -1.]);
+            if g.lost() {
+                break;
+            }
+        }
+        assert!(g.lost() && g.enemies().iter().all(|e| e.alive()));
+        dump_wounded("loss", &g);
     }
 }

@@ -1,0 +1,74 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Групповой бой V7 · DEV</title>
+<style>body{margin:0;background:#171c1d;color:#f1e7d0;font:15px system-ui}main{max-width:1080px;margin:auto;padding:12px}button{padding:10px;background:#584328;border:1px solid #c69b58;color:#fff4d8;border-radius:6px;margin:4px}button:disabled{opacity:.45}iframe{width:100%;height:min(78vh,730px);border:1px solid #7d6a52;background:#0e1516;margin-top:8px}</style>
+<main><h1>Групповой бой V7 · DEV</h1><p>Фиксированный Маг · 66/85 HP · одна F. Два реальных противника. Никаких наград и изменений основного забега.</p><div id="status" role="status">Загрузка…</div><div id="f">F: готова</div><button id="new" disabled>Новый бой</button><button id="continue" disabled>Продолжить</button><button id="abandon" disabled>Покинуть</button><iframe id="arena" title="Групповая арена V7 DEV" hidden></iframe></main>
+<script type="module">
+const key='ashes-group-configured-dev-v7',lock=key+'-lock',cp=(v,l)=>'ashes-group-configured-dev-cp-v7:'+v+':'+l;
+const desc=Object.freeze({kind:'ordinary-group',profile:'wounded-mage-f',fighter:'mage',entryHp:66,maxHp:85,cycle:0,ultimateAvailable:true,loadout:'standard-mage'});
+const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
+const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+const frame=document.getElementById('arena'),status=document.getElementById('status'),f=document.getElementById('f'),start=document.getElementById('new'),resume=document.getElementById('continue'),abandon=document.getElementById('abandon');
+let visit=null,lease=null,sceneReady=false,accepted=false,resuming=false,rotation=null;
+function valid(r){return r?.version===7&&id(r.token)&&id(r.lease)&&['active','win','loss','abandoned'].includes(r.status)&&typeof r.started==='boolean'&&typeof r.ultimateUsed==='boolean'&&r.reward===0&&(r.pendingLease===null||r.status==='active'&&r.started&&id(r.pendingLease)&&r.pendingLease!==r.lease)&&r.entry&&Object.keys(r.entry).length===Object.keys(desc).length&&Object.entries(desc).every(([k,v])=>r.entry[k]===v)&&(!['win','loss'].includes(r.status)||r.started);}
+function read(){const raw=localStorage.getItem(key);if(raw===null)return null;const r=JSON.parse(raw);if(!valid(r))throw Error('Недействительная запись V7');return r;}
+function write(r){if(!valid(r))throw Error('Недействительная запись V7');localStorage.setItem(key,JSON.stringify(r));}
+function owns(r){return r?.status==='active'&&r.token===visit&&r.lease===lease;}
+function view(r,msg){status.textContent=msg;f.textContent='F: '+(r?.ultimateUsed?'использована':'готова');start.disabled=r?.status==='active';resume.disabled=!owns(r)||!sceneReady||accepted||r.pendingLease!==null;abandon.disabled=!owns(r);}
+function fail(msg){status.textContent=msg;start.disabled=resume.disabled=abandon.disabled=true;frame.hidden=true;frame.src='about:blank';}
+function cleanup(v,l){try{localStorage.removeItem(cp(v,l));}catch{}}
+function mount(r,isResume,proposal=null){visit=r.token;lease=r.lease;sceneReady=accepted=false;resuming=isResume;rotation=proposal;frame.src='../arena/index.html?'+new URLSearchParams({'group-configured-dev':'',class:'mage',visit,lease});frame.hidden=false;view(r,proposal?'Проверка старого снимка Rust…':isResume?'Восстановление…':'Загрузка настоящей арены…');}
+function decode(raw,r,l=r.lease){if(typeof raw!=='string'||raw.length===0||raw.length>65536)return null;try{const s=JSON.parse(frame.contentWindow.__ashesV7Codec.validate(raw,r.token,l));return summary(s,r,l);}catch{return null;}}
+function summary(s,r,l){
+ if(s?.kind!=='ordinary-group'||s.version!==7||s.visit!==r.token||s.lease!==l||!Number.isInteger(s.playerHp)||s.playerHp<0||s.playerHp>66||typeof s.ultimateUsed!=='boolean'||(r.ultimateUsed&&!s.ultimateUsed)||!Array.isArray(s.enemies)||s.enemies.length!==2)return null;
+ if(!s.enemies.every((e,i)=>e.id===i&&e.kind===['Guard','Sweeper'][i]&&Number.isInteger(e.hp)&&e.hp>=0&&e.hp<=[96,112][i]&&['Approach','Windup','Recovery','Stagger','Down'].includes(e.pose)&&((e.hp===0)===(e.pose==='Down'))))return null;
+ const both=s.enemies.every(e=>e.hp===0);if(both&&s.playerHp===0)return null;
+ return {...s,outcome:both?'win':s.playerHp===0?'loss':'in-progress'};
+}
+function sendStart(r){if(!owns(r)||r.pendingLease!==null||!r.started||!sceneReady||accepted)return;accepted=true;frame.contentWindow.postMessage({type:'ashes-group-v7-start',visit,lease},location.origin);view(r,'Бой активен · X/Q/E, F, C/Space');frame.focus();}
+const locked=fn=>navigator.locks.request(lock,()=>{try{return fn();}catch(e){fail('V7 остановлен: '+e.message);}});
+function settle(r,s){
+ if(!accepted||s.outcome==='in-progress')return;
+ const next={...r,status:s.outcome,ultimateUsed:s.ultimateUsed,pendingLease:null};write(next);cleanup(r.token,r.lease);frame.hidden=true;frame.src='about:blank';view(next,s.outcome==='win'?'Оба врага побеждены · без награды':'Поражение · без награды');
+}
+function ready(r){
+ if(accepted||!sceneReady||!frame.contentWindow.__ashesV7Codec)return;
+ const currentRaw=localStorage.getItem(cp(r.token,r.lease));
+ if(rotation){
+  if(r.pendingLease!==rotation.newLease||currentRaw!==rotation.raw){fail('Старый снимок изменился; обнови страницу для повторной проверки.');return;}
+  const old=decode(currentRaw,r);if(!old){fail('Снимок Rust недействителен.');return;}
+  const rebound=JSON.parse(frame.contentWindow.__ashesV7Codec.rebind(currentRaw,r.token,r.lease,rotation.newLease));
+  const nextSummary=summary(rebound.summary,r,rotation.newLease);
+  if(!nextSummary||nextSummary.playerHp!==old.playerHp||nextSummary.ultimateUsed!==old.ultimateUsed||JSON.stringify(nextSummary.enemies)!==JSON.stringify(old.enemies)||typeof rebound.raw!=='string'||rebound.raw.length>65536||localStorage.getItem(cp(r.token,r.lease))!==currentRaw||localStorage.getItem(key)!==basis)throw Error('Перепривязка не подтверждена');
+  const next={...r,lease:rotation.newLease,pendingLease:null,ultimateUsed:old.ultimateUsed};
+  localStorage.setItem(cp(next.token,next.lease),rebound.raw);write(next);cleanup(r.token,r.lease);mount(next,true);return;
+ }
+ if(r.pendingLease!==null)return;
+ const s=decode(currentRaw,r);if(!s){fail('Снимок Rust недействителен.');return;}
+ if(!r.started){const physical=JSON.parse(currentRaw).state;if(s.outcome!=='in-progress'||s.playerHp!==66||s.ultimateUsed||s.enemies[0].hp!==96||s.enemies[1].hp!==112||physical.player.combat_time!==0||physical.flights.length!==0)throw Error('Неверное начальное состояние');}
+ const next={...r,started:true,ultimateUsed:s.ultimateUsed};write(next);
+ if(resuming)view(next,'Восстановлено без лечения · нажми Продолжить');else sendStart(next);
+}
+if(!navigator.locks)fail('V7 требует Web Locks (Chromium, HTTPS или localhost).');
+else{
+ start.onclick=()=>locked(()=>{const old=read();if(old?.status==='active')return;const r={version:7,status:'active',token:token(),lease:token(),entry:desc,started:false,ultimateUsed:false,reward:0,pendingLease:null};write(r);mount(r,false);});
+ resume.onclick=()=>locked(()=>{const r=read();if(owns(r))sendStart(r);});
+ abandon.onclick=()=>locked(()=>{const r=read();if(!owns(r))return;const next={...r,status:'abandoned',pendingLease:null};write(next);cleanup(r.token,r.lease);frame.hidden=true;frame.src='about:blank';view(next,'Бой покинут · без награды');});
+ window.addEventListener('message',e=>{
+  if(e.origin!==location.origin||e.source!==frame.contentWindow||e.data?.visit!==visit||e.data?.lease!==lease)return;
+  locked(()=>{const r=read();if(!owns(r))return;const type=e.data.type;
+   if(type==='ashes-group-v7-invalid'){fail('Несовместимый снимок Rust.');return;}
+   if(type==='ashes-group-v7-ready'){sceneReady=true;ready(r);return;}
+   if(type==='ashes-group-v7-codec-ready'){if(sceneReady)ready(r);return;}
+   if(!accepted||r.pendingLease!==null||!['ashes-group-v7-f','ashes-group-v7-terminal'].includes(type))return;
+   const s=decode(localStorage.getItem(cp(r.token,r.lease)),r);if(!s)return;
+   if(type==='ashes-group-v7-terminal')settle(r,s);
+   else if(s.ultimateUsed&&!r.ultimateUsed){const next={...r,ultimateUsed:true};write(next);view(next,'F использована · бой активен');}
+  });
+ });
+ window.addEventListener('storage',e=>{if(e.key!==key||!lease)return;locked(()=>{const r=read();if(!owns(r)||r.pendingLease!==null&&!rotation){frame.hidden=true;frame.src='about:blank';view(r,'Другая вкладка проверяет или владеет боем.');}});});
+ locked(()=>{const old=read();if(!old||old.status!=='active'){view(old,'Готов к V7 DEV бою');return;}
+  if(!old.started){const next={...old,lease:token(),pendingLease:null};write(next);cleanup(old.token,old.lease);mount(next,false);return;}
+  const raw=localStorage.getItem(cp(old.token,old.lease));if(!raw){fail('Снимок отсутствует.');return;}
+  const proposal=token(),pending={...old,pendingLease:proposal};write(pending);mount(pending,true,{newLease:proposal,raw});
+ });
+}
+</script></html>

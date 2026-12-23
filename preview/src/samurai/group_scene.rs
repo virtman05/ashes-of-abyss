@@ -59,6 +59,81 @@ function devCurrent(){
     return r?.version===1&&r.status==='active'&&r.fighter===devFighter&&devProfileOf(r)===devProfile&&r.reward===0&&r.token===devToken&&r.lease===devLease&&typeof r.started==='boolean'?r:null;
   }catch{return null;}
 }
+// New V7 codec bridge has no renderer activation yet. It is isolated to
+// its future standalone parent and a fixed persisted profile. The main map,
+// legacy group harness and manual checkpoint routes cannot use these exports.
+const v7RunKey='ashes-group-configured-dev-v7';
+const v7Descriptor=Object.freeze({kind:'ordinary-group',profile:'wounded-mage-f',fighter:'mage',entryHp:66,maxHp:85,cycle:0,ultimateAvailable:true,loadout:'standard-mage'});
+export function group_v7_requested(){
+  try{
+    const q=devParams;
+    return self!==top&&parent===top&&parent.location.origin===location.origin&&
+      /\/group-configured-dev\/(?:index\.html)?$/.test(parent.location.pathname)&&
+      q.get('group-configured-dev')===''&&q.get('class')==='mage'&&devTokenValid(devToken)&&devTokenValid(devLease)&&
+      [...q.keys()].every(k=>['group-configured-dev','class','visit','lease'].includes(k))&&
+      ['group-configured-dev','class','visit','lease'].every(k=>q.getAll(k).length===1);
+  }catch{return false;}
+}
+export function group_v7_bridge_allowed(visit,lease,newLease){
+  try{
+    if(!group_v7_requested()||visit!==devToken||lease!==devLease)return false;
+    const r=JSON.parse(localStorage.getItem(v7RunKey)||'null');
+    const d=r?.entry;
+    if(r?.version!==7||r.status!=='active'||r.token!==visit||r.lease!==lease||
+       r.reward!==0||typeof r.started!=='boolean'||typeof r.ultimateUsed!=='boolean'||!d||
+       Object.keys(d).length!==Object.keys(v7Descriptor).length||
+       Object.entries(v7Descriptor).some(([k,v])=>d[k]!==v))return false;
+    if(r.pendingLease!==null&&(!r.started||!devTokenValid(r.pendingLease)||r.pendingLease===lease))return false;
+    return newLease===''||(devTokenValid(newLease)&&newLease!==lease&&r.pendingLease===newLease&&r.started);
+  }catch{return false;}
+}
+const v7CPKey=()=> 'ashes-group-configured-dev-cp-v7:'+devToken+':'+devLease;
+function v7Current(){
+  if(!group_v7_bridge_allowed(devToken,devLease,''))return null;
+  try{return JSON.parse(localStorage.getItem(v7RunKey));}catch{return null;}
+}
+export function group_v7_visit(){return devToken;}
+export function group_v7_lease(){return devLease;}
+export function group_v7_read(){
+  const r=v7Current();if(!r)return '!invalid';
+  if(!r.started)return r.pendingLease===null?'':'!invalid';
+  try{const raw=localStorage.getItem(v7CPKey())||'';return raw.length>0&&raw.length<=65536?raw:'!invalid';}catch{return '!invalid';}
+}
+let v7Accepted=false,v7Failed=false,v7Latest='',v7LastWrite=-Infinity,v7Terminal=false,v7Used=false;
+function v7Post(type){parent.postMessage({type,visit:devToken,lease:devLease},location.origin);}
+function v7Fail(){if(!v7Failed&&v7Current())v7Post('ashes-group-v7-invalid');v7Failed=true;return false;}
+function v7Flush(){
+  const r=v7Current();if(v7Failed||!r||r.pendingLease!==null||!v7Latest||(r.ultimateUsed&&!v7Used))return false;
+  try{localStorage.setItem(v7CPKey(),v7Latest);v7LastWrite=performance.now();return true;}catch{return v7Fail();}
+}
+export function group_v7_offer(raw,used){
+  const r=v7Current();if(!r||!raw||raw.length>65536||(r.ultimateUsed&&!used))return v7Fail();
+  // Validation-only child during proposed lease: never overwrite old durable
+  // raw, never run. Parent invokes actual Rust rebind on the old slot.
+  if(r.pendingLease!==null){v7Post('ashes-group-v7-ready');return true;}
+  v7Latest=raw;v7Used=used;if(!v7Flush())return false;
+  v7Post('ashes-group-v7-ready');return true;
+}
+export function group_v7_can_run(){
+  const r=v7Current();return !!r&&r.pendingLease===null&&!v7Failed&&v7Accepted&&!document.hidden;
+}
+export function group_v7_frame(raw,terminal,used){
+  const r=v7Current();if(!r||!r.started||!v7Accepted||r.pendingLease!==null||v7Failed||!raw||raw.length>65536||r.ultimateUsed&&!used||v7Used&&!used)return false;
+  const spent=used&&!v7Used;v7Used=used;v7Latest=raw;
+  if((terminal!==0||spent||performance.now()-v7LastWrite>=250)&&!v7Flush())return false;
+  if(spent)v7Post('ashes-group-v7-f');
+  if(terminal!==0&&!v7Terminal){v7Terminal=true;v7Post('ashes-group-v7-terminal');}
+  return true;
+}
+export function group_v7_invalid(){v7Fail();}
+if(group_v7_requested()){
+  window.addEventListener('message',e=>{
+    if(e.origin===location.origin&&e.source===parent&&e.data?.type==='ashes-group-v7-start'&&
+       e.data.visit===devToken&&e.data.lease===devLease&&v7Current()?.started&&v7Current()?.pendingLease===null)v7Accepted=true;
+  });
+  window.addEventListener('pagehide',()=>{if(v7Latest)v7Flush();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&v7Latest)v7Flush();});
+}
 let devAccepted=false,devFailed=false,devLatest='',devLastWrite=-Infinity,devTerminalSent=false;
 function devPost(type,extra={}){
   parent.postMessage({type,visit:devToken,lease:devLease,fighter:devFighter,...(devProfile!=='full'?{entryProfile:devProfile}:{}),...extra},location.origin);
@@ -126,7 +201,7 @@ function fixedLongbowQuery(q){
 }
 export function group_longbow_requested(){return fixedLongbowQuery(new URLSearchParams(location.search));}
 export function requested() {
-  if(group_campaign_requested())return true;
+  if(group_campaign_requested()||group_v7_requested())return true;
   const q = new URLSearchParams(location.search);
   // Fixed configured visual fixture is deliberately stricter than the legacy
   // training gate; no arbitrary loadout/cycle/HP/F, no embedded campaign.
@@ -140,7 +215,7 @@ export function group_armored_requested(){
   return requested() && new URLSearchParams(location.search).has('armored');
 }
 export function group_ultimate_requested(){
-  const q=new URLSearchParams(location.search);return requested()&&q.has("ultimate");
+  const q=new URLSearchParams(location.search);return group_v7_requested()||(requested()&&q.has("ultimate"));
 }
 // Explicit local-only training slot, separate from campaign keys. No automatic
 // replay, checkpoint upload, cross-tab ownership, or reward bridge.
@@ -189,7 +264,7 @@ export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
   if(!panel)return;
   if(!group_ultimate_requested())panel.querySelector('#ashes-ultimate')?.remove();
-  if(group_campaign_requested()){
+  if(group_campaign_requested()||group_v7_requested()){
     panel.querySelector('.duel-training-restart')?.remove();
     panel.querySelector('#ashes-duel-actions button[data-action="128"]')?.remove();
   }
@@ -218,6 +293,15 @@ extern "C" {
     fn group_controls_ready();
     fn group_checkpoint_requested() -> bool;
     fn group_campaign_requested() -> bool;
+    fn group_v7_bridge_allowed(visit: &str, lease: &str, new_lease: &str) -> bool;
+    fn group_v7_requested() -> bool;
+    fn group_v7_visit() -> String;
+    fn group_v7_lease() -> String;
+    fn group_v7_read() -> String;
+    fn group_v7_offer(raw: &str, used: bool) -> bool;
+    fn group_v7_can_run() -> bool;
+    fn group_v7_frame(raw: &str, terminal: u8, used: bool) -> bool;
+    fn group_v7_invalid();
     fn group_campaign_read() -> String;
     fn group_campaign_entry_hp() -> u8;
     fn group_campaign_entry_cycle() -> u8;
@@ -316,6 +400,29 @@ pub fn requested() -> bool {
             "" | "samurai" | "barbarian" | "archer" | "mage"
         )
 }
+/// Gated generated WASM-module exports for a future standalone V7 parent.
+/// Caller must invoke from its exact same-origin child module, after Wasm
+/// initialization. Empty string means invalid; never produces a fake summary.
+/// No parent storage or renderer state mutation in either export.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn group_v7_validate_fixed_mage(raw: &str, visit: &str, lease: &str) -> String {
+    if !group_v7_bridge_allowed(visit, lease, "") {
+        return String::new();
+    }
+    super::duel::group_core::FixedV7MageBridge::validate_json(raw, visit, lease).unwrap_or_default()
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn group_v7_rebind_fixed_mage(raw: &str, visit: &str, old: &str, new: &str) -> String {
+    if !group_v7_bridge_allowed(visit, old, new) {
+        return String::new();
+    }
+    super::duel::group_core::FixedV7MageBridge::rebind_json(raw, visit, old, new)
+        .unwrap_or_default()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn group_longbow_requested() -> bool {
     requested() && std::env::args().any(|a| a == "--longbow")
@@ -340,6 +447,16 @@ fn group_campaign_entry_cycle() -> u8 {
 fn group_campaign_requested() -> bool {
     false
 }
+#[cfg(not(target_arch = "wasm32"))]
+fn group_v7_requested() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_v7_can_run() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_v7_invalid() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn group_campaign_can_run() -> bool {
     false
@@ -479,6 +596,7 @@ struct GroupArena {
     longbow_geometry_ready: bool,
     checkpoint: DevCheckpoint,
     campaign_dev: bool,
+    campaign_v7: bool,
     campaign_entry: Option<ScaledGroupEntry>,
     campaign_failed: bool,
     campaign_offered: bool,
@@ -554,20 +672,59 @@ fn load_campaign_core(core: GroupTraining, entry: ScaledGroupEntry) -> (GroupTra
     }
     (fresh, true)
 }
-fn offer_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>) -> bool {
+fn load_v7_core(core: GroupTraining) -> (GroupTraining, bool) {
     #[cfg(target_arch = "wasm32")]
     {
+        let _ = core;
+        use super::duel::group_core::FixedV7MageBridge as Bridge;
+        let fresh = Bridge::fresh();
+        let raw = group_v7_read();
+        if raw.is_empty() {
+            return (fresh, false);
+        }
+        if let Some((restored, _)) = Bridge::decode(&raw, &group_v7_visit(), &group_v7_lease()) {
+            return (restored, false);
+        }
+        (fresh, true)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        (core, true)
+    }
+}
+fn campaign_can_run(v7: bool) -> bool {
+    if v7 {
+        group_v7_can_run()
+    } else {
+        group_campaign_can_run()
+    }
+}
+fn campaign_invalid(v7: bool) {
+    if v7 {
+        group_v7_invalid()
+    } else {
+        group_campaign_invalid()
+    }
+}
+fn offer_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>, v7: bool) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if v7 {
+            use super::duel::group_core::FixedV7MageBridge as Bridge;
+            return Bridge::encode(core, &group_v7_visit(), &group_v7_lease())
+                .is_some_and(|raw| group_v7_offer(&raw, core.player().ultimate_used));
+        }
         entry
             .and_then(|e| core.encode_scaled_checkpoint(e))
             .is_some_and(|raw| group_campaign_offer(&raw))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (core, entry);
+        let _ = (core, entry, v7);
         false
     }
 }
-fn write_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>) -> bool {
+fn write_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>, v7: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         // Only actual two bodies/player determine the terminal result.
@@ -578,13 +735,18 @@ fn write_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>) ->
         } else {
             0
         };
+        if v7 {
+            use super::duel::group_core::FixedV7MageBridge as Bridge;
+            return Bridge::encode(core, &group_v7_visit(), &group_v7_lease())
+                .is_some_and(|raw| group_v7_frame(&raw, terminal, core.player().ultimate_used));
+        }
         entry
             .and_then(|e| core.encode_scaled_checkpoint(e))
             .is_some_and(|raw| group_campaign_frame(&raw, terminal, core.player().player_hp))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (core, entry);
+        let _ = (core, entry, v7);
         false
     }
 }
@@ -604,10 +766,11 @@ impl Default for GroupArena {
             armored_dev,
             longbow_dev,
         );
-        let campaign_dev = group_campaign_requested();
+        let campaign_v7 = group_v7_requested();
+        let campaign_dev = group_campaign_requested() || campaign_v7;
         // JS binds class/profile to persisted token + lease and returns a
         // fixed entry HP, never an arbitrary URL or saved snapshot value.
-        let campaign_entry = if campaign_dev {
+        let campaign_entry = if campaign_dev && !campaign_v7 {
             let class = FighterClass::from_query(&web::duel_class());
             let hp = group_campaign_entry_hp();
             match group_campaign_entry_cycle() {
@@ -618,9 +781,13 @@ impl Default for GroupArena {
         } else {
             None
         };
-        let (core, campaign_failed) = match campaign_entry {
-            Some(entry) => load_campaign_core(core, entry),
-            None => (core, campaign_dev),
+        let (core, campaign_failed) = if campaign_v7 {
+            load_v7_core(core)
+        } else {
+            match campaign_entry {
+                Some(entry) => load_campaign_core(core, entry),
+                None => (core, campaign_dev),
+            }
         };
         let started = core.player().combat_time > 0.;
         Self {
@@ -645,6 +812,7 @@ impl Default for GroupArena {
             longbow_geometry_ready: false,
             checkpoint,
             campaign_dev,
+            campaign_v7,
             campaign_entry,
             campaign_failed,
             campaign_offered: false,
@@ -1755,21 +1923,22 @@ fn drive(
     let rigs_ready = !arena.model_failed && arena.ready.iter().all(|v| *v);
     if arena.campaign_dev {
         if arena.campaign_failed || arena.model_failed {
-            group_campaign_invalid();
+            campaign_invalid(arena.campaign_v7);
             return;
         }
         if !rigs_ready {
             return;
         }
         if !arena.campaign_offered {
-            arena.campaign_offered = offer_campaign_core(&arena.core, arena.campaign_entry);
+            arena.campaign_offered =
+                offer_campaign_core(&arena.core, arena.campaign_entry, arena.campaign_v7);
             if !arena.campaign_offered {
                 arena.campaign_failed = true;
-                group_campaign_invalid();
+                campaign_invalid(arena.campaign_v7);
             }
             return;
         }
-        if !group_campaign_can_run() {
+        if !campaign_can_run(arena.campaign_v7) {
             arena.events = FrameEvents::default();
             if let Some(b) = bow.as_mut() {
                 let target = nearest(&arena.core)
@@ -1782,10 +1951,10 @@ fn drive(
         if arena.core.won() || arena.core.lost() {
             if !arena.campaign_terminal_sent {
                 arena.campaign_terminal_sent =
-                    write_campaign_core(&arena.core, arena.campaign_entry);
+                    write_campaign_core(&arena.core, arena.campaign_entry, arena.campaign_v7);
                 if !arena.campaign_terminal_sent {
                     arena.campaign_failed = true;
-                    group_campaign_invalid();
+                    campaign_invalid(arena.campaign_v7);
                 }
             }
             return;
@@ -2068,10 +2237,10 @@ fn drive(
     }
     arena.events = events;
     if arena.campaign_dev {
-        let ok = write_campaign_core(&arena.core, arena.campaign_entry);
+        let ok = write_campaign_core(&arena.core, arena.campaign_entry, arena.campaign_v7);
         if !ok {
             arena.campaign_failed = true;
-            group_campaign_invalid();
+            campaign_invalid(arena.campaign_v7);
         }
         if ok && (arena.core.won() || arena.core.lost()) {
             arena.campaign_terminal_sent = true;

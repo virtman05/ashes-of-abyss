@@ -618,6 +618,57 @@ pub(crate) struct ConfiguredCampaignEnemy {
     pub pose: EnemyPose,
 }
 
+/// Fixed V7 test profile only: wounded Mage (85-19 HP), ordinary pair,
+/// standard weapon/armor/kit/cards/rune, one actual F available. No caller
+/// supplied build, HP/NG or charge. This is not a map route.
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+pub(crate) struct FixedV7MageBridge;
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+#[derive(serde::Serialize)]
+struct FixedV7Rebound {
+    raw: String,
+    summary: ConfiguredCampaignSummary,
+}
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+impl FixedV7MageBridge {
+    pub(crate) fn entry() -> ConfiguredGroupEntry {
+        let mut loadout = PlayerLoadout::standard(FighterClass::Mage, 66);
+        loadout.ultimate_available = true;
+        ConfiguredGroupEntry::new(loadout, 0).expect("fixed wounded Mage V7 DEV profile")
+    }
+    pub(crate) fn fresh() -> GroupTraining {
+        GroupTraining::from_configured_entry(&Self::entry())
+    }
+    pub(crate) fn encode(group: &GroupTraining, visit: &str, lease: &str) -> Option<String> {
+        group.encode_campaign_checkpoint_v7(&Self::entry(), visit, lease)
+    }
+    pub(crate) fn decode(
+        raw: &str,
+        visit: &str,
+        lease: &str,
+    ) -> Option<(GroupTraining, ConfiguredCampaignSummary)> {
+        GroupTraining::decode_campaign_checkpoint_v7(raw, &Self::entry(), visit, lease)
+    }
+    pub(crate) fn validate_json(raw: &str, visit: &str, lease: &str) -> Option<String> {
+        let (_, summary) = Self::decode(raw, visit, lease)?;
+        serde_json::to_string(&summary).ok()
+    }
+    /// Pure rebind: verify OLD packet against old lease, then re-encode
+    /// unchanged physical state for proposed new lease. No owner/storage writes;
+    /// parent must compare exact old raw and commit under its lock.
+    pub(crate) fn rebind_json(raw: &str, visit: &str, old: &str, new: &str) -> Option<String> {
+        if old == new {
+            return None;
+        }
+        let (group, _) = Self::decode(raw, visit, old)?;
+        let raw = Self::encode(&group, visit, new)?;
+        let (_, summary) = Self::decode(&raw, visit, new)?;
+        serde_json::to_string(&FixedV7Rebound { raw, summary }).ok()
+    }
+}
+
 /// Internal ordinary-pair admission for a fully specified, already authorized
 /// normal loadout. This is not a request parser or campaign/renderer gate.
 /// Keep the initialized expected player private; every restore compares all
@@ -5670,6 +5721,91 @@ mod tests {
             assert!(hits.iter().any(|&v| v > 0));
             assert_eq!(restored.player.weapon, weapon);
         }
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn fixed_v7_mage_bridge_actual_f_restore_and_rebind() {
+        const V: &str = "0123456789abcdef0123456789abcdef";
+        const L: &str = "fedcba9876543210fedcba9876543210";
+        const N: &str = "abcdef0123456789abcdef0123456789";
+        let mut g = FixedV7MageBridge::fresh();
+        assert_eq!(
+            (
+                g.player.class,
+                g.player.player_hp,
+                g.player.max_hp(),
+                g.player.weapon
+            ),
+            (FighterClass::Mage, 66, 85, Weapon::RuneStaff)
+        );
+        assert!(g.player.ultimate_available);
+        let fresh = FixedV7MageBridge::encode(&g, V, L).unwrap();
+        let summary = FixedV7MageBridge::validate_json(&fresh, V, L).unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
+        assert_eq!(summary["playerHp"], 66);
+        assert_eq!(summary["ultimateUsed"], false);
+        // Actual committed F, target is the nearest actual group enemy.
+        // Set deterministic physical native test geometry (not render claim).
+        g.player.player_location = P;
+        g.enemies[0].position = [-0.7, -1.7];
+        g.enemies[1].position = [0.7, -1.7];
+        g.enemies[0].recover(g.enemies[0].kind.recovery(), true);
+        g.active = Some(0);
+        g.next_attacker = 1;
+        g.grace = 0.;
+        assert!(g.activate_test_ultimate());
+        let first = first_armored_f_pulse(&mut g);
+        assert!(first.ultimate_pulses > 0 && first.ultimate_hits.iter().any(|&h| h > 0));
+        let raw = FixedV7MageBridge::encode(&g, V, L).unwrap();
+        assert!(FixedV7MageBridge::rebind_json(&raw, V, N, L).is_none());
+        assert!(FixedV7MageBridge::rebind_json(&raw, V, L, L).is_none());
+        assert!(FixedV7MageBridge::rebind_json(&raw, V, L, "wrong").is_none());
+        let rebound: serde_json::Value =
+            serde_json::from_str(&FixedV7MageBridge::rebind_json(&raw, V, L, N).unwrap()).unwrap();
+        assert_eq!(rebound["summary"]["lease"], N);
+        assert_eq!(rebound["summary"]["ultimateUsed"], true);
+        let new_raw = rebound["raw"].as_str().unwrap();
+        assert!(FixedV7MageBridge::decode(new_raw, V, L).is_none());
+        let (mut restored, summary) = FixedV7MageBridge::decode(new_raw, V, N).unwrap();
+        assert!(summary.ultimate_used);
+        assert!(!restored.activate_test_ultimate());
+        assert_eq!(
+            g.encode_campaign_checkpoint_v7(&FixedV7MageBridge::entry(), V, N)
+                .unwrap(),
+            new_raw
+        );
+        let mut seen = first.ultimate_pulses;
+        for _ in 0..45 {
+            let a = ultimate_frame(&mut g);
+            let b = ultimate_frame(&mut restored);
+            assert_eq!(a.ultimate_hits, b.ultimate_hits);
+            assert_eq!(a.ultimate_pulses, b.ultimate_pulses);
+            assert_eq!(seen & b.ultimate_pulses, 0);
+            seen |= b.ultimate_pulses;
+            assert_eq!(
+                FixedV7MageBridge::encode(&g, V, N),
+                FixedV7MageBridge::encode(&restored, V, N)
+            );
+            if g.won() || g.player.player.free() {
+                break;
+            }
+        }
+        assert!(restored.player.ultimate_used);
+        assert!(!restored.player.ultimate_available);
+        assert!(FixedV7MageBridge::validate_json(
+            &g.encode_configured_checkpoint(&FixedV7MageBridge::entry())
+                .unwrap(),
+            V,
+            L
+        )
+        .is_none());
+        let wrong =
+            ConfiguredGroupEntry::new(PlayerLoadout::standard(FighterClass::Mage, 66), 0).unwrap();
+        let bad = GroupTraining::from_configured_entry(&wrong)
+            .encode_campaign_checkpoint_v7(&wrong, V, L)
+            .unwrap();
+        assert!(FixedV7MageBridge::validate_json(&bad, V, L).is_none());
     }
 
     #[test]

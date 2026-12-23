@@ -832,3 +832,21 @@ limbs only Longbow. Кадры различают удлинённое золо�
 короткий нейтральный лук, хват сохранён. SHA engine
 50d4cd46c1e86e4b9948946d208e12a4fb331594bec6cad37f203bbcde6c0a5b,
 /a64-longbow-normal-evidence. No errors/save, не все кадры анимации.
+Строгий внутренний WASM V7 fixed wounded Mage66/85, RuneStaff,
+cycle0/F доступна: validate_fixed_mage(raw,visit,lease) только реальный
+Rust summary; rebind_fixed_mage(raw,visit,old,new) после полного decode
+старой lease и reencode того же state. Gated future path требует точный
+фиксированный descriptor/pendingLease; requested() намеренно false до
+реального parent+renderer. 260 codec включая actual F/spent charge,
+последующие пульсы одинаковы, старые58 bytes; Node gate mismatch tests.
+Следующий этап validate-only child под старой lease и Web Locks,
+сохранить новый packet, затем lease record, только потом live Continue.
+Обычная группа выключена, награды не затронуты.
+Standalone DEV V7 (не обычная карта): отдельный fixed Mage66+F parent,
+actual Rust configured group, old lease validation-only frozen child,
+реальный WASM validate/rebind, Web Locks и compare точной записи/packet
+до смены lease; затем новый frozen child до Continue, F durable before hint,
+terminal только от текущего frame + настоящий Rust summary; zero reward.
+Node проверяет отсутствие раннего write/ошибочный Start/stale/pending
+freeze/F regression/pagehide, отдельный path выпускается только gated.
+Реальный WASM/browser ещё необходимы, не утверждаем рабочий маршрут.

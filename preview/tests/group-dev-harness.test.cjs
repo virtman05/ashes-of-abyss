@@ -88,6 +88,54 @@ const packet=(state,l=lease,profile='full')=>JSON.stringify({token,lease:l,state
   assert.equal(child('/preview/group-campaign-dev/index.html',longbow,true).context.requested(),false);
   assert.equal(child('/preview/group-campaign-dev/index.html',q+'&longbow',true).context.requested(),false);
 
+  const v7Path='/preview/group-configured-dev/index.html';
+  const v7q='?group-configured-dev&class=mage&visit='+token+'&lease='+lease;
+  const v7key='ashes-group-configured-dev-v7',v7entry={kind:'ordinary-group',profile:'wounded-mage-f',fighter:'mage',entryHp:66,maxHp:85,cycle:0,ultimateAvailable:true,loadout:'standard-mage'};
+  const v7record={version:7,status:'active',token,lease,entry:v7entry,started:true,ultimateUsed:false,reward:0,pendingLease:newLease};
+  function bridge(parentPath=v7Path,query=v7q,embedded=true,record=v7record){
+    const c=child(parentPath,query,embedded);c.store.set(v7key,JSON.stringify(record));return c.context;
+  }
+  const v7=bridge();
+  assert.equal(v7.group_v7_bridge_allowed(token,lease,''),true);
+  assert.equal(v7.group_v7_bridge_allowed(token,lease,newLease),true);
+  assert.equal(v7.requested(),true,'exact fixed V7 path selects embedded group renderer');
+  assert.equal(v7.group_v7_can_run(),false,'pending lease freezes child');
+  for(const [path,q,embedded] of [['/preview/index.html',v7q,true],['/preview/group-campaign-dev/index.html',v7q,true],[v7Path,v7q,false],[v7Path,v7q+'&hp=66',true],[v7Path,v7q+'&ultimate',true],[v7Path,v7q+'&class=mage',true],[v7Path,v7q.replace('class=mage','class=archer'),true],[v7Path,v7q+'&group-configured-dev',true]])assert.equal(bridge(path,q,embedded).group_v7_bridge_allowed(token,lease,''),false);
+  for(const record of [{...v7record,version:6},{...v7record,lease:newLease},{...v7record,token:newLease},{...v7record,status:'win'},{...v7record,entry:{...v7entry,entryHp:85}},{...v7record,entry:{...v7entry,ultimateAvailable:false}},{...v7record,entry:{...v7entry,gear:'seal'}},{...v7record,pendingLease:'invalid'}])assert.equal(bridge(v7Path,v7q,true,record).group_v7_bridge_allowed(token,lease,''),false);
+  assert.equal(v7.group_v7_bridge_allowed(token,lease,lease),false);
+  assert.equal(bridge(v7Path,v7q,true,{...v7record,pendingLease:null}).group_v7_bridge_allowed(token,lease,newLease),false);
+  assert.equal(bridge(v7Path,v7q,true,{...v7record,started:false}).group_v7_bridge_allowed(token,lease,newLease),false);
+
+  // Actual V7 child transport only: opaque placeholders below are not valid
+  // Rust snapshots; native codec tests independently prove decoded state.
+  const v7cp='ashes-group-configured-dev-cp-v7:'+token+':'+lease;
+  const pendingChild=child(v7Path,v7q,true);
+  pendingChild.store.set(v7key,JSON.stringify(v7record));pendingChild.store.set(v7cp,'old durable packet');
+  assert.equal(pendingChild.context.group_v7_read(),'old durable packet');
+  assert.equal(pendingChild.context.group_v7_offer('validated normalization',false),true);
+  assert.equal(pendingChild.store.get(v7cp),'old durable packet','pending validation never writes');
+  assert.equal(pendingChild.context.group_v7_can_run(),false);
+  assert.equal(pendingChild.context.group_v7_frame('forbidden frame',0,false),false);
+  const activeChild=child(v7Path,v7q,true),active={...v7record,pendingLease:null};
+  activeChild.store.set(v7key,JSON.stringify(active));
+  assert.equal(activeChild.context.group_v7_offer('opaque initial',false),true);
+  assert.equal(activeChild.store.get(v7cp),'opaque initial');
+  assert.equal(activeChild.context.group_v7_can_run(),false);
+  assert.equal(activeChild.context.group_v7_frame('premature',0,false),false);
+  activeChild.events.get('message')({origin:'http://localhost',source:activeChild.parent,data:{type:'ashes-group-v7-start',visit:token,lease:newLease}});
+  assert.equal(activeChild.context.group_v7_can_run(),false);
+  activeChild.events.get('message')({origin:'http://localhost',source:activeChild.parent,data:{type:'ashes-group-v7-start',visit:token,lease}});
+  assert.equal(activeChild.context.group_v7_can_run(),true);
+  assert.equal(activeChild.context.group_v7_frame('opaque F spent',0,true),true);
+  assert.equal(activeChild.store.get(v7cp),'opaque F spent','F force flush before hint');
+  assert.equal(activeChild.messages.at(-1).data.type,'ashes-group-v7-f');
+  assert.equal(activeChild.context.group_v7_frame('forged unspent',0,false),false);
+  activeChild.store.set(v7key,JSON.stringify({...active,pendingLease:newLease,ultimateUsed:true}));
+  assert.equal(activeChild.context.group_v7_can_run(),false);
+  activeChild.events.get('pagehide')();
+  assert.equal(activeChild.store.get(v7cp),'opaque F spent','pending owner cannot overwrite old packet');
+  assert.equal(activeChild.context.group_v7_frame('blocked stale',1,true),false);
+  assert.equal(activeChild.messages.filter(m=>m.data.type==='ashes-group-v7-terminal').length,0);
   const wrongQuery=child('/preview/group-campaign-dev/index.html',q.replace('archer','mage'));
   // Syntax selects the gated renderer so it fails closed without launching
   // a normal arena; persisted Archer cannot be restored as Mage.

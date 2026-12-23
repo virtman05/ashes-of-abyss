@@ -31,7 +31,7 @@ const rects=async p=>p.evaluate(()=>{
  if(process.env.CHROMIUM_SPARTICUZ==='1'){const C=require('@sparticuz/chromium').default;options.executablePath=await C.executablePath();options.args=C.args;}else if(process.env.CHROMIUM_PATH)options.executablePath=process.env.CHROMIUM_PATH;
  const browser=await chromium.launch(options);
  try{
- for(const [w,h] of [[360,800],[800,360]]){
+ for(const [w,h] of [[320,780],[360,800],[800,360]]){
   const c=await browser.newContext({viewport:{width:w,height:h},isMobile:true,hasTouch:true,deviceScaleFactor:1});
   const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(String(e)));
   await p.goto(url+'?samurai&class=archer');await p.waitForFunction(()=>window.__ready);
@@ -49,6 +49,19 @@ const rects=async p=>p.evaluate(()=>{
   await p.evaluate(()=>{controls.duel_ultimate_hud(0);window.__ultimateMutations=0;new MutationObserver(records=>window.__ultimateMutations+=records.length).observe(document.querySelector('#ashes-ultimate'),{attributes:true,childList:true,subtree:true});});
   await p.evaluate(()=>{for(let i=0;i<60;i++)controls.duel_ultimate_hud(0);});assert.equal(await p.evaluate(()=>window.__ultimateMutations),0,'60 unchanged ultimate updates should not dirty DOM');
   await p.evaluate(()=>controls.duel_ultimate_hud(2));assert(await p.evaluate(()=>window.__ultimateMutations)>0);assert.equal(await p.locator('#ashes-ultimate').getAttribute('data-ready'),'false');assert.match(await p.locator('#ashes-ultimate').innerText(),/Откат: 1 бой/);
+  // All six actual UI states are passed synthetically to this fixture; this
+  // tests legibility and control geometry only, not combat activation.
+  const ultimate=p.locator('#ashes-ultimate'),stateText=ultimate.locator('.ultimate-state');
+  const full=['Готова','Потрачена','Откат: 1 бой','Выполняется','Можно подготовить','В очереди'];
+  const short=['Готова','Нет заряда','Откат: 1 бой','Идёт','Можно нажать','В очереди'];
+  for(let i=0;i<6;i++){
+    await p.evaluate(i=>controls.duel_ultimate_hud(i),i);
+    assert.equal(await stateText.textContent(),short[i]);assert.equal(await ultimate.getAttribute('aria-description'),full[i]);assert.equal(await ultimate.getAttribute('data-ready'),String(i===0||i===4));
+    const fit=await ultimate.evaluate(e=>{const b=e.getBoundingClientRect(),s=e.querySelector('.ultimate-state'),r=s.getBoundingClientRect();return b.width>=44&&b.height>=44&&r.left>=b.left&&r.right<=b.right+.5&&r.top>=b.top&&r.bottom<=b.bottom+.5&&s.scrollWidth<=s.clientWidth+1&&e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));});
+    assert(fit,'ultimate visible state fits own hit target: '+short[i]+' '+w+'x'+h);
+    assert.deepEqual((await rects(p)).overlaps,[]);
+  }
+  await p.evaluate(()=>controls.duel_ultimate_hud(3));
   await p.screenshot({path:join(tmpdir(),'a64-frame-fixture-'+w+'x'+h+'.png')});
   await p.reload();await p.waitForFunction(()=>window.__ready);assert.equal(await readout.isVisible(),true);assert.equal(await readout.textContent(),'Измерение…');
   await summary.click();assert.equal(await toggle.isChecked(),true);await toggle.uncheck();await summary.click();

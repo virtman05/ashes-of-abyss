@@ -685,7 +685,7 @@ export function duel_controls(gearId, gearLabel) {
       #ashes-duel-overlay.is-touch #ashes-ultimate[data-ready="false"]{background:#221a1e;border-color:#85716d;box-shadow:none}
       #ashes-duel-overlay.is-touch #ashes-ultimate strong{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       #ashes-duel-overlay.is-touch #ashes-ultimate .ultimate-prefix{font-size:clamp(9px,2.5vw,12px);letter-spacing:0;line-height:1.15;padding:0}
-      #ashes-duel-overlay.is-touch #ashes-ultimate .ultimate-state{font-size:10px;line-height:1.1;white-space:normal;padding:0;margin-top:3px}
+      #ashes-duel-overlay.is-touch #ashes-ultimate .ultimate-state{font-size:clamp(9px,2.7vw,10px);line-height:1.1;white-space:normal;overflow-wrap:anywhere;max-width:100%;min-width:0;text-align:center;padding:0;margin-top:3px}
       #ashes-effects{top:calc(max(0px,env(safe-area-inset-top)) + 155px);left:max(12px,env(safe-area-inset-left));width:82px}
       #ashes-effects > div{position:absolute;top:calc(100% + 3px);left:0;width:180px;max-width:calc(100vw - 28px);box-sizing:border-box}
       #ashes-effects summary:focus-visible,#ashes-effects input:focus-visible{outline:2px solid #f4cb92;outline-offset:1px}
@@ -818,8 +818,13 @@ export function duel_ultimate_hud(state) {
     if (!ui || ui.ultimateState===state) return;
     ui.ultimateState=state;
     const label=state===0?'Готова':state===1?'Потрачена':state===2?'Откат: 1 бой':state===3?'Выполняется':state===5?'В очереди':'Можно подготовить';
+    // On the narrow touch action cell, long Russian words extend beyond
+    // the hit target. Keep the full status in title/aria-description, while
+    // the visible touch text is deliberately short. Desktop remains unchanged.
+    const short=state===1?'Нет заряда':state===3?'Идёт':state===4?'Можно нажать':label;
+    const visible=ui.touch?short:label;
     ui.ultimateButton.dataset.ready=String(state===0||state===4);
-    if(ui.ultimateHint.textContent!==label)ui.ultimateHint.textContent=label;
+    if(ui.ultimateHint.textContent!==visible)ui.ultimateHint.textContent=visible;
     ui.ultimateButton.title=ui.ultimateName+' · '+label;
     ui.ultimateButton.setAttribute('aria-description', label);
 }

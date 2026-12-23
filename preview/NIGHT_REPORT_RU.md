@@ -863,3 +863,22 @@ cp removed, реальная reward UI, reload byte-equivalent без дубли
 V7 source audit исправил недостающую const basis в ready/rotation,
 до реального браузера и не в публичной версии. Новый test target для
 actual parent rotation, пока ждём точный артефакт исправления.
+Exact ca5e gated CI51258454005 both success (17631461302), V7 first real
+browser PASS exit0: wounded Mage66/Guard96/Sweeper112 actual F committed
+at t.05, durable actual Rust Fused=true. Реально наблюдалась pending
+старая lease 02c390... всё ещё владелец, proposal1ccc6c..., actual decode
+rebind→новая lease; старый ключ удалён, boot physical raw t.232 с F
+активной/pulse0/HP66/96/112 побайтно одинаковый state. Freeze1.2s,
+Continue реальный F pulse bit1 hit35 t.783, Guard96→61/Sweeper112,
+F осталась потрачена, без replay. Abandon reward0/slot removed, terminal
+persistent reload, main/legacy save bytes unchanged, no errors. Реальный
+frozen screenshot /tmp/a64-v7-gated-exact/v7-frozen.png, лог SHA
+ ec31755cf4c59c0f284b453863fc0c40d33bdec4d39a4bc76886157d1c80df1a.
+Только отдельный fixed DEV, не обычный путь/награда кампании.
+Портретная кнопка F: реальный длинный «Выполняется» не помещался в
+50px cell. Touch-only короткие «Идёт», «Нет заряда», «Можно нажать»;
+полный desktop/title/aria текст и состояния/44px targets сохранены,
+обёртка ограничена собственным элементом, эффект не меняется.
+Exact-inline Node шесть состояний и no redundant writes pass; реальный
+мобильный кадр нового исправления впереди. RELEASE_ACCEPTANCE_RU.md
+сводка проверенного и оставшихся блокеров, без заявления AAA.

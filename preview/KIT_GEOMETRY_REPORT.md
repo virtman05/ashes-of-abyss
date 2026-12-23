@@ -36,3 +36,11 @@ swept leaf ridges; not just tint. No obvious detached or major clipping
 in captured front idle pose. Four native mounts again, exit0, no errors
 or save. Optional Samurai skipped to preserve resources; no all-animation
 clipping guarantee.
+
+Samurai Guard exact 50712b8 additional actual fixture: four matching
+lowerarm_l/r and calf_l/r mounts, actual KeyS turn z3.8→4.789, HP100,
+front Idle capture t1.2825 shows broad steel shin/forearm plates, sword
+and hat unchanged, no detached parts obvious in that pose. Actual
+Light(1) t1.3325 (no contact assertion), Dodge t1.9825 stamina76;
+exit0, no errors or save. Both actual compatible rigs now verified,
+not every animated frame/class/item combination.

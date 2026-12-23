@@ -361,3 +361,16 @@ old lease, duplicate checks pass. These are isolated standard DEV fixtures,
 not real campaign balance, arbitrary builds, class-specific gear or server
 anti-cheat. Existing actual Archer browser proof predates this extension;
 new four-class browser evidence pending.
+
+Actual non-default class browser on exact9cd2c053, gated artifact
+17627660355 SHA2563d5272629ff05e96935a5fd2c6e7fc4cf7dd7d964a3f6cfb406524ed03aeb2b9:
+Mage selected, default Archer checked, selector locked throughout active
+and restored record, initial HP85/standard staff. Genuine E t0.0145,
+mana58.174 CD8.9855 center(-1.2,-0.5). Real parent reload rotates lease
+and exact f32 precontact state t0.0985000 mana59.182 CD8.9015 same
+center and contact_done=false; frozen1.2 wall seconds, Continue leads to
+actual t0.598500073 E contact dealing17+17, target HP79/95. Actual
+Abandon persists Mage/0 reward and clears checkpoint, reload unchanged,
+production campaign bytes unchanged and no page/resource errors. Exit0.
+No claim of a full Mage victory; earlier actual Archer victory and native
+all four wins separate. Reproduction tests/group-dev-mage-harness-browser.cjs.

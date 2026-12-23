@@ -47,7 +47,7 @@
 
 ## Приоритеты после независимого аудита (23.12.2026)
 
-Состояние: кандидат 0.62, три дороги в каждой из двух глав, до четырёх
+Состояние: опубликована 0.62.1; разрабатывается 0.63-dev, три дороги в каждой из двух глав, до четырёх
 разных мини-боссов на рискованной дороге; кузница, разбор, 14 талантов
 на класс, 4 уникальных ульты и 8 процедурных обликов противников уже есть.
 По решению владельца Alpha 0.20 снята с публикации: корень Pages
@@ -92,11 +92,31 @@ randomized combat hazard system or server-verified echoes.
   prerequisites, costs, strengths and weaknesses; read-only, no auto grants.
   Existing build choices and inventory compare remain independent.
 - Tactical balance: real counter after Barbarian defense, differentiated arrow
-  contacts and longbow draw tradeoff. 22/24 successful revised-policy rotation
-  scenarios were at least 300/600s, all 19 paired wins faster than X-only.
-  Mage starter/synergy King not cleared; no full human/device claim.
-- `group-core` optional separate two-enemy Samurai training scene, no normal
-  campaign entry/rewards; see GROUP_SCENE.md. Actual browser acceptance in
-  progress; default builds omit the scene.
+  contacts and longbow draw tradeoff. 24/24 improved rotation
+  scenarios victorious and at least 300/600s; all 22 paired wins faster than X-only.
+  One actual browser loss against corrected Bastion at 38s revealed the
+  danger of auto-fire into shield and being cornered, not a balance victory;
+  a conservative actual-input run continues. No full human/device claim.
+- `group-core` optional separate two-enemy training scene, no normal campaign
+  entry/rewards; see GROUP_SCENE.md. Actual Samurai victory and Barbarian
+  independent contacts, directional block and rage are verified in exact CI
+  artifacts. Archer real projectile release, two-target E, C and held-fire
+  dodge verified in exact gated Chromium. Mage core 158 native tests; no
+  Mage renderer or group campaign accepted yet. Default
+  release builds omit the scene.
 - `echo-protocol/` strict anonymous NG+3 snapshot schema and authority boundary,
   no server, matching, rating or user data. No claim of online echoes.
+
+
+### Visual and mobile acceptance
+
+49 authored combat clips, actual four-player damage reactions and ordinary
+enemy visual recoil without fake stun, two real class group test artifacts,
+distinct original art pieces, new map/inventory/forge UI with 11 real icon
+specimens, and 51 sound graphs. See NIGHT_REPORT_RU.md and
+COMBAT_VISUALS.md. Do not equate asset/compile coverage with played
+campaigns. Target physical phone remains unverified; real software renderer
+FPS may be low, and conditional hidden FX and unchanged DOM updates are now
+optimized without removing visible telegraphs. Art staging pending exact
+browser comparison: irregular slab mesh, contact shadows, refined skull
+and executioner blade. 

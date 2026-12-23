@@ -222,6 +222,99 @@ fn executioner_blade() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
+/// Organic root mantle of the Rot King: fused tapered growths, one mesh,
+/// joint-local and decorative only. The chest's exposed combat core remains
+/// unobstructed. Irregular silhouettes distinguish this boss from a knight.
+fn rot_mantle_mesh() -> Mesh {
+    let paths = [
+        [
+            Vec3::new(-0.15, 0.10, -0.15),
+            Vec3::new(-0.29, 0.25, -0.22),
+            Vec3::new(-0.40, 0.44, -0.22),
+            Vec3::new(-0.50, 0.59, -0.09),
+        ],
+        [
+            Vec3::new(0.13, 0.05, -0.17),
+            Vec3::new(0.33, 0.10, -0.20),
+            Vec3::new(0.45, 0.32, -0.28),
+            Vec3::new(0.55, 0.53, -0.31),
+        ],
+        [
+            Vec3::new(-0.03, 0.11, -0.18),
+            Vec3::new(-0.12, 0.38, -0.27),
+            Vec3::new(-0.20, 0.56, -0.35),
+            Vec3::new(-0.06, 0.72, -0.28),
+        ],
+        [
+            Vec3::new(0.02, 0.09, -0.15),
+            Vec3::new(0.15, 0.33, -0.31),
+            Vec3::new(0.29, 0.43, -0.30),
+            Vec3::new(0.35, 0.64, -0.15),
+        ],
+        [
+            Vec3::new(-0.23, 0.06, -0.12),
+            Vec3::new(-0.36, -0.18, -0.20),
+            Vec3::new(-0.42, -0.36, -0.22),
+            Vec3::new(-0.51, -0.50, -0.09),
+        ],
+        [
+            Vec3::new(0.18, -0.06, -0.17),
+            Vec3::new(0.40, -0.17, -0.24),
+            Vec3::new(0.41, -0.43, -0.29),
+            Vec3::new(0.32, -0.64, -0.32),
+        ],
+    ];
+    let radii = [0.107_f32, 0.071, 0.038, 0.004];
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    for (pi, path) in paths.iter().enumerate() {
+        let point = |r: usize, k: usize| {
+            let axis = (path[(r + 1).min(3)] - path[r.saturating_sub(1)]).normalize_or_zero();
+            let u = axis.cross(Vec3::Z).normalize_or_zero();
+            let v = axis.cross(u);
+            let a = TAU * k as f32 / 7.0 + (r as f32) * 0.20;
+            let radius = radii[r] * (1.0 + 0.12 * ((k * 3 + pi) % 5) as f32 / 5.0);
+            path[r] + (u * a.sin() + v * a.cos()) * radius
+        };
+        let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3, tint: f32| {
+            if (b - a).cross(c - a).dot(out) < 0.0 {
+                std::mem::swap(&mut b, &mut c);
+            }
+            let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+            for p in [a, b, c] {
+                positions.push(p.to_array());
+                normals.push(n);
+                colors.push([tint, tint * 0.94, tint * 0.72, 1.0]);
+            }
+        };
+        for r in 0..3 {
+            for k in 0..7 {
+                let j = (k + 1) % 7;
+                let a = point(r, k);
+                let b = point(r, j);
+                let c = point(r + 1, j);
+                let d = point(r + 1, k);
+                let out = (a + b + c + d) * 0.25 - (path[r] + path[r + 1]) * 0.5;
+                let tint = 0.56 + ((k + pi * 3 + r * 5) % 7) as f32 * 0.062;
+                tri(a, b, c, out, tint);
+                tri(a, c, d, out, tint * 0.94);
+            }
+        }
+        let cap_axis = (path[3] - path[2]).normalize_or_zero();
+        for k in 0..7 {
+            tri(path[3], point(3, k), point(3, (k + 1) % 7), cap_axis, 0.69);
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Form {
     RotKing,
@@ -266,6 +359,7 @@ pub(super) struct Sculpt {
     box_mesh: Handle<Mesh>,
     skull: Handle<Mesh>,
     executioner: Handle<Mesh>,
+    rot_mantle: Option<Handle<Mesh>>,
     ball: Handle<Mesh>,
     cylinder: Handle<Mesh>,
     cone: Handle<Mesh>,
@@ -350,6 +444,7 @@ impl Sculpt {
             box_mesh: meshes.add(armor_block()),
             skull: meshes.add(skull_mesh()),
             executioner: meshes.add(executioner_blade()),
+            rot_mantle: (f == Form::RotKing).then(|| meshes.add(rot_mantle_mesh())),
             ball: meshes.add(Sphere::new(0.5).mesh().uv(10, 6)),
             cylinder: meshes.add(Cylinder::new(0.5, 1.).mesh().resolution(8)),
             cone: meshes.add(
@@ -747,7 +842,15 @@ impl Sculpt {
                                 v(0.085, 0.085, 0.04),
                                 id,
                             );
-                            if f == Form::RotKing {
+                            if let Some(mantle) = &self.rot_mantle {
+                                add(
+                                    "Ancient root mantle",
+                                    mantle,
+                                    trim,
+                                    v(0., 0.03, 0.),
+                                    Vec3::ONE,
+                                    id,
+                                );
                                 for s in [-1., 1.] {
                                     add(
                                         "Rot spike",

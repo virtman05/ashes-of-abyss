@@ -32,7 +32,7 @@ export function requested() {
   const q = new URLSearchParams(location.search);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
-    !q.has('lease') && (!q.has('class') || ['samurai','barbarian','archer'].includes(q.get('class')));
+    !q.has('lease') && (!q.has('class') || ['samurai','barbarian','archer','mage'].includes(q.get('class')));
 }
 export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
@@ -43,13 +43,13 @@ export function group_controls_ready(){
   const sound=panel.querySelector('#ashes-duel-sound');
   if(sound&&!panel.classList.contains('is-touch'))sound.style.top='95px';
 }
-export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered) {
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact) {
   const statusEl=document.getElementById('ashes-duel-status');
   if(statusEl)statusEl.textContent=status;
   const panel=document.getElementById('ashes-duel-overlay');
   if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);}
   if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
-    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact
   }}));
 }
 "#)]
@@ -91,6 +91,14 @@ extern "C" {
         release_z: f32,
         defense: f32,
         rendered: u32,
+        mana: f32,
+        spell_x: f32,
+        spell_z: f32,
+        spell_radius: f32,
+        spell_hit0: u16,
+        spell_hit1: u16,
+        spell_active: bool,
+        spell_contact: bool,
     );
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -98,7 +106,7 @@ pub fn requested() -> bool {
     std::env::args().any(|a| a == "--group-training")
         && matches!(
             web::duel_class().as_str(),
-            "" | "samurai" | "barbarian" | "archer"
+            "" | "samurai" | "barbarian" | "archer" | "mage"
         )
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -140,6 +148,14 @@ fn group_status(
     _: f32,
     _: f32,
     _: u32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: u16,
+    _: u16,
+    _: bool,
+    _: bool,
 ) {
 }
 
@@ -159,6 +175,7 @@ impl Plugin for GroupScenePlugin {
                     animate,
                     update_visuals,
                     sync_arrows,
+                    mage_fx,
                     update_hud,
                 )
                     .chain(),
@@ -181,6 +198,7 @@ struct GroupArena {
     strafing: bool,
     release_position: Vec3,
     generation: u64,
+    spell_flash: Option<([f32; 2], f32)>,
 }
 impl Default for GroupArena {
     fn default() -> Self {
@@ -198,16 +216,25 @@ impl Default for GroupArena {
             strafing: false,
             release_position: Vec3::ZERO,
             generation: 0,
+            spell_flash: None,
         }
     }
 }
 fn selected_core(class: FighterClass) -> GroupTraining {
     if class == FighterClass::Archer {
         GroupTraining::archer_core()
+    } else if class == FighterClass::Mage {
+        GroupTraining::mage_core()
     } else {
         GroupTraining::with_class(class).unwrap_or_default()
     }
 }
+#[derive(Component)]
+struct GroupMageGem;
+#[derive(Component)]
+struct MageImpact;
+#[derive(Component)]
+struct MageWard;
 #[derive(Component)]
 struct GroupArrow {
     generation: u64,
@@ -447,7 +474,51 @@ fn setup(
         Transform::IDENTITY,
         Visibility::Hidden,
     ));
-    let friendly = world_material(&mut mats, Color::srgba(0.34, 0.83, 0.78, 0.84), true);
+    let mage = arena.core.player().class == FighterClass::Mage;
+    if mage {
+        commands.insert_resource(super::MagicAssets {
+            mesh: meshes.add(Sphere::new(0.13)),
+            material: mats.add(StandardMaterial {
+                base_color: Color::srgb(0.57, 0.42, 1.0),
+                emissive: Color::srgb(0.72, 0.38, 1.0).to_linear(),
+                unlit: true,
+                ..default()
+            }),
+        });
+        commands.spawn((
+            MageImpact,
+            Name::new("Mage exact ground impact"),
+            Mesh3d(meshes.add(Cylinder::new(arena.core.player().heavy_radius(), 0.016))),
+            MeshMaterial3d(world_material(
+                &mut mats,
+                Color::srgba(0.64, 0.31, 1., 0.38),
+                true,
+            )),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+        ));
+        commands.spawn((
+            MageWard,
+            Name::new("Mage active timed ward"),
+            Mesh3d(meshes.add(Sphere::new(0.85))),
+            MeshMaterial3d(world_material(
+                &mut mats,
+                Color::srgba(0.45, 0.65, 1., 0.17),
+                true,
+            )),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+        ));
+    }
+    let friendly = world_material(
+        &mut mats,
+        if mage {
+            Color::srgba(0.72, 0.45, 1.0, 0.86)
+        } else {
+            Color::srgba(0.34, 0.83, 0.78, 0.84)
+        },
+        true,
+    );
     let e_radius = arena.core.player().heavy_radius();
     commands.spawn((
         SweepPreview,
@@ -633,6 +704,19 @@ fn load_rigs(
         arena.model_failed = true;
         commands.remove_resource::<LoadRigs>();
         return;
+    }
+    if arena.core.player().class == FighterClass::Mage {
+        const MAGE: [&str; 5] = ["MageQuick", "MagePower", "MageArea", "MageWard", "MageRoll"];
+        let before = names.len();
+        names.extend(
+            MAGE.into_iter()
+                .filter_map(|n| combat.named_animations.get(n).map(|h| (n, h.clone()))),
+        );
+        if names.len() != before + MAGE.len() {
+            arena.model_failed = true;
+            commands.remove_resource::<LoadRigs>();
+            return;
+        }
     }
     let (graph, nodes) = AnimationGraph::from_clips(names.iter().map(|(_, h)| h.clone()));
     let binding = Binding {
@@ -830,6 +914,90 @@ fn rig_ready(
                 );
             }
         }
+        if data.id == 0 && arena.core.player().class == FighterClass::Mage {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            if name.starts_with("Samurai_Blade") || name.starts_with("SamuraiArmor_Head") {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            if name.starts_with("Ranger_Body")
+                || name.starts_with("Ranger_Legs")
+                || name.starts_with("SamuraiArmor_spine")
+            {
+                if let Ok(mesh) = mesh_materials.get(entity) {
+                    if let Some(mut tint) = mats.get(&mesh.0).cloned() {
+                        tint.base_color = Color::srgb(0.38, 0.24, 0.58);
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(mats.add(tint)));
+                    }
+                }
+            }
+            if name == "Head" {
+                let cloth = mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.24, 0.12, 0.34),
+                    cull_mode: None,
+                    perceptual_roughness: 0.91,
+                    ..default()
+                });
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Mage open hood"),
+                        Mesh3d(meshes.add(super::visual::mage_hood_mesh())),
+                        MeshMaterial3d(cloth),
+                        Transform::IDENTITY,
+                    ));
+                });
+            }
+            if matches!(name, "thigh_l" | "thigh_r") {
+                let cloth = mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.32, 0.18, 0.44),
+                    cull_mode: None,
+                    perceptual_roughness: 0.91,
+                    ..default()
+                });
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Mage split robe panel"),
+                        Mesh3d(meshes.add(super::visual::mage_cloth_panel())),
+                        MeshMaterial3d(cloth),
+                        Transform::from_xyz(0.0, 0.0, 0.087),
+                    ));
+                });
+            }
+            if name == "hand_r" {
+                let grip = mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.30, 0.19, 0.11),
+                    ..default()
+                });
+                let gem = mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.67, 0.36, 1.0),
+                    emissive: Color::srgb(0.64, 0.31, 1.0).to_linear(),
+                    ..default()
+                });
+                let focus = false;
+                let shaft = meshes.add(Cuboid::new(0.045, 0.045, if focus { 0.35 } else { 0.96 }));
+                let orb = meshes.add(Sphere::new(if focus { 0.125 } else { 0.085 }));
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Mage staff"),
+                        Mesh3d(shaft),
+                        MeshMaterial3d(grip),
+                        Transform::from_xyz(0.0, 0.04, if focus { 0.12 } else { 0.40 }),
+                    ));
+                    c.spawn((
+                        GroupMageGem,
+                        Name::new("Mage focus gem"),
+                        Mesh3d(orb),
+                        MeshMaterial3d(gem),
+                        Transform::from_xyz(0.0, 0.04, if focus { 0.32 } else { 0.92 }),
+                    ));
+                });
+                info!(
+                    "Player magic focus mounted: {}",
+                    if focus { "orb" } else { "staff" }
+                );
+            }
+        }
         let Ok(mut anim) = players.get_mut(entity) else {
             continue;
         };
@@ -883,7 +1051,9 @@ fn drive(
     camera: Query<&Transform, With<GroupCamera>>,
     mut bow: Option<ResMut<crate::bow_visual::BowVisualInput>>,
     release: Option<Res<crate::bow_visual::BowVisualPose>>,
+    mage_gem: Query<&GlobalTransform, With<GroupMageGem>>,
 ) {
+    let mage = arena.core.player().class == FighterClass::Mage;
     let archer = arena.core.player().class == FighterClass::Archer;
     let touch = web::duel_read_controls();
     let has = |mask| touch & mask != 0;
@@ -924,6 +1094,7 @@ fn drive(
         arena.generation = arena.generation.wrapping_add(1);
         arena.release_position = Vec3::ZERO;
         arena.strafing = false;
+        arena.spell_flash = None;
         if let Some(b) = bow.as_mut() {
             **b = Default::default();
         }
@@ -955,6 +1126,9 @@ fn drive(
         *f = (*f - dt).max(0.);
     }
     arena.message_left = (arena.message_left - dt).max(0.);
+    if let Some((_, time)) = arena.spell_flash.as_mut() {
+        *time = (*time - dt).max(0.);
+    }
     let p = pt(arena.core.player().player_location);
     let old_pose = arena.core.player().player.pose;
     let enemy_dir = nearest(&arena.core)
@@ -966,7 +1140,7 @@ fn drive(
         && arena.core.player().player.can_dodge()
     {
         pt(dodge_heading(xy(walk), xy(enemy_dir), xy(old_facing)))
-    } else if archer && (keys.light || keys.dash || keys.heavy || keys.parry) {
+    } else if (archer || mage) && (keys.light || keys.dash || keys.heavy || keys.parry) {
         enemy_dir
     } else if walk != Vec3::ZERO {
         walk
@@ -983,8 +1157,12 @@ fn drive(
         arena.core.enemies()[0].position,
         arena.core.enemies()[1].position,
     ];
-    let actual_nock = release.as_ref().and_then(|r| r.release.map(|p| p.position));
-    let events = if archer {
+    let actual_nock = if mage {
+        mage_gem.get_single().ok().map(GlobalTransform::translation)
+    } else {
+        release.as_ref().and_then(|r| r.release.map(|p| p.position))
+    };
+    let events = if archer || mage {
         arena
             .core
             .resolve_after_move_with_release(dt, position, actual_nock.map(xy))
@@ -1003,13 +1181,19 @@ fn drive(
             arena.release_position = p;
         }
         web::duel_sound(match shot {
+            Shot::Normal if mage => "magic",
+            Shot::Pierce if mage => "magic-lance",
             Shot::Normal => "arrow",
             Shot::Pierce => "arrow-pierce",
             Shot::Volley => "arrow-volley",
         });
     }
     if events.release_missing {
-        warn!("Group Eirin real bow nock unavailable on contact");
+        warn!("Group ranged real socket unavailable on contact");
+    }
+    if let Some((c, _)) = events.spell_impact {
+        arena.spell_flash = Some((c, 0.32));
+        web::duel_sound("spell-impact");
     }
 
     let moved = std::array::from_fn(|i| {
@@ -1037,11 +1221,13 @@ fn drive(
             Move::Heavy => {
                 web::duel_sound(if arena.core.player().class == FighterClass::Barbarian {
                     "axe-sweep"
+                } else if mage {
+                    "magic"
                 } else {
                     "sweep"
                 })
             }
-            Move::Parry => web::duel_sound("warning"),
+            Move::Parry => web::duel_sound(if mage { "magic" } else { "warning" }),
             _ => {}
         }
     }
@@ -1114,6 +1300,7 @@ fn animate(
             let a = arena.core.player().player;
             let axe = arena.core.player().class == FighterClass::Barbarian;
             let archer = arena.core.player().class == FighterClass::Archer;
+            let mage = arena.core.player().class == FighterClass::Mage;
             match a.pose {
                 Move::Idle | Move::Walk | Move::Run => {
                     (if a.pose == Move::Idle { "Idle" } else { "Run" }, true, 0.)
@@ -1136,9 +1323,29 @@ fn animate(
                     action_phase(a.elapsed, a.duration(), 0.235, 0.56),
                 ),
                 Move::Heavy => (
-                    if axe { "AxeSlam" } else { "CombatSweep" },
+                    if mage {
+                        "MageArea"
+                    } else if axe {
+                        "AxeSlam"
+                    } else {
+                        "CombatSweep"
+                    },
                     false,
                     action_phase(a.elapsed, a.duration(), HEAVY_CONTACT, 0.596),
+                ),
+                Move::Shoot(shot) if mage => (
+                    if shot == Shot::Normal {
+                        "MageQuick"
+                    } else {
+                        "MagePower"
+                    },
+                    false,
+                    action_phase(
+                        a.elapsed,
+                        a.duration(),
+                        a.shot_contact(shot),
+                        if shot == Shot::Normal { 0.563 } else { 0.671 },
+                    ),
                 ),
                 Move::Shoot(shot) if archer => {
                     let name = match (arena.strafing, shot) {
@@ -1168,7 +1375,9 @@ fn animate(
                 }
                 Move::Backstep if archer => ("CombatBackstep", false, a.elapsed / a.duration()),
                 Move::Dodge => (
-                    if archer {
+                    if mage {
+                        "MageRoll"
+                    } else if archer {
                         "CombatRoll"
                     } else if axe {
                         "AxeRoll"
@@ -1179,7 +1388,13 @@ fn animate(
                     a.elapsed / a.duration(),
                 ),
                 Move::Parry => (
-                    if axe { "AxeGuard" } else { "BladeGuard" },
+                    if mage {
+                        "MageWard"
+                    } else if axe {
+                        "AxeGuard"
+                    } else {
+                        "BladeGuard"
+                    },
                     false,
                     a.elapsed / a.duration(),
                 ),
@@ -1371,7 +1586,7 @@ fn update_visuals(
         } else {
             Visibility::Hidden
         };
-        tr.translation = p + Vec3::Y * 0.067;
+        tr.translation = arena.core.spell_center().map(pt).unwrap_or(p) + Vec3::Y * 0.067;
         tr.scale = Vec3::new(1., 0.45, 1.);
     }
     if let Ok(mut cam) = camera.get_single_mut() {
@@ -1400,9 +1615,15 @@ fn sync_arrows(
     mut commands: Commands,
     arena: Res<GroupArena>,
     assets: Option<Res<crate::bow_visual::BowVisualAssets>>,
+    magic: Option<Res<super::MagicAssets>>,
     mut visuals: Query<(Entity, &GroupArrow, &mut Transform)>,
 ) {
-    let Some(assets) = assets else {
+    let mage = arena.core.player().class == FighterClass::Mage;
+    let (mesh, material) = if let Some(magic) = magic.as_ref() {
+        (magic.mesh.clone(), magic.material.clone())
+    } else if let Some(assets) = assets.as_ref() {
+        (assets.arrow_mesh.clone(), assets.arrow_material.clone())
+    } else {
         return;
     };
     let mut existing = HashMap::new();
@@ -1428,19 +1649,59 @@ fn sync_arrows(
             // physical core is planar: rendering follows its exact XZ trajectory.
             let height = arena.release_position.y;
             commands.spawn((
-                Name::new("Group Eirin real projectile"),
+                Name::new(if mage {
+                    "Group Mage real projectile"
+                } else {
+                    "Group Eirin real projectile"
+                }),
                 GroupArrow {
                     generation: arena.generation,
                     wave: w.id,
                     index: a.index,
                     height,
                 },
-                Mesh3d(assets.arrow_mesh.clone()),
-                MeshMaterial3d(assets.arrow_material.clone()),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
                 Transform::from_translation(pt(a.position) + Vec3::Y * height)
-                    .with_rotation(Quat::from_rotation_arc(Vec3::Z, pt(a.heading))),
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Z, pt(a.heading)))
+                    .with_scale(if mage && w.shot == Shot::Pierce {
+                        Vec3::new(1.28, 1.28, 3.84)
+                    } else {
+                        Vec3::ONE
+                    }),
             ));
         }
+    }
+}
+
+fn mage_fx(
+    arena: Res<GroupArena>,
+    mut impact: Query<(&mut Transform, &mut Visibility), (With<MageImpact>, Without<MageWard>)>,
+    mut ward: Query<(&mut Transform, &mut Visibility), (With<MageWard>, Without<MageImpact>)>,
+) {
+    if let Ok((mut tr, mut vis)) = impact.get_single_mut() {
+        if let Some((center, _)) = arena
+            .spell_flash
+            .filter(|(_, t)| *t > 0. && !arena.core.won() && !arena.core.lost())
+        {
+            tr.translation = pt(center) + Vec3::Y * 0.095;
+            *vis = Visibility::Inherited;
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+    if let Ok((mut tr, mut vis)) = ward.get_single_mut() {
+        let a = arena.core.player().player;
+        let active = a.pose == Move::Parry
+            && (0.05..=0.40).contains(&a.elapsed)
+            && !arena.core.won()
+            && !arena.core.lost();
+        tr.translation = pt(arena.core.player().player_location) + Vec3::Y * 0.84;
+        *vis = if active {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 }
 
@@ -1496,6 +1757,8 @@ fn update_hud(
         "Палач · круговая атака · выйди или уворот".into()
     } else if arena.message_left > 0. {
         arena.message.clone()
+    } else if player.class == FighterClass::Mage {
+        "X / Q — магия · E — закреплённый круг · C барьер".into()
     } else if player.class == FighterClass::Archer {
         "X / Q — стрелы · E — три волны · C отскок".into()
     } else {
@@ -1517,7 +1780,7 @@ fn update_hud(
         player.heavy_left,
         player.rage,
         player.parry_left,
-        0.,
+        player.mana,
     );
     let [x, z] = player.player_location;
     let [x0, z0] = enemies[0].position;
@@ -1570,5 +1833,23 @@ fn update_hud(
         arena.release_position.z,
         player.parry_left,
         rendered.iter().count() as u32,
+        player.mana,
+        arena
+            .events
+            .spell_impact
+            .map(|(c, _)| c)
+            .or_else(|| arena.core.spell_center())
+            .unwrap_or([0., 0.])[0],
+        arena
+            .events
+            .spell_impact
+            .map(|(c, _)| c)
+            .or_else(|| arena.core.spell_center())
+            .unwrap_or([0., 0.])[1],
+        player.heavy_radius(),
+        arena.events.spell_hits[0],
+        arena.events.spell_hits[1],
+        arena.core.spell_center().is_some() || arena.events.spell_impact.is_some(),
+        arena.events.spell_impact.is_some(),
     );
 }

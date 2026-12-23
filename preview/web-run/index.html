@@ -172,13 +172,26 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 #app:is([data-camp-pane=route],[data-camp-pane=smith]) #loadout{display:none!important}
 #app.has-loadout:is([data-camp-pane=equipment],[data-camp-pane=talents]) #view{display:none}
 #app[data-camp-pane=equipment] #talents-pane,#app[data-camp-pane=talents] #equipment-pane{display:none}
-.equipment-layout{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:1.1rem;align-items:start}
+/* Three independent columns: scrolling is always the document, never a nested list. */
+.equipment-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;align-items:start}
 .equipment-layout>*{min-width:0}
-.equipment-layout>section:last-child{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);align-content:start;gap:.45rem}
-.gear-tools{grid-column:1/-1}
-#equipment,#talisman-choices{grid-column:1;grid-row:2/4}
-#gear-comparison{grid-column:2;grid-row:3}
-#gear-actions{grid-column:2;grid-row:2;align-self:start}
+#gear-inspector{display:flex;flex-direction:column;min-width:0;gap:.45rem;align-self:start}
+#gear-inspector .gear-compare,#gear-inspector #gear-actions{margin:0}
+#gear-inspector .compare-columns.single{grid-template-columns:minmax(0,1fr)}
+@media(min-width:1051px) and (min-height:600px) and (hover:hover) and (pointer:fine){
+ #app[data-camp-pane=equipment]>h1{font-size:clamp(2.4rem,4vw,3rem);padding-bottom:.55rem;margin:.3rem 0 .55rem}
+ #app[data-camp-pane=equipment] #loadout{padding:1rem 1.5rem}
+ #app[data-camp-pane=equipment] #loadout-heading{font-size:1.15rem;margin:0 0 .4rem}
+ .equipment-layout{grid-template-columns:minmax(0,.95fr) minmax(0,1fr) minmax(0,1.12fr);gap:1rem}
+ .equipment-layout>.equipment-figure,#gear-inspector{position:sticky;top:.75rem;align-self:start}
+ #gear-inspector #gear-actions{order:-1}
+ .gear-tools{min-height:44px;margin-bottom:.6rem}
+ #equipment-choice-title{margin:0}
+}
+@media(min-width:681px) and (max-width:1050px), (min-width:681px) and (hover:none), (min-width:681px) and (max-height:599px){
+ .equipment-figure{width:min(100%,520px);justify-self:center}
+ .equipment-choices .gear-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 .gear-icon{display:inline-grid;place-items:center;vertical-align:middle;width:31px;height:31px;margin-right:.45rem;color:var(--gold);border:1px solid #735438;border-radius:4px;background:#1f1915;float:left}
 .gear-icon svg{width:24px;height:24px;margin:0}
 [data-rarity="2"] .gear-icon{border-color:#65b8e3;color:#7ed5ff}
@@ -186,7 +199,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 [data-rarity="4"] .gear-icon{border-color:#e6b568;color:#f4c778}
 
 #rarity-filter{min-height:44px;background:#211b17;color:var(--ink);border:1px solid #725b44;border-radius:6px;padding:.3rem;max-width:100%}
-@media(max-width:1050px){.equipment-layout>section:last-child{display:flex;flex-direction:column}.gear-tools{order:0}#equipment,#talisman-choices{order:1}#gear-comparison{order:2}#gear-actions{order:3}}
+
 .class-choices{grid-template-columns:repeat(4,minmax(0,1fr))}
 .gear-tools{display:flex;justify-content:space-between;align-items:center;gap:.45rem;flex-wrap:wrap}
 .gear-tools button{font-size:.77rem;padding:.35rem .65rem}
@@ -223,7 +236,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 @keyframes equippedPulse{from{box-shadow:0 0 0 2px #e6bb76,0 0 22px #e6bb7655}to{box-shadow:none}}
 .gear-item:has(.gear-card-button:focus)[data-selected=true]{animation:equippedPulse .65s ease-out}
 @media(prefers-reduced-motion:reduce){.gear-item:has(.gear-card-button:focus)[data-selected=true]{animation:none}}
-@media(max-width:680px),(max-height:500px) and (pointer:coarse){#app[data-camp-pane=equipment] #gear-actions{position:fixed;bottom:0;left:0;right:0;z-index:9;margin:0;border-radius:0;padding:.5rem max(.7rem,env(safe-area-inset-right)) calc(.5rem + env(safe-area-inset-bottom)) max(.7rem,env(safe-area-inset-left));box-shadow:0 -4px 18px #000b}#equipment-pane{padding-bottom:4.7rem}}
+@media(max-width:1050px),(max-height:599px),(hover:none),(pointer:coarse){#app[data-camp-pane=equipment] #gear-actions{position:fixed;bottom:0;left:0;right:0;z-index:9;margin:0;border-radius:0;padding:.5rem max(.7rem,env(safe-area-inset-right)) calc(.5rem + env(safe-area-inset-bottom)) max(.7rem,env(safe-area-inset-left));box-shadow:0 -4px 18px #000b}#equipment-pane{padding-bottom:calc(4.7rem + env(safe-area-inset-bottom))}#gear-comparison{scroll-margin-bottom:calc(4.7rem + env(safe-area-inset-bottom))}}
 .gear-extra{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1rem}
 #talents-pane .talent-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
 @media(max-width:680px){#camp-nav{gap:.3rem}#camp-nav button{padding:.5rem .3rem;font-size:.76rem}#camp-nav small{display:none}.equipment-layout,.gear-extra{grid-template-columns:1fr;gap:.5rem}.class-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -362,7 +375,7 @@ main.arena #arena-fullscreen{position:absolute;z-index:6;top:calc(max(0px,env(sa
   <button type="button" id="class-archer" aria-pressed="false">Эйрин</button>
   <button type="button" id="class-mage" aria-pressed="false">Маг</button>
   </div><p id="class-note"></p><details id="build-guide" aria-label="Рекомендуемые пути класса"><summary id="build-guide-summary">Сборки класса · два пути</summary><div id="build-guide-content"></div></details>
-  <section id="equipment-pane"><div class="equipment-layout"><section>
+  <section id="equipment-pane"><div class="equipment-layout"><section class="equipment-figure">
   <div class="paper-doll" aria-label="Расположение экипировки персонажа">
     <button class="doll-slot head" type="button" data-slot="head" aria-controls="equipment"><strong>Голова</strong><span id="doll-head"></span></button>
     <button class="doll-slot weapon" type="button" data-slot="weapon" aria-controls="equipment"><strong>Оружие</strong><span id="doll-weapon"></span></button>
@@ -397,17 +410,18 @@ main.arena #arena-fullscreen{position:absolute;z-index:6;top:calc(max(0px,env(sa
   </div>
   <p id="doll-tryon" hidden></p><p class="doll-hint">Нажми на ячейку, чтобы сменить вещь. Комплекты из 2 и 4 частей дают дополнительные эффекты.</p>
   <div id="set-meter" class="set-meter"></div><p id="set-note" class="build-note"></p><p id="build-note" class="build-note" hidden></p>
-  </section><section>
+  </section><section class="equipment-choices">
   <div class="gear-tools"><h3 id="equipment-choice-title">Оружие</h3><button type="button" id="gear-filter" aria-pressed="false">Закрытые вещи</button><select id="rarity-filter" aria-label="Редкость талисманов" hidden><option value="all">Все уровни</option><option value="3">Ур. 3 · эпические</option><option value="2">Ур. 2 · редкие</option><option value="1">Ур. 1 · обычные</option></select></div>
-  <section id="gear-comparison" class="gear-compare" aria-label="Сравнение снаряжения" aria-live="polite"></section>
-  <div id="gear-actions"><button type="button" id="compare-back">Назад</button><button type="button" id="compare-equip" class="primary">Надеть</button></div>
   <section id="equipment" aria-label="Доступная экипировка"></section>
   <section id="talisman-choices" hidden aria-label="Доступные талисманы">
     <div id="loadout-slot" class="gear-item"></div>
     <h3 class="gear-section-title">Талисманы в сумке</h3>
     <ul id="loadout-items" class="gear-list"></ul><details id="inventory-salvage"><summary>Разбор лишних вещей</summary><div id="salvage-choices"></div></details>
   </section>
-  </section></div><div class="gear-extra"><details id="runes" aria-label="Руны оружия"></details>
+  </section><aside id="gear-inspector" aria-label="Предпросмотр экипировки">
+  <section id="gear-comparison" class="gear-compare" aria-label="Сравнение снаряжения" aria-live="polite"></section>
+  <div id="gear-actions"><button type="button" id="compare-back">Назад</button><button type="button" id="compare-equip" class="primary">Надеть</button></div>
+  </aside></div><div class="gear-extra"><details id="runes" aria-label="Руны оружия"></details>
   <details id="boss-relics" aria-label="Реликвии великих боссов"></details>
   </div></section><section id="talents-pane"><details id="talent-tree" open aria-label="Древо талантов"></details><section id="active-cards" aria-label="Карты забега"></section>
   <section id="techniques" aria-label="Техника самурая"></section></section>
@@ -422,6 +436,7 @@ main.arena #arena-fullscreen{position:absolute;z-index:6;top:calc(max(0px,env(sa
 const view=document.querySelector("#view"), summary=document.querySelector("#summary"), title=document.querySelector("#screenTitle"), app=document.querySelector("#app"), notices=document.querySelector("#notices");
 const loadout=document.querySelector("#loadout"), slot=document.querySelector("#loadout-slot"), items=document.querySelector("#loadout-items"), techniquesPanel=document.querySelector("#techniques"), equipmentPanel=document.querySelector("#equipment");
 const wide=matchMedia("(min-width: 781px) and (hover: hover) and (pointer: fine)");
+const equipmentWide=matchMedia("(min-width: 1051px) and (min-height: 600px) and (hover: hover) and (pointer: fine)");
 let selectedSlot="weapon",campPane="route",routeTitle="Карта забега",comparison=null,showLocked=false,buildChoice=0;
 // Same persisted preference as the arena; no autoplay request before a trusted
 // gesture. The camp bus stays silent when the browser denies audio activation.
@@ -526,7 +541,7 @@ for(const [kind,b] of Object.entries(slotButtons))b.addEventListener("click",()=
 function selectSlot(kind){
  if(!Object.hasOwn(slotButtons,kind)||loadout.hidden)return;
  campCue("select");selectedSlot=kind;showLocked=false;comparison=kind==="talisman"?([...run.inventory].sort(artifactSort)[0]||null):Object.keys(equipment[kind]).find(id=>unlocked(run,equipment[kind][id]))||null;
- renderLoadout();slotButtons[kind].focus();if(!wide.matches)document.querySelector("#equipment-choice-title").scrollIntoView?.({block:"start"});
+ renderLoadout();slotButtons[kind].focus({preventScroll:true});document.querySelector("#equipment-choice-title").scrollIntoView?.({block:equipmentWide.matches?"nearest":"start"});
 }
 let mobileOpen=false;
 wide.addEventListener("change",()=>{loadout.open=true;const exit=document.querySelector("#training-exit");if(exit)exit.textContent=wide.matches?"Вернуться на карту":"На карту";});
@@ -1700,15 +1715,15 @@ function compareStats(r){
 function renderComparison(){
  const box=document.querySelector("#gear-comparison");box.replaceChildren();
  const key=selectedSlot==="talisman"?"equipped":selectedSlot,cur=run[key],table=key==="equipped"?gearList:equipment[key];
- const candidate=Object.hasOwn(table,comparison)?comparison:cur;
+ const selected=Object.hasOwn(table,comparison),candidate=selected?comparison:cur;
  const after={...run,[key]:candidate};
  const figure=document.querySelector("#doll-figure"),tryon=document.querySelector("#doll-tryon");
  for(const k of ["weapon","armor","head","hands","feet"])figure.dataset[k]=after[k];
  figure.dataset.charm=after.equipped||"";figure.dataset.preview=String(candidate!==cur);
  tryon.hidden=candidate===cur;tryon.textContent=candidate!==cur?"Примерка: "+table[candidate].name+" · ещё не надето":"";
- const heading=document.createElement("h4");heading.textContent=candidate!==cur?"Сравнение перед заменой":"Сейчас надето";box.append(heading);
- const columns=document.createElement("div");columns.className="compare-columns";
- for(const [label,id,r] of [["Сейчас",cur,run],["После замены",candidate,after]]){
+ const heading=document.createElement("h4");heading.textContent=candidate!==cur?"Сравнение перед заменой":!selected?(cur===null&&run.inventory.length===0?"Пустая ячейка":"Выбери предмет для сравнения"):"Сейчас надето";box.append(heading);
+ const columns=document.createElement("div");columns.className="compare-columns"+(candidate===cur?" single":"");
+ for(const [label,id,r] of (candidate===cur?[["Сейчас",cur,run]]:[["Сейчас",cur,run],["После замены",candidate,after]])){
   const card=document.createElement("div"),meta=document.createElement("small");
   const item=table[id],rank=rankOf(r,key,id);
   meta.textContent=label+(key==="equipped"&&artifactMeta[id]?" · Ур. "+artifactMeta[id].level+" · "+artifactMeta[id].rarity:rank?" · Ковка +"+rank:"");card.append(meta);
@@ -1733,14 +1748,14 @@ function renderComparison(){
  const b=document.querySelector("#compare-equip");
  const available=key==="equipped"?owns(candidate):!!table[candidate]&&unlocked(run,table[candidate]);
  b.disabled=!(canEquip()&&comparison!==null&&candidate!==cur&&available);
- b.textContent=!available?"Закрыто":candidate===cur?"Уже надето":"Надеть";
+ b.textContent=!selected?(cur===null&&run.inventory.length===0?"Пусто":"Выбрать предмет"):!available?"Закрыто":candidate===cur?"Уже надето":!canEquip()?"Недоступно сейчас":"Надеть";
 }
 function compareItem(id){
  campCue("select");comparison=id;renderComparison();
  for(const card of document.querySelectorAll?.(".gear-card-button")||[]){
   const active=card.dataset.item===id;card.setAttribute("aria-pressed",String(active));card.querySelector(".gear-state").textContent=active?"Сравнение выбрано · "+card.dataset.state:card.dataset.state;
  }
- if(!wide.matches)document.querySelector("#gear-comparison").scrollIntoView?.({block:"start"});
+ if(!equipmentWide.matches)document.querySelector("#gear-comparison").scrollIntoView?.({block:"start"});
 }
 function gearCard(card,id,name,effect,active,locked=false){
  const b=action("",()=>compareItem(id));b.className="gear-card-button";b.dataset.item=id;b.setAttribute("aria-pressed",String(comparison===id));b.setAttribute("aria-label","Сравнить: "+name);

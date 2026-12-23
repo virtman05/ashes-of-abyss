@@ -295,7 +295,7 @@ pub(super) fn resolve_model(
 
 /// Rigid hood shell and split cloth panels on the existing humanoid joints.
 /// The front is open so the original character face remains visible.
-fn mage_hood_mesh() -> Mesh {
+pub(super) fn mage_hood_mesh() -> Mesh {
     let slices = 12;
     let opening = 0.94_f32;
     let rings = [
@@ -338,7 +338,7 @@ fn mage_hood_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
-fn mage_cloth_panel() -> Mesh {
+pub(super) fn mage_cloth_panel() -> Mesh {
     let points = [
         [-0.11, 0.02, 0.0],
         [0.11, 0.02, 0.0],

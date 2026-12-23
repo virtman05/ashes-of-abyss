@@ -172,6 +172,9 @@ pub struct FrameEvents {
     pub impacts: Vec<(u64, usize, u16)>,
     pub missed_waves: u8,
     pub release_missing: bool,
+    /// Real timed Mage E contact center, even on a whiff.
+    pub spell_impact: Option<(Point, f32)>,
+    pub spell_hits: [u16; 2],
 }
 
 /// One rendered arrow. Siblings in a wave share a single damage budget.
@@ -233,6 +236,8 @@ pub struct GroupTraining {
     flights: Vec<ArrowWave>,
     #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
     next_wave: u64,
+    #[cfg_attr(any(target_arch = "wasm32", feature = "checkpoint-codec"), serde(skip))]
+    cast_center: Option<Point>,
 }
 impl Default for GroupTraining {
     fn default() -> Self {
@@ -255,9 +260,14 @@ impl GroupTraining {
         Some(Self::new_class(class))
     }
 
-    /// Archer simulation development only. No renderer or save entry.
+    /// Standard Archer: gated renderer uses this; no save entry.
     pub fn archer_core() -> Self {
         Self::new_class(FighterClass::Archer)
+    }
+
+    /// Mage simulation development only. No renderer or save entry.
+    pub fn mage_core() -> Self {
+        Self::new_class(FighterClass::Mage)
     }
 
     fn new_class(class: FighterClass) -> Self {
@@ -276,6 +286,7 @@ impl GroupTraining {
             grace: 0.45,
             flights: Vec::new(),
             next_wave: 0,
+            cast_center: None,
         }
     }
 
@@ -284,6 +295,12 @@ impl GroupTraining {
     }
     pub fn flights(&self) -> &[ArrowWave] {
         &self.flights
+    }
+    /// Locked E center only while the Mage cast is active.
+    pub fn spell_center(&self) -> Option<Point> {
+        (self.player.class == FighterClass::Mage && self.player.player.pose == Move::Heavy)
+            .then_some(self.cast_center)
+            .flatten()
     }
     pub fn enemies(&self) -> &[Enemy; 2] {
         &self.enemies
@@ -319,6 +336,21 @@ impl GroupTraining {
         }
         let old = self.player.player;
         self.player.input(keys);
+        if self.player.class == FighterClass::Mage {
+            if old.pose != Move::Heavy && self.player.player.pose == Move::Heavy {
+                self.cast_center = self
+                    .enemies
+                    .iter()
+                    .filter(|e| e.alive())
+                    .min_by(|a, b| {
+                        length(sub(a.position, self.player.player_location))
+                            .total_cmp(&length(sub(b.position, self.player.player_location)))
+                    })
+                    .map(|e| e.position);
+            } else if self.player.player.pose != Move::Heavy {
+                self.cast_center = None;
+            }
+        }
         if old.free() || old.pose != self.player.player.pose {
             let aim = unit(heading);
             if aim != [0., 0.] {
@@ -401,8 +433,8 @@ impl GroupTraining {
         self.resolve_after_move_with_release(dt, position, None)
     }
 
-    /// The future renderer must supply the actual nock projected to arena XZ
-    /// on release frames. No synthetic fallback projectile for missing nock.
+    /// Renderer supplies the actual nock or staff muzzle projected to arena
+    /// XZ on release frames. Missing socket never creates a projectile.
     pub fn resolve_after_move_with_release(
         &mut self,
         dt: f32,
@@ -420,7 +452,7 @@ impl GroupTraining {
         let release_action = self.player.player;
         self.grace = (self.grace - dt).max(0.0);
         self.advance_approach(dt);
-        if self.player.class == FighterClass::Archer {
+        if matches!(self.player.class, FighterClass::Archer | FighterClass::Mage) {
             self.advance_flights(dt, &mut events);
         }
 
@@ -430,19 +462,33 @@ impl GroupTraining {
         if let Some(contact) = self.player.take_player_contact(None, false) {
             events.player_contact = Some(contact);
             let area = matches!(contact.cue, Cue::Heavy(_));
+            let mage_area = area && self.player.class == FighterClass::Mage;
+            let center = if mage_area {
+                self.cast_center
+            } else {
+                Some(position)
+            };
+            if mage_area {
+                events.spell_impact = center.map(|c| (c, contact.reach));
+            }
             let mut candidates = [None; 2];
             for (i, e) in self.enemies.iter().enumerate() {
-                let delta = sub(e.position, position);
+                let Some(center) = center else {
+                    continue;
+                };
+                let delta = sub(e.position, center);
                 let distance = length(delta);
                 let bearing = dot(self.facing, unit(delta));
                 if e.alive() && contact.hits(distance, bearing) {
                     candidates[i] = Some(distance);
                 }
             }
+            let mut melee_hits = [0u16; 2];
             if area {
                 for (i, eligible) in candidates.iter().enumerate() {
                     if eligible.is_some() {
-                        events.hits[i] = self.damage_enemy(i, contact);
+                        melee_hits[i] = self.damage_enemy(i, contact);
+                        events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
                     }
                 }
             } else {
@@ -454,16 +500,20 @@ impl GroupTraining {
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(i, _)| i);
                 if let Some(i) = pick {
-                    events.hits[i] = self.damage_enemy(i, contact);
+                    melee_hits[i] = self.damage_enemy(i, contact);
+                    events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
                 }
+            }
+            if mage_area {
+                events.spell_hits = melee_hits;
             }
             if self.player.class == FighterClass::Barbarian
                 && matches!(contact.cue, Cue::Light(..))
-                && events.hits != [0, 0]
+                && melee_hits != [0, 0]
             {
                 self.player.rage = (self.player.rage + 15).min(100);
             }
-            self.player.signal(if events.hits == [0, 0] {
+            self.player.signal(if melee_hits == [0, 0] {
                 Cue::Miss
             } else {
                 contact.cue
@@ -482,7 +532,7 @@ impl GroupTraining {
         }
         if !self.won() && !self.lost() {
             if let Some(shot) = self.player.released_shot.take() {
-                if self.player.class == FighterClass::Archer {
+                if matches!(self.player.class, FighterClass::Archer | FighterClass::Mage) {
                     self.launch_wave(shot, release_action, nock, &mut events);
                 }
             }
@@ -491,6 +541,7 @@ impl GroupTraining {
         if self.won() || self.lost() {
             self.flights.clear();
             self.player.released_shot = None;
+            self.cast_center = None;
         }
         events
     }
@@ -503,19 +554,30 @@ impl GroupTraining {
         events: &mut FrameEvents,
     ) {
         let Some(nock) = nock.filter(|p| {
-            projectile_in_arena(p[0], p[1]) && length(sub(*p, self.player.player_location)) <= 1.5
+            projectile_in_arena(p[0], p[1])
+                && length(sub(*p, self.player.player_location))
+                    <= if self.player.class == FighterClass::Mage {
+                        2.0
+                    } else {
+                        1.5
+                    }
         }) else {
             // Real asset not ready or no socket: consume release, do not fake a hit.
             events.release_missing = true;
             return;
         };
-        let direction = self
-            .enemies
-            .iter()
-            .filter(|e| e.alive())
-            .min_by(|a, b| length(sub(a.position, nock)).total_cmp(&length(sub(b.position, nock))))
-            .map(|e| unit(sub(e.position, nock)))
-            .unwrap_or(self.facing);
+        let direction = if self.player.class == FighterClass::Mage {
+            self.facing
+        } else {
+            self.enemies
+                .iter()
+                .filter(|e| e.alive())
+                .min_by(|a, b| {
+                    length(sub(a.position, nock)).total_cmp(&length(sub(b.position, nock)))
+                })
+                .map(|e| unit(sub(e.position, nock)))
+                .unwrap_or(self.facing)
+        };
         if direction == [0., 0.] {
             events.release_missing = true;
             return;
@@ -545,13 +607,18 @@ impl GroupTraining {
     fn advance_flights(&mut self, dt: f32, events: &mut FrameEvents) {
         // Each wave can hit one nearest actual body; never damage per sibling.
         // Process stable launch order even if several waves contact this frame.
+        let (speed, radius) = if self.player.class == FighterClass::Mage {
+            (13., 0.52)
+        } else {
+            (22., 0.44)
+        };
         for mut wave in std::mem::take(&mut self.flights) {
             let mut first: Option<(f32, usize, usize)> = None;
             for (j, a) in wave.arrows.iter_mut().enumerate() {
-                let travel = (22. * dt).min(a.remaining);
+                let travel = (speed * dt).min(a.remaining);
                 let next = add(a.position, mul(a.heading, travel));
                 for (i, e) in self.enemies.iter().enumerate().filter(|(_, e)| e.alive()) {
-                    if let Some(at) = entry_distance(a.position, next, e.position, 0.44) {
+                    if let Some(at) = entry_distance(a.position, next, e.position, radius) {
                         let candidate = (at, j, i);
                         if first.is_none_or(|old| candidate < old) {
                             first = Some(candidate);
@@ -742,6 +809,10 @@ impl GroupTraining {
                 } else {
                     damage
                 };
+                let ward = self.player.class == FighterClass::Mage
+                    && self.player.player.pose == Move::Parry
+                    && (0.05..=0.40).contains(&self.player.player.elapsed);
+                let damage = if ward { (damage / 2).max(1) } else { damage };
                 let damage = self
                     .player
                     .absorb_relic(self.player.typed_damage(damage, DamageKind::Physical));
@@ -750,16 +821,20 @@ impl GroupTraining {
                     self.player.rage = (self.player.rage + 10).min(100);
                 }
                 self.player.lost = self.player.player_hp == 0;
-                self.player.player = Action::new(if self.player.lost {
-                    Move::Down
-                } else {
-                    Move::Hit
-                });
+                if !ward || self.player.lost {
+                    self.player.player = Action::new(if self.player.lost {
+                        Move::Down
+                    } else {
+                        Move::Hit
+                    });
+                }
                 self.player.buffered = false;
                 self.player.break_flow();
                 self.player.archer_focus_hits = 0;
                 if self.player.lost {
                     Cue::Loss
+                } else if ward {
+                    Cue::Block(damage)
                 } else {
                     Cue::Hurt(damage)
                 }
@@ -875,6 +950,184 @@ mod tests {
         g.begin_input(keys, FORWARD);
         g.resolve_after_move_with_release(DT, P, nock)
     }
+    fn mage_fixture() -> GroupTraining {
+        let mut g = archer_fixture();
+        g.player = GroupTraining::mage_core().player;
+        g.player.player_location = P;
+        g
+    }
+
+    #[test]
+    fn mage_projectiles_release_once_at_13m_s_and_spend_single_mana_cost() {
+        for (shot, damage, cost) in [(Shot::Normal, 13, 0.), (Shot::Pierce, 34, 30.)] {
+            let mut g = mage_fixture();
+            assert_eq!(g.player.max_hp(), 85);
+            assert_eq!(g.player.weapon, Weapon::RuneStaff);
+            assert!(!g.validates_training_snapshot());
+            let keys = Keys {
+                light: shot == Shot::Normal,
+                dash: shot == Shot::Pierce,
+                ..Default::default()
+            };
+            g.begin_input(keys, FORWARD);
+            assert_eq!(g.player.mana, 100. - cost);
+            let mut released = None;
+            let mut hits = 0;
+            for _ in 0..28 {
+                let prior = g.flights().first().map(|w| w.arrows[0].position);
+                let e = g.resolve_after_move_with_release(DT, P, Some(P));
+                if let Some((id, s)) = e.release {
+                    assert_eq!(s, shot);
+                    assert_eq!(e.hits, [0, 0]);
+                    assert_eq!(g.flights()[0].arrows.len(), 1);
+                    assert!(released.is_none());
+                    released = Some(id);
+                }
+                if let (Some(prior), Some(w)) = (prior, g.flights().first()) {
+                    assert!((length(sub(w.arrows[0].position, prior)) - 0.65).abs() < 0.001);
+                }
+                hits += e.hits[0];
+            }
+            assert!(released.is_some());
+            assert_eq!(hits, damage);
+            assert_eq!(g.enemies[1].hp, 112);
+            assert!((g.player.mana - (100. - cost + 28. * 12. * DT).min(100.)).abs() < 0.001);
+            if shot == Shot::Pierce {
+                assert!(g.player.dash_left > 5.5);
+            }
+        }
+    }
+
+    #[test]
+    fn mage_e_locks_actual_target_center_and_can_hit_both_or_miss() {
+        for (move_away, expected) in [(0, [17, 17]), (1, [0, 17]), (2, [0, 0])] {
+            let mut g = mage_fixture();
+            g.enemies[1].position = [1.6, -5.];
+            g.begin_input(
+                Keys {
+                    heavy: true,
+                    ..Default::default()
+                },
+                FORWARD,
+            );
+            assert_eq!(g.player.mana, 58.);
+            assert_eq!(g.spell_center(), Some([0., -5.]));
+            if move_away >= 1 {
+                g.enemies[0].position = [5., -6.];
+            }
+            if move_away >= 2 {
+                g.enemies[1].position = [-5., -6.];
+            }
+            let mut impacts = 0;
+            for _ in 0..15 {
+                let e = g.resolve_after_move_with_release(DT, P, Some(P));
+                if let Some((center, radius)) = e.spell_impact {
+                    impacts += 1;
+                    assert_eq!(center, [0., -5.]);
+                    assert!((radius - 3.2).abs() < 0.001);
+                    assert_eq!(e.spell_hits, expected);
+                } else {
+                    assert_eq!(e.hits, [0, 0]);
+                }
+            }
+            assert_eq!(impacts, 1);
+            assert_eq!(g.enemies[0].hp, 96 - expected[0]);
+            assert_eq!(g.enemies[1].hp, 112 - expected[1]);
+            assert!(g.player.heavy_left > 8.);
+        }
+    }
+
+    #[test]
+    fn mage_ward_half_damage_both_attack_types_no_parry_or_mana_duplication() {
+        for (i, expected) in [(0, 9), (1, 7)] {
+            let mut g = fixture();
+            g.player = GroupTraining::mage_core().player;
+            g.player.player_location = P;
+            g.grace = 0.;
+            g.next_attacker = i;
+            let face = [1., 0.]; // ward deliberately not directional, same as Duel
+            assert_eq!(g.step(DT, Keys::default(), P, face).warning, Some(i));
+            let mut blocked = false;
+            for _ in 0..40 {
+                let timely = g.enemies[i].elapsed >= g.enemies[i].kind.warning() - 0.20;
+                let should_press = timely && g.player.parry_left == 0.;
+                let e = g.step(
+                    DT,
+                    Keys {
+                        parry: should_press,
+                        ..Default::default()
+                    },
+                    P,
+                    face,
+                );
+                if should_press {
+                    assert!((g.player.mana - 80.6).abs() < 0.001);
+                }
+                if let Some(c) = e.incoming {
+                    assert_eq!(c.cue, Cue::Block(expected));
+                    assert_eq!(g.player.player_hp, 85 - expected);
+                    assert_eq!(g.player.player.pose, Move::Parry);
+                    assert!(g.player.parry_left > 4.5);
+                    assert_eq!(g.enemies[i].recovery_for(), g.enemies[i].kind.recovery());
+                    blocked = true;
+                    break;
+                }
+            }
+            assert!(blocked);
+        }
+    }
+
+    #[test]
+    fn mage_insufficient_mana_rejects_and_cancelled_area_stays_paid() {
+        for keys in [
+            Keys {
+                dash: true,
+                ..Default::default()
+            },
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            Keys {
+                parry: true,
+                ..Default::default()
+            },
+        ] {
+            let mut g = mage_fixture();
+            g.player.mana = 10.;
+            g.begin_input(keys, FORWARD);
+            assert!(g.player.player.free());
+            assert_eq!(g.player.mana, 10.);
+            assert!(g.spell_center().is_none());
+            assert_eq!(g.player.cue, Cue::NoMana);
+        }
+        let mut g = mage_fixture();
+        g.begin_input(
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        g.resolve_after_move_with_release(DT, P, Some(P));
+        g.begin_input(
+            Keys {
+                dodge: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(g.player.player.pose, Move::Dodge);
+        assert!(g.spell_center().is_none());
+        assert!(g.player.mana < 60.);
+        for _ in 0..14 {
+            let e = g.resolve_after_move_with_release(DT, P, Some(P));
+            assert!(e.spell_impact.is_none());
+            assert_eq!(e.hits, [0, 0]);
+        }
+        assert!(g.player.heavy_left > 8.);
+    }
+
     #[test]
     fn archer_actual_release_then_swept_hit_not_instant_and_cancel() {
         let mut g = archer_fixture();

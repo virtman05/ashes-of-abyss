@@ -1942,6 +1942,9 @@ pub(super) fn update_view(
     if duel.hunter_reading_attack() && ongoing == Cue::CleaveWarning {
         text = "Охотник предугадал повтор · уклонись вбок".to_owned();
     }
+    if duel.knight_reading_attack() && ongoing == Cue::CleaveWarning {
+        text = "Рыцарь подстроился под ранние кувырки · дождись удара".to_owned();
+    }
     if let Some(tactic) = duel.ash_eater_tactic(ongoing) {
         text = tactic.to_owned();
     }

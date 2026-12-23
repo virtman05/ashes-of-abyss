@@ -1177,6 +1177,26 @@ impl HunterRead {
     }
 }
 
+/// Obsidian Knight remembers at most two early, unsuccessful accepted rolls.
+/// An accepted roll is provisional until it ends without avoiding a contact.
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+struct KnightRead {
+    early_rolls: u8,
+    left: f32,
+    pending: bool,
+    reactive_cleave: bool,
+}
+impl KnightRead {
+    fn is_empty(&self) -> bool {
+        self.early_rolls == 0 && self.left == 0. && !self.pending && !self.reactive_cleave
+    }
+}
+const KNIGHT_READ_WINDOW: f32 = 6.0;
+
 #[derive(Clone)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
@@ -1244,6 +1264,11 @@ pub struct Duel {
         serde(default, skip_serializing_if = "HunterRead::is_empty")
     )]
     hunter_read: HunterRead,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "KnightRead::is_empty")
+    )]
+    knight_read: KnightRead,
     pub practice_phase: u8,
     pub combat_time: f32,
     pub stalker: bool,
@@ -1369,6 +1394,7 @@ impl Default for Duel {
             posture: Posture::default(),
             class_chain: ClassChain::default(),
             hunter_read: HunterRead::default(),
+            knight_read: KnightRead::default(),
             practice_phase: 1,
             combat_time: 0.0,
             stalker: false,
@@ -1933,6 +1959,59 @@ impl Duel {
 
     pub fn obsidian_knight(&self) -> bool {
         self.mini && self.elite && self.chapter2
+    }
+
+    // Use the same committed attack clock as the authoritative contact.
+    // The 120ms margin deliberately errs against labeling a near-timed
+    // dodge early. Unknown/inactive attacks do not become hidden threats.
+    fn knight_roll_candidate(&self) -> bool {
+        if !self.obsidian_knight() {
+            return false;
+        }
+        let contact = match self.target.pose {
+            Move::Windup => Some(0.57),
+            Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
+            Move::Cleave => Some(CLEAVE_CONTACT),
+            Move::Lunge => Some(LUNGE_CONTACT),
+            Move::CloseSlash(1) => Some(CLOSE_CONTACT_1),
+            Move::CloseSlash(_) => Some(CLOSE_CONTACT_2),
+            _ => None,
+        };
+        if self.target.contact_done {
+            return true;
+        }
+        contact.map_or(true, |at| {
+            (at - self.target.elapsed) / self.enemy_action_rate() > DODGE_IFRAME_END + 0.12
+        })
+    }
+
+    fn knight_tick_read(&mut self, dt: f32) {
+        self.knight_read.left = (self.knight_read.left - dt).max(0.);
+        if self.knight_read.left == 0. {
+            self.knight_read.early_rolls = 0;
+        }
+    }
+
+    // Only after the accepted roll has actually finished (or been hit).
+    // A real i-frame or geometrical avoidance clears the candidate first.
+    fn knight_finish_roll(&mut self) {
+        if self.knight_read.pending && self.player.pose != Move::Dodge {
+            self.knight_read.pending = false;
+            self.knight_read.early_rolls = self.knight_read.early_rolls.saturating_add(1).min(2);
+            self.knight_read.left = KNIGHT_READ_WINDOW;
+        }
+    }
+
+    fn knight_reactive_cleave(&self, distance: f32, ordinary: Move) -> bool {
+        self.obsidian_knight()
+            && self.knight_read.early_rolls == 2
+            && self.knight_read.left > 0.
+            && distance <= 2.25
+            && matches!(ordinary, Move::Windup | Move::Lunge | Move::CloseSlash(1))
+    }
+
+    pub fn knight_reading_attack(&self) -> bool {
+        self.knight_read.reactive_cleave && self.target.pose == Move::Cleave
     }
 
     fn tactical_melee_mini(&self) -> bool {
@@ -3546,6 +3625,7 @@ impl Duel {
             self.stamina -= self.dodge_cost();
             self.dodge_left = DODGE_RECHARGE;
             self.stamina_delay = 0.72;
+            self.knight_read.pending = self.knight_roll_candidate();
             self.player = Action::new(Move::Dodge);
             self.rage_surge = false;
             self.player.talent_recover = self.talents.has(4);
@@ -3867,6 +3947,7 @@ impl Duel {
         if self.target_hp == 0 {
             self.posture = Posture::default();
             self.hunter_read = HunterRead::default();
+            self.knight_read = KnightRead::default();
             self.won = true;
             self.king_core = false;
             self.rot_pools = [RotPool::default(); 3];
@@ -3891,6 +3972,7 @@ impl Duel {
             self.elite_pattern = 0;
             self.posture = Posture::default();
             self.hunter_read = HunterRead::default();
+            self.knight_read = KnightRead::default();
             if self.mini || self.boss {
                 self.player_hp = self
                     .player_hp
@@ -4285,6 +4367,7 @@ impl Duel {
         self.tick_player_timers(dt);
         self.tick_posture(dt);
         self.hunter_tick_read(dt);
+        self.knight_tick_read(dt);
         let phase_before = self.boss_phase;
         let mut posture_gain = 0_u8;
         let recovery_rate = if (self.boss || self.mini) && self.target.free() {
@@ -4564,15 +4647,20 @@ impl Duel {
             } else {
                 distance
             };
-            if hit_distance <= reach
+            let hit_player = hit_distance <= reach
                 && (!cleave
                     || bearing > 0.0
                         && distance * bearing <= CLEAVE_REACH
                         && across <= CLEAVE_HALF_WIDTH)
                 && (!nova || distance >= NOVA_INNER)
                 && (!lunge || bearing > 0.0 && across <= 0.56)
-                && (close == 0 || bearing >= 0.35)
-            {
+                && (close == 0 || bearing >= 0.35);
+            if !hit_player && self.player.pose == Move::Dodge {
+                // Be conservative: a roll that spans a real geometric miss
+                // is not an unproductive early-roll sample.
+                self.knight_read.pending = false;
+            }
+            if hit_player {
                 if (!area && !spell && !nova && !cleave && self.precise_backstep())
                     || self.player.pose == Move::Dodge
                         && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
@@ -4584,6 +4672,7 @@ impl Duel {
                     // Invulnerability defeats this hit, not the next swing.
                     // Geometric escapes and parries still end the close chain.
                     self.target_missed = (self.stalker || self.elite || self.mini) && close != 1;
+                    self.knight_read.pending = false;
                     self.apply_confirmed_evade();
                     self.chain_defense(FighterClass::Archer);
                     posture_gain = posture_gain.saturating_add(20);
@@ -4760,6 +4849,7 @@ impl Duel {
         }
         if !self.won && !self.lost {
             self.finish_player_action();
+            self.knight_finish_roll();
             let target_duration = self.target_action_duration();
             if !self.target.free() && self.target.elapsed >= target_duration {
                 if matches!(self.target.pose, Move::Windup | Move::AreaWindup) {
@@ -4964,7 +5054,18 @@ impl Duel {
                 } else {
                     self.bastion_pressure(self.mini_next(), distance)
                 };
-                if let Some((pose, cue, anchor)) = intent {
+                if let Some((mut pose, mut cue, anchor)) = intent {
+                    if self.knight_reactive_cleave(distance, pose) {
+                        // Consume once at the decision boundary. Existing
+                        // Cleave receives its own entire original warning,
+                        // geometry, contact clock, damage and recovery.
+                        self.knight_read = KnightRead {
+                            reactive_cleave: true,
+                            ..Default::default()
+                        };
+                        pose = Move::Cleave;
+                        cue = Cue::CleaveWarning;
+                    }
                     // Read a repeated pattern only at the next attack decision;
                     // a previously committed warning cannot be replaced.
                     if self.hunter_reactive_sweep(distance) && pose == Move::Cleave {
@@ -5057,10 +5158,12 @@ impl Duel {
         }
         if self.target.pose != Move::Cleave {
             self.hunter_read.reactive_sweep = false;
+            self.knight_read.reactive_cleave = false;
         }
         if self.won || self.lost {
             self.posture = Posture::default();
             self.hunter_read = HunterRead::default();
+            self.knight_read = KnightRead::default();
             self.class_chain = ClassChain::default();
         } else {
             if self.boss_phase != phase_before {
@@ -9925,6 +10028,13 @@ impl Duel {
             || (!self.hunter_read_enabled() && !self.hunter_read.is_empty())
             || (self.hunter_read.reactive_sweep && self.target.pose != Move::Cleave)
             || ((self.won || self.lost) && !self.hunter_read.is_empty())
+            || self.knight_read.early_rolls > 2
+            || !(0.0..=KNIGHT_READ_WINDOW).contains(&self.knight_read.left)
+            || ((self.knight_read.early_rolls == 0) != (self.knight_read.left == 0.))
+            || (!self.obsidian_knight() && !self.knight_read.is_empty())
+            || (self.knight_read.pending && self.player.pose != Move::Dodge)
+            || (self.knight_read.reactive_cleave && self.target.pose != Move::Cleave)
+            || ((self.won || self.lost) && !self.knight_read.is_empty())
             || self.posture.bone_weakpoint > 2
             || (self.posture.bone_weakpoint != 0
                 && (!self.executioner() || self.target.pose != Move::Open))
@@ -11737,5 +11847,194 @@ mod bone_weakpoint_tests {
         let old: Duel = serde_json::from_value(legacy).unwrap();
         assert!(old.validates_checkpoint(&base));
         assert!(!old.bone_weakpoint_available());
+    }
+}
+
+#[cfg(test)]
+mod knight_roll_read_tests {
+    use super::*;
+    const ROLL: Keys = Keys {
+        dodge: true,
+        light: false,
+        dash: false,
+        heavy: false,
+        parry: false,
+    };
+    fn knight() -> Duel {
+        let mut d = Duel::new(false)
+            .with_elite_guard(true)
+            .with_chapter2(true, false)
+            .with_mini(true);
+        assert!(d.obsidian_knight());
+        d.target_wait = 10.0;
+        d.target_bearing = 1.0;
+        d
+    }
+    fn accepted_idle_roll(d: &mut Duel) {
+        d.input(ROLL);
+        assert_eq!(d.player.pose, Move::Dodge);
+        assert!(d.knight_read.pending);
+        d.tick(0.8, 8.0, 1.0);
+        assert_ne!(d.player.pose, Move::Dodge);
+        assert!(!d.knight_read.pending);
+        d.tick(1.0, 8.0, 1.0);
+    }
+    #[test]
+    fn only_accepted_unproductive_rolls_count_and_threshold_is_spent_once() {
+        let mut d = knight();
+        d.input(ROLL);
+        assert!(d.knight_read.pending);
+        assert_eq!(d.knight_read.early_rolls, 0);
+        for _ in 0..5 {
+            d.input(ROLL);
+        }
+        assert_eq!(d.knight_read.early_rolls, 0);
+        d.tick(0.8, 8.0, 1.);
+        assert_eq!(d.knight_read.early_rolls, 1);
+        d.input(ROLL); // cooldown rejection; not a new accepted roll
+        assert!(!d.knight_read.pending);
+        assert_eq!(d.knight_read.early_rolls, 1);
+        d.tick(1.01, 8.0, 1.);
+        assert_eq!(d.dodge_left, 0.);
+        d.stamina = 0.0;
+        d.input(ROLL); // stamina rejection
+        assert!(!d.knight_read.pending);
+        assert_eq!(d.knight_read.early_rolls, 1);
+        d.stamina = 100.0;
+        accepted_idle_roll(&mut d);
+        assert_eq!(d.knight_read.early_rolls, 2);
+        // Existing scheduled Cleave must not consume the read.
+        d.elite_pattern = 2;
+        d.target_wait = 0.0;
+        assert_eq!(d.tick(0.01, 1.3, 1.), Some(Cue::CleaveWarning));
+        assert_eq!(d.target.pose, Move::Cleave);
+        assert!(!d.knight_reading_attack());
+        assert_eq!(d.knight_read.early_rolls, 2);
+        // It cannot silently replace an already committed short warning.
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.1;
+        d.tick(0.01, 1.3, 1.);
+        assert_eq!(d.target.pose, Move::Windup);
+        assert_eq!(d.knight_read.early_rolls, 2);
+        // Only a new legal attack decision at close/mid range consumes it.
+        d.target = Action::new(Move::Idle);
+        d.elite_pattern = 0;
+        d.target_wait = 0.;
+        assert_eq!(d.tactical_melee_next(1.3).unwrap().0, Move::CloseSlash(1));
+        assert!(!d.knight_reactive_cleave(2.8, Move::Lunge));
+        assert_eq!(d.tick(0.01, 1.3, 1.), Some(Cue::CleaveWarning));
+        assert!(d.knight_reading_attack());
+        assert_eq!(d.knight_read.early_rolls, 0);
+        assert_eq!(d.target.elapsed, 0.);
+        assert_eq!(d.active_boss_warning(), Some(Cue::CleaveWarning));
+        assert!(!d.knight_reactive_cleave(1.3, Move::Windup));
+        // Identical existing contact and geometry, with full tell.
+        let mut side = d.clone();
+        let hp = d.player_hp;
+        let pre_contact = (CLEAVE_CONTACT - 0.01) / d.enemy_action_rate();
+        d.tick(pre_contact, 1.3, 1.);
+        assert_eq!(d.player_hp, hp);
+        assert!(matches!(d.tick(0.02, 1.3, 1.), Some(Cue::Hurt(_))));
+        assert!(d.player_hp < hp);
+        side.target_bearing = 0.;
+        side.tick(pre_contact, 1.3, 1.);
+        side.tick(0.02, 1.3, 1.);
+        assert_eq!(side.player_hp, hp);
+    }
+    #[test]
+    fn proper_timed_roll_and_new_threat_evade_are_not_read() {
+        let mut d = knight();
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.57 - 0.25 * d.enemy_action_rate();
+        d.input(ROLL);
+        assert!(!d.knight_read.pending);
+        assert_eq!(d.tick(0.26, 1.3, 1.), Some(Cue::DodgeAvoided));
+        d.tick(0.6, 8., 1.);
+        assert_eq!(d.knight_read.early_rolls, 0);
+        // No threat at acceptance, but a real attack starts on the next
+        // tick and is properly avoided, so the provisional sample clears.
+        let mut e = knight();
+        e.target_wait = 0.;
+        e.elite_pattern = 0;
+        e.input(ROLL);
+        assert!(e.knight_read.pending);
+        e.tick(0.01, 1.3, 1.);
+        assert_eq!(e.target.pose, Move::CloseSlash(1));
+        assert_eq!(e.tick(0.27, 1.3, 1.), Some(Cue::DodgeAvoided));
+        assert!(!e.knight_read.pending);
+        e.tick(0.6, 8., 1.);
+        assert_eq!(e.knight_read.early_rolls, 0);
+    }
+    #[test]
+    fn geometric_escape_during_early_roll_is_not_an_unproductive_sample() {
+        let mut d = knight();
+        d.target = Action::new(Move::Cleave);
+        d.target.elapsed = CLEAVE_CONTACT - 0.60 * d.enemy_action_rate();
+        d.input(ROLL);
+        assert!(d.knight_read.pending);
+        d.target_bearing = 0.;
+        let hp = d.player_hp;
+        d.tick(0.61, 2.0, 1.);
+        assert_eq!(d.player_hp, hp);
+        assert!(!d.knight_read.pending);
+        d.tick(0.2, 8., 1.);
+        assert_eq!(d.knight_read.early_rolls, 0);
+    }
+    #[test]
+    fn expiry_phase_transition_and_other_enemies_clear_or_ignore_read() {
+        let mut d = knight();
+        accepted_idle_roll(&mut d);
+        assert_eq!(d.knight_read.early_rolls, 1);
+        d.tick(KNIGHT_READ_WINDOW + 0.1, 8., 1.);
+        assert!(d.knight_read.is_empty());
+        accepted_idle_roll(&mut d);
+        d.target_hp = (u32::from(d.enemy_hp_max()) * 2 / 3 + 1) as u16;
+        assert_eq!(d.damage_target(2), Some(Cue::ElitePhase));
+        assert!(d.knight_read.is_empty());
+        let mut ordinary = Duel::new(false).with_mini(true);
+        ordinary.input(ROLL);
+        ordinary.tick(0.8, 8., 1.);
+        assert!(ordinary.knight_read.is_empty());
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn pending_and_reactive_checkpoint_resume_once_and_legacy_empty_validates() {
+        let base = knight();
+        let legacy = serde_json::to_value(base.checkpoint_copy()).unwrap();
+        assert!(legacy.get("knight_read").is_none());
+        assert!(serde_json::from_value::<Duel>(legacy)
+            .unwrap()
+            .validates_checkpoint(&base));
+        let mut d = base.clone();
+        d.input(ROLL);
+        assert!(d.knight_read.pending);
+        let mut r: Duel =
+            serde_json::from_str(&serde_json::to_string(&d.checkpoint_copy()).unwrap()).unwrap();
+        assert!(r.validates_checkpoint(&base));
+        for v in [&mut d, &mut r] {
+            v.tick(0.8, 8., 1.);
+            assert_eq!(v.knight_read.early_rolls, 1);
+            v.tick(1.01, 8., 1.);
+            accepted_idle_roll(v);
+            v.target_wait = 0.;
+            v.elite_pattern = 0;
+            v.tick(0.01, 1.3, 1.);
+            assert!(v.knight_reading_attack());
+            assert!(v.validates_checkpoint(&base));
+        }
+        let mut r: Duel =
+            serde_json::from_str(&serde_json::to_string(&r.checkpoint_copy()).unwrap()).unwrap();
+        assert!(r.knight_reading_attack());
+        assert_eq!(r.knight_read.early_rolls, 0);
+        assert!(r.validates_checkpoint(&base));
+        for _ in 0..15 {
+            assert_eq!(r.tick(0.1, 4., 1.), d.tick(0.1, 4., 1.));
+        }
+        assert_eq!(
+            serde_json::to_string(&r.checkpoint_copy()).unwrap(),
+            serde_json::to_string(&d.checkpoint_copy()).unwrap()
+        );
+        r.knight_read.pending = true;
+        assert!(!r.validates_checkpoint(&base));
     }
 }

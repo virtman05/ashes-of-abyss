@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build stable and preview games
+    name: Build current Bevy game
     if: github.ref == 'refs/heads/main'
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -31,52 +31,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Check Rust code
-        run: cargo check --target wasm32-unknown-unknown
-
-      - name: Compile game
-        run: |
-          cargo build --release --target wasm32-unknown-unknown
-
-      - name: Prepare website
-        run: |
-          mkdir -p dist
-          cp web/index.html dist/index.html
-          cp target/wasm32-unknown-unknown/release/ashes_of_the_abyss.wasm dist/ashes_of_the_abyss.wasm
-          touch dist/.nojekyll
-
-      - name: Install Russian font
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y fonts-dejavu-core
-          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf dist/font.ttf
-          cp /usr/share/doc/fonts-dejavu-core/copyright dist/font-license.txt
-
-      - name: Install Macroquad browser loader
-        run: |
-          MQ_DIR=$(find "$HOME/.cargo/registry/src" -type d -name "macroquad-0.4.14" -print -quit)
-          test -n "$MQ_DIR"
-
-          if [ -f "$MQ_DIR/js/mq_js_bundle.js" ]; then
-            cp "$MQ_DIR/js/mq_js_bundle.js" dist/mq_js_bundle.js
-          else
-            REV=$(python3 -c "import json; print(json.load(open('$MQ_DIR/.cargo_vcs_info.json'))['git']['sha1'])")
-            curl -fL --retry 3 \
-              "https://raw.githubusercontent.com/not-fl3/macroquad/$REV/js/mq_js_bundle.js" \
-              -o dist/mq_js_bundle.js
-          fi
-
-      - name: Verify game files
-        run: |
-          test -s dist/index.html
-          test -s dist/font.ttf
-          test -s dist/mq_js_bundle.js
-          test -s dist/ashes_of_the_abyss.wasm
-          ls -lh dist/
 
       - name: Check out approved Bevy preview
         uses: actions/checkout@v4
@@ -113,7 +67,7 @@ jobs:
           )
           cargo install wasm-bindgen-cli --version "$VERSION" --locked
 
-      - name: Package preview beside the unchanged stable game
+      - name: Package current game and root entry
         shell: bash
         run: |
           APP=approved-alpha/preview
@@ -127,17 +81,34 @@ jobs:
           cp -r "$APP/assets" "$OUT/assets"
           cp "$APP/web-run/arena.html" "$OUT/index.html"
           cp "$APP/web-run/index.html" dist/preview/index.html
+          # Keep the existing preview URL and its saved-game behavior.
+          cat > dist/index.html <<'HTML'
+          <!doctype html>
+          <html lang="ru">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="refresh" content="0; url=./preview/">
+            <title>Пепел Бездны</title>
+          </head>
+          <body><a href="./preview/">Открыть актуальную игру</a></body>
+          </html>
+          HTML
+          touch dist/.nojekyll
 
-      - name: Verify both games before uploading
+      - name: Verify current game before uploading
         shell: bash
         run: |
-          for f in index.html ashes_of_the_abyss.wasm font.ttf font-license.txt mq_js_bundle.js \
+          for f in index.html \
             preview/index.html preview/arena/index.html preview/arena/ashes_rebirth.js \
             preview/arena/engine-gzip.bin preview/arena/assets/ASSET_LICENSES.md \
             preview/arena/assets/models/characters/archer/eirin.glb; do
             test -s "dist/$f"
           done
           test -f dist/.nojekyll
+          grep -F 'url=./preview/' dist/index.html
+          test ! -e dist/ashes_of_the_abyss.wasm
+          test ! -e dist/mq_js_bundle.js
           grep -F 'arena/index.html?quality=low' dist/preview/index.html
           grep -F './engine-gzip.bin' dist/preview/arena/index.html
           ! find dist -type l | grep -q .
@@ -151,7 +122,7 @@ jobs:
           path: dist
 
   deploy:
-    name: Publish both games
+    name: Publish current game
     permissions:
       pages: write
       id-token: write

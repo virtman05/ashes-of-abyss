@@ -14939,7 +14939,8 @@ mod snare_star_tests {
             .with_q_skill(QSkill::MoonThread)
             .with_mage(true)
             .with_mini(true);
-        d.target_hp = 1_000; // isolate the combo from phase-transition timing
+        let start_hp = d.enemy_hp_max();
+        d.target_hp = start_hp;
 
         // X: a real Crossbow release, then a confirmed contact.
         d.input(Keys { light: true, ..Default::default() });
@@ -14948,7 +14949,7 @@ mod snare_star_tests {
         assert_eq!(d.released_shot.take(), Some(Shot::Normal));
         d.ranged_hit = Some((Shot::Normal, 1.0));
         d.tick(0.01, 4.0, 1.0);
-        assert!(d.target_hp < 1_000);
+        assert!(d.target_hp < start_hp);
 
         // Ash Eater commits its visible seal. Q interrupts the real cast;
         // the confirmed linked hit creates the mark used by the final E.

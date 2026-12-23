@@ -1096,7 +1096,8 @@ pub(super) fn update_view(
             (
                 duel.target,
                 Move::AreaWindup,
-                enemy,
+                duel.bastion_anchor
+                    .map_or(enemy, |[x, z]| Vec3::new(x, 0.0, z)),
                 duel.enemy_area_radius(),
                 ENEMY_AREA_CONTACT,
             )
@@ -1300,7 +1301,19 @@ pub(super) fn update_view(
                 duel.elite_phase(),
                 duel.mini_name()
             ),
+            Cue::EliteOpen | Cue::StalkerOpen if duel.bastion_stuck => {
+                "Щит застрял! Контратака Q / E / F".to_owned()
+            }
             Cue::EliteOpen | Cue::StalkerOpen => "Мини-босс открыт · контратакуй".to_owned(),
+            Cue::LungeWarning if duel.shield => {
+                "Щитоносец готовит рывок · вбок или точный C".to_owned()
+            }
+            Cue::LungeMiss if duel.shield => {
+                "Щитоносец промахнулся · готовься к повторному удару".to_owned()
+            }
+            Cue::AreaWindup if duel.shield && duel.bastion_anchor.is_some() => {
+                "Повторный удар по прежней позиции · выйди из круга".to_owned()
+            }
             Cue::AreaWindup if duel.shield => "Удар щитом · покинь опасную зону".to_owned(),
             _ => text,
         }

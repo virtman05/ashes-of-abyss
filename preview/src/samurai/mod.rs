@@ -507,7 +507,11 @@ fn update_duel(
                                 && ranged
                                 && back.length() > 3.2
                             {
-                                1.8
+                                if arena.duel.shield && arena.duel.elite_phase() == 3 {
+                                    2.4
+                                } else {
+                                    1.8
+                                }
                             } else {
                                 0.0
                             })
@@ -550,6 +554,8 @@ fn update_duel(
     let hp = [u16::from(arena.duel.player_hp), arena.duel.target_hp];
     arena.duel.target_bearing = (target.rotation * Vec3::Z).dot(-final_delta.normalize_or_zero());
     let mut reflected_hit = false;
+    let mut reflected_shot = false;
+    let mut released_actual = None;
     if ranged {
         // Projectile meshes travel along a fixed heading. Position updates use the same swept segment as hit detection.
         let mut hit_group = None;
@@ -651,6 +657,7 @@ fn update_duel(
         arena.duel.ranged_linked = hit_linked;
         arena.duel.ranged_followup = hit_followup;
         if let Some((pos, direction, magic)) = reflection {
+            reflected_shot = true;
             arena.shot_group = arena.shot_group.wrapping_add(1);
             let group = arena.shot_group;
             let entity = commands
@@ -701,7 +708,21 @@ fn update_duel(
         && action.elapsed < duel::HEAVY_CONTACT
         && action.elapsed + dt >= duel::HEAVY_CONTACT;
     let effect_radius = arena.duel.heavy_radius();
+    let incoming = arena.duel.ranged_hit.map(|(shot, _)| shot);
+    let missed = arena.duel.ranged_missed;
     let mut cue = arena.duel.tick(dt, final_delta.length(), facing);
+    if arena.duel.bastion_impact {
+        if let Some([x, z]) = arena.duel.bastion_anchor {
+            effects::area_burst(
+                &mut commands,
+                &effects,
+                Vec3::new(x, 0.06, z),
+                arena.duel.enemy_area_radius(),
+                false,
+            );
+            web::duel_sound("heavy-impact");
+        }
+    }
     if arena.duel.ultimate_impacts != 0 {
         let class = arena.duel.class;
         let center = if matches!(class, FighterClass::Archer | FighterClass::Mage) {
@@ -731,6 +752,7 @@ fn update_duel(
         web::duel_sound(match arena.duel.class {
             FighterClass::Samurai => "ultimate-sword-hit",
             FighterClass::Barbarian => "ultimate-quake-hit",
+            FighterClass::Archer if arena.duel.ultimate_impacts & 8 != 0 => "arrow-rain-final",
             FighterClass::Archer => "ultimate-arrows-hit",
             FighterClass::Mage => "ultimate-star-hit",
         });
@@ -791,6 +813,7 @@ fn update_duel(
                 release.release.map(|o| o.position)
             };
             if let Some(pos) = origin {
+                released_actual = Some(shot);
                 let direction = if archer {
                     // The visual nock and the target may have moved during drawing.
                     // Aim at the current target only at release; once flying, the arrow is unchanged.
@@ -883,7 +906,15 @@ fn update_duel(
                         true,
                     );
                 }
-                web::duel_sound(if magician { "magic" } else { "arrow" });
+                web::duel_sound(if magician {
+                    "magic"
+                } else {
+                    match shot {
+                        Shot::Normal => "arrow",
+                        Shot::Pierce => "arrow-pierce",
+                        Shot::Volley => "arrow-volley",
+                    }
+                });
                 info!(
                     "{} released {:?} ({})",
                     if magician { "Mage" } else { "Eirin" },
@@ -944,7 +975,8 @@ fn update_duel(
             } else {
                 "slash"
             }),
-            Move::Dodge | Move::Backstep => web::duel_sound("dodge"),
+            Move::Dodge => web::duel_sound("dodge"),
+            Move::Backstep => web::duel_sound("backstep"),
             Move::Dash => web::duel_sound("dash"),
             Move::Heavy => web::duel_sound(if magician { "magic" } else { "sweep" }),
             _ => {}
@@ -1013,6 +1045,36 @@ fn update_duel(
             });
         }
     }
+    if web::duel_telemetry_enabled() {
+        let d = &arena.duel;
+        let [ax, az] = d.bastion_anchor.unwrap_or([f32::NAN; 2]);
+        web::duel_telemetry(
+            d.combat_time,
+            d.elite_phase(),
+            d.player_hp,
+            d.target_hp,
+            player.translation.x,
+            player.translation.z,
+            target.translation.x,
+            target.translation.z,
+            d.stamina,
+            &format!("{:?}", d.player.pose),
+            &format!("{:?}", d.target.pose),
+            &cue.map(|c| format!("{c:?}")).unwrap_or_default(),
+            &incoming.map(|s| format!("{s:?}")).unwrap_or_default(),
+            missed,
+            reflected_shot,
+            reflected_hit,
+            &released_actual
+                .map(|s| format!("{s:?}"))
+                .unwrap_or_default(),
+            d.ultimate_impacts,
+            d.periodic_damage,
+            ax,
+            az,
+            d.bastion_stuck,
+        );
+    }
     if let Some(cue) = cue {
         match cue {
             Cue::Parry | Cue::Block(_) | Cue::ShieldBlock | Cue::ShieldBreak => {
@@ -1024,7 +1086,11 @@ fn update_duel(
             Cue::NovaWarning => web::duel_sound("queen-nova"),
             Cue::CleaveWarning => web::duel_sound("king-cleave"),
             Cue::CastInterrupted => web::duel_sound("parry"),
+            Cue::AreaWindup if arena.duel.bastion_anchor.is_some() => {
+                web::duel_sound("bastion-followup")
+            }
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
+            Cue::Miss => web::duel_sound("miss"),
             Cue::LungeWarning | Cue::ElitePhase => web::duel_sound("lunge-warning"),
             Cue::Win => web::duel_sound("victory"),
             Cue::Loss => web::duel_sound("defeat"),

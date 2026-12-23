@@ -867,6 +867,12 @@ pub struct Duel {
     pub hazard_distance: f32,
     pub player_location: [f32; 2],
     pub target_location: [f32; 2],
+    // Bastion remembers the location at the beginning of his charge.
+    pub bastion_anchor: Option<[f32; 2]>,
+    pub bastion_stuck: bool,
+    pub bastion_impact: bool,
+    backstep_origin: [f32; 2],
+    bastion_counter_left: f32,
     pub ultimate_available: bool,
     pub ultimate_requested: bool,
     pub ultimate_used: bool,
@@ -967,6 +973,11 @@ impl Default for Duel {
             hazard_distance: f32::INFINITY,
             player_location: [0.0; 2],
             target_location: [0.0; 2],
+            bastion_anchor: None,
+            bastion_stuck: false,
+            bastion_impact: false,
+            backstep_origin: [0.0; 2],
+            bastion_counter_left: 0.0,
             ultimate_available: true,
             ultimate_requested: false,
             ultimate_used: false,
@@ -1089,7 +1100,13 @@ impl Duel {
         }
     }
     pub fn enemy_area_radius(&self) -> f32 {
-        if self.boss && self.boss_phase >= 2 {
+        if self.bastion_anchor.is_some() && self.target.pose == Move::AreaWindup {
+            if self.boss_phase == 3 {
+                2.0
+            } else {
+                1.65
+            }
+        } else if self.boss && self.boss_phase >= 2 {
             if self.boss_phase == 3 {
                 4.6
             } else {
@@ -1209,7 +1226,7 @@ impl Duel {
             if self.mage {
                 [MeteorRain, Nova, Cast]
             } else if self.shield {
-                [Guard, Cleave, Lunge]
+                [Lunge, Guard, Cleave]
             } else if self.stalker {
                 [Lunge, Cleave, CloseSlash(1)]
             } else if self.elite {
@@ -1224,7 +1241,11 @@ impl Duel {
                 [Cast, Nova, Cast]
             }
         } else if self.shield {
-            [Guard, if late { Cleave } else { Windup }, AreaWindup]
+            if late {
+                [Guard, Lunge, Cleave]
+            } else {
+                [Guard, Windup, AreaWindup]
+            }
         } else if self.stalker {
             [Lunge, CloseSlash(1), Lunge]
         } else if self.elite {
@@ -1252,7 +1273,11 @@ impl Duel {
             Cleave => (Cleave, Cue::CleaveWarning, 3.2),
             Windup => (Windup, Cue::Windup, 1.9),
             AreaWindup => (AreaWindup, Cue::AreaWindup, 2.25),
-            Lunge => (Lunge, Cue::LungeWarning, 3.3),
+            Lunge => (
+                Lunge,
+                Cue::LungeWarning,
+                if self.shield { 4.0 } else { 3.3 },
+            ),
             _ => (CloseSlash(1), Cue::CloseWarning(1), 1.73),
         }
     }
@@ -1846,6 +1871,7 @@ impl Duel {
             _ => 1.40,
         };
         match self.target.pose {
+            Move::AreaWindup if self.bastion_anchor.is_some() => 1.0,
             Move::Windup | Move::AreaWindup | Move::Cleave | Move::Lunge | Move::CloseSlash(_) => {
                 rate
             }
@@ -2064,6 +2090,11 @@ impl Duel {
         if self.class != FighterClass::Archer {
             return 0;
         }
+        // A genuine well-timed backstep earns a single enhanced volley, not a buff on C press.
+        if matches!(cue, Cue::Arrow(Shot::Volley, _)) && self.bastion_counter_left > 0.0 {
+            self.bastion_counter_left = 0.0;
+            return 22;
+        }
         match cue {
             Cue::Arrow(Shot::Normal, _) => {
                 self.archer_focus_hits = (self.archer_focus_hits + 1).min(2);
@@ -2182,6 +2213,9 @@ impl Duel {
         if self.telekinetic_guard() {
             return "Телекинез · Q прерывает заклинание".into();
         }
+        if self.bastion_counter_left > 0.0 {
+            return format!("Контратака · E +22 · {:.1} с", self.bastion_counter_left);
+        }
         if self.archer_mark_left > 0.0 {
             return format!("Метка · {:.0} с · E +18", self.archer_mark_left.ceil());
         }
@@ -2220,6 +2254,9 @@ impl Duel {
 
     fn begin_action(&mut self, pose: Move, linked: bool) {
         let previous = self.player.pose;
+        if pose == Move::Backstep {
+            self.backstep_origin = self.player_location;
+        }
         self.player = Action::new(pose);
         self.player.linked = linked;
         self.player.archery = self.class == FighterClass::Archer;
@@ -2529,6 +2566,8 @@ impl Duel {
             }
             self.target = Action::new(Move::Open);
             self.target_wait = 0.50;
+            self.bastion_anchor = None;
+            self.bastion_stuck = false;
             self.target_missed = false;
             return Some(Cue::ElitePhase);
         }
@@ -2643,6 +2682,7 @@ impl Duel {
     pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
         self.meteor_impacts = 0;
         self.ultimate_impacts = 0;
+        self.bastion_impact = false;
         self.crit_flash = (self.crit_flash - dt).max(0.0);
         if self.target.pose != Move::MeteorRain {
             self.clear_meteors();
@@ -2663,6 +2703,7 @@ impl Duel {
             self.archer_focus_hits = 0;
         }
         self.archer_mark_left = (self.archer_mark_left - dt).max(0.0);
+        self.bastion_counter_left = (self.bastion_counter_left - dt).max(0.0);
         self.flow_left = (self.flow_left - dt).max(0.0);
         if self.flow_left == 0.0 {
             self.flow_count = 0;
@@ -2996,6 +3037,7 @@ impl Duel {
             )
             && self.target.contact_at(attack_contact)
         {
+            self.bastion_impact = area && self.bastion_anchor.is_some();
             let reach = if cleave {
                 f32::INFINITY
             } else if nova {
@@ -3013,7 +3055,11 @@ impl Duel {
             };
             let bearing = self.target_bearing.clamp(-1.0, 1.0);
             let across = distance * (1.0 - bearing * bearing).sqrt();
-            let hit_distance = if spell {
+            let hit_distance = if area {
+                self.bastion_anchor.map_or(distance, |[x, z]| {
+                    (self.player_location[0] - x).hypot(self.player_location[1] - z)
+                })
+            } else if spell {
                 self.hazard_distance
             } else {
                 distance
@@ -3031,6 +3077,10 @@ impl Duel {
                     || self.player.pose == Move::Dodge
                         && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
                 {
+                    if lunge && self.mini && self.shield && self.precise_backstep() {
+                        self.bastion_counter_left = 4.0;
+                        self.heavy_left = (self.heavy_left - 3.0).max(0.0);
+                    }
                     // Invulnerability defeats this hit, not the next swing.
                     // Geometric escapes and parries still end the close chain.
                     self.target_missed = (self.stalker || self.elite || self.mini) && close != 1;
@@ -3195,7 +3245,27 @@ impl Duel {
                 }
             } else if lunge || close != 0 {
                 self.target_missed = true;
-                outcome = Some(Cue::LungeMiss);
+                // If the leap put the original hold position inside the strike
+                // but an actual precisely-timed C moved Eirin clear, count it.
+                let [x, z] = self.backstep_origin;
+                let [tx, tz] = self.target_location;
+                if lunge
+                    && self.mini
+                    && self.shield
+                    && self.precise_backstep()
+                    && bearing > 0.0
+                    && across <= 0.56
+                    && (x - tx).hypot(z - tz) <= 1.72
+                {
+                    self.bastion_counter_left = 4.0;
+                    self.heavy_left = (self.heavy_left - 3.0).max(0.0);
+                    self.archer_defensive_gear();
+                    self.boss_defense();
+                    self.talent_dodge();
+                    outcome = Some(Cue::DodgeAvoided);
+                } else {
+                    outcome = Some(Cue::LungeMiss);
+                }
             } else if spell {
                 outcome = Some(Cue::CastMiss);
             } else if area || nova || cleave {
@@ -3218,7 +3288,12 @@ impl Duel {
                 self.queued_link = None;
                 self.player = Action::new(next);
             }
-            if !self.target.free() && self.target.elapsed >= self.target.duration() {
+            let target_duration = if self.bastion_stuck && self.target.pose == Move::Open {
+                2.8
+            } else {
+                self.target.duration()
+            };
+            if !self.target.free() && self.target.elapsed >= target_duration {
                 if matches!(self.target.pose, Move::Windup | Move::AreaWindup) {
                     self.target_wait = if self.elite_phase_two { 0.60 } else { 0.88 };
                 }
@@ -3236,7 +3311,23 @@ impl Duel {
                 if state == Move::Guard {
                     self.target_wait = 0.26;
                 }
-                let next = if (self.queen && self.boss_phase >= 2
+                let next = if self.mini
+                    && self.shield
+                    && self.boss_phase >= 2
+                    && state == Move::Lunge
+                    && self.bastion_anchor.is_some()
+                {
+                    outcome.get_or_insert(Cue::AreaWindup);
+                    Move::AreaWindup
+                } else if self.mini
+                    && self.shield
+                    && state == Move::AreaWindup
+                    && self.bastion_anchor.take().is_some()
+                {
+                    self.bastion_stuck = self.boss_phase == 3;
+                    outcome.get_or_insert(Cue::EliteOpen);
+                    Move::Open
+                } else if (self.queen && self.boss_phase >= 2
                     || self.mini && self.mage && self.elite_phase_two)
                     && state == Move::Cast
                 {
@@ -3325,6 +3416,9 @@ impl Duel {
                 } else {
                     Move::Idle
                 };
+                if state == Move::Open {
+                    self.bastion_stuck = false;
+                }
                 self.target_missed = false;
                 self.target = Action::new(next);
             }
@@ -3334,6 +3428,9 @@ impl Duel {
                     self.elite_pattern = (self.elite_pattern + 1) % 3;
                     self.target_missed = false;
                     self.target = Action::new(pose);
+                    if self.shield && pose == Move::Lunge && self.boss_phase >= 2 {
+                        self.bastion_anchor = Some(self.player_location);
+                    }
                     if pose == Move::MeteorRain {
                         self.clear_meteors();
                         self.meteor_centers[0] = Some(self.player_location);
@@ -6806,5 +6903,94 @@ mod new_boss_hazard_tests {
             d.tick(0.01, 1.5, 1.0);
             assert_eq!(d.target.pose, Move::Cleave);
         }
+    }
+}
+
+#[cfg(test)]
+mod bastion_phase_tests {
+    use super::*;
+    fn bastion(phase: &str) -> Duel {
+        Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_shield(true)
+            .with_mini(true)
+            .with_practice_phase(phase)
+    }
+
+    #[test]
+    fn charge_locks_old_position_and_its_followup_has_exact_radius() {
+        let mut d = bastion("2");
+        d.elite_pattern = 1;
+        d.target_wait = 0.0;
+        d.player_location = [2.0, 3.0];
+        d.tick(0.01, 3.0, 1.0);
+        assert_eq!(d.target.pose, Move::Lunge);
+        assert_eq!(d.bastion_anchor, Some([2.0, 3.0]));
+        d.player_location = [4.0, 3.0];
+        d.target.elapsed = d.target.duration();
+        d.target.contact_done = true;
+        d.tick(0.01, 4.0, 1.0);
+        assert_eq!(d.target.pose, Move::AreaWindup);
+        assert_eq!(d.bastion_anchor, Some([2.0, 3.0]));
+        assert_eq!(d.enemy_action_rate(), 1.0);
+        let hp = d.player_hp;
+        d.player_location = [3.66, 3.0];
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        d.tick(0.02, 0.1, 1.0);
+        assert!(d.bastion_impact);
+        assert_eq!(
+            d.player_hp, hp,
+            "standing outside old mark is safe even if near boss"
+        );
+        d.target.contact_done = false;
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        d.player_location = [3.64, 3.0];
+        d.tick(0.02, 6.0, 1.0);
+        assert!(
+            d.player_hp < hp,
+            "inside old mark is hit even far from boss"
+        );
+    }
+
+    #[test]
+    fn precise_backstep_earns_one_volley_after_real_threat() {
+        let mut d = bastion("2");
+        d.target = Action::new(Move::Lunge);
+        d.target.elapsed = LUNGE_CONTACT - 0.02;
+        d.bastion_anchor = Some([0., 0.]);
+        d.player = Action::new(Move::Backstep);
+        d.player.elapsed = 0.15;
+        d.heavy_left = 5.;
+        let hp = d.player_hp;
+        assert_eq!(d.tick(0.02, 1.5, 1.0), Some(Cue::DodgeAvoided));
+        assert_eq!(d.player_hp, hp);
+        assert!(d.heavy_left < 2.1);
+        assert_eq!(d.archer_combo_hit(Cue::Arrow(Shot::Volley, 14), false), 22);
+        assert_eq!(d.archer_combo_hit(Cue::Arrow(Shot::Volley, 14), false), 0);
+        let mut d = bastion("2");
+        d.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        assert_eq!(d.bastion_counter_left, 0.);
+    }
+
+    #[test]
+    fn final_shield_impact_has_finite_recovery_without_requiring_ultimate() {
+        let mut d = bastion("3").with_ultimate_available(false);
+        d.target = Action::new(Move::AreaWindup);
+        d.target.elapsed = d.target.duration();
+        d.target.contact_done = true;
+        d.bastion_anchor = Some([0., 0.]);
+        d.tick(0.01, 4.0, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+        assert!(d.bastion_stuck && d.bastion_anchor.is_none());
+        d.target.elapsed = 2.70;
+        d.tick(0.01, 4.0, 1.0);
+        assert!(d.bastion_stuck && d.boss_open());
+        d.target.elapsed = 2.80;
+        d.tick(0.01, 4.0, 1.0);
+        assert!(!d.bastion_stuck);
+        assert!(!d.boss_open());
     }
 }

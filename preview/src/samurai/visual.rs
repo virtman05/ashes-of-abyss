@@ -921,9 +921,11 @@ pub(super) fn animate(
         // skin displacement still shows any received hit (emphasize_pose).
         let knife_contact =
             guard_contact.is_some_and(|t| ((t - 0.19)..=(t + 0.09)).contains(&action.elapsed));
+        let stuck_bastion =
+            actor.actor == Actor::Target && arena.duel.bastion_stuck && action.pose == Move::Open;
         let committed_boss = actor.actor == Actor::Target
             && (arena.duel.boss || arena.duel.mini)
-            && (guard_contact.is_some() || action.pose.is_cast());
+            && (guard_contact.is_some() || action.pose.is_cast() || stuck_bastion);
         let flinch =
             arena.flinches[actor.actor.index()].filter(|_| !knife_contact && !committed_boss);
         let pose = if flinch.is_some() {
@@ -944,6 +946,7 @@ pub(super) fn animate(
                 && !arena.duel.stalker
                 && !arena.duel.mage;
         let authored = match pose {
+            Move::Open if stuck_bastion => Some("AxeSlam"),
             Move::Ultimate(class) => Some(match class {
                 super::duel::FighterClass::Samurai => "UltimateMoon",
                 super::duel::FighterClass::Barbarian => "UltimateQuake",
@@ -1037,7 +1040,9 @@ pub(super) fn animate(
                     ],
                 )
             };
-            let phase = if let Some(hit) = flinch {
+            let phase = if stuck_bastion {
+                sample(t, &[(0.0, 0.60), (0.25, 0.64), (2.10, 0.64), (2.80, 0.999)])
+            } else if let Some(hit) = flinch {
                 sample(
                     hit.elapsed,
                     &[

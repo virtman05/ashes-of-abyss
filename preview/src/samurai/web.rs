@@ -187,6 +187,12 @@ export function duel_sound(event) {
             tone(t,0.23,0.13,620,410,'triangle',0.025);tone(t+0.14,0.30,0.10,830,550,'sine',0.035);break;
         case 'magic': tone(t,0.22,0.16,550,170,'sine',0.02);grit(t+0.035,0.18,0.19,1800,680,1.3,0.035);break;
         case 'arrow': grit(t,0.12,0.28,2700,620,0.95,0.004); tone(t,0.09,0.12,290,140,'triangle'); break;
+        case 'arrow-pierce': grit(t,.26,.34,1600,390,1.3,.008); tone(t,.21,.15,175,580,'triangle'); break;
+        case 'arrow-volley': grit(t,.16,.22,3100,740,1.1,.008); tone(t,.15,.075,440,660,'triangle'); tone(t+.035,.12,.055,660,880); break;
+        case 'arrow-rain-final': grit(t,.35,.30,1800,120,1.7,.008); tone(t,.42,.18,360,90,'triangle'); tone(t,.2,.08,880,440); break;
+        case 'bastion-followup': grit(t,.40,.22,240,1000,1.6,.035); tone(t,.35,.17,95,170,'triangle'); break;
+        case 'backstep': grit(t,.13,.20,1800,290,1.2,.009); tone(t,.13,.08,230,110,'triangle'); break;
+        case 'miss': grit(t,.085,.075,1500,650,.9,.008); break;
         case 'link': tone(t,0.12,0.08,660,990,'triangle',0.009); break;
         case 'axe-slash': grit(t,0.26,0.32,720,170,1.3,0.035); tone(t+0.12,0.14,0.10,125,70,'triangle'); break;
         case 'slash':
@@ -233,7 +239,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.className = touch ? 'is-touch' : 'is-desktop';
     panel.innerHTML = `
       <span id="ashes-duel-status" role="status" class="duel-sr-only"></span>
-      <span class="duel-version">ALPHA 0.62</span>
+      <span class="duel-version">ALPHA 0.62.1</span>
       <span id="ashes-duel-gear"></span>
       <span id="ashes-duel-technique"></span>
       <div class="duel-vigor"><label for="ashes-duel-stamina">Выносливость</label>
@@ -454,6 +460,11 @@ export function duel_ultimate_hud(state) {
     ui.ultimateButton.title=ui.ultimateName+' · '+label;
     ui.ultimateButton.setAttribute('aria-description', label);
 }
+// Explicitly opt-in, read-only browser diagnostic stream. No game state is writable.
+export function duel_telemetry_enabled() { return window.__ashesTelemetry === true; }
+export function duel_telemetry(t,phase,playerHp,enemyHp,px,pz,ex,ez,stamina,playerPose,enemyPose,cue,incoming,miss,reflected,returnedHit,released,ultimateBits,periodic,anchorX,anchorZ,stuck) {
+    window.dispatchEvent(new CustomEvent("ashes-combat-telemetry",{detail:{t,phase,playerHp,enemyHp,px,pz,ex,ez,stamina,playerPose,enemyPose,cue,incoming,miss,reflected,returnedHit,released,ultimateBits,periodic,anchorX:Number.isFinite(anchorX)?anchorX:null,anchorZ:Number.isFinite(anchorZ)?anchorZ:null,stuck}}));
+}
 export function duel_move_x() { return stickX; }
 export function duel_move_y() { return stickY; }
 export function duel_read_controls() { const bits = down | presses; presses = 0; return bits; }
@@ -494,6 +505,32 @@ extern "C" {
         rage: u8,
         defense: f32,
         mana: f32,
+    );
+    pub fn duel_telemetry_enabled() -> bool;
+    #[allow(clippy::too_many_arguments)]
+    pub fn duel_telemetry(
+        t: f32,
+        phase: u8,
+        player_hp: u8,
+        enemy_hp: u16,
+        px: f32,
+        pz: f32,
+        ex: f32,
+        ez: f32,
+        stamina: f32,
+        player_pose: &str,
+        enemy_pose: &str,
+        cue: &str,
+        incoming: &str,
+        miss: bool,
+        reflected: bool,
+        returned_hit: bool,
+        released: &str,
+        ultimate_bits: u8,
+        periodic: u8,
+        anchor_x: f32,
+        anchor_z: f32,
+        stuck: bool,
     );
     pub fn duel_read_controls() -> u32;
     pub fn duel_move_x() -> f32;
@@ -549,6 +586,37 @@ pub fn duel_hud(_: f32, _: f32, _: f32, _: f32, _: u8, _: f32, _: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_controls(_: &str, _: &str) -> bool {
     false
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_telemetry_enabled() -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub fn duel_telemetry(
+    _: f32,
+    _: u8,
+    _: u8,
+    _: u16,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: &str,
+    _: &str,
+    _: &str,
+    _: &str,
+    _: bool,
+    _: bool,
+    _: bool,
+    _: &str,
+    _: u8,
+    _: u8,
+    _: f32,
+    _: f32,
+    _: bool,
+) {
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_move_x() -> f32 {

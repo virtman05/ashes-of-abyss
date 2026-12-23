@@ -8,7 +8,11 @@ const url=process.env.VISUAL_URL||'http://127.0.0.1:8293/preview/',out=process.e
   const mobile=w<1000,c=await b.newContext({viewport:{width:w,height:h},isMobile:mobile,hasTouch:mobile,deviceScaleFactor:1}),p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(String(e)));
   await p.goto(url);await p.locator('#camp-equipment').click();await p.locator('#class-'+fighter).click();await p.evaluate(k=>{const r=JSON.parse(localStorage.getItem(k));r.path=['north-gate'];r.inventory=['seal','mirror'];r.equipped='seal';r.dust=0;localStorage.setItem(k,JSON.stringify(r));},save);await p.reload();await p.locator('#camp-equipment').click();
   const saved=()=>p.evaluate(k=>localStorage.getItem(k),save),original=await saved(),figure=p.locator('#doll-figure'),svg=figure.locator('svg');
-  await svg.scrollIntoViewIfNeeded();const point=await svg.evaluate(e=>{const p=new DOMPoint(9,170).matrixTransform(e.getScreenCTM());return {x:p.x,y:p.y,hit:document.elementFromPoint(p.x,p.y)?.closest('[data-doll-slot]')?.dataset.dollSlot}});assert.equal(point.hit,'weapon');if(mobile)await p.touchscreen.tap(point.x,point.y);else await p.mouse.click(point.x,point.y);
+  await svg.scrollIntoViewIfNeeded();const readPoint=()=>svg.evaluate(e=>{const p=new DOMPoint(9,170).matrixTransform(e.getScreenCTM());return {x:p.x,y:p.y,hit:document.elementFromPoint(p.x,p.y)?.closest('[data-doll-slot]')?.dataset.dollSlot}});let point=await readPoint();
+  // In landscape the fixed confirmation bar may cover the lower part of
+  // the SVG. Scroll the actual point into the visible region before tapping.
+  if(point.hit!=='weapon'){await p.evaluate(y=>window.scrollBy(0,y-innerHeight*.42),point.y);point=await readPoint();}
+  assert.equal(point.hit,'weapon');if(mobile)await p.touchscreen.tap(point.x,point.y);else await p.mouse.click(point.x,point.y);
   assert.equal(await p.locator('#equipment-choice-title').textContent(),'Оружие · выбор');
   const visible=selector=>figure.locator(selector).evaluate(el=>getComputedStyle(el).display!=='none');
   if(fighter==='mage')assert(await visible('.mage-hood'));if(fighter!=='archer'){assert(await visible('.'+base));assert(!(await visible('.'+alt)));}

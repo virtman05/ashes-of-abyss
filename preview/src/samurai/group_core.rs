@@ -2976,6 +2976,65 @@ mod tests {
     }
 
     #[test]
+    fn oath_mage_real_q_flight_charges_e_radius_and_two_contacts() {
+        let mut g = mage_fixture();
+        g.player.talents = Talents::from_query("32768");
+        g.enemies[0].position = [0., -3.];
+        assert_eq!(marked_shot(&mut g, Shot::Pierce, P).0, 0);
+        assert!(g.player.talent_combo_left > 0.);
+        assert!((g.player.heavy_radius() - 4.1).abs() < 0.001);
+        assert_eq!(g.player.mana_cost_e(), 30.);
+        for _ in 0..15 {
+            if g.player.player.free() {
+                break;
+            }
+            idle(&mut g, 1);
+        }
+        assert!(g.player.player.free());
+        g.grace = HANDOFF_GRACE;
+        let positions = [[0., -1.3], [0., 2.6]];
+        for i in 0..20 {
+            for (e, p) in g.enemies.iter_mut().zip(positions) {
+                e.position = p;
+            }
+            let frame = g.step(
+                DT,
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            if let Some((_, radius)) = frame.spell_impact {
+                assert!((radius - 4.1).abs() < 0.001);
+                assert!(frame.spell_hits.iter().all(|&x| x > 0));
+                assert_eq!(g.player.talent_combo_left, 0.);
+                assert_eq!(g.player.mana_cost_e(), 42.);
+                return;
+            }
+        }
+        panic!("no actual charged E");
+    }
+
+    #[test]
+    fn oath_mark_cooldown_is_target_local_and_real_swept_hit() {
+        let mut g = archer_mark_fixture();
+        g.player.talents = Talents::from_query("16384");
+        g.player.dash_left = 6.;
+        let mut other = g.clone();
+        let start = g.player.combat_time;
+        assert_eq!(marked_shot(&mut g, Shot::Volley, P).0, 0);
+        let elapsed = g.player.combat_time - start;
+        assert!((g.player.dash_left - (6. - elapsed - 2.5)).abs() < 0.001);
+        assert!(g.enemies[0].marks.archer_left == 0.);
+        let start = other.player.combat_time;
+        assert_eq!(marked_shot(&mut other, Shot::Volley, [4., -2.]), (1, 14));
+        assert!((other.player.dash_left - (6. - (other.player.combat_time - start))).abs() < 0.001);
+        assert!(other.enemies[0].marks.archer_left > 0.);
+    }
+
+    #[test]
     fn actual_archer_group_q_marks_a_not_b_and_e_consumes_only_struck_mark() {
         let mut g = archer_mark_fixture();
         let mut other = g.clone();

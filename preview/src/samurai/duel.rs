@@ -940,17 +940,14 @@ impl Rune {
 pub struct Talents(u16);
 impl Talents {
     pub fn from_query(query: &str) -> Self {
-        let mask = query
-            .parse::<u16>()
-            .ok()
-            .filter(|n| *n <= 16383)
-            .unwrap_or(0);
+        let mask = query.parse::<u16>().unwrap_or(0);
         let mut valid = 0u16;
-        for i in 0..14 {
+        for i in 0..16 {
             if mask & (1 << i) != 0
                 && valid.count_ones() < 10
                 && !(i == 8 && valid & (1 << 6) != 0)
-                && (i % 2 == 0 || valid & (1 << (i - 1)) != 0)
+                && !(i == 15 && valid & (1 << 14) != 0)
+                && (i >= 14 || i % 2 == 0 || valid & (1 << (i - 1)) != 0)
             {
                 valid |= 1 << i;
             }
@@ -2556,9 +2553,19 @@ impl Duel {
             && self.player.can_defensive_cancel()
             && match self.class {
                 FighterClass::Samurai | FighterClass::Barbarian => self.stamina >= 12.0,
-                FighterClass::Mage => self.mana >= 20.0,
+                FighterClass::Mage => self.mana >= self.mana_cost_ward(),
                 FighterClass::Archer => true,
             }
+    }
+
+    fn defense_recharge(&self) -> f32 {
+        match self.class {
+            FighterClass::Samurai if self.talents.has(15) => PARRY_RECHARGE + 0.55,
+            FighterClass::Archer if self.talents.has(14) => 6.0,
+            FighterClass::Archer => 4.0,
+            FighterClass::Mage => 5.0,
+            _ => PARRY_RECHARGE,
+        }
     }
 
     pub fn dodge_cost(&self) -> f32 {
@@ -2575,6 +2582,15 @@ impl Duel {
             }
             + if self.cards.has(Cards::SHELL) {
                 4.0
+            } else {
+                0.0
+            }
+            + if self.talents.has(14) {
+                match self.class {
+                    FighterClass::Samurai => 8.0,
+                    FighterClass::Barbarian => 10.0,
+                    _ => 0.0,
+                }
             } else {
                 0.0
             }
@@ -2613,10 +2629,15 @@ impl Duel {
             }
     }
     pub fn shot_range(&self) -> f32 {
-        match self.weapon {
+        let base = match self.weapon {
             Weapon::Longbow => 9.0,
             Weapon::RuneStaff => 8.0,
             _ => 7.0,
+        };
+        base - if self.class == FighterClass::Archer && self.talents.has(15) {
+            1.5
+        } else {
+            0.0
         }
     }
     fn shot_damage(&self, shot: Shot) -> u8 {
@@ -2659,7 +2680,16 @@ impl Duel {
                 && self.talent_combo_left > 0.0
                 || self.class == FighterClass::Barbarian && self.rage_surge);
         radius
-            + if expanded { 0.8 } else { 0.0 }
+            + if self.class == FighterClass::Mage
+                && self.talents.has(15)
+                && self.talent_combo_left > 0.0
+            {
+                0.9 // replaces the ordinary +0.8 expansion, not additive
+            } else if expanded {
+                0.8
+            } else {
+                0.0
+            }
             + if self.gear == Gear::Mirror && self.relic_ready {
                 0.8
             } else {
@@ -3184,10 +3214,37 @@ impl Duel {
     }
 
     pub fn mana_cost_q(&self) -> f32 {
-        if self.class == FighterClass::Mage && self.talent_guard_left > 0.0 {
+        let base = if self.class == FighterClass::Mage && self.talent_guard_left > 0.0 {
             10.0
         } else {
             30.0
+        };
+        base + if self.class == FighterClass::Mage && self.talents.has(14) {
+            10.0
+        } else {
+            0.0
+        }
+    }
+
+    pub fn mana_cost_ward(&self) -> f32 {
+        if self.class != FighterClass::Mage {
+            return 20.0;
+        }
+        if self.talents.has(14) {
+            10.0
+        } else if self.talents.has(15) {
+            30.0
+        } else {
+            20.0
+        }
+    }
+
+    pub fn mana_cost_e(&self) -> f32 {
+        if self.class == FighterClass::Mage && self.talents.has(15) && self.talent_combo_left > 0.0
+        {
+            30.0
+        } else {
+            42.0
         }
     }
 
@@ -3222,7 +3279,7 @@ impl Duel {
                 }
             }
             FighterClass::Mage => {
-                if q && self.talents.has(2) {
+                if q && (self.talents.has(2) || self.talents.has(15)) {
                     self.talent_combo_left = 4.0;
                 }
                 if e && self.talent_combo_left > 0.0 {
@@ -3249,6 +3306,8 @@ impl Duel {
         if self.talent_combo_left > 0.0 {
             return if self.class == FighterClass::Barbarian {
                 "Пробой щита Q"
+            } else if self.class == FighterClass::Mage && self.talents.has(15) {
+                "Печать разлома: E 30 маны"
             } else {
                 "Расширенное E"
             };
@@ -3257,6 +3316,7 @@ impl Duel {
             return match self.class {
                 FighterClass::Samurai => "Ответ клинка Q",
                 FighterClass::Barbarian => "Раскол: 45 ярости",
+                FighterClass::Mage if self.talents.has(14) => "Копьё: 20 маны",
                 FighterClass::Mage => "Копьё: 10 маны",
                 _ => "",
             };
@@ -3273,7 +3333,8 @@ impl Duel {
                     && (self.class != FighterClass::Mage || self.mana >= self.mana_cost_q())
             }
             Link::E => {
-                self.heavy_left <= 0.0 && (self.class != FighterClass::Mage || self.mana >= 42.0)
+                self.heavy_left <= 0.0
+                    && (self.class != FighterClass::Mage || self.mana >= self.mana_cost_e())
             }
         }
     }
@@ -3320,6 +3381,9 @@ impl Duel {
                 if self.talents.has(1) {
                     self.dash_left = (self.dash_left - 2.0).max(0.0);
                 }
+                if self.talents.has(14) {
+                    self.dash_left = (self.dash_left - 2.5).max(0.0);
+                }
                 18
             }
             _ => 0,
@@ -3365,6 +3429,16 @@ impl Duel {
     /// and the special Bastion escape keep their existing separate subsets.
     /// Caller consumes the enemy's contact token before calling once.
     fn apply_confirmed_evade(&mut self) {
+        if self.talents.has(15) {
+            match self.class {
+                FighterClass::Samurai => {
+                    self.dash_left = (self.dash_left - 1.5).max(0.0);
+                    self.heavy_left = (self.heavy_left - 1.5).max(0.0);
+                }
+                FighterClass::Barbarian => self.rage = (self.rage + 35).min(100),
+                _ => {}
+            }
+        }
         if self.gear == Gear::Mirror {
             self.relic_ready = true;
         }
@@ -3386,6 +3460,10 @@ impl Duel {
     /// One actual, frontal, correctly timed sword parry. Geometry and
     /// target recovery belong to the caller; only player rewards live here.
     fn apply_confirmed_samurai_parry(&mut self, boss_like: bool) {
+        if self.talents.has(14) {
+            self.dash_left = (self.dash_left - 2.0).max(0.0);
+            self.heavy_left = (self.heavy_left - 2.0).max(0.0);
+        }
         if self.technique == Technique::Riposte {
             self.riposte_left = 3.0;
         }
@@ -3400,7 +3478,14 @@ impl Duel {
     /// attacker's base damage, NG scaling and player's direct armor reduction.
     /// No target state or attack-token logic is accessed here.
     fn resolve_confirmed_barbarian_block(&mut self, direct: u8, boss_like: bool) -> Cue {
-        let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
+        let chip = if self.talents.has(14) {
+            20
+        } else if self.talents.has(15) {
+            50
+        } else {
+            35
+        };
+        let damage = ((u16::from(direct) * chip / 100) as u8).max(1);
         let damage = self.absorb_relic(self.typed_damage(damage, DamageKind::Physical));
         self.talent_guard();
         self.boss_defense_for(boss_like);
@@ -3682,7 +3767,7 @@ impl Duel {
             if pose == Move::Shoot(Shot::Volley) && self.gear == Gear::Mirror && self.relic_ready {
                 self.player.arrow_fan = 5;
             }
-            if self.talent_evade_left > 0.0 {
+            if self.talent_evade_left > 0.0 || self.talents.has(15) {
                 self.player.quick_draw = true;
                 self.talent_evade_left = 0.0;
             }
@@ -3734,22 +3819,23 @@ impl Duel {
                     self.stamina_delay = self.stamina_delay.max(0.35);
                     self.ultimate_requested = false;
                     self.begin_action(Move::Parry, false);
-                    self.parry_left = PARRY_RECHARGE;
+                    self.parry_left = self.defense_recharge();
                 }
                 FighterClass::Mage => {
-                    if self.mana < 20.0 {
+                    let cost = self.mana_cost_ward();
+                    if self.mana < cost {
                         self.signal(Cue::NoMana);
                         return;
                     }
-                    self.mana -= 20.0;
+                    self.mana -= cost;
                     self.ultimate_requested = false;
                     self.begin_action(Move::Parry, false);
-                    self.parry_left = 5.0;
+                    self.parry_left = self.defense_recharge();
                 }
                 FighterClass::Archer => {
                     self.ultimate_requested = false;
                     self.begin_action(Move::Backstep, false);
-                    self.parry_left = 4.0;
+                    self.parry_left = self.defense_recharge();
                 }
             }
             self.rage_surge = false;
@@ -3807,9 +3893,9 @@ impl Duel {
         }
         if self.class == FighterClass::Mage {
             let (action, cost) = if keys.heavy && self.heavy_left <= 0.0 {
-                (Move::Heavy, 42.0)
+                (Move::Heavy, self.mana_cost_e())
             } else if keys.parry && self.parry_left <= 0.0 {
-                (Move::Parry, 20.0)
+                (Move::Parry, self.mana_cost_ward())
             } else if keys.dash && self.dash_left <= 0.0 {
                 (Move::Shoot(Shot::Pierce), self.mana_cost_q())
             } else if keys.light {
@@ -3828,7 +3914,7 @@ impl Duel {
             self.begin_action(action, linked);
             match action {
                 Move::Heavy => self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 9.0 },
-                Move::Parry => self.parry_left = 5.0,
+                Move::Parry => self.parry_left = self.defense_recharge(),
                 Move::Shoot(Shot::Pierce) => {
                     self.dash_left =
                         self.q_card_cooldown(if self.gear == Gear::Ash { 8.5 } else { 7.0 })
@@ -3843,7 +3929,7 @@ impl Duel {
                 self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 8.0 };
             } else if keys.parry && self.parry_left <= 0.0 {
                 self.begin_action(Move::Backstep, linked);
-                self.parry_left = 4.0;
+                self.parry_left = self.defense_recharge();
             } else if keys.dash && self.dash_left <= 0.0 {
                 self.begin_action(Move::Shoot(Shot::Pierce), linked);
                 self.dash_left =
@@ -3872,7 +3958,7 @@ impl Duel {
             };
         } else if keys.parry && self.parry_left <= 0.0 {
             self.begin_action(Move::Parry, linked);
-            self.parry_left = PARRY_RECHARGE;
+            self.parry_left = self.defense_recharge();
         } else if keys.dash && self.dash_left <= 0.0 {
             self.begin_action(Move::Dash, linked);
             self.dash_left = self.q_card_cooldown(if self.gear == Gear::Ash {
@@ -8673,7 +8759,7 @@ mod talent_tree_tests {
         assert_eq!(Talents::from_query("2"), Talents::default());
         assert_eq!(Talents::from_query("8"), Talents::default());
         assert_eq!(Talents::from_query("32"), Talents::default());
-        assert_eq!(Talents::from_query("16384"), Talents::default());
+        assert_eq!(Talents::from_query("65536"), Talents::default());
         assert_eq!(Talents::from_query("bad"), Talents::default());
         assert_eq!(Talents::from_query("63").0, 63);
         assert_eq!(Talents::from_query("51").0, 51);
@@ -12408,5 +12494,199 @@ mod queen_alignment_tests {
             .unwrap()
             .get("queen_alignment")
             .is_none());
+    }
+}
+
+#[cfg(test)]
+mod class_oath_tests {
+    use super::*;
+    const A: u16 = 1 << 14;
+    const B: u16 = 1 << 15;
+    fn oath(class: FighterClass, mask: u16) -> Duel {
+        Duel::new(false)
+            .with_class(class)
+            .with_talents(Talents::from_query(&mask.to_string()))
+    }
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.02, "{a} vs {b}");
+    }
+
+    #[test]
+    fn old_masks_exact_and_oaths_exclusive_independent() {
+        for mask in 0u16..16384 {
+            let mut old = 0u16;
+            for i in 0..14 {
+                if mask & (1 << i) != 0
+                    && old.count_ones() < 10
+                    && !(i == 8 && old & (1 << 6) != 0)
+                    && (i % 2 == 0 || old & (1 << (i - 1)) != 0)
+                {
+                    old |= 1 << i;
+                }
+            }
+            assert_eq!(Talents::from_query(&mask.to_string()).0, old);
+        }
+        assert_eq!(Talents::from_query(&A.to_string()).0, A);
+        assert_eq!(Talents::from_query(&B.to_string()).0, B);
+        assert_eq!(Talents::from_query(&(A | B).to_string()).0, A);
+        assert_eq!(Talents::from_query("65536").0, 0);
+        assert_eq!(Talents::from_query("65535").0.count_ones(), 10);
+    }
+
+    fn actual_direct(
+        class: FighterClass,
+        mask: u16,
+        evade: bool,
+        distance: f32,
+    ) -> (Duel, Option<Cue>) {
+        let mut d = oath(class, mask);
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.36;
+        d.dash_left = 5.0;
+        d.heavy_left = 7.0;
+        d.input(Keys {
+            dodge: evade,
+            parry: !evade,
+            ..Default::default()
+        });
+        // No reward at input. Timing and actual geometry decide the contact.
+        near(d.dash_left, 5.0);
+        near(d.heavy_left, 7.0);
+        assert_eq!(d.rage, 0);
+        let hit = d.tick(0.22, distance, 1.0);
+        (d, hit)
+    }
+    #[test]
+    fn samurai_parry_or_evade_tradeoffs_require_actual_contact() {
+        let (parry, hit) = actual_direct(FighterClass::Samurai, A, false, 1.4);
+        assert_eq!(hit, Some(Cue::Parry));
+        near(parry.dash_left, 2.78);
+        near(parry.heavy_left, 4.78);
+        near(parry.dodge_cost(), 34.0);
+        let (miss, _) = actual_direct(FighterClass::Samurai, A, false, 5.);
+        near(miss.dash_left, 4.78);
+        near(miss.heavy_left, 6.78);
+        let (evade, hit) = actual_direct(FighterClass::Samurai, B, true, 1.4);
+        assert_eq!(hit, Some(Cue::DodgeAvoided));
+        near(evade.dash_left, 3.28);
+        near(evade.heavy_left, 5.28);
+        let (miss, _) = actual_direct(FighterClass::Samurai, B, true, 5.);
+        near(miss.dash_left, 4.78);
+        near(miss.heavy_left, 6.78);
+        let mut slow = oath(FighterClass::Samurai, B);
+        slow.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        near(slow.parry_left, 1.21);
+        near(slow.dodge_cost(), 26.);
+        let mut cancel = oath(FighterClass::Samurai, B);
+        cancel.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        cancel.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        near(cancel.parry_left, 1.21);
+    }
+    #[test]
+    fn barbarian_block_chip_and_real_evade_rage_tradeoffs() {
+        for (mask, expected_chip, roll) in [(0, 8, 26.), (A, 4, 36.), (B, 12, 26.)] {
+            let (d, hit) = actual_direct(FighterClass::Barbarian, mask, false, 1.4);
+            assert_eq!(hit, Some(Cue::Block(expected_chip)));
+            assert_eq!(d.player_hp, 120 - expected_chip);
+            near(d.dodge_cost(), roll);
+        }
+        let (d, cue) = actual_direct(FighterClass::Barbarian, B, true, 1.4);
+        assert_eq!(cue, Some(Cue::DodgeAvoided));
+        assert_eq!(d.rage, 35);
+        let (d, _) = actual_direct(FighterClass::Barbarian, B, true, 5.);
+        assert_eq!(d.rage, 0);
+        let (d, _) = actual_direct(FighterClass::Barbarian, B | 48, true, 1.4);
+        assert_eq!(d.rage, 60);
+    }
+    #[test]
+    fn archer_actual_mark_consumption_and_quick_draw_range() {
+        let mut d = oath(FighterClass::Archer, A | 3);
+        d.target_wait = 10.;
+        // The native Duel's real projectile contact entry, not injected damage.
+        // Two normals prepare focus, Q marks, E consumes; only contact triggers.
+        for shot in [Shot::Normal, Shot::Normal, Shot::Pierce] {
+            d.ranged_hit = Some((shot, 1.0));
+            d.tick(0.01, 2., 1.);
+        }
+        assert!(d.archer_mark_left > 0.);
+        d.dash_left = 6.;
+        let before = d.target_hp;
+        d.ranged_hit = Some((Shot::Volley, 1.0));
+        d.tick(0.01, 2., 1.);
+        assert!(d.target_hp < before);
+        near(d.dash_left, 1.49);
+        assert_eq!(d.archer_mark_left, 0.);
+        let mut back = oath(FighterClass::Archer, A);
+        back.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        near(back.parry_left, 6.);
+        let mut mobile = oath(FighterClass::Archer, B);
+        mobile.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        near(mobile.shot_range(), 5.5);
+        near(mobile.player.shot_contact(Shot::Normal), 0.14);
+        mobile.tick(0.13, 3., 1.);
+        assert_eq!(mobile.released_shot.take(), None);
+        mobile.tick(0.02, 3., 1.);
+        assert_eq!(mobile.released_shot.take(), Some(Shot::Normal));
+    }
+    #[test]
+    fn mage_authoritative_mana_paths_and_charged_radius() {
+        let mut ward = oath(FighterClass::Mage, A);
+        ward.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        near(ward.mana, 90.);
+        near(ward.mana_cost_q(), 40.);
+        let mut cancel = oath(FighterClass::Mage, A);
+        cancel.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        cancel.input(Keys {
+            parry: true,
+            ..Default::default()
+        });
+        near(cancel.mana, 90.);
+        let mut seal = oath(FighterClass::Mage, B | 12);
+        near(seal.mana_cost_ward(), 30.);
+        near(seal.mana_cost_e(), 42.);
+        near(seal.heavy_radius(), 3.2);
+        // Legal Q release and actual collision entry earn the charge.
+        seal.target_wait = 10.;
+        seal.ranged_hit = Some((Shot::Pierce, 1.0));
+        seal.tick(0.01, 2., 1.);
+        near(seal.heavy_radius(), 4.1);
+        near(seal.mana_cost_e(), 30.);
+        let mut linked = seal.clone();
+        linked.mana = 31.0;
+        assert!(linked.link_ready(Link::E));
+        linked.talent_combo_left = 0.0;
+        assert!(!linked.link_ready(Link::E));
+        seal.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        near(seal.mana, 70.);
+        seal.player_spell_distance = 3.9;
+        let before = seal.target_hp;
+        seal.tick(0.60, 3.9, 1.);
+        assert!(seal.target_hp < before);
+        near(seal.heavy_radius(), 3.2);
+        near(seal.mana_cost_e(), 42.);
     }
 }

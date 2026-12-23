@@ -2306,7 +2306,11 @@ pub(super) fn update_view(
             duel.mana_cost_q(),
             Some(super::duel::Link::Q),
         ),
-        mana_available(duel.heavy_left, 42.0, Some(super::duel::Link::E)),
+        mana_available(
+            duel.heavy_left,
+            duel.mana_cost_e(),
+            Some(super::duel::Link::E),
+        ),
         duel.rage,
         if duel.won || duel.lost {
             -1.0
@@ -2315,7 +2319,7 @@ pub(super) fn update_view(
         } else if duel.can_cancel_parry() {
             0.0
         } else if duel.player.free()
-            && (duel.class != super::duel::FighterClass::Mage || duel.mana >= 20.0)
+            && (duel.class != super::duel::FighterClass::Mage || duel.mana >= duel.mana_cost_ward())
         {
             0.0
         } else {

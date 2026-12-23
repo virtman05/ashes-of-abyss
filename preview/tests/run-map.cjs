@@ -528,8 +528,8 @@ assert.equal(tree.value("talentBudget(newCycle(1,0,run))"),2);
 assert.equal(tree.value("normalizeTalents(63,4)"),15);
 assert.equal(tree.value("normalizeTalents(42,4)"),0);
 assert.equal(tree.value("normalizeTalents(63,1)"),1);
-assert.equal(tree.value("normalizeTalents(16384,4)"),0);
-assert.equal(tree.value('Object.values(talentTrees).every(t=>t.length===7&&t.every(b=>b.nodes.length===2))'),true);
+assert.equal(tree.value("normalizeTalents(65536,4)"),0);
+assert.equal(tree.value('Object.values(talentTrees).every(t=>t.length===8&&t.every(b=>b.nodes.length===2))'),true);
 const treeNg=setup([[initialV4,JSON.stringify({campaign:2,cycle:1,best:0,fighter:"archer",inherited:{fighter:"archer",talentEarned:4,talents:3},talents:3})]]);
 assert.equal(treeNg.value("talentBudget(run)"),4);
 call(treeNg,"learnTalent",2);call(treeNg,"learnTalent",3);assert.equal(state(treeNg).talents,15);
@@ -600,6 +600,32 @@ assert.equal(legacy.value("talentBudget(run)"),4);
 assert.equal(state(reload(legacy)).talents,51);
 assert.equal(state(expanded).talents,16143);
 console.log("PASS: original six-bit talent mask migrated unchanged in NG+");
+// Independent optional class oath: no previous-node prerequisite, no dual oath,
+// no legacy save loss, no extra point budget, exact static cost/range display.
+for(const fighter of ["samurai","barbarian","archer","mage"]){
+ const oath=setup([[initialV4,JSON.stringify({campaign:2,cycle:3,best:2,fighter,inherited:{fighter,talentEarned:10,talents:0},talents:0})]]);
+ assert.equal(oath.value("normalizeTalents(49152,10)"),16384);
+ assert.equal(oath.value("normalizeTalents(32768,10)"),32768);
+ assert.equal(oath.value("normalizeTalents(65536,10)"),0);
+ assert.equal(oath.value("normalizeTalents(65535,1)"),1);
+ call(oath,"learnTalent",15);assert.equal(state(oath).talents,32768);
+ call(oath,"learnTalent",14);assert.equal(state(oath).talents,32768);
+ assert.equal(state(reload(oath)).talents,32768);
+ assert.equal(oath.value("talentCount(run.talents)"),1);
+ let stat=name=>oath.value("compareStats(run).find(x=>x[0]=== "+JSON.stringify(name)+")[1]");
+ if(fighter==="samurai")assert.equal(stat("Откат C, с"),1.21);
+ if(fighter==="archer"){assert.equal(stat("Дальность выстрела, м"),5.5);assert.equal(stat("Натяжение X, с"),.14);}
+ if(fighter==="mage")assert.equal(stat("Мана C"),30);
+ call(oath,"resetTalents");assert.equal(state(oath).talents,0);
+ call(oath,"learnTalent",14);assert.equal(state(oath).talents,16384);
+ call(oath,"learnTalent",15);assert.equal(state(oath).talents,16384);
+ if(fighter==="samurai")assert.equal(stat("Расход выносливости на кувырок"),34);
+ if(fighter==="barbarian")assert.equal(stat("Расход выносливости на кувырок"),36);
+ if(fighter==="archer")assert.equal(stat("Откат C, с"),6);
+ if(fighter==="mage"){assert.equal(stat("Мана C"),10);assert.equal(stat("Базовая мана Q"),40);}
+}
+console.log("PASS: independent class oath choices, exclusivity, old-save compatibility and exact costs/ranges");
+
 const smithy=setup([[initialV4,JSON.stringify({campaign:2,path:["north-gate"],gold:100,dust:0,inventory:["seal","amber","mirror","fang"],equipped:"seal"})]]);
 assert.equal(state(smithy).dust,0);
 call(smithy,"salvage","seal");assert.equal(state(smithy).dust,0); // worn talisman safe

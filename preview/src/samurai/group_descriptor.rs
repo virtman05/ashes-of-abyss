@@ -421,6 +421,27 @@ mod tests {
         FrozenGroupBridge::parse(&v.to_string(), VISIT)
     }
     #[test]
+    fn exact_oath_masks_are_admitted_but_conflicts_never_silently_change_loadout() {
+        for (fighter, weapon, hp) in [
+            ("samurai", "katana", 100),
+            ("barbarian", "axe", 120),
+            ("archer", "recurve", 90),
+            ("mage", "staff", 85),
+        ] {
+            for mask in [16384, 32768, 49152] {
+                let mut d = descriptor(fighter, weapon, hp);
+                d["loadout"]["talents"] = json!(mask);
+                let b = parse(&d);
+                assert_eq!(b.is_some(), mask != 49152);
+                if let Some(b) = b {
+                    let raw = b.encode(&b.fresh(), VISIT, LEASE).unwrap();
+                    assert!(b.validate_json(&raw, VISIT, LEASE).is_some());
+                    assert_eq!(serde_json::from_str::<Value>(&raw).unwrap()["entry"], d);
+                }
+            }
+        }
+    }
+    #[test]
     fn v3_duel_descriptor_is_exact_shield_watch_and_v1_duel_rules() {
         for (fighter, weapon, hp) in [
             ("samurai", "katana", 100),
@@ -889,7 +910,7 @@ mod tests {
             ("technique", json!("riposte")),
             ("armor", json!("fake")),
             ("talents", json!(2)),
-            ("talents", json!(16384)),
+            ("talents", json!(49152)),
             ("cards", json!(["echo", "echo"])),
             ("cards", json!(["fake"])),
             ("cards", json!(["echo", "focus", "edge", "shell"])),

@@ -144,7 +144,7 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 .talent-branch[data-branch="1"]{--branch:#f0a27c}.talent-branch[data-branch="2"]{--branch:#95c7ce}
 .talent-branch h4{font-size:.86rem;color:var(--branch);margin:.1rem .25rem .4rem}
 .talent-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;position:relative}
-.talent-node:first-child:after{content:"";position:absolute;left:calc(100% + 1px);top:50%;width:.5rem;height:2px;background:var(--branch);opacity:.7;pointer-events:none}
+.talent-branch[data-branch="7"]{--branch:#e1c4f4}.talent-branch[data-branch="7"] .talent-node:first-child:after{display:none}.talent-node:first-child:after{content:"";position:absolute;left:calc(100% + 1px);top:50%;width:.5rem;height:2px;background:var(--branch);opacity:.7;pointer-events:none}
 .talent-node{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;text-align:left;gap:.3rem;min-width:0;min-height:110px;padding:.45rem;border:1px solid #736146;border-radius:8px;background:#292f27;color:#efe9d8;white-space:normal;overflow-wrap:anywhere}
 .talent-node strong{color:var(--branch);font-size:.78rem;line-height:1.25}
 .talent-node span{font-size:.72rem;line-height:1.35;font-weight:400}
@@ -935,7 +935,22 @@ const ultBranches={
  archer:{name:"Небесный ливень",icon:"✦",nodes:[["Широкое небо","Ульта F: радиус всех волн +0,85 м, урон каждой −20%."],["Град над лесом","Последняя волна ещё на 1,4 м шире. Урон всех волн −30% вместо −20%."]]},
  mage:{name:"Падение солнца",icon:"✷",nodes:[["Раскрытая звезда","Ульта F: радиус обеих волн +0,9 м, урон каждой −20%."],["Корона затмения","Первая ударная волна ещё на 1,4 м шире. Урон обеих волн −30% вместо −20%."]]}
 };
-for(const [id,tree] of Object.entries(talentTrees))tree.push(...defenses,ultBranches[id]);
+// Independent, mutually exclusive optional class oaths; old nodes unchanged.
+const oathBranches={
+ samurai:{name:"Клятва клинка · один путь",icon:"⚖",nodes:[
+  ["Дуэлянт","Точное фронтальное парирование: −2 с с текущих откатов Q и E. Цена: кувырок дороже на 8 выносливости."],
+  ["Тень","Уход от реального удара в кадрах неуязвимости: −1,5 с с текущих откатов Q и E. Цена: откат C 1,21 с вместо 0,66. Тайминг парирования прежний."]]},
+ barbarian:{name:"Клятва ярости · один путь",icon:"⚖",nodes:[
+  ["Каменный панцирь","Точный блок пропускает 20% прямого урона вместо 35%, до прочих множителей. Цена: кувырок дороже на 10 выносливости. Зоны всё ещё не блокируются."],
+  ["Дикий раскол","Точный уворот от реального удара даёт 35 ярости (с Боевой яростью ещё +25). Цена: точный блок пропускает 50% вместо 35%."]]},
+ archer:{name:"Клятва стрелка · один путь",icon:"⚖",nodes:[
+  ["Снайперская клятва","Попавший E, действительно снявший метку с этой цели, снимает ещё 2,5 с с текущего отката Q. Цена: отскок C 6 с вместо 4."],
+  ["Странствующий лук","Все натяжения на 0,10 с быстрее; с Молниеносной тетивой не складывается. Цена: дальность каждого выстрела −1,5 м."]]},
+ mage:{name:"Клятва эфира · один путь",icon:"⚖",nodes:[
+  ["Страж эфира","Барьер C стоит 10 маны вместо 20, включая отмену атаки. Цена: Q стоит 40 вместо 30 (со скидкой после барьера — 20 вместо 10)."],
+  ["Печать разлома","Попавшее Q на 4 с раскрывает область E на 0,9 м вместо +0,8 и снижает цену E с 42 до 30 маны. Попадание расходует заряд, промах не возвращает ману. Цена: C стоит 30 вместо 20."]]}
+};
+for(const [id,tree] of Object.entries(talentTrees))tree.push(...defenses,ultBranches[id],oathBranches[id]);
 const buildPlans={
  samurai:[
   {name:"Ответ стража",role:"Контратака · точное парирование",kit:{weapon:"katana",armor:"guard",head:"guard",hands:"guard",feet:"guard",equipped:"oath",rune:"frost",technique:"riposte"},starter:"fang",talents:[0,1],boss:"crown",cards:["shell","aftershock"],
@@ -1083,20 +1098,21 @@ function renderBuildGuide(){
  preview.append(sets,detail);root.append(preview);
 }
 
-const talentCount=mask=>Array.from({length:14},(_,i)=>i).filter(i=>mask&(1<<i)).length;
-const talentAllowed=(mask,i)=>!(i===6&&mask&(1<<8)||i===8&&mask&(1<<6));
+const talentCount=mask=>Array.from({length:16},(_,i)=>i).filter(i=>mask&(1<<i)).length;
+const talentAllowed=(mask,i)=>!(i===6&&mask&(1<<8)||i===8&&mask&(1<<6)||i===14&&mask&(1<<15)||i===15&&mask&(1<<14));
+const talentPrerequisite=(mask,i)=>i>=14||i%2===0||!!(mask&(1<<(i-1)));
 function talentBudget(r){
  return Math.min(TALENT_CAP,int(r.inherited?.talentEarned,0,TALENT_CAP,0)+
   (Array.isArray(r.path)?r.path.filter(id=>isCombat(stops[id])).length:0));
 }
 function normalizeTalents(raw,budget){
- const mask=int(raw,0,16383,0);let chosen=0;
- for(let i=0;i<14;i++)if(mask&(1<<i)&&talentAllowed(chosen,i)&&talentCount(chosen)<budget&&(i%2===0||chosen&(1<<(i-1))))chosen|=1<<i;
+ const mask=int(raw,0,65535,0);let chosen=0;
+ for(let i=0;i<16;i++)if(mask&(1<<i)&&talentAllowed(chosen,i)&&talentCount(chosen)<budget&&talentPrerequisite(chosen,i))chosen|=1<<i;
  return chosen;
 }
 function learnTalent(index){
- if(!canEquip()||!Number.isInteger(index)||index<0||index>=14||!talentAllowed(run.talents,index)||run.talents&(1<<index)||
-  talentCount(run.talents)>=talentBudget(run)||(index%2===1&&!(run.talents&(1<<(index-1)))))return;
+ if(!canEquip()||!Number.isInteger(index)||index<0||index>=16||!talentAllowed(run.talents,index)||run.talents&(1<<index)||
+  talentCount(run.talents)>=talentBudget(run)||!talentPrerequisite(run.talents,index))return;
  run.talents|=1<<index;save();renderTalents(index);renderBuildGuide();syncCampNav();campCue("equip","Талант изучен");notice("Талант изучен: "+talentTrees[run.fighter][Math.floor(index/2)].nodes[index%2][0]);
 }
 function resetTalents(){
@@ -1116,7 +1132,7 @@ function renderTalents(refocus=-1){
   const title=document.createElement("h4");title.textContent=data.icon+" "+data.name;line.append(title);
   const pair=document.createElement("div");pair.className="talent-pair";
   for(const [tier,node] of data.nodes.entries()){
-   const i=branch*2+tier,learned=!!(run.talents&(1<<i)),available=talentAllowed(run.talents,i)&&(tier===0||!!(run.talents&(1<<(i-1))));
+   const i=branch*2+tier,learned=!!(run.talents&(1<<i)),available=talentAllowed(run.talents,i)&&talentPrerequisite(run.talents,i);
    const b=action("",()=>learnTalent(i),{disabled:learned||!available||free<1||!canEquip()});
    b.className="talent-node";b.dataset.talent=String(i);b.dataset.state=learned?"learned":!available?"locked":free>0?"ready":"empty";
    b.setAttribute("aria-label","Талант: "+node[0]);b.setAttribute("aria-pressed",String(learned));
@@ -1845,10 +1861,11 @@ function renderRunes(){
 function compareStats(r){
  const forge=2*rankOf(r,"weapon"),normal=(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0),ash=r.equipped==="ash";
  const ranged=["mage","archer"].includes(r.fighter),mage=r.fighter==="mage";
- const qBase=mage?7:ranged?6.5:5,eBase=mage?9:8;
+ const qBase=mage?7:ranged?6.5:5,eBase=mage?9:8,oathA=!!(r.talents&(1<<14)),oathB=!!(r.talents&(1<<15));
+ const rollExtra=oathA?(r.fighter==="samurai"?8:r.fighter==="barbarian"?10:0):0;
  return [
   ["Здоровье, текущее / макс.",hp(r)+"/"+maxHp(r),maxHp(r)],
-  ["Расход выносливости на кувырок",(r.equipped==="amber"?19:26)+(r.armor==="guard"?6:r.armor==="wind"?-2:0)-(r.feet==="guard"?2:r.feet==="wind"?5:0)+(r.cards.includes("shell")?4:0),-1],
+  ["Расход выносливости на кувырок",(r.equipped==="amber"?19:26)+(r.armor==="guard"?6:r.armor==="wind"?-2:0)-(r.feet==="guard"?2:r.feet==="wind"?5:0)+(r.cards.includes("shell")?4:0)+rollExtra,-1],
   ["Восстановление вынос./с",(r.equipped==="scout"?40:29)+(r.head==="wind"?5:0)+(setCount(r,"wind")>=2?7:0),1],
   ["Снижение прямого урона",(r.armor==="guard"?3:0)+(r.head==="guard"?1:0)+(setCount(r,"guard")>=2?2:0)+(r.cards.includes("shell")?2:0)+rankOf(r,"armor"),1],
   ["Бонус обычного попадания",(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0),1],
@@ -1856,9 +1873,11 @@ function compareStats(r){
   ["Откат Q без сбросов, с",qBase+(ash?1.5:0)+(r.cards.includes("edge")?1.5:0),-1],
   ["Откат E без сбросов, с",ash?6.5:eBase,-1],
   ["Откат кувырка, с",1.8,-1],
+  ["Откат C, с",mage?5:r.fighter==="archer"?(oathA?6:4):r.fighter==="samurai"&&oathB?1.21:0.66,-1],
+  ...(mage?[["Мана C",oathA?10:oathB?30:20,-1],["Базовая мана Q",oathA?40:30,-1],["Базовая мана E",42,-1]]:[]),
   ...(["mage","archer"].includes(r.fighter)?[
-   ["Дальность выстрела, м",r.weapon==="longbow"?9:r.weapon==="staff"?8:7,1],
-   ...(r.fighter==="archer"?[["Натяжение X, с",r.weapon==="longbow"?0.34:0.24,-1]]:[]),
+   ["Дальность выстрела, м",(r.weapon==="longbow"?9:r.weapon==="staff"?8:7)-(r.fighter==="archer"&&oathB?1.5:0),1],
+   ...(r.fighter==="archer"?[["Натяжение X, с",Number(((r.weapon==="longbow"?0.34:0.24)-(oathB?0.10:0)).toFixed(2)),-1]]:[]),
    ["Базовый урон X",Math.max(1,(r.fighter==="mage"?13:r.weapon==="longbow"?12:9)+(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0))+2*rankOf(r,"weapon"),1],
    ["Базовый урон Q",(r.fighter==="mage"?(r.weapon==="orb"?29:34):r.weapon==="longbow"?48:43)+(r.cards.includes("edge")?7:0)+2*rankOf(r,"weapon"),1],
    ["Базовый урон E"+(r.fighter==="archer"?" (ведущий залп)":""),Math.max(1,(r.fighter==="mage"?(r.weapon==="orb"?13:17):14)-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1],
@@ -1967,7 +1986,7 @@ function renderLoadout(refocus=""){
  for(const [id,b] of Object.entries(classButtons)){
   b.setAttribute("aria-pressed",String(id===run.fighter));b.disabled=classLocked;
  }
- document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q 30, E 42, C 20. Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E три веера. Слабость: точный отскок C заменяет парирование только против прямых ударов; опасны атаки по площади и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Против босса точная защита заряжает следующий Q/E (+25 до брони, пробитие стойки, 4 с). Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
+ document.querySelector("#class-note").textContent=(run.fighter==="mage"?"Маг: контроль зон и дальний удар, 85 HP. Слабость: мана (100), Q "+(run.talents&(1<<14)?40:30)+", E 42, C "+(run.talents&(1<<14)?10:run.talents&(1<<15)?30:20)+". Искра бесплатна, барьер не отменяет весь урон.":run.fighter==="archer"?"Эйрин: 90 HP, быстрое движение и стрельба на ходу, Q пробивает щит, E три веера. Слабость: точный отскок C заменяет парирование только против прямых ударов; опасны атаки по площади и отражающие щиты.":run.fighter==="barbarian"?"Варвар: 120 HP, мощный раскол, ярость и блок. Против босса точная защита заряжает следующий Q/E (+25 до брони, пробитие стойки, 4 с). Слабость: блок пропускает часть урона, тяжёлые приёмы дольше готовятся.":"Самурай: 100 HP, быстрые связки и точное парирование. Слабость: нужно сближаться, парирование не спасает от ударов по площади.")+((run.talents&(1<<14))?" "+oathBranches[run.fighter].nodes[0][1]:(run.talents&(1<<15))?" "+oathBranches[run.fighter].nodes[1][1]:"")+(classButtons[run.fighter].disabled?" Класс закреплён до конца забега.":"");
  document.querySelector("#class-note").textContent+=" Ульта F: "+classUltimate[run.fighter].join(" · ")+" "+(run.ultimateRest?"Откат: одна победа в следующем бою.":"Готова; после применения пропускает следующий бой.");
  // When class selection is no longer possible, compact screens prioritize
  // the silhouette and gear. The full explanation is still one native tap,

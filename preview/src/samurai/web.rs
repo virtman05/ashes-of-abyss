@@ -245,8 +245,8 @@ export function duel_controls(gearId, gearLabel) {
     const ultimateName = magician?'Падение звезды':archer?'Небесный ливень':barbarian?'Раскол земли':'Лунный разлом';
     const ultimateButton=document.createElement('button');
     ultimateButton.id='ashes-ultimate'; ultimateButton.type='button'; ultimateButton.setAttribute('aria-label','Ульта: '+ultimateName);
-    ultimateButton.innerHTML='<strong>✦ '+ultimateName+'</strong><small>'+(touch?'УЛЬТА':'F · УЛЬТА')+'</small>';
-    const ultimateHint=ultimateButton.querySelector('small');
+    ultimateButton.innerHTML='<small class="ultimate-prefix">✦ '+(touch?'УЛЬТА':'УЛЬТА · F')+'</small><strong>'+ultimateName+'</strong><small class="ultimate-state">Готова</small>';
+    const ultimateHint=ultimateButton.querySelector('.ultimate-state');
     ultimateButton.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;e.preventDefault();e.stopPropagation();presses|=1024;});
     ultimateButton.addEventListener('click',e=>{if(e.detail===0)presses|=1024;});
     document.addEventListener('keydown',e=>{if(e.code==='KeyF'&&!e.repeat){presses|=1024;}},true);
@@ -257,9 +257,9 @@ export function duel_controls(gearId, gearLabel) {
     const style = document.createElement('style');
     style.textContent = `
       #ashes-ultimate{position:absolute;pointer-events:auto;right:max(12px,env(safe-area-inset-right));bottom:calc(max(10px,env(safe-area-inset-bottom)) + 56px);min-height:48px;min-width:106px;max-width:160px;border:2px solid #e8bb64;border-radius:8px;background:linear-gradient(145deg,#614221,#1c1716);color:#fff1b7;box-shadow:0 3px 20px #c38b3866;padding:6px;touch-action:manipulation;cursor:pointer}
-      #ashes-ultimate strong{display:block;font-size:inherit} #ashes-ultimate small{display:block;color:#ecd3a4;font-size:10px}
+      #ashes-ultimate strong{display:block;font-size:inherit;line-height:1.15} #ashes-ultimate small{display:block;color:#ecd3a4;font-size:10px} #ashes-ultimate .ultimate-prefix{font-weight:800;letter-spacing:.08em;color:#ffe099} #ashes-ultimate .ultimate-state{margin-top:2px}
       #ashes-ultimate[data-ready="false"]{opacity:.64;box-shadow:none;background:#221a1e;border-color:#85716d}
-      .is-touch #ashes-ultimate{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 155px);min-width:72px;max-width:102px;min-height:50px;font-size:10px}
+      .is-touch #ashes-ultimate{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 178px);min-width:72px;max-width:110px;min-height:58px;font-size:10px}
       @media(min-width:560px) and (max-height:500px){.is-touch #ashes-ultimate{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 152px)}}
       #ashes-duel-overlay {position:fixed;inset:0;pointer-events:none;z-index:12;color:#f5e4ce;font:600 12px system-ui}
       .duel-sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -448,7 +448,7 @@ export function duel_hud(stamina, dodge, skill1, skill2, rage, defense, mana) {
 }
 export function duel_ultimate_hud(state) {
     if (!ui) return;
-    const label=state===0?(ui.touch?'Готова':'F · Готова'):state===1?'Потрачена':state===2?'Откат: 1 бой':state===3?'Выполняется':state===5?'В очереди':'Можно подготовить';
+    const label=state===0?'Готова':state===1?'Потрачена':state===2?'Откат: 1 бой':state===3?'Выполняется':state===5?'В очереди':'Можно подготовить';
     ui.ultimateButton.dataset.ready=String(state===0||state===4);
     if(ui.ultimateHint.textContent!==label)ui.ultimateHint.textContent=label;
     ui.ultimateButton.title=ui.ultimateName+' · '+label;

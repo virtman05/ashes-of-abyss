@@ -846,17 +846,17 @@ console.log("PASS: verified reward metadata and rare/equip/dismantle feedback, r
   assert.deepEqual(state(reload(resumed)),obtained);
   const m=setup([[initialV4,JSON.stringify(fixture)]]);
   const stock=json(m.value('shopStock(run,"road-market")'));
-  assert.deepEqual(stock.slice(0,2),["seal","amber"]);assert.equal(stock.length,3);extraLots.add(stock[2]);
-  assert.match(m.value('difficulty("road-market")'),/особый лот/);
+  assert.equal(stock.length,3);assert.equal(new Set(stock).size,3);assert(!stock.includes("fang"));extraLots.add(stock.slice().sort().join(","));
+  assert.match(m.value('difficulty("road-market")'),/талисманы по 25/);
   call(m,"enter","road-market");const shop=reload(m);
   assert.deepEqual(json(shop.value('shopStock(run,"road-market")')),stock);
   call(shop,"purchase","execution");assert.equal(state(shop).gold,100,"not offered");
   call(shop,"purchase",stock[2]);assert.equal(state(shop).gold,75);
-  assert(state(shop).inventory.includes(stock[2]));
+  assert(state(shop).inventory.includes(stock[2]));assert(!state(shop).visit.stock.includes(stock[2]));assert(!json(shop.value('shopStock(run,"road-market")')).includes(stock[2]));
   call(shop,"purchase","seal");assert.equal(state(shop).gold,75,"one purchase remains enforced");
   assert.equal(state(reload(shop)).visit.bought,true);
  }
- assert.equal(bonuses.size,3);assert.equal(extraLots.size,2);
+ assert.equal(bonuses.size,3);assert(extraLots.size>1);
  const old=setup([[initialV4,JSON.stringify({campaign:2,routeVersion:2,path:["forest-track"],gold:30})]]);
  assert.equal(old.value('cacheBonus(run,"scout-cache")'),null);
  assert.deepEqual(json(old.value('shopStock(run,"road-market")')),["seal","amber"]);
@@ -887,7 +887,10 @@ console.log("PASS: 32 seeds span all cache bonuses and rare merchant variants; p
    assert(material.amount>=2&&material.price<=30);assert.equal(new Set(stock.map(o=>o.id)).size,stock.length);
    assert(stock.every(o=>o.kind==="dust"||o.price===25||o.price===55));
    assert(!stock.some(o=>["crown","eclipse"].includes(o.id)),"boss rewards stay exclusive");
-   assert.deepEqual(json(stock),json(call(a,"merchantOffers",{...r,inventory:["fang","amber","oath"],gold:0,dust:999},id)));
+   assert.deepEqual(json(stock),json(call(a,"merchantOffers",{...r,gold:0},id)));
+   const reduced=call(a,"merchantOffers",{...r,inventory:["fang","amber","oath"]},id);assert(!reduced.some(o=>["fang","amber","oath"].includes(o.id)));assert.equal(reduced.filter(o=>o.price===25&&o.kind==="artifact").length,3); // remaining common pool has exactly three
+   const sealed={...r,visit:{id,stock:stock.map(o=>o.id)},inventory:[stock[0].id],gold:0,dust:999};
+   assert.deepEqual(json(call(a,"merchantOffers",sealed,id)),json(stock.filter(o=>o.id!==stock[0].id&&o.kind!=="dust")));
    if(id==="road-market")assert(!stock.some(o=>o.price===55));else assert.equal(stock.filter(o=>o.price===55).length,1);
    variants.add(stock.map(o=>o.id).join(","));
   }
@@ -898,14 +901,25 @@ console.log("PASS: 32 seeds span all cache bonuses and rare merchant variants; p
  const m=setup([[initialV4,JSON.stringify(road)]]);call(m,"enter","road-market");const stock=json(m.value('merchantOffers(run,"road-market")'));
  const pre=state(m);m.value('globalThis.savedSetter=localStorage.setItem;localStorage.setItem=(k,v)=>{throw Error("quota")}');call(m,"purchase","forge-materials");assert.deepEqual(state(m),pre);m.value('localStorage.setItem=savedSetter');
  call(m,"purchase","forge-materials");const bought=state(m);assert.equal(bought.gold,85);assert.equal(bought.dust,12);assert(bought.visit.bought);assert.deepEqual(bought.inventory,road.inventory);
- const resumed=reload(m);assert.deepEqual(json(resumed.value('merchantOffers(run,"road-market")')),stock);call(resumed,"purchase","seal");assert.deepEqual(state(resumed),bought);
+ const resumed=reload(m);assert.deepEqual(json(resumed.value('merchantOffers(run,"road-market")')),stock.filter(o=>o.kind!=="dust"));call(resumed,"purchase","seal");assert.deepEqual(state(resumed),bought);
  call(resumed,"heal");const healed=state(resumed);assert.equal(healed.gold,70);assert.equal(healed.wounds,0);assert(healed.visit.healed);call(resumed,"heal");assert.deepEqual(state(resumed),healed);
  for(const r of [{...road,gold:14},{...road,dust:998}]){const no=setup([[initialV4,JSON.stringify(r)]]);call(no,"enter","road-market");const before=state(no);call(no,"purchase","forge-materials");assert.deepEqual(state(no),before);}
  const later={...base,path:["north-gate","road-market","marsh-ambush"],inventory:["seal"],equipped:"seal"};
  const late=setup([[initialV4,JSON.stringify(later)]]);call(late,"enter","wood-market");const epic=late.value('merchantOffers(run,"wood-market").find(o=>o.price===55).id');
  assert.match(late.value('difficulty("wood-market")'),/55 монет/);call(late,"purchase",epic);assert.equal(state(late).gold,45);assert(state(late).inventory.includes(epic));assert.equal(state(late).equipped,"seal");
  const broke=setup([[initialV4,JSON.stringify({...later,gold:54})]]);call(broke,"enter","wood-market");const before=state(broke);call(broke,"purchase",epic);assert.deepEqual(state(broke),before);
- const old=setup([[initialV4,JSON.stringify({...road,routeSeed:null})]]);call(old,"enter","road-market");assert.deepEqual(json(old.value('merchantOffers(run,"road-market")')).map(o=>o.id),["seal","amber"]);const legacy=state(old);call(old,"purchase","forge-materials");assert.deepEqual(state(old),legacy);
+ const old=setup([[initialV4,JSON.stringify({...road,routeSeed:null})]]);call(old,"enter","road-market");assert.deepEqual(json(old.value('merchantOffers(run,"road-market")')).map(o=>o.id),["seal","amber","forge-materials"]);const legacy=state(old);call(old,"purchase","forge-materials");assert.equal(state(old).gold,legacy.gold-15);assert(state(old).visit.bought);
+ // Old active visit migration commits once, preserves existing flags and wallet.
+ const oldActive={...road,inventory:["seal","amber"],visit:{id:"road-market",healed:true,bought:false}};
+ const migrated=setup([[initialV4,JSON.stringify(oldActive)]]),sealed=state(migrated);assert(sealed.visit.healed&&!sealed.visit.bought);assert.equal(sealed.gold,oldActive.gold);assert(!sealed.visit.stock.includes("seal")&&!sealed.visit.stock.includes("amber"));assert.equal(sealed.visit.stock.length,4);assert.deepEqual(state(reload(migrated)),sealed);
+ // Owned items omitted, exactly three missing common slots when enough exist;
+ // salvaging an owned item during an open shop cannot add it to sealed stock.
+ const current=setup([[initialV4,JSON.stringify({...road,inventory:["seal","fang"]})]]);call(current,"enter","road-market");const ids=state(current).visit.stock;assert.equal(ids.length,4);assert(!ids.includes("seal")&&!ids.includes("fang"));
+ call(current,"salvage","seal");assert(!state(current).inventory.includes("seal"));assert.deepEqual(state(current).visit.stock,ids);assert(!json(current.value('merchantOffers(run,"road-market")')).some(o=>o.id==="seal"));
+ const pick=ids.find(id=>id!=="forge-materials");call(current,"purchase",pick);assert(!state(current).visit.stock.includes(pick));call(current,"salvage",pick);assert(!json(current.value('merchantOffers(run,"road-market")')).some(o=>o.id===pick));assert.deepEqual(state(reload(current)),state(current));
+ const future=call(a,"drawShopStock",{...base,inventory:["fang","amber","scout","ash"]},"road-market");assert(future.includes("seal"));
+ const all=call(a,"merchantOffers",{...base,inventory:["seal","fang","amber","scout","ash","execution","mirror","bastion","oath"]},"wood-market");assert.deepEqual(json(all).map(o=>o.id),["forge-materials"]);
+ assert.deepEqual(json(call(a,"merchantOffers",{...base,dust:999,inventory:["seal","fang","amber","scout","ash","execution","mirror","bastion","oath"]},"wood-market")),[]);
  console.log("PASS: 800 seeded merchant profiles, class/cycle variation, resource cap/affordability, premium relic purchase, one-purchase and separate heal, legacy stock, stable save/reload");
 }
 

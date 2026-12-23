@@ -98,7 +98,7 @@ main.arena #group-v3-abandon{position:absolute;z-index:5;right:calc(max(0px,env(
     s=block(s,'function enter(id){','function clearVisit(draft=run){','''function enter(id){
  if(!available(id))return;
  if(devMarketNode(run,id)){
-  const draft=JSON.parse(JSON.stringify(run));draft.pendingCard=null;draft.visit={id,healed:false,bought:false};
+  const draft=JSON.parse(JSON.stringify(run));draft.pendingCard=null;draft.visit=merchantVisit(draft,id);
   if(!save(draft)){notice("Вход к торговцу не сохранён.");return;}
   run=draft;resumeVisit();focus();return;
  }

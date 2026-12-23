@@ -35,10 +35,10 @@ const url=process.env.ROUTE_URL||'http://127.0.0.1:8274/preview/',save='ashes-ha
   await fixture(seeded);await p.reload();
   const chest=p.locator('[data-node="scout-cache"]'),shop=p.locator('[data-node="road-market"]');
   assert.equal(await chest.getAttribute('data-risk'),'low');
-  assert.match(await chest.innerText(),/запас:/i);assert.match(await shop.innerText(),/особый лот:/i);
+  assert.match(await chest.innerText(),/запас:/i);assert.match(await shop.innerText(),/талисманы по 25:/i);
   const bonus=(await chest.innerText()).match(/запас: (\+5 монет|\+2 осколка|перевязка до 12 HP)/i)?.[1];
   assert(bonus);assert(await noOverflow());await screenshot('variant');
-  const extra=(await shop.innerText()).match(/особый лот: (Знак следопыта|Печать пепла)/)?.[1];assert(extra);
+  const preview=await shop.innerText();assert.doesNotMatch(preview,/Клык следопыта/);
   await chest.click();assert.match(await p.locator('#view').innerText(),new RegExp(bonus.replace(/[+]/g,'\\+'),'i'));
   await p.reload();assert.match(await p.locator('#view').innerText(),new RegExp(bonus.replace(/[+]/g,'\\+'),'i'));
   await p.getByRole('button',{name:'Открыть сундук',exact:true}).click();
@@ -50,10 +50,12 @@ const url=process.env.ROUTE_URL||'http://127.0.0.1:8274/preview/',save='ashes-ha
   assert.doesNotMatch(await p.locator('.result-hero').innerText(),/Дубликат/i);await screenshot('receipt');
   await p.getByRole('button',{name:'Вернуться на карту',exact:true}).click();await p.reload();assert.deepEqual(await state(),loot);
   await fixture(seeded);await p.reload();await shop.click();
-  const offer=p.locator('.merchant .gear-item').filter({hasText:'Особый лот этого забега'});assert.match(await offer.innerText(),new RegExp(extra));
-  await offer.getByRole('button',{name:'Купить за 25',exact:true}).click();
-  const bought=await state();assert.equal(bought.gold,75);assert.equal(bought.visit.bought,true);
-  await p.reload();assert(await offer.getByRole('button').isDisabled());assert.deepEqual(await state(),bought);
+  const card=p.locator('.merchant-stock [data-offer]:not([data-offer="forge-materials"])');assert.equal(await card.count(),3);assert.equal(await p.locator('[data-offer="fang"]').count(),0);
+  const offered=await card.evaluateAll(es=>es.map(e=>({id:e.dataset.offer,name:e.querySelector('strong').textContent})));assert(offered.every(o=>preview.includes(o.name)));
+  await p.reload();assert.deepEqual(await card.evaluateAll(es=>es.map(e=>e.dataset.offer)),offered.map(o=>o.id));
+  const chosen=offered[0].id,offer=p.locator('[data-offer="'+chosen+'"]');await offer.getByRole('button',{name:'Купить за 25',exact:true}).click();
+  const bought=await state();assert.equal(bought.gold,75);assert.equal(bought.visit.bought,true);assert(bought.inventory.includes(chosen));assert.equal(await offer.count(),0);
+  await p.reload();assert.equal(await offer.count(),0);assert.deepEqual(await card.evaluateAll(es=>es.map(e=>e.dataset.offer)),offered.slice(1).map(o=>o.id));assert(await card.evaluateAll(es=>es.every(e=>e.querySelector('button').disabled)));assert.deepEqual(await state(),bought);await screenshot('merchant-missing');
   assert(await noOverflow());
   // Terminal path fixture verifies the NG+ transition UI and new seed.
   const path=['north-gate','risk-ash-duelist','marsh-ambush','risk-iron-guardian','ruin-elite','rot-king','glass-archive','citadel-risk-gate','citadel-risk-duel','citadel-risk-hunt','ashen-queen'];

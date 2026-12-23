@@ -1061,6 +1061,25 @@ struct UltimatePulse {
     base_damage: u8,
 }
 
+/// Actual victim's damage-reduction context, independent of player state.
+/// A non-armored ordinary enemy never acquires boss stance from the Duel
+/// compatibility sentinel. The group resolver supplies its own real context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TargetArmorContext {
+    armored: bool,
+    open_percent: Option<u16>,
+    guard_or_cast: bool,
+}
+impl TargetArmorContext {
+    fn ordinary() -> Self {
+        Self {
+            armored: false,
+            open_percent: None,
+            guard_or_cast: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum DamageKind {
     Physical,
@@ -2270,12 +2289,30 @@ impl Duel {
         self.armored_contact_damage(damage, Cue::Ready)
     }
 
+    fn target_armor_context(&self) -> TargetArmorContext {
+        if !(self.mini || self.boss) {
+            return TargetArmorContext::ordinary();
+        }
+        TargetArmorContext {
+            armored: true,
+            open_percent: self.boss_open().then(|| self.boss_open_percent()),
+            guard_or_cast: self.target.pose == Move::Guard || self.target.pose.is_cast(),
+        }
+    }
+
     fn armored_contact_damage(&self, damage: u8, cue: Cue) -> u8 {
-        if !(self.mini || self.boss) || damage == 0 {
+        self.armored_contact_damage_for(damage, cue, self.target_armor_context())
+    }
+
+    /// The target context is explicit. Only class and the player's shared
+    /// pending counter are consulted; the caller must consume that counter
+    /// after all real qualified contact damage is resolved.
+    fn armored_contact_damage_for(&self, damage: u8, cue: Cue, context: TargetArmorContext) -> u8 {
+        if !context.armored || damage == 0 {
             return damage;
         }
-        let factor = if self.boss_open() {
-            self.boss_open_percent()
+        let factor = if let Some(percent) = context.open_percent {
+            percent
         } else if self.class == FighterClass::Barbarian
             && self.riposte_left > 0.0
             && matches!(cue, Cue::Dash(_) | Cue::Heavy(_))
@@ -2283,11 +2320,7 @@ impl Duel {
             100
         } else if self.class == FighterClass::Archer {
             match cue {
-                Cue::Arrow(Shot::Pierce, _)
-                    if self.target.pose == Move::Guard || self.target.pose.is_cast() =>
-                {
-                    65
-                }
+                Cue::Arrow(Shot::Pierce, _) if context.guard_or_cast => 65,
                 Cue::Arrow(Shot::Pierce, _) => 45,
                 Cue::Arrow(Shot::Volley, _) => 42,
                 _ => self.boss_armor_percent(),
@@ -2637,6 +2670,51 @@ impl Duel {
             Cue::Loss
         } else {
             Cue::Block(damage)
+        }
+    }
+
+    /// One actual ordinary incoming hit, after the caller calculates the
+    /// attacker's base and direct armor reduction. Ward effects precede
+    /// typed damage here; meteor/ground/reflection keep separate ordering.
+    /// The direct and boss_like flags describe the actual attacker/contact.
+    fn resolve_confirmed_incoming(
+        &mut self,
+        damage: u8,
+        kind: DamageKind,
+        direct: bool,
+        ward: bool,
+        boss_like: bool,
+    ) -> Cue {
+        let damage = if ward { (damage / 2).max(1) } else { damage };
+        if ward {
+            self.talent_guard();
+            self.boss_defense_for(boss_like);
+        }
+        let damage = self.absorb_relic(self.typed_damage(damage, kind));
+        if direct && self.set_count(SetPiece::Guard) == 4 {
+            self.stamina = (self.stamina + 12.0).min(100.0);
+        }
+        self.player_hp = self.player_hp.saturating_sub(damage);
+        if self.class == FighterClass::Barbarian {
+            self.rage = (self.rage + 10).min(100);
+        }
+        if !ward || self.player_hp == 0 {
+            self.player = Action::new(if self.player_hp == 0 {
+                Move::Down
+            } else {
+                Move::Hit
+            });
+        }
+        self.buffered = false;
+        self.break_flow();
+        self.archer_focus_hits = 0;
+        self.lost = self.player_hp == 0;
+        if self.lost {
+            Cue::Loss
+        } else if ward {
+            Cue::Block(damage)
+        } else {
+            Cue::Hurt(damage)
         }
     }
 
@@ -3822,11 +3900,6 @@ impl Duel {
                     let ward = self.class == FighterClass::Mage
                         && self.player.pose == Move::Parry
                         && (0.05..=0.40).contains(&self.player.elapsed);
-                    let damage = if ward { (damage / 2).max(1) } else { damage };
-                    if ward {
-                        self.talent_guard();
-                        self.boss_defense();
-                    }
                     let kind = if spell || nova || (area && self.boss) {
                         DamageKind::Magic
                     } else if area && self.queen {
@@ -3834,32 +3907,13 @@ impl Duel {
                     } else {
                         DamageKind::Physical
                     };
-                    let damage = self.absorb_relic(self.typed_damage(damage, kind));
-                    if !area && !spell && !nova && !cleave && self.set_count(SetPiece::Guard) == 4 {
-                        self.stamina = (self.stamina + 12.0).min(100.0);
-                    }
-                    self.player_hp = self.player_hp.saturating_sub(damage);
-                    if self.class == FighterClass::Barbarian {
-                        self.rage = (self.rage + 10).min(100);
-                    }
-                    if !ward || self.player_hp == 0 {
-                        self.player = Action::new(if self.player_hp == 0 {
-                            Move::Down
-                        } else {
-                            Move::Hit
-                        });
-                    }
-                    self.buffered = false;
-                    self.break_flow();
-                    self.archer_focus_hits = 0;
-                    self.lost = self.player_hp == 0;
-                    outcome = Some(if self.lost {
-                        Cue::Loss
-                    } else if ward {
-                        Cue::Block(damage)
-                    } else {
-                        Cue::Hurt(damage)
-                    });
+                    outcome = Some(self.resolve_confirmed_incoming(
+                        damage,
+                        kind,
+                        !area && !spell && !nova && !cleave,
+                        ward,
+                        self.mini || self.boss,
+                    ));
                 }
             } else if lunge || close != 0 {
                 self.target_missed = true;
@@ -6511,6 +6565,138 @@ mod boss_relic_tests {
         assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 28)));
         d.ranged_hit = Some((Shot::Volley, 1.0));
         assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Volley, 14)));
+    }
+}
+
+#[cfg(test)]
+mod explicit_target_armor_tests {
+    use super::*;
+    #[test]
+    fn actual_target_context_is_independent_of_unrelated_duel_target_stance() {
+        let ordinary = TargetArmorContext::ordinary();
+        let armored = TargetArmorContext {
+            armored: true,
+            open_percent: None,
+            guard_or_cast: false,
+        };
+        let guarding = TargetArmorContext {
+            guard_or_cast: true,
+            ..armored
+        };
+        let open = TargetArmorContext {
+            open_percent: Some(125),
+            ..armored
+        };
+        for (class, base) in [
+            (FighterClass::Samurai, 45),
+            (FighterClass::Barbarian, 30),
+            (FighterClass::Archer, 35),
+            (FighterClass::Mage, 100),
+        ] {
+            let mut d = Duel::new(false)
+                .with_class(class)
+                .with_elite_guard(true)
+                .with_boss(true);
+            // Deliberately unrelated sentinel stance; explicit victims
+            // must retain distinct damage, not read this current target.
+            d.target.pose = Move::Open;
+            assert_eq!(
+                d.armored_contact_damage_for(100, Cue::Light(1, 100), ordinary),
+                100
+            );
+            assert_eq!(
+                d.armored_contact_damage_for(100, Cue::Light(1, 100), armored),
+                base
+            );
+            assert_eq!(
+                d.armored_contact_damage_for(100, Cue::Light(1, 100), open),
+                125
+            );
+            assert_eq!(d.armored_contact_damage_for(0, Cue::Heavy(0), armored), 0);
+            assert_eq!(d.armored_contact_damage_for(1, Cue::Heavy(1), armored), 1);
+            assert_eq!(
+                d.armored_contact_damage_for(255, Cue::Heavy(255), open),
+                255
+            );
+            if class == FighterClass::Archer {
+                assert_eq!(
+                    d.armored_contact_damage_for(100, Cue::Arrow(Shot::Pierce, 100), armored),
+                    45
+                );
+                assert_eq!(
+                    d.armored_contact_damage_for(100, Cue::Arrow(Shot::Pierce, 100), guarding),
+                    65
+                );
+                assert_eq!(
+                    d.armored_contact_damage_for(100, Cue::Arrow(Shot::Volley, 100), guarding),
+                    42
+                );
+            }
+            if class == FighterClass::Barbarian {
+                d.riposte_left = 3.;
+                assert_eq!(
+                    d.armored_contact_damage_for(100, Cue::Dash(100), armored),
+                    100
+                );
+                assert_eq!(d.armored_contact_damage_for(100, Cue::Dash(100), open), 125);
+                assert_eq!(
+                    d.armored_contact_damage_for(100, Cue::Light(1, 100), armored),
+                    30
+                );
+                assert_eq!(d.riposte_left, 3.);
+            }
+        }
+        let mut king = Duel::new(false).with_elite_guard(true).with_boss(true);
+        king.target.pose = Move::Open;
+        king.king_core = true;
+        assert_eq!(king.target_armor_context().open_percent, Some(150));
+        assert_eq!(king.armored_contact_damage(200, Cue::Heavy(200)), 255);
+    }
+
+    #[test]
+    fn legacy_armor_wrapper_constructs_exact_context_from_each_actual_stance() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            for mode in 0..3 {
+                let mut d = Duel::new(false).with_class(class);
+                if mode == 1 {
+                    d = d.with_mini(true);
+                }
+                if mode == 2 {
+                    d = d.with_elite_guard(true).with_boss(true);
+                }
+                for pose in [
+                    Move::Idle,
+                    Move::Guard,
+                    Move::Cast,
+                    Move::Open,
+                    Move::Countered,
+                ] {
+                    d.target.pose = pose;
+                    for counter in [0., 3.] {
+                        d.riposte_left = counter;
+                        let ctx = d.target_armor_context();
+                        for cue in [
+                            Cue::Ready,
+                            Cue::Light(1, 100),
+                            Cue::Dash(100),
+                            Cue::Heavy(100),
+                            Cue::Arrow(Shot::Pierce, 100),
+                            Cue::Arrow(Shot::Volley, 100),
+                        ] {
+                            assert_eq!(
+                                d.armored_contact_damage(100, cue),
+                                d.armored_contact_damage_for(100, cue, ctx)
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

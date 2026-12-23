@@ -65,7 +65,7 @@ function showCheckpoint(text,button,onclick){
 }
 function failCheckpoint(){
     if(checkpointFailed)return false;
-    checkpointFailed=true;
+    checkpointFailed=true; syncMusic();
     showCheckpoint('Сохранение боя недоступно или этот забег открыт в другой вкладке. Бой остановлен. Перезагрузи страницу, чтобы восстановить последнюю сохранённую позицию.','Перезагрузить',()=>{try{parent.location.reload()}catch{location.reload()}});
     return false;
 }
@@ -94,14 +94,14 @@ export function duel_checkpoint_write(state,force){
     return force||performance.now()-lastCheckpointWrite>=250?flushCheckpoint():true;
 }
 export function duel_checkpoint_invalid(){
-    checkpointFailed=true;
+    checkpointFailed=true; syncMusic();
     if(hasParent())parent.postMessage({type:'ashes-samurai-checkpoint-invalid',...context()},location.origin);
     showCheckpoint('Сохранение несовместимо или повреждено. Старый бой нельзя возобновить с полным здоровьем.','Перезагрузить',()=>{try{parent.location.reload()}catch{location.reload()}});
 }
 export function duel_checkpoint_pause(){
-    checkpointPaused=true;
+    checkpointPaused=true; syncMusic();
     showCheckpoint('Бой восстановлен без лечения. Время остановлено: оцени позицию врага и опасные зоны.','Продолжить бой',()=>{
-        checkpointPaused=false;down=presses=0;stickX=stickY=0;
+        checkpointPaused=false;syncMusic();down=presses=0;stickX=stickY=0;
         document.getElementById('ashes-checkpoint-panel')?.remove();
         document.querySelector('canvas')?.focus();
     });
@@ -143,9 +143,79 @@ export function duel_result(won, hp, ultimateUsed) {
 }
 
 const AUDIO_PREF = 'ashes-duel-audio';
+const MUSIC_PREF = 'ashes-boss-music-v1';
 const AudioType = window.AudioContext || window.webkitAudioContext;
 const MASTER_VOLUME = 0.44, MAX_VOICES = window.matchMedia?.('(pointer: coarse)').matches ? 16 : 24;
 let soundOn = true, audio, bus, noise, soundToggle, resume, pending;
+let musicOn=true,musicPhase=0,musicInput,musicBuffers=[],musicNodes,musicMixPhase=0;
+try{musicOn=localStorage.getItem(MUSIC_PREF)!=='off'}catch{}
+// Original 16-second D minor bed: bowed low strings, sparse minor-second
+// phrases and a restrained heartbeat. Two mono PCM loops are generated once
+// per context at 12 kHz (1.54 MB). No timers, RAF, or per-frame node allocation.
+const MUSIC_RATE=12000,MUSIC_SECONDS=16;
+function createMusicBuffers(){
+    const n=MUSIC_RATE*MUSIC_SECONDS,w=2*Math.PI;
+    const base=audio.createBuffer(1,n,MUSIC_RATE),pulse=audio.createBuffer(1,n,MUSIC_RATE);
+    const a=base.getChannelData(0),b=pulse.getChannelData(0);
+    // Whole cycles across the loop, avoiding a discontinuity at its boundary.
+    const d=Math.round(73.416*MUSIC_SECONDS)/MUSIC_SECONDS, fifth=Math.round(110*MUSIC_SECONDS)/MUSIC_SECONDS;
+    const phrases=[[.8,146.83],[2.5,155.56],[4.4,130.81],[6.5,110],[9,146.83],[11,174.61],[13.2,155.56],[14.5,110]];
+    let cursor=0;
+    for(let i=0;i<n;i++){
+        const t=i/MUSIC_RATE;
+        if(cursor+1<phrases.length&&t>=phrases[cursor+1][0])cursor++;
+        const phrase=phrases[cursor],u=t-phrase[0];
+        const bow=.76+.24*Math.cos(w*t/4);
+        let melody=0;
+        if(u>=0&&u<1.38){
+            const env=Math.sin(Math.PI*u/1.38)**2, f=phrase[1];
+            melody=.11*env*(Math.sin(w*f*u)+.25*Math.sin(w*2*f*u+.46*Math.sin(w*5*u)));
+        }
+        a[i]=.21*bow*Math.sin(w*d*t)+.07*Math.sin(w*2*d*t)+.085*Math.cos(w*fifth*t)*(.7+.3*Math.cos(w*t/8))+melody;
+        // Final phases introduce percussion, not an increase in SFX volume.
+        const beat=t%1,tail=t%.5;
+        let hit=0;
+        if(beat<.31)hit=.22*Math.exp(-beat*13)*Math.min(1,beat/.009)*Math.sin(w*(44*beat+2.6*(1-Math.exp(-beat*12))));
+        if(tail>.19&&tail<.48){const x=tail-.19;hit+=.055*Math.exp(-x*16)*Math.min(1,x/.016)*Math.sin(w*(82*x+1.1*(1-Math.exp(-x*10))));}
+        b[i]=hit+.075*Math.sin(w*(2*d)*t)*(.5-.5*Math.cos(w*t/2));
+    }
+    return [base,pulse];
+}
+function stopMusic(){
+    if(!musicNodes)return;
+    for(const {source,gain} of musicNodes){try{source.stop()}catch{}try{source.disconnect();gain.disconnect()}catch{}}
+    musicNodes=undefined;musicMixPhase=0;
+}
+function syncMusic(){
+    const ready=soundOn&&musicOn&&musicPhase>0&&audio?.state==='running'&&!document.hidden&&!checkpointPaused&&!checkpointFailed;
+    if(!ready){stopMusic();return;}
+    if(musicNodes&&musicMixPhase===musicPhase)return;
+    try{
+        const now=audio.currentTime;
+        if(!musicNodes){
+            if(!musicBuffers.length)musicBuffers=createMusicBuffers();
+            musicNodes=[];
+            for(const buffer of musicBuffers){
+                const source=audio.createBufferSource(),gain=audio.createGain();
+                source.buffer=buffer;source.loop=true;gain.gain.value=0;
+                musicNodes.push({source,gain});source.connect(gain);gain.connect(bus);
+                source.start(now+.025);
+            }
+        }
+        // Leave mechanical warnings dominant. Phase II adds the heartbeat;
+        // phase III raises its depth, with slow, click-free intensity changes.
+        const volumes=musicPhase===1?[.185,0]:musicPhase===2?[.20,.12]:[.215,.19];
+        for(let i=0;i<musicNodes.length;i++){
+            const gain=musicNodes[i].gain.gain;
+            gain.cancelScheduledValues(now);gain.setTargetAtTime(volumes[i],now,.26);
+        }
+        musicMixPhase=musicPhase;
+    }catch{stopMusic();}
+}
+export function duel_music_state(phase){
+    if(musicPhase===phase)return;
+    musicPhase=phase;syncMusic();
+}
 // A bounded best-effort pool: low-priority footwork cannot crowd out threats.
 // Each layer owns its nodes until ended; no permanent oscillators or loops.
 const activeVoices = new Set();
@@ -185,7 +255,7 @@ function openAudio() {
     if (!soundOn || !AudioType || resume || audio?.state === 'running') return;
     try {
         if (!audio || audio.state === 'closed') {
-            stopVoices();
+            stopVoices();stopMusic();musicBuffers=[];
             lastSound.clear();
             audio = new AudioType();
             bus = audio.createGain();
@@ -206,7 +276,7 @@ function openAudio() {
         resume = Promise.resolve(audio.resume()).then(() => {
             if (audio.state === 'running' && soundOn && pending && performance.now()-pending.at < 190)
                 duel_sound(pending.event);
-            pending = undefined;
+            pending = undefined;syncMusic();
         }).catch(() => { pending = undefined; }).finally(() => { resume = undefined; });
     } catch { resume = undefined; }
 }
@@ -246,6 +316,12 @@ function installEffects(panel){
   const input=document.createElement('input');input.type='checkbox';input.style.cssText='width:18px;height:18px;flex:none;accent-color:#e4b96e';input.checked=fx[key];input.addEventListener('change',()=>{fx[key]=input.checked;try{localStorage.setItem(FX_PREF,JSON.stringify(fx))}catch{}});
   label.append(input,document.createTextNode(name));content.append(label);
  }
+ if(is_boss()||is_mini()){
+  const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer';
+  musicInput=document.createElement('input');musicInput.type='checkbox';musicInput.style.cssText='width:18px;height:18px;flex:none;accent-color:#e4b96e';musicInput.checked=musicOn;musicInput.disabled=!AudioType;
+  musicInput.addEventListener('change',()=>{musicOn=musicInput.checked;try{localStorage.setItem(MUSIC_PREF,musicOn?'on':'off')}catch{};if(musicOn)openAudio();syncMusic()});
+  label.append(musicInput,document.createTextNode('Музыка босса'));content.append(label);
+ }
  const fpsLabel=document.createElement('label');fpsLabel.style.cssText='display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer';
  const fpsInput=document.createElement('input');fpsInput.type='checkbox';fpsInput.style.cssText='width:18px;height:18px;flex:none;accent-color:#e4b96e';fpsInput.checked=frameEnabled;fpsInput.disabled=!frameSupported;
  fpsInput.addEventListener('change',()=>{frameEnabled=fpsInput.checked;resetFrameReadout();try{localStorage.setItem(FRAME_PREF,frameEnabled?'on':'off')}catch{}});
@@ -263,7 +339,7 @@ function applySoundPreference(enabled) {
     }
     pending = undefined;
     if (!soundOn) stopVoices();
-    updateSoundToggle();
+    syncMusic();updateSoundToggle();
 }
 function installAudio(panel) {
     soundToggle = document.createElement('button');
@@ -287,21 +363,27 @@ function installAudio(panel) {
     try { if (parent !== window && parent.location.origin === location.origin) targets.push(parent); } catch {}
     for (const target of targets) for (const type of types) target.addEventListener(type,gesture,true);
     const sync = e => {
+        if(e.key===MUSIC_PREF||e.key===null)try{
+            musicOn=localStorage.getItem(MUSIC_PREF)!=='off';if(musicInput)musicInput.checked=musicOn;syncMusic();
+        }catch{}
         if (e.key !== AUDIO_PREF && e.key !== null) return;
         try { applySoundPreference(localStorage.getItem(AUDIO_PREF) !== 'off'); } catch {}
     };
     const silenceHidden = () => {
         if (document.hidden) { pending=undefined; stopVoices(); }
+        syncMusic();
     };
     window.addEventListener('storage',sync);
+    window.addEventListener('pageshow',syncMusic);
     document.addEventListener('visibilitychange',silenceHidden);
     window.addEventListener('pagehide',e=>{
-        pending=undefined; stopVoices();
+        pending=undefined; stopVoices();stopMusic();
         if (e.persisted) return;
         for (const target of targets) for (const type of types) target.removeEventListener(type,gesture,true);
         window.removeEventListener('storage',sync);
+        window.removeEventListener('pageshow',syncMusic);
         document.removeEventListener('visibilitychange',silenceHidden);
-        if (audio && audio.state !== 'closed') audio.close().catch(()=>{});
+        musicBuffers=[];if (audio && audio.state !== 'closed') audio.close().catch(()=>{});
     });
     if (navigator.userActivation?.isActive) openAudio();
 }
@@ -768,6 +850,7 @@ extern "C" {
     pub fn duel_armor() -> String;
     pub fn duel_technique() -> String;
     pub fn duel_sound(event: &str);
+    pub fn duel_music_state(phase: u8);
     pub fn duel_result(won: bool, hp: u8, ultimate_used: bool);
     pub fn duel_ultimate_available() -> bool;
     pub fn duel_ultimate_used();
@@ -827,6 +910,8 @@ pub fn is_stalker() -> bool {
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_sound(_: &str) {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_music_state(_: u8) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_elite() -> bool {
     is_samurai() && !is_stalker() && std::env::args().any(|arg| arg == "--elite")

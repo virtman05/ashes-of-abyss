@@ -253,3 +253,11 @@ lethal partial block remains loss. Normal Duel exact serialized
 frame/outcome comparisons: 1024 evade frames and 1536 parry/block
 frames byte-identical. Group still excludes boss armor, reflection,
 arbitrary loadout and campaign reward/resume integration.
+
+Shared real incoming/ward transaction now also handles the ordinary group
+Guard/Sweeper actual direct and area contacts, including typed reduction,
+Bastion consumption, Guard reward only on direct, mage ward/talent resources,
+and loss. Normal direct/spell/area order preserved, meteor/reflection/rot
+remain distinct. 4032 old/new full normal frames and cues byte-identical;
+193 native/205 gated serde. Target armor/context and actual shield/reflect
+archetypes remain the next gate, not implemented as ordinary enemies.

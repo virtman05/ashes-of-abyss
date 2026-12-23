@@ -311,6 +311,7 @@ fn update_duel(
     };
     if !arena.campaign && (keyboard.just_pressed(KeyCode::KeyR) || has(128)) {
         arena.duel.restart();
+        web::duel_music_state(0);
         for arrow in arena.arrows.drain(..) {
             commands.entity(arrow.entity).despawn();
         }
@@ -388,6 +389,15 @@ fn update_duel(
         || ultimate_pressed;
     if !arena.started {
         return;
+    }
+    let music_battle = arena.duel.boss || arena.duel.mini;
+    let music_phase = arena.duel.elite_phase();
+    if music_battle {
+        web::duel_music_state(if arena.duel.won || arena.duel.lost {
+            0
+        } else {
+            music_phase
+        });
     }
     let dt = time.delta_secs().min(0.05);
     if let Some((_, _, ref mut remaining)) = arena.flash {
@@ -1252,6 +1262,13 @@ fn update_duel(
             az,
             d.bastion_stuck,
         );
+    }
+    if music_battle {
+        if arena.duel.won || arena.duel.lost {
+            web::duel_music_state(0);
+        } else if arena.duel.elite_phase() != music_phase {
+            web::duel_music_state(arena.duel.elite_phase());
+        }
     }
     // Persist the authoritative completed frame before sending a terminal result.
     // Charge consumption, HP changes, action changes and projectile contacts are

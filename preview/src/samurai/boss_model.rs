@@ -175,28 +175,31 @@ fn skull_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
 }
 
-/// Original broad-bearded executioner's axe, a single low-poly art mesh.
-/// The perimeter wraps halfway around the haft; the blade fills a distinct
-/// silhouette instead of reading as another plain rectangular sword.
+/// A bearded axe: narrow haft neck, long curved cutting edge and a low
+/// beard projecting toward the grip. Dimensions are local metres, shaft +Z.
+/// Work the steel bevel into the mesh itself so the cutting edge stays bright
+/// despite the dark hammered cheek. A single flat-shaded tinted art mesh.
 fn executioner_blade() -> Mesh {
-    // yz silhouette ordered around the perimeter; x is thickness.
+    // yz silhouette ordered around the perimeter; x is thickness. The outer
+    // cutting arc is specifically vertices 3..7; the thin neck is near y=0.
     let perimeter = [
-        (-0.25, -0.43),
-        (-0.02, -0.35),
-        (0.14, -0.25),
-        (0.39, -0.48),
-        (0.48, -0.30),
-        (0.53, 0.02),
-        (0.48, 0.34),
-        (0.30, 0.49),
-        (0.07, 0.35),
-        (-0.22, 0.23),
-        (-0.24, 0.02),
+        (0.00, -0.13),
+        (0.16, -0.17),
+        (0.31, -0.31),
+        (0.49, -0.36),
+        (0.56, -0.26),
+        (0.61, -0.08),
+        (0.58, 0.13),
+        (0.50, 0.30),
+        (0.30, 0.20),
+        (0.10, 0.13),
+        (0.00, 0.10),
     ];
-    let center = Vec3::new(0.0, 0.10, 0.0);
+    let center = Vec3::new(0.0, 0.27, -0.015);
     let mut positions = Vec::<[f32; 3]>::new();
     let mut normals = Vec::<[f32; 3]>::new();
-    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3| {
+    let mut colors = Vec::<[f32; 4]>::new();
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3, tint: [f32; 4]| {
         if (b - a).cross(c - a).dot(out) < 0.0 {
             std::mem::swap(&mut b, &mut c);
         }
@@ -204,29 +207,43 @@ fn executioner_blade() -> Mesh {
         for p in [a, b, c] {
             positions.push(p.to_array());
             normals.push(n);
+            colors.push(tint);
         }
     };
     let p = |i: usize, sign: f32, inner: bool| {
         let (y, z) = perimeter[i];
         let v = Vec3::new(0.0, y, z);
         let v = if inner {
-            center + (v - center) * 0.77
+            center + (v - center) * 0.83
         } else {
             v
         };
-        Vec3::new(sign * if inner { 0.5 } else { 0.12 }, v.y, v.z)
+        Vec3::new(sign * if inner { 0.040 } else { 0.007 }, v.y, v.z)
     };
     for k in 0..perimeter.len() {
         let j = (k + 1) % perimeter.len();
+        let cutting = (3..7).contains(&k);
+        let cheek = [0.34 + (k % 3) as f32 * 0.035, 0.36, 0.39, 1.];
+        let bevel = if cutting {
+            [1., 0.96, 0.87, 1.]
+        } else {
+            [0.49, 0.42, 0.35, 1.]
+        };
         for sign in [-1.0, 1.0] {
             let a = p(k, sign, true);
             let b = p(j, sign, true);
             let c = p(j, sign, false);
             let d = p(k, sign, false);
             let face = Vec3::X * sign;
-            tri(Vec3::new(sign * 0.5, center.y, center.z), a, b, face);
-            tri(a, b, c, face);
-            tri(a, c, d, face);
+            tri(
+                Vec3::new(sign * 0.040, center.y, center.z),
+                a,
+                b,
+                face,
+                cheek,
+            );
+            tri(a, b, c, face, bevel);
+            tri(a, c, d, face, bevel);
         }
         let a = p(k, -1.0, false);
         let b = p(j, -1.0, false);
@@ -234,8 +251,210 @@ fn executioner_blade() -> Mesh {
         let d = p(k, 1.0, false);
         let v = (a + b + c + d) * 0.25 - center;
         let out = Vec3::new(0.0, v.y, v.z);
-        tri(a, b, c, out);
-        tri(a, c, d, out);
+        tri(a, b, c, out, bevel);
+        tri(a, c, d, out, bevel);
+    }
+    debug_assert_eq!(positions.len(), perimeter.len() * 8 * 3);
+    let uv: Vec<[f32; 2]> = positions
+        .iter()
+        .map(|p| [(p[2] + 0.36) / 0.66, p[1] / 0.61])
+        .collect();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// Small pleated, ragged cloth panel (12 triangles). It has a real torn
+/// hem silhouette rather than a stack of armor rectangles, and is rigidly
+/// attached to the animated pelvis. Front and back share double-sided cloth.
+fn executioner_rag() -> Mesh {
+    let rows = [
+        [
+            Vec3::new(-0.45, 0., 0.),
+            Vec3::new(-0.16, 0., 0.07),
+            Vec3::new(0.16, 0., -0.045),
+            Vec3::new(0.45, 0., 0.),
+        ],
+        [
+            Vec3::new(-0.51, -0.46, 0.03),
+            Vec3::new(-0.20, -0.51, 0.12),
+            Vec3::new(0.18, -0.45, -0.07),
+            Vec3::new(0.53, -0.49, 0.03),
+        ],
+        [
+            Vec3::new(-0.54, -0.86, 0.10),
+            Vec3::new(-0.22, -1.00, 0.16),
+            Vec3::new(0.20, -0.67, -0.05),
+            Vec3::new(0.50, -0.92, 0.10),
+        ],
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut uv = Vec::new();
+    let mut colors = Vec::new();
+    for r in 0..2 {
+        for k in 0..3 {
+            let a = rows[r][k];
+            let b = rows[r][k + 1];
+            let c = rows[r + 1][k + 1];
+            let d = rows[r + 1][k];
+            for tri in [[a, c, b], [a, d, c]] {
+                let n = (tri[1] - tri[0])
+                    .cross(tri[2] - tri[0])
+                    .normalize_or_zero()
+                    .to_array();
+                for p in tri {
+                    positions.push(p.to_array());
+                    normals.push(n);
+                    uv.push([(p.x + 0.54) / 1.07, -p.y]);
+                    let t = 0.66 + 0.32 * (-p.y);
+                    colors.push([t, (t * 0.93), t * 0.84, 1.]);
+                }
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// Queen-specific garment shell. Elliptical folded cloth with an optional
+/// open front, no capped cylinders or rigid robot plates. Each of the few
+/// rings is authored in joint-local coordinates; the existing joint animates
+/// the complete panel. Last-ring hem scalloping is intentionally bounded.
+fn queen_shell(rows: &[[f32; 4]], opening: f32, segments: usize, pleats: f32, hem: f32) -> Mesh {
+    let point = |r: usize, k: usize| {
+        let [y, rx, rz, shift] = rows[r];
+        let angle = opening + (TAU - 2. * opening) * k as f32 / segments as f32;
+        let fold = 1. + pleats * (angle * 5.).cos() * (r as f32 / (rows.len() - 1) as f32);
+        Vec3::new(
+            rx * fold * angle.sin(),
+            y + if r == rows.len() - 1 {
+                hem * (angle * 3.).cos()
+            } else {
+                0.
+            },
+            shift + rz * fold * angle.cos(),
+        )
+    };
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut uv = Vec::new();
+    let mut colors = Vec::new();
+    for r in 0..rows.len() - 1 {
+        for k in 0..segments {
+            let a = point(r, k);
+            let b = point(r, k + 1);
+            let c = point(r + 1, k + 1);
+            let d = point(r + 1, k);
+            let tint = 0.76 + 0.22 * ((k as f32 * TAU / segments as f32) * 5.).cos().abs();
+            for mut tri in [
+                [(a, r, k), (b, r, k + 1), (c, r + 1, k + 1)],
+                [(a, r, k), (c, r + 1, k + 1), (d, r + 1, k)],
+            ] {
+                let v = (a + b + c + d) * 0.25;
+                let out = Vec3::new(v.x, 0., v.z - (rows[r][3] + rows[r + 1][3]) * 0.5);
+                if (tri[1].0 - tri[0].0).cross(tri[2].0 - tri[0].0).dot(out) < 0. {
+                    tri.swap(1, 2);
+                }
+                let n = (tri[1].0 - tri[0].0)
+                    .cross(tri[2].0 - tri[0].0)
+                    .normalize_or_zero()
+                    .to_array();
+                for (p, r, k) in tri {
+                    positions.push(p.to_array());
+                    normals.push(n);
+                    uv.push([
+                        k as f32 / segments as f32,
+                        r as f32 / (rows.len() - 1) as f32,
+                    ]);
+                    colors.push([tint, tint, tint, 1.]);
+                }
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// Hollow scalloped metal circlet. Tall central fleur-like crest, two side
+/// points and a lower rear, rather than a helmet with three straight spikes.
+fn queen_crown() -> Mesh {
+    let n = 20;
+    let point = |k: usize, inner: bool, top: bool| {
+        let k = k % n;
+        let a = TAU * k as f32 / n as f32;
+        let front = a.cos().max(0.);
+        let y = if top {
+            0.235
+                + 0.045 * front
+                + if k == 0 {
+                    0.15
+                } else if k == 3 || k == n - 3 {
+                    0.103
+                } else if k == 6 || k == n - 6 {
+                    0.075
+                } else {
+                    0.0
+                }
+        } else {
+            0.165
+        };
+        let radius = if inner { 0.87 } else { 1.0 };
+        let (rx, rz) = if top { (0.225, 0.190) } else { (0.180, 0.160) };
+        Vec3::new(radius * rx * a.sin(), y, radius * rz * a.cos() - 0.012)
+    };
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut colors = Vec::new();
+    for k in 0..n {
+        let j = k + 1;
+        let [a, b, c, d] = [
+            point(k, false, false),
+            point(j, false, false),
+            point(j, false, true),
+            point(k, false, true),
+        ];
+        let [e, f, g, h] = [
+            point(k, true, false),
+            point(j, true, false),
+            point(j, true, true),
+            point(k, true, true),
+        ];
+        for (quad, tint) in [
+            ([a, b, c, d], 0.80),
+            ([e, h, g, f], 0.60),
+            ([d, c, g, h], 1.),
+            ([a, e, f, b], 0.62),
+        ] {
+            for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
+                let norm = (tri[1] - tri[0])
+                    .cross(tri[2] - tri[0])
+                    .normalize_or_zero()
+                    .to_array();
+                for p in tri {
+                    positions.push(p.to_array());
+                    normals.push(norm);
+                    colors.push([tint, tint, tint * 0.94, 1.]);
+                }
+            }
+        }
     }
     let uv = sculpture_uv(&positions, &normals);
     Mesh::new(
@@ -245,6 +464,102 @@ fn executioner_blade() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// Open, eight-point scepter frame: focal crystal remains separate and in
+/// precisely the original socket center. Thin gold rays frame it; there is
+/// no opaque disk that could conceal the charged jewel.
+fn queen_scepter() -> Mesh {
+    let n = 16;
+    let point = |k: usize, inner: bool, front: bool| {
+        let k = k % n;
+        let a = TAU * k as f32 / n as f32;
+        let r = if inner {
+            0.135
+        } else if k % 4 == 0 {
+            0.245
+        } else if k % 2 == 0 {
+            0.188
+        } else {
+            0.163
+        };
+        Vec3::new(
+            r * a.sin(),
+            1.15 * r * a.cos(),
+            if front { 0.028 } else { -0.028 },
+        )
+    };
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    for k in 0..n {
+        let j = k + 1;
+        let [a, b, c, d] = [
+            point(k, false, true),
+            point(j, false, true),
+            point(j, true, true),
+            point(k, true, true),
+        ];
+        let [e, f, g, h] = [
+            point(k, false, false),
+            point(j, false, false),
+            point(j, true, false),
+            point(k, true, false),
+        ];
+        for quad in [[a, d, c, b], [e, f, g, h], [a, b, f, e], [d, h, g, c]] {
+            for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
+                let norm = (tri[1] - tri[0])
+                    .cross(tri[2] - tri[0])
+                    .normalize_or_zero()
+                    .to_array();
+                for p in tri {
+                    positions.push(p.to_array());
+                    normals.push(norm);
+                }
+            }
+        }
+    }
+    let uv = sculpture_uv(&positions, &normals);
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+}
+
+/// Octahedral magic jewel, used at the staff and crown; crisp facets keep
+/// the focal point visible in the distant isometric combat camera.
+fn queen_crystal() -> Mesh {
+    let equator = [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    for i in 0..4 {
+        for mut tri in [
+            [Vec3::Y, equator[i], equator[(i + 1) % 4]],
+            [Vec3::NEG_Y, equator[(i + 1) % 4], equator[i]],
+        ] {
+            let out = tri[0] + tri[1] + tri[2];
+            if (tri[1] - tri[0]).cross(tri[2] - tri[0]).dot(out) < 0. {
+                tri.swap(1, 2);
+            }
+            let n = (tri[1] - tri[0])
+                .cross(tri[2] - tri[0])
+                .normalize_or_zero()
+                .to_array();
+            for p in tri {
+                positions.push(p.to_array());
+                normals.push(n);
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
 /// Organic root mantle of the Rot King: fused tapered growths, one mesh,
@@ -381,11 +696,35 @@ impl Form {
     }
 }
 
+struct BoneGear {
+    blade: Handle<Mesh>,
+    rag: Handle<Mesh>,
+    iron: Handle<StandardMaterial>,
+    edge: Handle<StandardMaterial>,
+    cloth: Handle<StandardMaterial>,
+}
+
+struct QueenGear {
+    hood: Handle<Mesh>,
+    crown: Handle<Mesh>,
+    bodice: Handle<Mesh>,
+    mantle: Handle<Mesh>,
+    robe: Handle<Mesh>,
+    sleeve: Handle<Mesh>,
+    scepter: Handle<Mesh>,
+    crystal: Handle<Mesh>,
+    cloth: Handle<StandardMaterial>,
+    velvet: Handle<StandardMaterial>,
+    silk: Handle<StandardMaterial>,
+    gold: Handle<StandardMaterial>,
+}
+
 pub(super) struct Sculpt {
     f: Form,
     box_mesh: Handle<Mesh>,
     skull: Handle<Mesh>,
-    executioner: Handle<Mesh>,
+    bone_gear: Option<BoneGear>,
+    queen_gear: Option<QueenGear>,
     rot_mantle: Option<Handle<Mesh>>,
     ball: Handle<Mesh>,
     cylinder: Handle<Mesh>,
@@ -474,11 +813,146 @@ impl Sculpt {
                 ..default()
             })
         };
+        let body = mat(body, 0.05, false);
+        let armor = mat(armor, 0.25, false);
+        let trim = mat(trim, 0.50, false);
+        let eyes = mat(glow, 0., true);
+        let hollow = mat([0.025, 0.022, 0.028], 0., false);
+        drop(mat);
+        let bone_gear = (f == Form::BoneExecutioner).then(|| {
+            let iron_tex = assets.load::<Image>("textures/arena/enemy-iron.jpg");
+            let cloth_tex = assets.load::<Image>("textures/arena/enemy-cloth.jpg");
+            let iron = mats.add(StandardMaterial {
+                base_color: Color::srgb(0.27, 0.26, 0.24),
+                base_color_texture: Some(iron_tex.clone()),
+                metallic: 0.66,
+                perceptual_roughness: 0.68,
+                ..default()
+            });
+            let edge = mats.add(StandardMaterial {
+                base_color: Color::srgb(0.65, 0.66, 0.65),
+                base_color_texture: Some(iron_tex),
+                metallic: 0.64,
+                perceptual_roughness: 0.45,
+                ..default()
+            });
+            let cloth = mats.add(StandardMaterial {
+                base_color: Color::srgb(0.30, 0.13, 0.12),
+                base_color_texture: Some(cloth_tex),
+                metallic: 0.,
+                perceptual_roughness: 0.96,
+                cull_mode: None,
+                ..default()
+            });
+            BoneGear {
+                blade: meshes.add(executioner_blade()),
+                rag: meshes.add(executioner_rag()),
+                iron,
+                edge,
+                cloth,
+            }
+        });
+        let queen_gear = (f == Form::AshQueen).then(|| {
+            let cloth_tex = assets.load::<Image>("textures/arena/enemy-cloth.jpg");
+            let iron_tex = assets.load::<Image>("textures/arena/enemy-iron.jpg");
+            let mut fabric = |c: Color| {
+                mats.add(StandardMaterial {
+                    base_color: c,
+                    base_color_texture: Some(cloth_tex.clone()),
+                    perceptual_roughness: 0.92,
+                    cull_mode: None,
+                    ..default()
+                })
+            };
+            let cloth = fabric(Color::srgb(0.26, 0.12, 0.32));
+            let velvet = fabric(Color::srgb(0.14, 0.07, 0.22));
+            let silk = fabric(Color::srgb(0.44, 0.25, 0.52));
+            drop(fabric);
+            let gold = mats.add(StandardMaterial {
+                base_color: Color::srgb(0.77, 0.60, 0.32),
+                base_color_texture: Some(iron_tex),
+                metallic: 0.61,
+                perceptual_roughness: 0.48,
+                cull_mode: None,
+                ..default()
+            });
+            QueenGear {
+                hood: meshes.add(queen_shell(
+                    &[
+                        [-0.105, 0.18, 0.16, -0.01],
+                        [0.06, 0.185, 0.19, -0.018],
+                        [0.178, 0.135, 0.145, -0.025],
+                        [0.255, 0.045, 0.055, -0.045],
+                    ],
+                    0.78,
+                    14,
+                    0.035,
+                    0.0,
+                )),
+                crown: meshes.add(queen_crown()),
+                bodice: meshes.add(queen_shell(
+                    &[
+                        [-0.235, 0.145, 0.115, 0.],
+                        [-0.105, 0.16, 0.13, 0.008],
+                        [0.05, 0.225, 0.16, 0.014],
+                        [0.18, 0.225, 0.14, 0.],
+                    ],
+                    0.,
+                    16,
+                    0.035,
+                    0.,
+                )),
+                mantle: meshes.add(queen_shell(
+                    &[
+                        [0.215, 0.18, 0.16, -0.01],
+                        [0.15, 0.31, 0.23, -0.025],
+                        [0.025, 0.37, 0.27, -0.035],
+                        [-0.19, 0.28, 0.23, -0.09],
+                    ],
+                    0.86,
+                    16,
+                    0.08,
+                    0.05,
+                )),
+                // Front open with flared, uneven hem. Lowest y is -.68,
+                // bounded relative to pelvis height; skirt remains art only.
+                robe: meshes.add(queen_shell(
+                    &[
+                        [0.035, 0.20, 0.15, 0.],
+                        [-0.18, 0.27, 0.20, -0.015],
+                        [-0.41, 0.35, 0.24, -0.04],
+                        [-0.64, 0.43, 0.30, -0.065],
+                    ],
+                    0.43,
+                    18,
+                    0.085,
+                    0.035,
+                )),
+                sleeve: meshes.add(queen_shell(
+                    &[
+                        [-0.018, 0.137, 0.13, 0.],
+                        [0.08, 0.15, 0.13, 0.],
+                        [0.22, 0.16, 0.15, 0.],
+                    ],
+                    0.,
+                    12,
+                    0.08,
+                    0.024,
+                )),
+                scepter: meshes.add(queen_scepter()),
+                crystal: meshes.add(queen_crystal()),
+                cloth,
+                velvet,
+                silk,
+                gold,
+            }
+        });
         Self {
             f,
             box_mesh: meshes.add(armor_block()),
             skull: meshes.add(skull_mesh()),
-            executioner: meshes.add(executioner_blade()),
+            bone_gear,
+            queen_gear,
             rot_mantle: (f == Form::RotKing).then(|| meshes.add(rot_mantle_mesh())),
             ball: meshes.add(Sphere::new(0.5).mesh().uv(10, 6)),
             cylinder: meshes.add(Cylinder::new(0.5, 1.).mesh().resolution(8)),
@@ -491,11 +965,11 @@ impl Sculpt {
                 .resolution(6),
             ),
             ring: meshes.add(Torus::new(0.38, 0.5)),
-            body: mat(body, 0.05, false),
-            armor: mat(armor, 0.25, false),
-            trim: mat(trim, 0.50, false),
-            eyes: mat(glow, 0., true),
-            hollow: mat([0.025, 0.022, 0.028], 0., false),
+            body,
+            armor,
+            trim,
+            eyes,
+            hollow,
         }
     }
     fn add(
@@ -544,7 +1018,7 @@ impl Sculpt {
         } else if heavy {
             1.12
         } else if bone {
-            0.72
+            0.84
         } else {
             0.9
         };
@@ -610,6 +1084,33 @@ impl Sculpt {
                                 v(0.041, 0.055, 0.027),
                                 Quat::from_rotation_z(std::f32::consts::PI),
                             );
+                            if let Some(gear) = &self.bone_gear {
+                                // Broken execution helm, visibly open skull and eyes.
+                                add(
+                                    "Battered skull cap",
+                                    b,
+                                    &gear.iron,
+                                    v(0., 0.183, -0.004),
+                                    v(0.29, 0.090, 0.25),
+                                    Quat::from_rotation_z(-0.09),
+                                );
+                                add(
+                                    "Broken brow strip",
+                                    b,
+                                    &gear.edge,
+                                    v(-0.025, 0.140, 0.121),
+                                    v(0.21, 0.029, 0.047),
+                                    Quat::from_rotation_z(-0.12),
+                                );
+                                add(
+                                    "Asymmetric temple plate",
+                                    b,
+                                    &gear.iron,
+                                    v(-0.128, 0.094, -0.013),
+                                    v(0.062, 0.19, 0.19),
+                                    Quat::from_rotation_z(-0.16),
+                                );
+                            }
                             add(
                                 "Fractured jaw seam",
                                 b,
@@ -639,6 +1140,57 @@ impl Sculpt {
                                 );
                             }
                         }
+                    } else if let Some(q) = &self.queen_gear {
+                        add(
+                            "Royal open silk hood",
+                            &q.hood,
+                            &q.velvet,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        add(
+                            "Shadowed veiled face",
+                            o,
+                            dark,
+                            v(0., 0.055, 0.09),
+                            v(0.22, 0.25, 0.13),
+                            id,
+                        );
+                        add(
+                            "Queen faceted forehead ember",
+                            &q.crystal,
+                            glow,
+                            v(0., 0.093, 0.174),
+                            v(0.032, 0.068, 0.026),
+                            id,
+                        );
+                        add(
+                            "Open gilt crown circlet",
+                            &q.crown,
+                            &q.gold,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        add(
+                            "Royal crown jewel",
+                            &q.crystal,
+                            glow,
+                            v(0., 0.28, 0.196),
+                            v(0.034, 0.050, 0.026),
+                            id,
+                        );
+                        for s in [-1., 1.] {
+                            add(
+                                "Ceremonial veil side fold",
+                                &q.sleeve,
+                                &q.silk,
+                                v(s * 0.149, -0.035, -0.025),
+                                v(0.48, 0.77, 0.31),
+                                Quat::from_rotation_z(s * 0.45),
+                            );
+                        }
                     } else if caster {
                         add(
                             "Hollow hood",
@@ -664,35 +1216,14 @@ impl Sculpt {
                             v(0.064, 0.14, 0.045),
                             id,
                         );
-                        if f == Form::AshQueen {
-                            for s in [-1., 1.] {
-                                add(
-                                    "Queen fan crown",
-                                    t,
-                                    trim,
-                                    v(s * 0.19, 0.25, -0.025),
-                                    v(0.11, 0.4, 0.09),
-                                    Quat::from_rotation_z(-0.6 * s),
-                                );
-                            }
-                            add(
-                                "Queen crown spear",
-                                t,
-                                trim,
-                                v(0., 0.27, -0.02),
-                                v(0.14, 0.4, 0.09),
-                                id,
-                            );
-                        } else {
-                            add(
-                                "Ash eater halo",
-                                ring,
-                                trim,
-                                v(0., 0.20, -0.10),
-                                v(0.62, 0.9, 0.62),
-                                Quat::from_rotation_x(FRAC_PI_2),
-                            );
-                        }
+                        add(
+                            "Ash eater halo",
+                            ring,
+                            trim,
+                            v(0., 0.20, -0.10),
+                            v(0.62, 0.9, 0.62),
+                            Quat::from_rotation_x(FRAC_PI_2),
+                        );
                     } else {
                         let (x, h) = if f == Form::IronBastion {
                             (0.38, 0.28)
@@ -794,8 +1325,95 @@ impl Sculpt {
                                 ring,
                                 plate,
                                 v(0., 0.14 - i as f32 * 0.072, 0.),
-                                v(0.40 - i as f32 * 0.025, 0.22, 0.26),
+                                v(0.45 - i as f32 * 0.028, 0.22, 0.29),
                                 id,
+                            );
+                        }
+                        if let Some(gear) = &self.bone_gear {
+                            add(
+                                "Open iron spinal collar",
+                                b,
+                                &gear.iron,
+                                v(0., 0.20, -0.075),
+                                v(0.35, 0.105, 0.19),
+                                id,
+                            );
+                            add(
+                                "Rusted diagonal execution harness",
+                                b,
+                                &gear.iron,
+                                v(-0.025, 0.03, 0.135),
+                                v(0.062, 0.36, 0.043),
+                                Quat::from_rotation_z(-0.54),
+                            );
+                            add(
+                                "Harness clasp",
+                                b,
+                                &gear.edge,
+                                v(-0.07, 0.086, 0.165),
+                                v(0.10, 0.075, 0.037),
+                                Quat::from_rotation_z(-0.54),
+                            );
+                        }
+                    } else if let Some(q) = &self.queen_gear {
+                        add(
+                            "Fitted royal velvet bodice",
+                            &q.bodice,
+                            &q.cloth,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        add(
+                            "Layered open shoulder mantle",
+                            &q.mantle,
+                            &q.silk,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        add(
+                            "Dark mantle lower fold",
+                            &q.mantle,
+                            &q.velvet,
+                            v(0., -0.09, -0.025),
+                            v(0.92, 1.18, 0.96),
+                            id,
+                        );
+                        // Open front of mantle; jewel directly visible between
+                        // shoulders, not buried under a broad closed chest plate.
+                        add(
+                            "Gilt royal throat collar",
+                            ring,
+                            &q.gold,
+                            v(0., 0.184, 0.),
+                            v(0.43, 0.17, 0.34),
+                            id,
+                        );
+                        add(
+                            "Central clasp diamond",
+                            b,
+                            &q.gold,
+                            v(0., 0.045, 0.183),
+                            v(0.12, 0.12, 0.055),
+                            Quat::from_rotation_z(FRAC_PI_4),
+                        );
+                        add(
+                            "Queen chest focus",
+                            &q.crystal,
+                            glow,
+                            v(0., 0.045, 0.221),
+                            v(0.043, 0.061, 0.034),
+                            id,
+                        );
+                        for s in [-1., 1.] {
+                            add(
+                                "Mantle fastening",
+                                b,
+                                &q.gold,
+                                v(s * 0.18, 0.14, 0.144),
+                                v(0.048, 0.09, 0.033),
+                                Quat::from_rotation_z(s * 0.41),
                             );
                         }
                     } else {
@@ -925,24 +1543,122 @@ impl Sculpt {
                     id,
                 ),
                 "pelvis" => {
-                    add(
-                        "Pelvic armor",
-                        y,
-                        plate,
-                        v(0., -0.015, 0.),
-                        v(0.38 * w, 0.24, 0.28 * w),
-                        id,
-                    );
-                    if caster || f == Form::RotKing {
-                        for s in [-1., 1.] {
+                    if let Some(q) = &self.queen_gear {
+                        add(
+                            "Long split royal overrobe",
+                            &q.robe,
+                            &q.velvet,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        // A shorter reversed inner cloth panel closes the front
+                        // above the knees, while the long side/back hem flows
+                        // around the moving legs.
+                        add(
+                            "Layered violet underdress",
+                            &q.robe,
+                            &q.silk,
+                            v(0., -0.015, 0.018),
+                            v(0.84, 0.79, 0.86),
+                            Quat::from_rotation_y(std::f32::consts::PI),
+                        );
+                        add(
+                            "Short overskirt pleats",
+                            &q.robe,
+                            &q.cloth,
+                            v(0., 0.005, 0.),
+                            v(1.05, 0.53, 1.0),
+                            id,
+                        );
+                        add(
+                            "Royal gilt sash",
+                            y,
+                            &q.gold,
+                            v(0., 0.034, 0.),
+                            v(0.40, 0.075, 0.31),
+                            id,
+                        );
+                        add(
+                            "Sash central seal",
+                            b,
+                            &q.gold,
+                            v(0., 0.034, 0.153),
+                            v(0.10, 0.085, 0.036),
+                            Quat::from_rotation_z(FRAC_PI_4),
+                        );
+                    } else {
+                        add(
+                            "Pelvic armor",
+                            y,
+                            plate,
+                            v(0., -0.015, 0.),
+                            v(0.38 * w, 0.24, 0.28 * w),
+                            id,
+                        );
+                        if let Some(gear) = &self.bone_gear {
                             add(
-                                "Hanging mantle panel",
-                                b,
-                                plate,
-                                v(s * 0.16, -0.26, -0.1),
-                                v(0.24, 0.50, 0.08),
-                                Quat::from_rotation_z(0.16 * s),
+                                "Iron execution belt",
+                                y,
+                                &gear.iron,
+                                v(0., 0.015, 0.),
+                                v(0.42, 0.115, 0.31),
+                                id,
                             );
+                            add(
+                                "Battered belt buckle",
+                                b,
+                                &gear.edge,
+                                v(0., 0.025, 0.15),
+                                v(0.14, 0.10, 0.052),
+                                Quat::from_rotation_z(0.13),
+                            );
+                            add(
+                                "Right hanging torn apron",
+                                &gear.rag,
+                                &gear.cloth,
+                                v(-0.11, -0.075, 0.18),
+                                v(0.24, 0.45, 0.20),
+                                Quat::from_rotation_y(-0.17) * Quat::from_rotation_z(-0.14),
+                            );
+                            add(
+                                "Left hanging apron remnant",
+                                &gear.rag,
+                                &gear.cloth,
+                                v(0.10, -0.075, 0.17),
+                                v(0.22, 0.33, 0.19),
+                                Quat::from_rotation_y(0.15) * Quat::from_rotation_z(0.10),
+                            );
+                            add(
+                                "Back split ragged mantle",
+                                &gear.rag,
+                                &gear.cloth,
+                                v(0.0, -0.07, -0.18),
+                                v(0.39, 0.53, 0.20),
+                                Quat::from_rotation_y(std::f32::consts::PI),
+                            );
+                            for s in [-1., 1.] {
+                                add(
+                                    "Hip armor shard",
+                                    b,
+                                    &gear.iron,
+                                    v(s * 0.18, -0.11, 0.0),
+                                    v(0.16, 0.27, 0.24),
+                                    Quat::from_rotation_z(s * 0.18),
+                                );
+                            }
+                        }
+                        if caster || f == Form::RotKing {
+                            for s in [-1., 1.] {
+                                add(
+                                    "Hanging mantle panel",
+                                    b,
+                                    plate,
+                                    v(s * 0.16, -0.26, -0.1),
+                                    v(0.24, 0.50, 0.08),
+                                    Quat::from_rotation_z(0.16 * s),
+                                );
+                            }
                         }
                     }
                 }
@@ -955,6 +1671,45 @@ impl Sculpt {
                         v(0.12 * w, 0.25, 0.12 * w),
                         id,
                     );
+                    if let Some(gear) = &self.bone_gear {
+                        let broad = if name == "upperarm_l" { 0.34 } else { 0.25 };
+                        let outward = -side;
+                        add(
+                            "Executioner broken pauldron",
+                            b,
+                            &gear.iron,
+                            v(outward * 0.075, 0.005, 0.),
+                            v(broad, 0.23, 0.29),
+                            Quat::from_rotation_z(-0.18 * outward),
+                        );
+                        add(
+                            "Overlapping shoulder armor lames",
+                            b,
+                            &gear.iron,
+                            v(outward * 0.080, 0.105, 0.),
+                            v(broad * 0.87, 0.12, 0.25),
+                            Quat::from_rotation_z(-0.16 * outward),
+                        );
+                        add(
+                            "Pauldron worn edge",
+                            b,
+                            &gear.edge,
+                            v(outward * 0.12, 0.056, 0.108),
+                            v(broad * 0.76, 0.036, 0.054),
+                            Quat::from_rotation_z(-0.18 * outward),
+                        );
+                        if name == "upperarm_l" {
+                            add(
+                                "Fractured shoulder spur",
+                                t,
+                                &gear.iron,
+                                v(outward * 0.17, -0.09, -0.07),
+                                v(0.11, 0.23, 0.12),
+                                Quat::from_rotation_z(-0.46 * outward)
+                                    * Quat::from_rotation_x(std::f32::consts::PI),
+                            );
+                        }
+                    }
                     if heavy {
                         add(
                             "Massive shoulder plate",
@@ -971,6 +1726,23 @@ impl Sculpt {
                             v(0., -0.12, 0.),
                             v(0.16, 0.28, 0.16),
                             Quat::from_rotation_x(std::f32::consts::PI),
+                        );
+                    } else if let Some(q) = &self.queen_gear {
+                        add(
+                            "Flared pleated silk sleeve",
+                            &q.sleeve,
+                            &q.silk,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        add(
+                            "Sleeve embroidery edge",
+                            y,
+                            &q.gold,
+                            v(0., 0.195, 0.),
+                            v(0.285, 0.027, 0.25),
+                            id,
                         );
                     } else if caster {
                         add(
@@ -992,7 +1764,42 @@ impl Sculpt {
                         v(0.12 * w, 0.24, 0.12 * w),
                         id,
                     );
-                    if heavy || caster {
+                    if let Some(gear) = &self.bone_gear {
+                        add(
+                            "Execution bracer",
+                            b,
+                            &gear.iron,
+                            v(0., 0.13, 0.),
+                            v(0.15, 0.19, 0.17),
+                            id,
+                        );
+                        add(
+                            "Bracer worn fastening",
+                            b,
+                            &gear.edge,
+                            v(0., 0.18, 0.065),
+                            v(0.12, 0.036, 0.052),
+                            id,
+                        );
+                    }
+                    if let Some(q) = &self.queen_gear {
+                        add(
+                            "Fitted velvet glove",
+                            y,
+                            &q.velvet,
+                            v(0., 0.13, 0.),
+                            v(0.14, 0.23, 0.14),
+                            id,
+                        );
+                        add(
+                            "Twin gilded wrist cuffs",
+                            y,
+                            &q.gold,
+                            v(0., 0.205, 0.),
+                            v(0.18, 0.055, 0.18),
+                            id,
+                        );
+                    } else if heavy || caster {
                         add(
                             "Forearm gauntlet",
                             y,
@@ -1044,12 +1851,46 @@ impl Sculpt {
                         add(
                             "Weapon shaft",
                             y,
-                            dark,
+                            if bone { trim } else { dark },
                             v(0., 0.045, length * 0.36),
                             v(0.075, length, 0.075),
                             rot,
                         );
-                        if staff {
+                        if let Some(q) = &self.queen_gear {
+                            let focus = v(0., 0.04, length * 0.88);
+                            add(
+                                "Open starburst royal sceptre",
+                                &q.scepter,
+                                &q.gold,
+                                focus,
+                                Vec3::ONE,
+                                id,
+                            );
+                            add(
+                                "Floating violet sceptre crystal",
+                                &q.crystal,
+                                glow,
+                                focus,
+                                v(0.10, 0.15, 0.10),
+                                id,
+                            );
+                            add(
+                                "Sceptre gold ferrule",
+                                y,
+                                &q.gold,
+                                v(0., 0.045, length * 0.68),
+                                v(0.10, 0.17, 0.10),
+                                rot,
+                            );
+                            add(
+                                "Sceptre pommel",
+                                o,
+                                &q.gold,
+                                v(0., 0.045, -0.13),
+                                v(0.13, 0.13, 0.13),
+                                id,
+                            );
+                        } else if staff {
                             add(
                                 "Staff head ring",
                                 ring,
@@ -1116,13 +1957,49 @@ impl Sculpt {
                                 v(0.14, 0.48, 0.085),
                                 id,
                             );
-                        } else if bone {
+                        } else if let Some(gear) = &self.bone_gear {
+                            // Keep haft along the exact authored +Z socket.
+                            // Quarter-turn the head about that axis: blade
+                            // extends outboard (+local X -> enemy's right),
+                            // rather than the old nearly edge-on shield oval.
                             add(
-                                "Curved executioner blade",
-                                &self.executioner,
-                                trim,
-                                v(0., 0.18, length * 0.81),
-                                v(0.12, 0.80, 0.59),
+                                "Bearded execution axe",
+                                &gear.blade,
+                                &gear.edge,
+                                v(0.02, 0.045, length * 0.81),
+                                Vec3::ONE,
+                                Quat::from_rotation_z(-FRAC_PI_2),
+                            );
+                            add(
+                                "Axe eye and ferrule",
+                                y,
+                                &gear.iron,
+                                v(0., 0.045, length * 0.80),
+                                v(0.12, 0.22, 0.12),
+                                rot,
+                            );
+                            add(
+                                "Axe bright neck band",
+                                y,
+                                &gear.edge,
+                                v(0., 0.045, length * 0.68),
+                                v(0.105, 0.04, 0.105),
+                                rot,
+                            );
+                            add(
+                                "Axe leather grip",
+                                y,
+                                &gear.cloth,
+                                v(0., 0.045, 0.02),
+                                v(0.098, 0.23, 0.098),
+                                rot,
+                            );
+                            add(
+                                "Axe heel cap",
+                                b,
+                                &gear.iron,
+                                v(0., 0.045, -0.14),
+                                v(0.095, 0.092, 0.10),
                                 id,
                             );
                         } else {
@@ -1164,7 +2041,16 @@ impl Sculpt {
                             id,
                         );
                     }
-                    if caster {
+                    if let Some(q) = &self.queen_gear {
+                        add(
+                            "Silk leg underlayer",
+                            &q.sleeve,
+                            &q.velvet,
+                            v(0., 0.035, 0.),
+                            v(0.73, 1.55, 0.74),
+                            id,
+                        );
+                    } else if caster {
                         add(
                             "Split robe panel",
                             b,
@@ -1184,7 +2070,42 @@ impl Sculpt {
                         v(0.12 * w, 0.47, 0.12 * w),
                         id,
                     );
-                    if heavy || caster {
+                    if let Some(gear) = &self.bone_gear {
+                        add(
+                            "Chipped iron greave",
+                            b,
+                            &gear.iron,
+                            v(0., 0.21, -0.048),
+                            v(0.15, 0.31, 0.095),
+                            id,
+                        );
+                        add(
+                            "Greave worn top edge",
+                            b,
+                            &gear.edge,
+                            v(0., 0.085, -0.077),
+                            v(0.14, 0.038, 0.055),
+                            id,
+                        );
+                    }
+                    if let Some(q) = &self.queen_gear {
+                        add(
+                            "Queen dark tall boot",
+                            y,
+                            &q.velvet,
+                            v(0., 0.23, 0.),
+                            v(0.132, 0.39, 0.14),
+                            id,
+                        );
+                        add(
+                            "Queen boot gold band",
+                            y,
+                            &q.gold,
+                            v(0., 0.07, 0.),
+                            v(0.15, 0.042, 0.16),
+                            id,
+                        );
+                    } else if heavy || caster {
                         add(
                             "Greave",
                             y,

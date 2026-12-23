@@ -159,6 +159,15 @@ impl Enemy {
     pub fn recovery_for(self) -> f32 {
         self.recovery_for
     }
+    fn armor_context(self) -> TargetArmorContext {
+        match self.kind {
+            // The existing Guard is a thrust enemy, not a shield/armored
+            // miniboss. Adding a real armored archetype must supply its own
+            // explicit stance/profile and not silently change these bodies.
+            EnemyKind::Guard | EnemyKind::Sweeper => TargetArmorContext::ordinary(),
+        }
+    }
+
     pub fn alive(self) -> bool {
         self.hp > 0
     }
@@ -726,6 +735,11 @@ impl GroupTraining {
                     if hit {
                         let mut resolved = self.with_enemy_rune(i, forged);
                         resolved.damage = Duel::scale_critical_damage(resolved.damage, critical);
+                        resolved.damage = self.player.armored_contact_damage_for(
+                            resolved.damage,
+                            resolved.cue,
+                            self.enemies[i].armor_context(),
+                        );
                         melee_hits[i] = self.damage_enemy(i, resolved);
                         events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
                     }
@@ -749,7 +763,12 @@ impl GroupTraining {
         for (i, due) in periodic_due.iter().copied().enumerate() {
             if due > 0 && self.enemies[i].alive() {
                 self.enemies[i].rune.flash = true;
-                events.periodic_hits[i] = self.damage_enemy_hp(i, due);
+                let damage = self.player.armored_contact_damage_for(
+                    due,
+                    Cue::Ready,
+                    self.enemies[i].armor_context(),
+                );
+                events.periodic_hits[i] = self.damage_enemy_hp(i, damage);
                 events.hits[i] = events.hits[i].saturating_add(events.periodic_hits[i]);
             }
         }
@@ -952,9 +971,16 @@ impl GroupTraining {
                     // before one critical opportunity and shared player proc.
                     let critical = self.player.take_critical_multiplier(contact.cue);
                     contact.damage = Duel::scale_critical_damage(contact.damage, critical);
+                }
+                contact.damage = self.player.armored_contact_damage_for(
+                    contact.damage,
+                    contact.cue,
+                    self.enemies[i].armor_context(),
+                );
+                contact.cue = Cue::Arrow(wave.shot, contact.damage);
+                if !wave.followup {
                     self.player.apply_confirmed_player_contact(contact.cue);
                 }
-                contact.cue = Cue::Arrow(wave.shot, contact.damage);
                 let damage = self.damage_enemy(i, contact);
                 events.hits[i] = events.hits[i].saturating_add(damage);
                 events.impacts.push((wave.id, i, damage));
@@ -1143,32 +1169,13 @@ impl GroupTraining {
                 let ward = self.player.class == FighterClass::Mage
                     && self.player.player.pose == Move::Parry
                     && (0.05..=0.40).contains(&self.player.player.elapsed);
-                let damage = if ward { (damage / 2).max(1) } else { damage };
-                let damage = self
-                    .player
-                    .absorb_relic(self.player.typed_damage(damage, DamageKind::Physical));
-                self.player.player_hp = self.player.player_hp.saturating_sub(damage);
-                if self.player.class == FighterClass::Barbarian {
-                    self.player.rage = (self.player.rage + 10).min(100);
-                }
-                self.player.lost = self.player.player_hp == 0;
-                if !ward || self.player.lost {
-                    self.player.player = Action::new(if self.player.lost {
-                        Move::Down
-                    } else {
-                        Move::Hit
-                    });
-                }
-                self.player.buffered = false;
-                self.player.break_flow();
-                self.player.archer_focus_hits = 0;
-                if self.player.lost {
-                    Cue::Loss
-                } else if ward {
-                    Cue::Block(damage)
-                } else {
-                    Cue::Hurt(damage)
-                }
+                self.player.resolve_confirmed_incoming(
+                    damage,
+                    DamageKind::Physical,
+                    kind == EnemyKind::Guard,
+                    ward,
+                    false,
+                )
             };
             self.player.signal(cue);
             events.incoming = Some(EnemyContact { index: i, cue });
@@ -2281,6 +2288,25 @@ mod tests {
         assert!(restored.enemies[0].marks.archer_left > 0.);
         assert!(restored.enemies[0].rune.ticks < 3);
         assert_eq!(restored.player.start_hp, 73);
+    }
+
+    #[test]
+    fn actual_group_ordinary_enemies_are_explicitly_unarmored_and_keep_real_contact_damage() {
+        let mut g = fixture();
+        assert_eq!(g.enemies[0].armor_context(), TargetArmorContext::ordinary());
+        assert_eq!(g.enemies[1].armor_context(), TargetArmorContext::ordinary());
+        let hit = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(hit.hits, [15, 15]);
+        assert_eq!(g.enemies[0].hp, 81);
+        assert_eq!(g.enemies[1].hp, 97);
+        assert_eq!(g.player.target_hp, MAX_TARGET_HP);
     }
 
     #[test]
@@ -3464,6 +3490,178 @@ mod tests {
             assert_eq!(late.player.riposte_left, 0.);
         }
         let mut lethal = guard_proc_fixture(FighterClass::Barbarian);
+        lethal.player.player_hp = 1;
+        let mut hit = None;
+        for i in 0..6 {
+            let frame = lethal.step(
+                DT,
+                Keys {
+                    parry: i == 0,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            if let Some(incoming) = frame.incoming {
+                hit = Some(incoming.cue);
+                break;
+            }
+        }
+        assert_eq!(hit, Some(Cue::Loss));
+        assert!(lethal.lost());
+        assert_eq!(lethal.player.player.pose, Move::Down);
+    }
+
+    #[test]
+    fn actual_group_mage_ward_matches_normal_player_rewards_with_actual_direct_or_area_damage() {
+        for kind in [EnemyKind::Guard, EnemyKind::Sweeper] {
+            let mut g = guard_proc_fixture(FighterClass::Mage);
+            let index = if kind == EnemyKind::Guard { 0 } else { 1 };
+            if index == 1 {
+                g.enemies[0].enter(EnemyPose::Approach);
+                g.enemies[1].position = [0., -1.6];
+                g.enemies[0].position = [0., 1.35];
+                g.enemies[1].heading = [0., 1.];
+                g.enemies[1].enter(EnemyPose::Windup);
+                g.enemies[1].elapsed = kind.warning() - 0.20;
+                g.active = Some(1);
+                g.next_attacker = 0;
+            }
+            let mut normal = g.player.clone();
+            let contact = if kind == EnemyKind::Guard {
+                0.57
+            } else {
+                ENEMY_AREA_CONTACT
+            };
+            normal.target = Action::new(if kind == EnemyKind::Guard {
+                Move::Windup
+            } else {
+                Move::AreaWindup
+            });
+            normal.target.elapsed = contact - 0.20;
+            normal.target_wait = 10.;
+            let start = g.player.player_hp;
+            let mut hit = None;
+            let mut normal_hit = None;
+            for i in 0..6 {
+                let keys = Keys {
+                    parry: i == 0,
+                    ..Default::default()
+                };
+                if i == 0 {
+                    normal.input(keys);
+                }
+                let frame = g.step(DT, keys, P, FORWARD);
+                let cue = normal.tick(DT, 1.3, 1.);
+                if let Some(incoming) = frame.incoming {
+                    hit = Some(incoming.cue);
+                    normal_hit = cue;
+                    break;
+                }
+            }
+            // Direct Guard 18-8 armor=10 /2 Ward /2 Bastion=2.
+            // Sweeper 14 area ignores direct armor /2 /2 =>3.
+            let expected = if kind == EnemyKind::Guard { 2 } else { 3 };
+            assert_eq!(hit, Some(Cue::Block(expected)));
+            assert_eq!(normal_hit, Some(Cue::Block(4)));
+            assert_eq!(g.player.player_hp, start - expected);
+            assert_eq!(g.player.stamina, normal.stamina);
+            let direct_bonus = if kind == EnemyKind::Guard { 12. } else { 0. };
+            assert!(
+                (g.player.stamina - 35. - g.player.combat_time * 29. - direct_bonus).abs() < 0.001
+            );
+            assert_eq!(g.player.mana, normal.mana);
+            assert!(g.player.mana > 80. && g.player.mana < 85.);
+            assert_eq!(g.player.relic_barrier_left, 0.);
+            assert_eq!(g.player.talent_guard_left, 3.);
+            assert_eq!(g.player.talent_guard_left, normal.talent_guard_left);
+            assert!(g.player.player.contact_done && g.player.player.talent_recover);
+            assert_eq!(g.player.player.pose, Move::Parry);
+            assert_eq!(g.player.mana_cost_q(), 10.);
+            assert_eq!(g.player.target.pose, Move::Idle);
+            assert_eq!(g.enemies[index].pose, EnemyPose::Recovery);
+            let next = g.step(DT, Keys::default(), P, FORWARD);
+            assert!(next.incoming.is_none());
+            assert!(g.player.talent_guard_left < 3.);
+        }
+    }
+
+    #[test]
+    fn actual_group_unblocked_hit_clears_player_flow_and_focus_and_only_direct_grants_guard_set() {
+        for class in [FighterClass::Archer, FighterClass::Barbarian] {
+            let mut g = guard_proc_fixture(class);
+            g.player.archer_focus_hits = 2;
+            g.player.archer_focus_left = 3.;
+            g.player.buffered = true;
+            g.player.queued_link = Some(Link::E);
+            g.player.flow_count = 2;
+            g.player.flow_left = 1.5;
+            let mut normal = g.player.clone();
+            normal.target = Action::new(Move::Windup);
+            normal.target.elapsed = 0.57 - 0.20;
+            normal.target_wait = 10.;
+            let start = g.player.player_hp;
+            let mut hit = None;
+            let mut normal_hit = None;
+            for _ in 0..6 {
+                let frame = g.step(DT, Keys::default(), P, FORWARD);
+                let cue = normal.tick(DT, 1.3, 1.);
+                if let Some(incoming) = frame.incoming {
+                    hit = Some(incoming.cue);
+                    normal_hit = cue;
+                    break;
+                }
+            }
+            assert_eq!(hit, Some(Cue::Hurt(5)));
+            assert_eq!(normal_hit, Some(Cue::Hurt(8)));
+            assert_eq!(g.player.player_hp, start - 5);
+            assert_eq!(g.player.stamina, normal.stamina);
+            assert_eq!(g.player.rage, normal.rage);
+            assert_eq!(g.player.relic_barrier_left, 0.);
+            assert_eq!(g.player.player.pose, Move::Hit);
+            assert_eq!(g.player.archer_focus_hits, 0);
+            assert!(!g.player.buffered);
+            assert!(g.player.queued_link.is_none());
+            assert_eq!(g.player.flow_count, 0);
+            assert_eq!(g.player.talent_guard_left, 0.);
+        }
+    }
+
+    #[test]
+    fn group_ward_spends_mana_but_no_confirmed_reward_on_geometry_miss_or_late_ward() {
+        let mut missed = guard_proc_fixture(FighterClass::Mage);
+        let mut hit = None;
+        for i in 0..6 {
+            let frame = missed.step(
+                DT,
+                Keys {
+                    parry: i == 0,
+                    ..Default::default()
+                },
+                [3., 0.],
+                FORWARD,
+            );
+            if let Some(incoming) = frame.incoming {
+                hit = Some(incoming.cue);
+                break;
+            }
+        }
+        assert_eq!(hit, Some(Cue::AreaBlast));
+        assert!(missed.player.mana < 85.);
+        assert_eq!(missed.player.talent_guard_left, 0.);
+        assert!(missed.player.relic_barrier_left > 5.);
+        assert!(!missed.player.player.talent_recover);
+
+        let mut late = guard_proc_fixture(FighterClass::Mage);
+        late.player.player = Action::new(Move::Parry);
+        late.player.player.elapsed = 0.42;
+        late.enemies[0].elapsed = late.enemies[0].kind.warning() - 0.02;
+        let f = late.step(DT, Keys::default(), P, FORWARD);
+        assert!(matches!(f.incoming.map(|c| c.cue), Some(Cue::Hurt(_))));
+        assert_eq!(late.player.talent_guard_left, 0.);
+        assert_eq!(late.player.player.pose, Move::Hit);
+
+        let mut lethal = guard_proc_fixture(FighterClass::Mage);
         lethal.player.player_hp = 1;
         let mut hit = None;
         for i in 0..6 {

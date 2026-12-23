@@ -1,5 +1,7 @@
 #[path = "boss_model.rs"]
 mod boss_model;
+#[path = "run_gait.rs"]
+mod run_gait;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -175,6 +177,9 @@ pub(super) struct PendingScene {
 #[derive(Component)]
 pub(super) struct FighterAnimation {
     actor: Actor,
+    root: Entity,
+    run_gait: run_gait::RunGait,
+    run_diagnostics: bool,
     clips: Clips,
     current: Move,
     current_clip: &'static str,
@@ -920,6 +925,10 @@ fn scene_ready(
             transitions,
             FighterAnimation {
                 actor: data.actor,
+                root: data.root,
+                run_gait: run_gait::RunGait::default(),
+                run_diagnostics: data.actor == Actor::Player
+                    && super::web::duel_telemetry_enabled(),
                 clips: data.clips.clone(),
                 current: Move::Idle,
                 current_clip: "Idle",
@@ -1053,6 +1062,7 @@ fn attach_talisman(
 pub(super) fn animate(
     arena: Res<Arena>,
     clips: Res<Assets<AnimationClip>>,
+    roots: Query<&Transform, With<Actor>>,
     mut animated: Query<(
         &mut FighterAnimation,
         &mut AnimationPlayer,
@@ -1064,6 +1074,15 @@ pub(super) fn animate(
             arena.duel.player
         } else {
             arena.duel.target
+        };
+        let travel = if actor.actor == Actor::Player {
+            roots.get(actor.root).ok().and_then(|root| {
+                actor
+                    .run_gait
+                    .observe([root.translation.x, root.translation.z])
+            })
+        } else {
+            None
         };
         let guard_contact = match action.pose {
             Move::Lunge => Some(LUNGE_CONTACT),
@@ -1100,8 +1119,20 @@ pub(super) fn animate(
                 && !matches!(action.pose, Move::Down | Move::Dodge | Move::Backstep)
                 && (actor.actor == Actor::Target || action.pose == Move::Hit)
         });
+        let blocked_run = actor.actor == Actor::Player
+            && action.pose == Move::Run
+            && run_gait::RunGait::blocked(travel);
         let pose = if flinch.is_some() {
             Move::Hit
+        } else if blocked_run {
+            // Visual-only: the actual movement/action/collision state is unchanged.
+            if actor.run_diagnostics
+                && actor.current == Move::Run
+                && actor.seen.insert("RunZeroTravel")
+            {
+                info!("Player Run: zero root travel, blending visually to Idle");
+            }
+            Move::Idle
         } else {
             action.pose
         };
@@ -1204,6 +1235,10 @@ pub(super) fn animate(
         let duration = clips.get(asset).map(AnimationClip::duration).unwrap_or(1.0);
         let looping =
             matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat) || name == "Idle";
+        // Only the measured player Run clip uses this distance clock. The
+        // authored attack/dodge/hit frames and enemy gait stay untouched.
+        let distance_clocked = actor.actor == Actor::Player && pose == Move::Run && name == "Run";
+        let run_seek = actor.run_gait.seek(distance_clocked, travel, duration);
         if actor.current != pose || actor.current_clip != name {
             if (authored.is_some() || pose == Move::Hit) && actor.seen.insert(name) {
                 info!(
@@ -1226,7 +1261,9 @@ pub(super) fn animate(
                 .play(&mut animation, node, Duration::from_millis(blend_ms))
                 .set_weight(1.0);
             if looping {
-                next.repeat().set_speed(if king && pose == Move::Walk {
+                next.repeat().set_speed(if distance_clocked {
+                    0.0
+                } else if king && pose == Move::Walk {
                     arena.duel.king_stride_scale()
                 } else if pose == Move::Run {
                     1.15
@@ -1238,6 +1275,20 @@ pub(super) fn animate(
             }
             actor.current = pose;
             actor.current_clip = name;
+        }
+        if let Some(seek) = run_seek {
+            if let Some(active) = animation.animation_mut(node) {
+                active.set_seek_time(seek);
+                if actor.run_diagnostics
+                    && travel.is_some_and(|metres| metres >= 0.001)
+                    && actor.seen.insert("RunDistanceClock")
+                {
+                    info!(
+                        "Player Run distance clock: actual step {:.4} m, clip seek {:.4} s, play speed {:.1}",
+                        travel.unwrap_or(0.0), active.seek_time(), active.speed()
+                    );
+                }
+            }
         }
         if !looping {
             let t = action.elapsed;

@@ -120,3 +120,10 @@ Alpha 0.62.1. Основная ветка не менялась. Ветка ра
   Actual generalized Longbow and Eirin/Samurai kit socket matcher source,
   native Q48 + restore and 265 codec, warm checks pass; equipped browser
   not confirmed. Real first V3 group-to-market next test.
+  Финал настоящей длинной попытки Короля: **поражение 16:59.6**, босс
+  3298/14400, Эйрин0. Все три фазы с начала, F185 в открытое сердце,
+  11102 урона, 349 реальных перекатов; без подмены времени и HP. Последняя
+  фаза требует удержать безопасное направление через ложную связку.
+  Точная длительность >10 минут доказана для этой реальной попытки,
+  полная победа этой попытки не достигнута.
+- [91c8ca7](https://github.com/virtman05/ashes-of-abyss/actions/runs/51265650744) обе сборки CI успешны, реальный gated market test запущен. После настоящего поражения Audit King warning: теперь подсказка о первой части связки не исчезает даже после первого попадания/промаха. Native 228/228, codec266 и оба WASM check, игровой урон/HP/clock/геометрия не изменены. Визуальный short phaseIII ещё требуется.

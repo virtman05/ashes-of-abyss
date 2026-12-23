@@ -985,3 +985,24 @@ Longbow NG2 Q48 + in-flight exact restore; 265 codec, старые58 bytes.
 Исключены другие альтернативные оружия/torso и Mage/Barb nonplain kit,
 без скрытой подмены. Реальный equipped V3 browser ещё нужен, первые
 fresh маршруты не дают разблокированных kit сами собой.
+**Реальный полный Король гнили — ПОРАЖЕНИЕ на t1019.6343 =16:59.6
+игровых минут, wall6647.044с (~110:47).** Из 14400→3298, Эйрин0.
+Все три фазы пройдены непрерывно (II t434.3859, III t935.86597), F185
+четырьмя реальными контактами в открытое сердце. 11102 урона боссу,
+1129 настоящих release, 1133 контакта, 349 реальных перекатов, 50 rot
+и 7 phaseIII rift casts. 5 входящих: Lunge21, затем close10, cleave32+32,
+финальный cleave. Контроллер сжигал перекат на ложной первой части
+комбинации, возвращался в полосу второго удара; босс наказал ошибку.
+Без изменения HP/time/state, без restart, без ошибок asset/JS. Никакой
+победы не заявляем. terminal.png и raw events SHA
+fb78c18eee8c6368121ea63aad4a295b9f816cb2c0ccd57474f71063815d9758;
+точный engine31226db26197234a9e8ef3f4b4f151f9b63227899782a833781994d728f9af9a.
+Fairness audit after actual King defeat: текст CloseSlash(1) исчезал
+после .22s contact, а LungeMiss мог сказать «промахнулся» перед обязательным
+Cleave .41s, создавая ложное окно. Геймплей не трогаем: read-only
+Duel::active_boss_warning держит предупреждение всей первой позы
+даже при miss/hurt/arrow outcome; фаза III Cleave «Тяжёлый клинок · уходи
+поперёк полосы», standalone не маркируется ложным 2/2. Терминал приоритетнее.
+Native regression actual tick→Cleave/overwritten cues/earlier phases/Queen
+228/228, timing/HP/damage/geometry/audio unchanged. Real short phaseIII
+browser regression needed, not another full attempt.

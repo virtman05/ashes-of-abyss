@@ -1458,12 +1458,7 @@ pub(super) fn update_view(
         Cue::Win
     } else if duel.lost {
         Cue::Loss
-    } else if let Some((warning, _)) = duel
-        .target
-        .pose
-        .boss_warning()
-        .filter(|(_, t)| duel.target.elapsed < *t)
-    {
+    } else if let Some(warning) = duel.active_boss_warning() {
         warning
     } else if duel.target.pose == Move::Open {
         if duel.mini || duel.boss {
@@ -1649,7 +1644,14 @@ pub(super) fn update_view(
                 text = "Корни трона · удар по кругу. Выйди!".to_owned()
             }
             Cue::CloseWarning(1) if duel.elite_phase() == 3 => {
-                text = "Ложная связка · следом тяжёлый замах".to_owned()
+                text = if duel.target.elapsed < super::duel::CLOSE_CONTACT_1 {
+                    "Связка 1/2 · следом тяжёлый клинок".to_owned()
+                } else {
+                    "Связка 1/2 · не подходи!".to_owned()
+                }
+            }
+            Cue::CleaveWarning if duel.elite_phase() == 3 => {
+                text = "Тяжёлый клинок · уходи поперёк полосы".to_owned()
             }
             Cue::AreaWindup if duel.elite_phase() >= 2 => {
                 text = "Волна гнили · покинь круг или увернись".to_owned()

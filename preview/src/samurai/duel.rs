@@ -1478,6 +1478,23 @@ impl Duel {
         self.boss && !self.queen
     }
 
+    /// Read-only presentation cue. The King's third-phase first slash is
+    /// committed to a delayed cleave even after its own contact or miss.
+    /// Keep the warning authoritative until that pose actually ends.
+    pub fn active_boss_warning(&self) -> Option<Cue> {
+        if self.won || self.lost {
+            return None;
+        }
+        if self.is_king() && self.boss_phase == 3 && self.target.pose == Move::CloseSlash(1) {
+            return Some(Cue::CloseWarning(1));
+        }
+        self.target
+            .pose
+            .boss_warning()
+            .filter(|(_, t)| self.target.elapsed < *t)
+            .map(|(warning, _)| warning)
+    }
+
     pub fn king_stride_scale(&self) -> f32 {
         if self.is_king() {
             match self.boss_phase {
@@ -9031,6 +9048,54 @@ mod king_corruption_tests {
             .with_elite_guard(true)
             .with_boss(true)
             .with_practice_phase(phase)
+    }
+    #[test]
+    fn king_combo_warning_survives_first_contact_miss_and_hurt_until_cleave() {
+        let mut d = king("3");
+        d.target = Action::new(Move::CloseSlash(1));
+        d.target.elapsed = CLOSE_CONTACT_1 - 0.01;
+        assert_eq!(d.active_boss_warning(), Some(Cue::CloseWarning(1)));
+
+        // A missed or landed first contact must not suggest recovery:
+        // the deterministic second attack still follows.
+        d.target.elapsed = CLOSE_CONTACT_1 + 0.01;
+        for outcome in [Cue::LungeMiss, Cue::Hurt(10), Cue::Arrow(Shot::Normal, 4)] {
+            d.cue = outcome;
+            d.cue_left = 0.8;
+            assert_eq!(d.active_boss_warning(), Some(Cue::CloseWarning(1)));
+        }
+
+        // Test the actual pose transition, not just a synthetic Cleave label.
+        d.target.elapsed = d.target.duration() - 0.01;
+        d.target.contact_done = true;
+        d.tick(0.02, 4., 1.);
+        assert_eq!(d.target.pose, Move::Cleave);
+        assert_eq!(d.active_boss_warning(), Some(Cue::CleaveWarning));
+        d.target.elapsed = CLEAVE_CONTACT + 0.01;
+        assert_eq!(d.active_boss_warning(), None);
+
+        // A standalone heavy cleave has the same normal lane warning.
+        let mut standalone = king("3");
+        standalone.target = Action::new(Move::Cleave);
+        assert_eq!(standalone.active_boss_warning(), Some(Cue::CleaveWarning));
+        for phase in ["1", "2"] {
+            let mut earlier = king(phase);
+            earlier.target = Action::new(Move::CloseSlash(1));
+            earlier.target.elapsed = CLOSE_CONTACT_1 + 0.01;
+            earlier.cue = Cue::LungeMiss;
+            assert_eq!(earlier.active_boss_warning(), None);
+        }
+        let mut queen = king("3");
+        queen.queen = true;
+        queen.target = Action::new(Move::CloseSlash(1));
+        assert_eq!(queen.active_boss_warning(), None);
+
+        d.target = Action::new(Move::CloseSlash(1));
+        d.lost = true;
+        assert_eq!(d.active_boss_warning(), None);
+        d.lost = false;
+        d.won = true;
+        assert_eq!(d.active_boss_warning(), None);
     }
     #[test]
     fn king_roots_fix_warning_clock_and_respect_ground_exit() {

@@ -296,6 +296,18 @@ function resetFrameReadout(){
  frameElapsed=0;frameCount=0;
  if(frameReadout){frameReadout.hidden=!frameEnabled;frameReadout.textContent='Измерение…';}
 }
+// Bevy Window.scale_factor reports CSS device DPR, but a browser may
+// allocate a smaller native backing buffer. Correct UI only; never resize
+// the canvas or change input coordinates. Called on window metrics changes.
+export function duel_canvas_ui_scale(width,height,backendScale){
+ const canvas=document.querySelector('canvas'),rect=canvas?.getBoundingClientRect();
+ if(!rect||![width,height,backendScale,rect.width,rect.height].every(v=>Number.isFinite(v)&&v>0))return 0;
+ const x=width/rect.width,y=height/rect.height;
+ // Resize may temporarily report old physical dimensions with new CSS.
+ if(Math.abs(x-y)>Math.max(x,y)*.05)return 0;
+ const ratio=((x+y)*.5)/backendScale;
+ return Number.isFinite(ratio)?Math.max(.125,Math.min(4,ratio)):0;
+}
 export function duel_frame_timing(seconds){
  // Actual uncapped elapsed time between Bevy updates, not simulation dt or browser RAF.
  if(!frameEnabled||!frameReadout||document.hidden||!Number.isFinite(seconds)||seconds<=0)return;
@@ -702,7 +714,7 @@ export function duel_controls(gearId, gearLabel) {
           left:calc(max(0px,env(safe-area-inset-left)) + 174px);right:calc(max(0px,env(safe-area-inset-right)) + 240px);
           width:auto;max-width:none;margin-inline:auto;transform:none;bottom:calc(max(0px,env(safe-area-inset-bottom)) + 72px)}
         #ashes-duel-overlay.is-touch #ashes-effects > div{left:86px;width:clamp(128px,calc(100vw - 420px),180px)}
-        .duel-training-restart{top:calc(max(0px,env(safe-area-inset-top)) + 112px);left:50%;right:auto;transform:translateX(-50%)}
+        .duel-training-restart{top:calc(max(0px,env(safe-area-inset-top)) + 112px);left:auto;right:calc(max(0px,env(safe-area-inset-right)) + 192px);transform:none}
       }
 
     `;
@@ -869,6 +881,7 @@ extern "C" {
     pub fn duel_shake_enabled() -> bool;
     pub fn duel_flashes_enabled() -> bool;
     pub fn duel_frame_timing(seconds: f32);
+    pub fn duel_canvas_ui_scale(width: u32, height: u32, backend_scale: f32) -> f32;
     pub fn duel_telemetry_enabled() -> bool;
     #[allow(clippy::too_many_arguments)]
     pub fn duel_telemetry(

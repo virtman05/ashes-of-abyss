@@ -11,7 +11,7 @@ const until=async(p,pred,ms=240000)=>{const end=Date.now()+ms;while(Date.now()<e
  const samples=()=>p.evaluate(()=>window.gaitSamples||[]);
  try{
   await c.addInitScript(()=>{window.__ashesTelemetry=true;window.gaitSamples=[];window.addEventListener('ashes-combat-telemetry',e=>window.gaitSamples.push(e.detail));});
-  await p.goto(url);await p.locator('#ashes-ultimate').waitFor({timeout:180000});await p.locator('canvas').focus();
+  await p.goto(url,{waitUntil:'domcontentloaded',timeout:180000});await p.locator('#ashes-ultimate').waitFor({timeout:180000});await p.locator('canvas').focus({timeout:180000});
   await p.keyboard.down('KeyD');
   try{
    const first=await until(p,async()=>logs.find(s=>s.includes('Player Run distance clock: actual step')));

@@ -39,6 +39,7 @@ jobs:
         run: |
           node preview/tests/run-map.cjs
           node preview/tests/combat-audio.cjs
+          node preview/tests/ui-scale.cjs
           python3 preview/tools/check_combat_clips.py
           rustc --test preview/src/samurai/duel.rs -o "$RUNNER_TEMP/duel-tests"
           "$RUNNER_TEMP/duel-tests"

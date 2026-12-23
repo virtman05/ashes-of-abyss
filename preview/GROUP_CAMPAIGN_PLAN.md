@@ -261,3 +261,23 @@ and loss. Normal direct/spell/area order preserved, meteor/reflection/rot
 remain distinct. 4032 old/new full normal frames and cues byte-identical;
 193 native/205 gated serde. Target armor/context and actual shield/reflect
 archetypes remain the next gate, not implemented as ordinary enemies.
+
+### Isolated armored V5 core
+Pure actual-target armor context extracted, 2880 old/new complete normal
+frames identical (including true King and Queen, Oath/crit/forge and rune
+followups). Test-only explicit ShieldBearer profile is distinct from the
+ordinary Guard. V5 has local Neutral / timed Guard / Open, locked guard
+heading and validated snapshot; old ordinary V4 absent fields still
+round-trip byte-shape identical. Front X/volley block without awarding
+procs, actual E/Pierce or qualifying Barb Q breaks guard, rear X can hit.
+Actual E [7 armored,16 ordinary] one echo refund, only shield target opens;
+actual Archer Pierce27 marks only its victim. Legacy ordinary standard and
+curated group 1280 complete frames/events old/new identical. Real Guard
+and Open V5 restore exactly, malformed profile/timer/token rejected.
+201 native/215 gated serde tests. No renderer/query/F/campaign exposure for
+this profile yet, no reflection or true boss group integration.
+
+V5 armored core legacy ordinary parity: independent 1280 complete normal
+standard/curated group frames plus real movement/contacts/projectile and
+incoming events byte-identical. The next gated renderer, if prepared,
+will be an explicit separate training mode, never a campaign node.

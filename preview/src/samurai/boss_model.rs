@@ -604,7 +604,10 @@ fn rot_mantle_mesh() -> Mesh {
             Vec3::new(0.32, -0.64, -0.32),
         ],
     ];
-    let radii = [0.107_f32, 0.071, 0.038, 0.004];
+    rot_roots(&paths, [0.107, 0.071, 0.038, 0.004])
+}
+
+fn rot_roots(paths: &[[Vec3; 4]], radii: [f32; 4]) -> Mesh {
     let mut positions = Vec::<[f32; 3]>::new();
     let mut normals = Vec::<[f32; 3]>::new();
     let mut colors = Vec::<[f32; 4]>::new();
@@ -655,6 +658,181 @@ fn rot_mantle_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// Split, asymmetric root crown; open to the front, not a helmet cylinder.
+fn rot_crown() -> Mesh {
+    let v = Vec3::new;
+    rot_roots(
+        &[
+            [
+                v(-0.15, 0.10, -0.01),
+                v(-0.23, 0.26, -0.02),
+                v(-0.30, 0.38, 0.015),
+                v(-0.23, 0.49, 0.05),
+            ],
+            [
+                v(0.15, 0.10, -0.02),
+                v(0.22, 0.24, -0.05),
+                v(0.31, 0.32, -0.09),
+                v(0.27, 0.46, -0.08),
+            ],
+            [
+                v(-0.055, 0.18, -0.10),
+                v(-0.10, 0.32, -0.17),
+                v(-0.07, 0.46, -0.20),
+                v(0.026, 0.57, -0.15),
+            ],
+            [
+                v(0.06, 0.18, -0.10),
+                v(0.14, 0.30, -0.20),
+                v(0.13, 0.40, -0.27),
+                v(0.09, 0.47, -0.29),
+            ],
+            [
+                v(-0.10, 0.13, 0.10),
+                v(-0.18, 0.26, 0.14),
+                v(-0.17, 0.35, 0.16),
+                v(-0.10, 0.40, 0.12),
+            ],
+        ],
+        [0.066, 0.046, 0.025, 0.003],
+    )
+}
+
+/// Serrated, ridged piece of bark, local +Y length and +Z ridgeline.
+fn rot_bark() -> Mesh {
+    let outline = [
+        (-0.31, -0.49),
+        (-0.42, -0.19),
+        (-0.34, 0.08),
+        (-0.47, 0.24),
+        (-0.20, 0.48),
+        (0.10, 0.41),
+        (0.31, 0.53),
+        (0.44, 0.16),
+        (0.32, -0.08),
+        (0.43, -0.28),
+        (0.12, -0.43),
+        (-0.05, -0.35),
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut colors = Vec::new();
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3, shade: f32| {
+        if (b - a).cross(c - a).dot(out) < 0. {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+            colors.push([shade, shade * 0.88, shade * 0.65, 1.]);
+        }
+    };
+    for i in 0..outline.len() {
+        let j = (i + 1) % outline.len();
+        let p = |k: usize, z: f32| Vec3::new(outline[k].0, outline[k].1, z);
+        let a = p(i, 0.0);
+        let b = p(j, 0.0);
+        let c = p(j, -0.16);
+        let d = p(i, -0.16);
+        let shade = 0.63 + ((i * 5) % 7) as f32 * 0.05;
+        tri(a, b, Vec3::new(-0.08, 0.04, 0.5), Vec3::Z, shade);
+        tri(c, d, Vec3::new(0., 0., -0.16), Vec3::NEG_Z, 0.62);
+        let out = (a + b) * 0.5;
+        tri(a, c, b, out, shade * 0.80);
+        tri(a, d, c, out, shade * 0.80);
+    }
+    let uv = sculpture_uv(&positions, &normals);
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// Chipped two-edged rootblade. Shaft remains +Z; tip reaches the original
+/// greatblade's 1.44m socket extent, broad faces cut from a single mesh.
+fn rot_blade() -> Mesh {
+    let outline = [
+        (-0.105, 0.30),
+        (-0.18, 0.46),
+        (-0.145, 0.67),
+        (-0.20, 0.83),
+        (-0.14, 1.10),
+        (-0.17, 1.23),
+        (0., 1.43),
+        (0.13, 1.23),
+        (0.17, 1.06),
+        (0.12, 0.90),
+        (0.19, 0.67),
+        (0.13, 0.43),
+        (0.10, 0.30),
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut colors = Vec::new();
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3, tint: [f32; 4]| {
+        if (b - a).cross(c - a).dot(out) < 0. {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+            colors.push(tint);
+        }
+    };
+    let mid = Vec3::new(0., 0., 0.79);
+    for sign in [-1., 1.] {
+        for i in 0..outline.len() {
+            let j = (i + 1) % outline.len();
+            let point = |k: usize, edge: bool| {
+                let v = Vec3::new(0., outline[k].0, outline[k].1);
+                if edge {
+                    v + Vec3::X * sign * 0.010
+                } else {
+                    mid + (v - mid) * 0.79 + Vec3::X * sign * 0.059
+                }
+            };
+            let a = point(i, true);
+            let b = point(j, true);
+            let c = point(j, false);
+            let d = point(i, false);
+            let edge = [0.78, 0.83, 0.68, 1.];
+            tri(a, b, c, Vec3::X * sign, edge);
+            tri(a, c, d, Vec3::X * sign, edge);
+            tri(
+                d,
+                c,
+                mid + Vec3::X * sign * 0.074,
+                Vec3::X * sign,
+                [0.37, 0.44, 0.28, 1.],
+            );
+        }
+    }
+    let uv = sculpture_uv(&positions, &normals);
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+struct RotGear {
+    mantle: Handle<Mesh>,
+    crown: Handle<Mesh>,
+    bark: Handle<Mesh>,
+    blade: Handle<Mesh>,
+    heart: Handle<Mesh>,
+    steel: Handle<StandardMaterial>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -725,7 +903,7 @@ pub(super) struct Sculpt {
     skull: Handle<Mesh>,
     bone_gear: Option<BoneGear>,
     queen_gear: Option<QueenGear>,
-    rot_mantle: Option<Handle<Mesh>>,
+    rot_gear: Option<RotGear>,
     ball: Handle<Mesh>,
     cylinder: Handle<Mesh>,
     cone: Handle<Mesh>,
@@ -745,9 +923,9 @@ impl Sculpt {
     ) -> Self {
         let (body, armor, trim, glow) = match f {
             Form::RotKing => (
-                [0.21, 0.30, 0.12],
-                [0.31, 0.40, 0.18],
-                [0.52, 0.47, 0.23],
+                [0.17, 0.23, 0.12],
+                [0.37, 0.43, 0.22],
+                [0.53, 0.40, 0.21],
                 [0.53, 0.98, 0.18],
             ),
             Form::AshQueen => (
@@ -953,7 +1131,19 @@ impl Sculpt {
             skull: meshes.add(skull_mesh()),
             bone_gear,
             queen_gear,
-            rot_mantle: (f == Form::RotKing).then(|| meshes.add(rot_mantle_mesh())),
+            rot_gear: (f == Form::RotKing).then(|| RotGear {
+                mantle: meshes.add(rot_mantle_mesh()),
+                crown: meshes.add(rot_crown()),
+                bark: meshes.add(rot_bark()),
+                blade: meshes.add(rot_blade()),
+                heart: meshes.add(queen_crystal()),
+                steel: mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.72, 0.73, 0.59),
+                    metallic: 0.54,
+                    perceptual_roughness: 0.65,
+                    ..default()
+                }),
+            }),
             ball: meshes.add(Sphere::new(0.5).mesh().uv(10, 6)),
             cylinder: meshes.add(Cylinder::new(0.5, 1.).mesh().resolution(8)),
             cone: meshes.add(
@@ -996,8 +1186,8 @@ impl Sculpt {
                 KingCoreVisual,
                 Mesh3d(self.ring.clone()),
                 MeshMaterial3d(self.eyes.clone()),
-                Transform::from_translation(p + Vec3::Z * 0.045)
-                    .with_scale(Vec3::splat(0.39))
+                Transform::from_translation(p + Vec3::Z * 0.082)
+                    .with_scale(Vec3::splat(0.46))
                     .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
                 Visibility::Hidden,
             ));
@@ -1224,6 +1414,57 @@ impl Sculpt {
                             v(0.62, 0.9, 0.62),
                             Quat::from_rotation_x(FRAC_PI_2),
                         );
+                    } else if let Some(g) = &self.rot_gear {
+                        add(
+                            "Rotten royal skull",
+                            &self.skull,
+                            trim,
+                            v(0., 0.075, 0.02),
+                            v(0.32, 0.31, 0.31),
+                            id,
+                        );
+                        add(
+                            "Split root crown",
+                            &g.crown,
+                            trim,
+                            Vec3::ZERO,
+                            Vec3::ONE,
+                            id,
+                        );
+                        for sign in [-1., 1.] {
+                            add(
+                                "Hollowed eye",
+                                o,
+                                dark,
+                                v(sign * 0.067, 0.083, 0.149),
+                                v(0.112, 0.082, 0.058),
+                                id,
+                            );
+                            add(
+                                "Rot eye",
+                                b,
+                                glow,
+                                v(sign * 0.067, 0.085, 0.183),
+                                v(0.055, 0.022, 0.018),
+                                Quat::from_rotation_z(sign * 0.18),
+                            );
+                            add(
+                                "Splintered cheek",
+                                &g.bark,
+                                plate,
+                                v(sign * 0.116, -0.012, 0.105),
+                                v(0.12, 0.19, 0.12),
+                                Quat::from_rotation_z(sign * 0.26),
+                            );
+                        }
+                        add(
+                            "Root split mouth",
+                            b,
+                            dark,
+                            v(0., -0.048, 0.167),
+                            v(0.145, 0.036, 0.025),
+                            id,
+                        );
                     } else {
                         let (x, h) = if f == Form::IronBastion {
                             (0.38, 0.28)
@@ -1254,27 +1495,6 @@ impl Sculpt {
                             v(x * 0.61, 0.024, 0.018),
                             id,
                         );
-                        if f == Form::RotKing {
-                            add(
-                                "Corroded crown",
-                                y,
-                                trim,
-                                v(0., 0.23, 0.),
-                                v(0.37, 0.08, 0.35),
-                                id,
-                            );
-                            for i in 0..5 {
-                                let a = i as f32 * TAU / 5.;
-                                add(
-                                    "Crown tooth",
-                                    t,
-                                    trim,
-                                    v(a.cos() * 0.16, 0.32, a.sin() * 0.16),
-                                    v(0.12, 0.22, 0.11),
-                                    Quat::from_rotation_z(0.12 * a.cos()),
-                                );
-                            }
-                        }
                         if f == Form::CoffinGuard {
                             add(
                                 "Coffin hood crest",
@@ -1416,6 +1636,57 @@ impl Sculpt {
                                 Quat::from_rotation_z(s * 0.41),
                             );
                         }
+                    } else if let Some(g) = &self.rot_gear {
+                        add(
+                            "Hollow ancient trunk",
+                            o,
+                            skin,
+                            v(0., 0.025, -0.035),
+                            v(0.61, 0.49, 0.32),
+                            id,
+                        );
+                        add(
+                            "Rot heart cavity",
+                            o,
+                            dark,
+                            v(0., 0.04, 0.184),
+                            v(0.29, 0.32, 0.11),
+                            id,
+                        );
+                        for sign in [-1., 1.] {
+                            add(
+                                "Riven bark rib",
+                                &g.bark,
+                                plate,
+                                v(sign * 0.21, 0.075, 0.132),
+                                v(0.25, 0.38, 0.15),
+                                Quat::from_rotation_z(sign * 0.34),
+                            );
+                            add(
+                                "Root heart claw",
+                                &g.bark,
+                                trim,
+                                v(sign * 0.145, -0.105, 0.19),
+                                v(0.15, 0.20, 0.13),
+                                Quat::from_rotation_z(-sign * 0.58),
+                            );
+                        }
+                        add(
+                            "Chest seal",
+                            &g.heart,
+                            glow,
+                            v(0., 0.04, 0.248),
+                            v(0.077, 0.112, 0.057),
+                            id,
+                        );
+                        add(
+                            "Ancient root mantle",
+                            &g.mantle,
+                            trim,
+                            v(0., 0.03, 0.),
+                            Vec3::ONE,
+                            id,
+                        );
                     } else {
                         add(
                             "Chest body",
@@ -1495,26 +1766,6 @@ impl Sculpt {
                                 v(0.085, 0.085, 0.04),
                                 id,
                             );
-                            if let Some(mantle) = &self.rot_mantle {
-                                add(
-                                    "Ancient root mantle",
-                                    mantle,
-                                    trim,
-                                    v(0., 0.03, 0.),
-                                    Vec3::ONE,
-                                    id,
-                                );
-                                for s in [-1., 1.] {
-                                    add(
-                                        "Rot spike",
-                                        t,
-                                        trim,
-                                        v(s * 0.22, 0.18, -0.11),
-                                        v(0.12, 0.31, 0.12),
-                                        Quat::from_rotation_z(-0.4 * s),
-                                    );
-                                }
-                            }
                         }
                     }
                 }
@@ -1648,7 +1899,28 @@ impl Sculpt {
                                 );
                             }
                         }
-                        if caster || f == Form::RotKing {
+                        if let Some(g) = &self.rot_gear {
+                            for sign in [-1., 1.] {
+                                add(
+                                    "Broken root hip plate",
+                                    &g.bark,
+                                    plate,
+                                    v(sign * 0.19, -0.19, 0.07),
+                                    v(0.24, 0.43, 0.12),
+                                    Quat::from_rotation_z(sign * 0.19),
+                                );
+                                add(
+                                    "Ragged trailing bark",
+                                    &g.bark,
+                                    trim,
+                                    v(sign * 0.13, -0.26, -0.16),
+                                    v(0.32, 0.49, 0.09),
+                                    Quat::from_rotation_y(std::f32::consts::PI)
+                                        * Quat::from_rotation_z(sign * 0.17),
+                                );
+                            }
+                        }
+                        if caster {
                             for s in [-1., 1.] {
                                 add(
                                     "Hanging mantle panel",
@@ -1710,7 +1982,19 @@ impl Sculpt {
                             );
                         }
                     }
-                    if heavy {
+                    if let Some(g) = &self.rot_gear {
+                        let broad = if name == "upperarm_l" { 0.37 } else { 0.29 };
+                        for i in 0..2 {
+                            add(
+                                "Layered root pauldron",
+                                &g.bark,
+                                if i == 0 { plate } else { trim },
+                                v(-side * 0.07, 0.045 + i as f32 * 0.10, -0.01),
+                                v(broad - i as f32 * 0.07, 0.28, 0.32),
+                                Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(side * 0.31),
+                            );
+                        }
+                    } else if heavy {
                         add(
                             "Massive shoulder plate",
                             o,
@@ -1798,6 +2082,15 @@ impl Sculpt {
                             v(0., 0.205, 0.),
                             v(0.18, 0.055, 0.18),
                             id,
+                        );
+                    } else if let Some(g) = &self.rot_gear {
+                        add(
+                            "Splintered root bracer",
+                            &g.bark,
+                            plate,
+                            v(0., 0.14, 0.043),
+                            v(0.24, 0.26, 0.14),
+                            Quat::from_rotation_z(side * 0.11),
                         );
                     } else if heavy || caster {
                         add(
@@ -1924,7 +2217,40 @@ impl Sculpt {
                                 v(0.14, 0.14, 0.14),
                                 id,
                             );
-                        } else if f == Form::RotKing || f == Form::ObsidianKnight {
+                        } else if let Some(g) = &self.rot_gear {
+                            add(
+                                "Chipped glade greatsword",
+                                &g.blade,
+                                &g.steel,
+                                v(0., 0.04, 0.),
+                                Vec3::ONE,
+                                id,
+                            );
+                            add(
+                                "Rootblade luminous fissure",
+                                b,
+                                glow,
+                                v(0.076, 0.04, 0.78),
+                                v(0.012, 0.025, 0.65),
+                                id,
+                            );
+                            add(
+                                "Rootblade thorn crossguard",
+                                &g.bark,
+                                trim,
+                                v(0., 0.04, 0.245),
+                                v(0.12, 0.49, 0.13),
+                                id,
+                            );
+                            add(
+                                "Rootblade pommel",
+                                &g.heart,
+                                trim,
+                                v(0., 0.04, -0.17),
+                                v(0.074, 0.074, 0.09),
+                                id,
+                            );
+                        } else if f == Form::ObsidianKnight {
                             add(
                                 "Broad greatblade",
                                 b,
@@ -2031,7 +2357,16 @@ impl Sculpt {
                         v(0.15 * w, 0.39, 0.16 * w),
                         id,
                     );
-                    if heavy {
+                    if let Some(g) = &self.rot_gear {
+                        add(
+                            "Riven thigh bark",
+                            &g.bark,
+                            plate,
+                            v(0., 0.19, 0.045),
+                            v(0.24, 0.32, 0.17),
+                            Quat::from_rotation_z(side * 0.13),
+                        );
+                    } else if heavy {
                         add(
                             "Leg plate",
                             y,
@@ -2104,6 +2439,15 @@ impl Sculpt {
                             v(0., 0.07, 0.),
                             v(0.15, 0.042, 0.16),
                             id,
+                        );
+                    } else if let Some(g) = &self.rot_gear {
+                        add(
+                            "Twisted shin bark",
+                            &g.bark,
+                            trim,
+                            v(0., 0.20, 0.052),
+                            v(0.23, 0.39, 0.14),
+                            Quat::from_rotation_z(-side * 0.13),
                         );
                     } else if heavy || caster {
                         add(

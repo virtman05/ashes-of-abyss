@@ -49,6 +49,54 @@ impl Plugin for SamuraiPlugin {
                 )
                     .chain(),
             );
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(Update, match_mobile_ui_scale);
+    }
+}
+
+// CSS overlays already follow CSS pixels. Bevy's physical UI layout uses
+// the camera target's window scale factor, which can differ from the actual
+// canvas pixel ratio (e.g. DPR3 emulation with a 1x WebGL drawing buffer).
+// Keep the game camera/input/surface unchanged and correct only UiScale.
+//
+// Re-read DOM size on changed physical resolution or DPI, never every frame.
+// A transient mismatched aspect ratio is retried at most four times a second.
+#[cfg(target_arch = "wasm32")]
+fn match_mobile_ui_scale(
+    arena: Res<Arena>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut scale: ResMut<UiScale>,
+    time: Res<Time<bevy::time::Real>>,
+    mut previous: Local<(Option<(u32, u32, u32)>, f64)>,
+) {
+    if !arena.mobile {
+        return;
+    }
+    let Ok(window) = windows.get_single() else {
+        return;
+    };
+    let width = window.physical_width();
+    let height = window.physical_height();
+    let backend = window.scale_factor();
+    let key = (width, height, backend.to_bits());
+    if previous.0 == Some(key) || time.elapsed_secs_f64() < previous.1 {
+        return;
+    }
+    let corrected = web::duel_canvas_ui_scale(width, height, backend);
+    if !corrected.is_finite() || corrected <= 0.0 {
+        previous.1 = time.elapsed_secs_f64() + 0.25;
+        return;
+    }
+    previous.0 = Some(key);
+    previous.1 = 0.0;
+    if (scale.0 - corrected).abs() > 0.001 {
+        scale.0 = corrected;
+    }
+    if web::duel_telemetry_enabled() {
+        info!(
+            "Mobile HUD CSS scale {:.3}, buffer {}x{}, backend {:.2}",
+            corrected, width, height, backend
+        );
     }
 }
 

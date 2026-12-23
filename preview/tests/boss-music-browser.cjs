@@ -37,11 +37,11 @@ async function until(p,check,ms=240000){
  const p=await context.newPage(),errors=[];
  p.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url());});
  p.on('pageerror',e=>{if(!e.message.startsWith('Using exceptions for control flow'))errors.push(String(e));});
- await p.goto(url);
+ await p.goto(url,{waitUntil:'domcontentloaded',timeout:180000});
  await p.locator('#ashes-duel-sound').waitFor({timeout:240000});
  const read=()=>p.evaluate(()=>window.bossMusicProof);
  assert.equal((await read()).sources.length,0,'no music without trusted fight input');
- await p.locator('canvas').focus();await p.keyboard.down('KeyD');
+ await p.locator('canvas').focus({timeout:180000});await p.keyboard.down('KeyD');
  try{await until(p,async()=>{const r=await read();return r.frame?.phase===2&&r.sources.length===2&&r.sources.every(x=>x.volume.length)&&r;});}finally{await p.keyboard.up('KeyD');}
  let r=await read();assert.deepEqual(r.sources.map(s=>s.volume.at(-1)),[.20,.12]);assert(r.sources.every(s=>s.seconds===16&&s.rate===12000&&!s.stopped));
  const before=r.sfx;await p.keyboard.down('KeyX');

@@ -241,3 +241,29 @@ star/halo formation, adds actual health phase divider notches, moves the
 mobile warning into its own row and portrait controls below it. Baked
 vertex colors darken slabs toward walls, one opaque draw and unchanged
 geometry. Actual new candidate capture pending.
+
+Exact 099173d5 normal CI51239370358 archive17622803201, SHA-256
+98657058df65b00e776118ce74983ce289cc27349201b4062a44dce034c2c91b:
+actual 360×800 training and same iframe rotated to 800×360 passed
+viewport/controls: all rectangles non-overlapping, full viewport, native
+fullscreen retry works without reload, fresh FPS samples and preference
+persist, no save mutation/HTTP/JS errors. Actual top of portrait capture
+shows health bar y12–76 and warning from y78, now separate; CDP captured
+only upper 600 rows at physical window size (do not use as a complete
+portrait screenshot). Landscape frame 800×360 complete, boss phase
+notches visible and separated from warning. Software FPS .8/.3 with
+concurrent tests is not real phone FPS. Training restart still visually
+covers actor at landscape center; next candidate moves it next to right
+utility buttons, no campaign effect.
+
+### Mobile high-DPI HUD regression
+Actual exact 099 artifact DPR3 emulator: WebGL drawingBuffer and canvas
+360×800 then 800×360, equal to CSS sizes; devicePixelRatio=3. Actual
+portrait screenshot showed Bevy HP text/width scaled 3×, enemy HP outside
+viewport, huge cue; landscape similarly giant. DOM controls correctly CSS
+sized and unchanged. Separate actual input survived rotation. Fix only
+normal mobile UiScale=observed physical/CSS ratio divided by window scale,
+cache resolution/DPI and retry temporarily mismatched aspect; no change to
+render buffer/camera/input. Local exact JS math tests DPR1, actual and
+native DPR3, resize/stale/invalid PASS, WASM typecheck PASS. Corrected
+compiled DPR screenshots pending; do not claim physical phone FPS.

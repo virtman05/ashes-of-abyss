@@ -8,6 +8,9 @@
 use super::*;
 
 const VERSION: u8 = 4;
+const ARMORED_VERSION: u8 = 5;
+const SHIELD_GUARD_TIME: f32 = 1.60;
+const SHIELD_OPEN_TIME: f32 = 0.60;
 const MAX_FLIGHTS: usize = 8;
 const HANDOFF_GRACE: f32 = 0.60;
 const BODY_SEPARATION: f32 = 1.05;
@@ -55,39 +58,45 @@ fn unit_valid(p: Point) -> bool {
 pub enum EnemyKind {
     Guard,
     Sweeper,
+    /// Separate armored development body; no public constructor selects it.
+    ShieldBearer,
 }
 impl EnemyKind {
     pub fn max_hp(self) -> u16 {
         match self {
             Self::Guard => 96,
             Self::Sweeper => 112,
+            Self::ShieldBearer => 124,
         }
     }
     // Guard is a narrower, parryable thrust. Sweeper is an actual radial
     // attack with a longer tell, and cannot be sword-parried.
     pub fn warning(self) -> f32 {
         match self {
-            Self::Guard => 0.62,
+            Self::Guard | Self::ShieldBearer => 0.62,
             Self::Sweeper => ENEMY_AREA_CONTACT,
         }
     }
     pub fn recovery(self) -> f32 {
         match self {
-            Self::Guard => 0.82,
+            Self::Guard | Self::ShieldBearer => 0.82,
             Self::Sweeper => 1.05,
         }
     }
     pub fn radius(self) -> f32 {
         match self {
-            Self::Guard => 1.92,
+            Self::Guard | Self::ShieldBearer => 1.92,
             Self::Sweeper => ENEMY_AREA_RADIUS,
         }
     }
     pub fn base_damage(self) -> u8 {
         match self {
-            Self::Guard => 18,
+            Self::Guard | Self::ShieldBearer => 18,
             Self::Sweeper => 14,
         }
+    }
+    fn is_thrust(self) -> bool {
+        matches!(self, Self::Guard | Self::ShieldBearer)
     }
     pub fn hits(self, origin: Point, heading: Point, player: Point) -> bool {
         let d = sub(player, origin);
@@ -108,6 +117,50 @@ pub enum EnemyPose {
     Down,
 }
 
+/// Independent defense pose. Holding/open bodies do not approach or
+/// claim an attack token; their heading remains the actual locked heading.
+/// The standard renderer never receives the development-only ShieldBearer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+enum ShieldStance {
+    #[default]
+    Absent,
+    Neutral,
+    Guard(f32),
+    Open(f32),
+}
+impl ShieldStance {
+    #[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
+    fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+    fn is_active(self) -> bool {
+        matches!(self, Self::Guard(_) | Self::Open(_))
+    }
+
+    fn tick(&mut self, dt: f32) {
+        match self {
+            Self::Absent | Self::Neutral => {}
+            Self::Guard(left) | Self::Open(left) => {
+                *left = (*left - dt).max(0.0);
+                if *left == 0.0 {
+                    *self = Self::Neutral;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GuardContact {
+    Hit,
+    Block,
+    Break,
+}
+
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
@@ -126,6 +179,11 @@ pub struct Enemy {
     pub recovery_contacted: bool,
     marks: TargetMarks,
     rune: RuneTargetState,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "ShieldStance::is_absent")
+    )]
+    shield: ShieldStance,
 }
 impl Enemy {
     fn new(kind: EnemyKind, position: Point) -> Self {
@@ -140,6 +198,11 @@ impl Enemy {
             recovery_contacted: false,
             marks: TargetMarks::default(),
             rune: RuneTargetState::default(),
+            shield: if kind == EnemyKind::ShieldBearer {
+                ShieldStance::Neutral
+            } else {
+                ShieldStance::Absent
+            },
         }
     }
     fn enter(&mut self, pose: EnemyPose) {
@@ -149,6 +212,11 @@ impl Enemy {
         if pose == EnemyPose::Down {
             self.marks = TargetMarks::default();
             self.rune = RuneTargetState::default();
+            self.shield = if self.kind == EnemyKind::ShieldBearer {
+                ShieldStance::Neutral
+            } else {
+                ShieldStance::Absent
+            };
         }
     }
     fn recover(&mut self, duration: f32, contacted: bool) {
@@ -159,12 +227,45 @@ impl Enemy {
     pub fn recovery_for(self) -> f32 {
         self.recovery_for
     }
-    fn armor_context(self) -> TargetArmorContext {
+    #[cfg(test)]
+    fn start_shield_guard(&mut self, player: Point) {
+        assert_eq!(self.kind, EnemyKind::ShieldBearer);
+        assert!(self.alive());
+        self.enter(EnemyPose::Approach);
+        let direction = unit(sub(player, self.position));
+        if direction != [0., 0.] {
+            self.heading = direction;
+        }
+        self.shield = ShieldStance::Guard(SHIELD_GUARD_TIME);
+    }
+
+    fn break_shield_guard(&mut self) {
+        if self.alive() && matches!(self.shield, ShieldStance::Guard(_)) {
+            self.enter(EnemyPose::Approach);
+            self.shield = ShieldStance::Open(SHIELD_OPEN_TIME);
+        }
+    }
+
+    fn open_for_contact(self) -> bool {
+        matches!(self.shield, ShieldStance::Open(_))
+            || self.pose == EnemyPose::Recovery && !self.recovery_contacted
+    }
+
+    fn armor_context(self, class: FighterClass) -> TargetArmorContext {
         match self.kind {
-            // The existing Guard is a thrust enemy, not a shield/armored
-            // miniboss. Adding a real armored archetype must supply its own
-            // explicit stance/profile and not silently change these bodies.
+            // Existing ordinary bodies never acquire this armor profile.
             EnemyKind::Guard | EnemyKind::Sweeper => TargetArmorContext::ordinary(),
+            EnemyKind::ShieldBearer => TargetArmorContext {
+                armored: true,
+                open_percent: self.open_for_contact().then_some(
+                    if class == FighterClass::Barbarian {
+                        110
+                    } else {
+                        125
+                    },
+                ),
+                guard_or_cast: matches!(self.shield, ShieldStance::Guard(_)),
+            },
         }
     }
 
@@ -191,6 +292,10 @@ pub struct FrameEvents {
     pub release: Option<(u64, Shot)>,
     pub impacts: Vec<(u64, usize, u16)>,
     pub missed_waves: u8,
+    /// Actual geometric shield contacts, not misses or confirmed damage.
+    pub shield_blocks: [u8; 2],
+    pub shield_breaks: [u8; 2],
+    pub blocked_waves: Vec<(u64, usize)>,
     pub release_missing: bool,
     /// Real timed Mage E contact center, even on a whiff.
     pub spell_impact: Option<(Point, f32)>,
@@ -369,6 +474,26 @@ impl GroupTraining {
         build
             .player(start_hp)
             .is_some_and(|expected| self.validates_snapshot_against(&expected))
+    }
+
+    #[cfg(test)]
+    fn armored_curated(build: CuratedGroupBuild, start_hp: Option<u8>) -> Option<Self> {
+        let mut group = Self::curated(build, start_hp)?;
+        let mut shield = Enemy::new(EnemyKind::ShieldBearer, group.enemies[0].position);
+        shield.start_shield_guard(group.player.player_location);
+        group.enemies[0] = shield;
+        group.version = ARMORED_VERSION;
+        Some(group)
+    }
+
+    #[cfg(test)]
+    fn validates_armored_snapshot(&self, build: CuratedGroupBuild, start_hp: Option<u8>) -> bool {
+        build.player(start_hp).is_some_and(|expected| {
+            self.validates_snapshot_against_kinds(
+                &expected,
+                [EnemyKind::ShieldBearer, EnemyKind::Sweeper],
+            )
+        })
     }
 
     pub fn new() -> Self {
@@ -726,22 +851,52 @@ impl GroupTraining {
                     .map(|(i, _)| i);
                 [pick == Some(0), pick == Some(1)]
             };
+            let mut accepted = [false; 2];
+            let mut breaks = [false; 2];
+            let mut blocked = false;
+            let mut broke = false;
+            for (i, &hit) in selected.iter().enumerate() {
+                if !hit {
+                    continue;
+                }
+                let victim = self.enemies[i];
+                let bearing = dot(victim.heading, unit(sub(position, victim.position)));
+                match self.guard_contact(i, contact.cue, bearing) {
+                    GuardContact::Hit => accepted[i] = true,
+                    GuardContact::Break => {
+                        accepted[i] = true;
+                        breaks[i] = true;
+                    }
+                    GuardContact::Block => {
+                        blocked = true;
+                        events.shield_blocks[i] = events.shield_blocks[i].saturating_add(1);
+                        if matches!(contact.cue, Cue::Light(..)) {
+                            self.player.combo_hits = 0;
+                        }
+                    }
+                }
+            }
             let mut melee_hits = [0u16; 2];
-            if selected.iter().any(|&hit| hit) {
+            if accepted.iter().any(|&hit| hit) {
                 let mut forged = contact;
                 forged.damage = self.player.forged_leading_damage(contact.damage);
                 let critical = self.player.take_critical_multiplier(contact.cue);
-                for (i, &hit) in selected.iter().enumerate() {
+                for (i, &hit) in accepted.iter().enumerate() {
                     if hit {
                         let mut resolved = self.with_enemy_rune(i, forged);
                         resolved.damage = Duel::scale_critical_damage(resolved.damage, critical);
                         resolved.damage = self.player.armored_contact_damage_for(
                             resolved.damage,
                             resolved.cue,
-                            self.enemies[i].armor_context(),
+                            self.enemies[i].armor_context(self.player.class),
                         );
                         melee_hits[i] = self.damage_enemy(i, resolved);
                         events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
+                        if breaks[i] && self.enemies[i].alive() {
+                            self.enemies[i].break_shield_guard();
+                            broke = true;
+                            events.shield_breaks[i] = events.shield_breaks[i].saturating_add(1);
+                        }
                     }
                 }
                 // One leading contact transaction, not one charge/refund per
@@ -753,10 +908,14 @@ impl GroupTraining {
             if mage_area {
                 events.spell_hits = melee_hits;
             }
-            self.player.signal(if melee_hits == [0, 0] {
-                Cue::Miss
-            } else {
+            self.player.signal(if broke {
+                Cue::ShieldBreak
+            } else if melee_hits != [0, 0] {
                 contact.cue
+            } else if blocked {
+                Cue::ShieldBlock
+            } else {
+                Cue::Miss
             });
         }
 
@@ -766,7 +925,7 @@ impl GroupTraining {
                 let damage = self.player.armored_contact_damage_for(
                     due,
                     Cue::Ready,
-                    self.enemies[i].armor_context(),
+                    self.enemies[i].armor_context(self.player.class),
                 );
                 events.periodic_hits[i] = self.damage_enemy_hp(i, damage);
                 events.hits[i] = events.hits[i].saturating_add(events.periodic_hits[i]);
@@ -956,6 +1115,14 @@ impl GroupTraining {
                     .player
                     .take_player_contact(Some((wave.shot, bearing)), wave.followup)
                     .unwrap();
+                let guard = self.guard_contact(i, contact.cue, bearing);
+                if guard == GuardContact::Block {
+                    events.shield_blocks[i] = events.shield_blocks[i].saturating_add(1);
+                    events.blocked_waves.push((wave.id, i));
+                    events.player_contact = Some(contact);
+                    self.player.signal(Cue::ShieldBlock);
+                    continue;
+                }
                 if !wave.followup {
                     contact.damage = self.player.forged_leading_damage(contact.damage);
                     contact = self.with_enemy_rune(i, contact);
@@ -975,7 +1142,7 @@ impl GroupTraining {
                 contact.damage = self.player.armored_contact_damage_for(
                     contact.damage,
                     contact.cue,
-                    self.enemies[i].armor_context(),
+                    self.enemies[i].armor_context(self.player.class),
                 );
                 contact.cue = Cue::Arrow(wave.shot, contact.damage);
                 if !wave.followup {
@@ -985,7 +1152,13 @@ impl GroupTraining {
                 events.hits[i] = events.hits[i].saturating_add(damage);
                 events.impacts.push((wave.id, i, damage));
                 events.player_contact = Some(contact);
-                self.player.signal(contact.cue);
+                if guard == GuardContact::Break && self.enemies[i].alive() {
+                    self.enemies[i].break_shield_guard();
+                    events.shield_breaks[i] = events.shield_breaks[i].saturating_add(1);
+                    self.player.signal(Cue::ShieldBreak);
+                } else {
+                    self.player.signal(contact.cue);
+                }
             } else {
                 wave.arrows.retain(|a| {
                     a.remaining > 0. && projectile_in_arena(a.position[0], a.position[1])
@@ -1005,11 +1178,29 @@ impl GroupTraining {
         self.grace = self.grace.max(HANDOFF_GRACE);
     }
 
+    /// The caller has already selected a real geometric contact. A blocked
+    /// nearest target cannot be skipped to damage a farther one.
+    fn guard_contact(&self, index: usize, cue: Cue, bearing: f32) -> GuardContact {
+        let enemy = self.enemies[index];
+        if !matches!(enemy.shield, ShieldStance::Guard(_)) || !(bearing >= 0.25) {
+            return GuardContact::Hit;
+        }
+        let interrupt = matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Pierce, _))
+            || self.player.class == FighterClass::Barbarian
+                && self.player.talent_combo_left > 0.0
+                && matches!(cue, Cue::Dash(_));
+        if interrupt {
+            GuardContact::Break
+        } else {
+            GuardContact::Block
+        }
+    }
+
     fn with_enemy_rune(&mut self, index: usize, mut contact: PlayerContact) -> PlayerContact {
         let enemy = &mut self.enemies[index];
         // The group model's interrupted/parried recovery is its real
         // counter window. A completed ordinary strike is not open.
-        let open = enemy.pose == EnemyPose::Recovery && !enemy.recovery_contacted;
+        let open = enemy.open_for_contact();
         contact.damage =
             contact
                 .damage
@@ -1036,7 +1227,7 @@ impl GroupTraining {
     fn damage_enemy(&mut self, index: usize, contact: PlayerContact) -> u16 {
         let damage = self.damage_enemy_hp(index, contact.damage);
         let e = &mut self.enemies[index];
-        if !e.alive() {
+        if !e.alive() || e.shield.is_active() {
             return damage;
         }
         if e.pose == EnemyPose::Windup
@@ -1057,6 +1248,10 @@ impl GroupTraining {
         for i in 0..2 {
             let other = self.enemies[1 - i];
             let e = &mut self.enemies[i];
+            e.shield.tick(dt);
+            if e.shield.is_active() {
+                continue;
+            }
             if e.pose == EnemyPose::Stagger {
                 e.elapsed += dt;
                 if e.elapsed >= STAGGER_TIME {
@@ -1076,11 +1271,7 @@ impl GroupTraining {
             // Keep space between bodies rather than creating a duplicate
             // visual enemy on the same spot. One can approach while the
             // other is committed, but only the attack token allows harm.
-            let stop = if e.kind == EnemyKind::Guard {
-                1.38
-            } else {
-                1.82
-            };
+            let stop = if e.kind.is_thrust() { 1.38 } else { 1.82 };
             let speed_scale = e.rune.frost_walk_scale(self.player.rune);
             let advance =
                 (pursuit_speed(dist, false) * dt * speed_scale).min((dist - stop).max(0.0));
@@ -1106,7 +1297,10 @@ impl GroupTraining {
             let i = (self.next_attacker + offset) % 2;
             let e = &mut self.enemies[i];
             let delta = sub(self.player.player_location, e.position);
-            if e.pose == EnemyPose::Approach && length(delta) <= e.kind.radius() {
+            if e.pose == EnemyPose::Approach
+                && !e.shield.is_active()
+                && length(delta) <= e.kind.radius()
+            {
                 let aim = unit(delta);
                 if aim != [0., 0.] {
                     e.heading = aim;
@@ -1132,14 +1326,14 @@ impl GroupTraining {
             let p = self.player.player_location;
             let cue = if !kind.hits(origin, heading, p) {
                 Cue::AreaBlast
-            } else if (kind == EnemyKind::Guard && self.player.precise_backstep())
+            } else if (kind.is_thrust() && self.player.precise_backstep())
                 || (self.player.player.pose == Move::Dodge
                     && (DODGE_IFRAME_START..=DODGE_IFRAME_END)
                         .contains(&self.player.player.elapsed))
             {
                 self.player.apply_confirmed_evade();
                 Cue::DodgeAvoided
-            } else if kind == EnemyKind::Guard
+            } else if kind.is_thrust()
                 && self.player.class == FighterClass::Barbarian
                 && self.player.player.pose == Move::Parry
                 && (0.05..=0.40).contains(&self.player.player.elapsed)
@@ -1150,7 +1344,7 @@ impl GroupTraining {
                     .saturating_sub(self.player.direct_reduction())
                     .max(1);
                 self.player.resolve_confirmed_barbarian_block(direct, false)
-            } else if kind == EnemyKind::Guard
+            } else if kind.is_thrust()
                 && self.player.class == FighterClass::Samurai
                 && self.player.player.pose == Move::Parry
                 && (PARRY_BEGIN..=PARRY_END).contains(&self.player.player.elapsed)
@@ -1161,7 +1355,7 @@ impl GroupTraining {
                 Cue::Parry
             } else {
                 let damage = kind.base_damage();
-                let damage = if kind == EnemyKind::Guard {
+                let damage = if kind.is_thrust() {
                     damage.saturating_sub(self.player.direct_reduction()).max(1)
                 } else {
                     damage
@@ -1172,7 +1366,7 @@ impl GroupTraining {
                 self.player.resolve_confirmed_incoming(
                     damage,
                     DamageKind::Physical,
-                    kind == EnemyKind::Guard,
+                    kind.is_thrust(),
                     ward,
                     false,
                 )
@@ -1197,8 +1391,8 @@ impl GroupTraining {
         ) && self.validates_full_training_snapshot()
     }
 
-    /// V4 only: V1 omitted flights, V2 used a sentinel mark, V3 did not
-    /// contain victim-local runes. No production path uses these dev codecs.
+    /// Standard V4 stays compatible with old snapshots without shield data.
+    /// Explicit armored training uses separate V5, never a public route.
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn validates_full_training_snapshot(&self) -> bool {
         self.validates_snapshot_for(Rune::None)
@@ -1224,8 +1418,18 @@ impl GroupTraining {
     /// entry health. The legacy standard-training class gate is unchanged.
     #[cfg(any(target_arch = "wasm32", test))]
     fn validates_snapshot_against(&self, expected: &Duel) -> bool {
+        self.validates_snapshot_against_kinds(expected, [EnemyKind::Guard, EnemyKind::Sweeper])
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_snapshot_against_kinds(&self, expected: &Duel, kinds: [EnemyKind; 2]) -> bool {
         let rune = expected.rune;
-        if self.version != VERSION
+        let version = if kinds.contains(&EnemyKind::ShieldBearer) {
+            ARMORED_VERSION
+        } else {
+            VERSION
+        };
+        if self.version != version
             || self.next_attacker >= 2
             || !(0.0..=HANDOFF_GRACE).contains(&self.grace)
             || !unit_valid(self.facing)
@@ -1259,12 +1463,30 @@ impl GroupTraining {
             return false;
         }
         for (i, e) in self.enemies.iter().enumerate() {
-            let kind = if i == 0 {
-                EnemyKind::Guard
-            } else {
-                EnemyKind::Sweeper
+            let kind = kinds[i];
+            let valid_stance = match (kind, e.shield) {
+                (EnemyKind::ShieldBearer, ShieldStance::Neutral) => true,
+                (EnemyKind::ShieldBearer, ShieldStance::Guard(left)) => {
+                    left > 0.
+                        && left <= SHIELD_GUARD_TIME
+                        && left.is_finite()
+                        && e.alive()
+                        && e.pose == EnemyPose::Approach
+                        && self.active != Some(i)
+                }
+                (EnemyKind::ShieldBearer, ShieldStance::Open(left)) => {
+                    left > 0.
+                        && left <= SHIELD_OPEN_TIME
+                        && left.is_finite()
+                        && e.alive()
+                        && e.pose == EnemyPose::Approach
+                        && self.active != Some(i)
+                }
+                (EnemyKind::Guard | EnemyKind::Sweeper, ShieldStance::Absent) => true,
+                _ => false,
             };
             if e.kind != kind
+                || !valid_stance
                 || e.hp > kind.max_hp()
                 || !point_valid(e.position)
                 || !unit_valid(e.heading)
@@ -2290,11 +2512,344 @@ mod tests {
         assert_eq!(restored.player.start_hp, 73);
     }
 
+    fn armored_melee_fixture(build: CuratedGroupBuild) -> GroupTraining {
+        let mut g = GroupTraining::armored_curated(build, Some(71)).unwrap();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -1.22];
+        g.enemies[1].position = [0., 1.35];
+        g.enemies[0].start_shield_guard(P);
+        g.grace = HANDOFF_GRACE;
+        g
+    }
+
+    #[test]
+    fn actual_armored_front_block_no_proc_then_two_target_e_break_uses_one_refund() {
+        let build = CuratedGroupBuild::ExecutionFocusSamurai;
+        let mut g = armored_melee_fixture(build);
+        assert!(g.validates_armored_snapshot(build, Some(71)));
+        assert!(!g.validates_curated_snapshot(build, Some(71)));
+        assert!(!g.validates_full_training_snapshot());
+        let heading = g.enemies[0].heading;
+        g.player.heavy_left = 0.;
+        g.player.dash_left = 6.;
+        let x = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(x.hits, [0, 0]);
+        assert_eq!(x.shield_blocks, [1, 0]);
+        assert_eq!(g.player.cue, Cue::ShieldBlock);
+        assert_eq!(g.player.relic_hits, 0);
+        assert_eq!(g.player.archer_focus_hits, 0);
+        assert_eq!(g.player.crit_hits, 0);
+        assert_eq!(g.enemies[0].hp, 124);
+        assert_eq!(g.enemies[1].hp, 112);
+        assert_eq!(g.enemies[0].heading, heading);
+        for _ in 0..15 {
+            if g.player.player.free() {
+                break;
+            }
+            let f = g.step(DT, Keys::default(), P, FORWARD);
+            assert_eq!(f.shield_blocks, [0, 0]);
+        }
+        let e = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        // Same one-cast base16, actual armored target floor45%=7,
+        // other ordinary body remains16. Guard opens after its damage.
+        assert_eq!(e.hits, [7, 16]);
+        assert_eq!(e.shield_breaks, [1, 0]);
+        assert_eq!(g.player.cue, Cue::ShieldBreak);
+        assert_eq!(g.enemies[0].shield, ShieldStance::Open(SHIELD_OPEN_TIME));
+        assert_eq!(g.enemies[1].shield, ShieldStance::Absent);
+        assert!((6. - g.player.dash_left - g.player.combat_time - 1.5).abs() < 0.001);
+        assert_eq!(g.player.relic_hits, 0);
+        assert!(g.validates_armored_snapshot(build, Some(71)));
+    }
+
+    #[test]
+    fn actual_fully_blocked_x_does_not_consume_crit_focus_execution_or_rune() {
+        let build = CuratedGroupBuild::ExecutionFocusSamurai;
+        let mut g = armored_melee_fixture(build);
+        // Controlled pre-earned offense state for the real blocked X.
+        // This is deliberately not a publicly accepted configured build.
+        g.player.talents = Talents::from_query("3072");
+        g.player.crit_hits = 2;
+        g.player.rune = Rune::Venom;
+        g.player.relic_hits = 2;
+        g.player.heavy_left = 6.;
+        let f = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(f.shield_blocks, [1, 0]);
+        assert_eq!(f.hits, [0, 0]);
+        assert_eq!(g.player.crit_hits, 2);
+        assert_eq!(g.player.crit_flash, 0.);
+        assert_eq!(g.player.relic_hits, 2);
+        assert!(!g.player.relic_ready);
+        assert!((6. - g.player.heavy_left - g.player.combat_time).abs() < 0.001);
+        assert_eq!(g.enemies[0].rune, RuneTargetState::default());
+        assert_eq!(g.enemies[1].rune, RuneTargetState::default());
+        assert!(!g.validates_armored_snapshot(build, Some(71)));
+    }
+
+    #[test]
+    fn actual_armored_rear_x_and_barbarian_talent_q_are_geometry_and_class_specific() {
+        let build = CuratedGroupBuild::ExecutionFocusSamurai;
+        let mut rear = armored_melee_fixture(build);
+        // Guard is genuinely locked toward the old player side (+Z).
+        rear.enemies[0].position = [0., 1.3];
+        rear.enemies[0].start_shield_guard([0., 3.]);
+        rear.enemies[1].position = [4., -4.];
+        let x = attack(
+            &mut rear,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            [0., 1.],
+        );
+        // Normal X16-focus2+forge4=18 ×45%=8, now actual confirmed pip.
+        assert_eq!(x.hits, [8, 0]);
+        assert_eq!(x.shield_blocks, [0, 0]);
+        assert_eq!(rear.player.relic_hits, 1);
+        assert!(matches!(rear.enemies[0].shield, ShieldStance::Guard(_)));
+        assert!(rear.validates_armored_snapshot(build, Some(71)));
+
+        let build = CuratedGroupBuild::ExecutionFocusBarbarian;
+        let mut unqualified = armored_melee_fixture(build);
+        unqualified.player.heavy_left = 6.;
+        let q = attack(
+            &mut unqualified,
+            Keys {
+                dash: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(q.hits, [0, 0]);
+        assert_eq!(q.shield_blocks, [1, 0]);
+        assert!(
+            (6. - unqualified.player.heavy_left - unqualified.player.combat_time).abs() < 0.001
+        );
+        // Controlled pre-earned Barbarian E talent window; actual Q contact
+        // still uses real input, reach, shield heading and one proc.
+        let mut qualified = armored_melee_fixture(build);
+        qualified.player.talents = Talents::from_query("12");
+        qualified.player.talent_combo_left = 3.;
+        qualified.player.heavy_left = 6.;
+        let q = attack(
+            &mut qualified,
+            Keys {
+                dash: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(q.hits, [9, 0]); // 27+forge4, Barb stance30%
+        assert_eq!(q.shield_breaks, [1, 0]);
+        assert_eq!(qualified.player.talent_combo_left, 0.);
+        assert!(
+            (6. - qualified.player.heavy_left - qualified.player.combat_time - 1.5).abs() < 0.001
+        );
+        assert_eq!(
+            qualified.enemies[0].shield,
+            ShieldStance::Open(SHIELD_OPEN_TIME)
+        );
+        // The extra talent fixture is never accepted as a curated build.
+        assert!(!qualified.validates_armored_snapshot(build, Some(71)));
+    }
+
+    fn armored_archer_fixture() -> GroupTraining {
+        let build = CuratedGroupBuild::ArcherElemental(Rune::Venom);
+        let mut g = GroupTraining::armored_curated(build, Some(73)).unwrap();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -3.];
+        g.enemies[1].position = [4., -4.];
+        g.enemies[0].start_shield_guard(P);
+        g.grace = HANDOFF_GRACE;
+        g
+    }
+
+    #[test]
+    fn actual_armored_arrow_block_consumes_wave_without_focus_rune_then_pierce_breaks() {
+        let mut g = armored_archer_fixture();
+        g.player.begin_action(Move::Shoot(Shot::Normal), true);
+        let mut released = None;
+        let mut blocked = false;
+        for _ in 0..25 {
+            let frame = g.resolve_after_move_with_release(DT, P, Some(P));
+            if let Some((id, _)) = frame.release {
+                released = Some(id);
+            }
+            if !frame.blocked_waves.is_empty() {
+                assert_eq!(frame.blocked_waves, vec![(released.unwrap(), 0)]);
+                assert_eq!(frame.shield_blocks, [1, 0]);
+                assert_eq!(frame.hits, [0, 0]);
+                assert!(frame.impacts.is_empty());
+                blocked = true;
+                break;
+            }
+        }
+        assert!(blocked);
+        assert!(g.flights.is_empty());
+        assert_eq!(g.player.archer_focus_hits, 0);
+        assert_eq!(g.enemies[0].rune, RuneTargetState::default());
+        // Linked Q with empty focus still marks the actual struck victim;
+        // Pierce armor65% on guard, no shield reflect implemented yet.
+        let (victim, damage) = marked_shot(&mut g, Shot::Pierce, P);
+        assert_eq!((victim, damage), (0, 27));
+        assert_eq!(g.enemies[0].shield, ShieldStance::Open(SHIELD_OPEN_TIME));
+        assert_eq!(g.enemies[0].marks.archer_left, 4.);
+        assert_eq!(g.enemies[1].marks.archer_left, 0.);
+        assert_eq!(g.player.archer_mark_left, 0.);
+        assert!(
+            g.validates_armored_snapshot(CuratedGroupBuild::ArcherElemental(Rune::Venom), Some(73))
+        );
+    }
+
+    #[test]
+    fn actual_armored_front_volley_blocks_every_wave_without_fake_damage_or_focus() {
+        let mut g = armored_archer_fixture();
+        g.player.begin_action(Move::Shoot(Shot::Volley), true);
+        let mut blocks = Vec::new();
+        let mut hits = Vec::new();
+        for _ in 0..30 {
+            let frame = g.resolve_after_move_with_release(DT, P, Some(P));
+            blocks.extend(frame.blocked_waves);
+            hits.extend(frame.impacts);
+        }
+        assert_eq!(blocks, vec![(1, 0), (2, 0), (3, 0)]);
+        assert!(hits.is_empty());
+        assert_eq!(g.enemies[0].hp, 124);
+        assert_eq!(g.enemies[1].hp, 112);
+        assert_eq!(g.player.archer_focus_hits, 0);
+        assert_eq!(g.enemies[0].rune, RuneTargetState::default());
+        assert!(g.flights.is_empty());
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn armored_v5_restores_guard_and_open_and_old_v4_without_shield_still_validates() {
+        let build = CuratedGroupBuild::ExecutionFocusSamurai;
+        let mut g = armored_melee_fixture(build);
+        g.enemies[1].hp = 1;
+        let old_guard = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&old_guard).unwrap();
+        assert_eq!(restored.version, ARMORED_VERSION);
+        assert!(restored.validates_armored_snapshot(build, Some(71)));
+        assert_eq!(restored.enemies[0].heading, g.enemies[0].heading);
+        let keys = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        let a = attack(&mut g, keys, FORWARD);
+        let b = attack(&mut restored, keys, FORWARD);
+        assert_eq!(a.hits, b.hits);
+        assert_eq!(a.shield_breaks, b.shield_breaks);
+        assert_eq!(b.hits, [7, 1]);
+        assert!(!restored.won());
+        assert_eq!(restored.enemies[1].pose, EnemyPose::Down);
+        assert_eq!(
+            serde_json::to_value(&g).unwrap(),
+            serde_json::to_value(&restored).unwrap()
+        );
+        assert!(restored.validates_armored_snapshot(build, Some(71)));
+        assert_eq!(
+            restored.enemies[0].shield,
+            ShieldStance::Open(SHIELD_OPEN_TIME)
+        );
+        let snap = serde_json::to_string(&restored).unwrap();
+        let mut open: GroupTraining = serde_json::from_str(&snap).unwrap();
+        for _ in 0..15 {
+            let a = restored.step(DT, Keys::default(), P, FORWARD);
+            let b = open.step(DT, Keys::default(), P, FORWARD);
+            assert_eq!(a.hits, b.hits);
+            assert_eq!(a.shield_breaks, b.shield_breaks);
+            assert_eq!(
+                serde_json::to_value(&restored).unwrap(),
+                serde_json::to_value(&open).unwrap()
+            );
+            assert!(open.validates_armored_snapshot(build, Some(71)));
+        }
+        // Old ordinary V4 had no shield field; decoding does not create an
+        // armored target and does not require migrating any saved data.
+        let mut old = serde_json::to_value(&fixture()).unwrap();
+        assert_eq!(old["version"], VERSION);
+        for e in old["enemies"].as_array_mut().unwrap() {
+            e.as_object_mut().unwrap().remove("shield");
+        }
+        let ordinary: GroupTraining = serde_json::from_value(old.clone()).unwrap();
+        assert!(ordinary.validates_full_training_snapshot());
+        assert_eq!(serde_json::to_value(&ordinary).unwrap(), old);
+        assert_eq!(ordinary.enemies[0].shield, ShieldStance::Absent);
+        assert_eq!(ordinary.enemies[1].shield, ShieldStance::Absent);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn armored_v5_rejects_malformed_profile_timer_and_attack_token() {
+        let build = CuratedGroupBuild::ExecutionFocusSamurai;
+        let good = armored_melee_fixture(build);
+        let mut bad = good.clone();
+        bad.version = VERSION;
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut bad = good.clone();
+        bad.enemies[0].kind = EnemyKind::Guard;
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut bad = good.clone();
+        bad.enemies[0].shield = ShieldStance::Absent;
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut bad = good.clone();
+        bad.enemies[0].shield = ShieldStance::Guard(1.61);
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut bad = good.clone();
+        bad.enemies[0].shield = ShieldStance::Open(f32::NAN);
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut bad = good.clone();
+        bad.enemies[0].heading = [0., 0.];
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut bad = good.clone();
+        bad.active = Some(0);
+        bad.next_attacker = 1;
+        bad.grace = 0.;
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut bad = good.clone();
+        bad.enemies[1].shield = ShieldStance::Guard(1.);
+        assert!(!bad.validates_armored_snapshot(build, Some(71)));
+        let mut v = serde_json::to_value(&good).unwrap();
+        v["enemies"][0].as_object_mut().unwrap().remove("shield");
+        assert!(!serde_json::from_value::<GroupTraining>(v)
+            .unwrap()
+            .validates_armored_snapshot(build, Some(71)));
+        assert!(!good.validates_full_training_snapshot());
+    }
+
     #[test]
     fn actual_group_ordinary_enemies_are_explicitly_unarmored_and_keep_real_contact_damage() {
         let mut g = fixture();
-        assert_eq!(g.enemies[0].armor_context(), TargetArmorContext::ordinary());
-        assert_eq!(g.enemies[1].armor_context(), TargetArmorContext::ordinary());
+        assert_eq!(
+            g.enemies[0].armor_context(g.player.class),
+            TargetArmorContext::ordinary()
+        );
+        assert_eq!(
+            g.enemies[1].armor_context(g.player.class),
+            TargetArmorContext::ordinary()
+        );
         let hit = attack(
             &mut g,
             Keys {

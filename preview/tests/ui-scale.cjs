@@ -1,0 +1,23 @@
+/* Exact inline source logic, no artifact or physical-device assertion. */
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),assert=require('node:assert/strict');
+const text=fs.readFileSync(path.join(__dirname,'../src/samurai/web.rs'),'utf8');
+const start=text.indexOf('export function duel_canvas_ui_scale'),end=text.indexOf('export function duel_frame_timing',start);
+assert(start>=0&&end>start);
+let css={width:360,height:800},canvas=true;
+const sandbox={document:{querySelector:()=>canvas?{getBoundingClientRect:()=>css}:null}};
+vm.createContext(sandbox);vm.runInContext(text.slice(start,end).replace(/^export /gm,'')+'\nglobalThis.calc=duel_canvas_ui_scale;',sandbox);
+const f=sandbox.calc;
+assert.equal(f(360,800,3),1/3,'actual measured DPR3 emulation');
+assert.equal(f(1080,2400,3),1,'native DPR3 buffer keeps normal logical HUD');
+assert.equal(f(360,800,1),1,'ordinary DPR1');
+assert.equal(f(720,1600,3),2/3,'middle backing ratio');
+css={width:800,height:360};
+assert.equal(f(800,360,3),1/3,'rotated measured DPR3');
+assert.equal(f(2400,1080,3),1,'rotated native DPR3');
+assert.equal(f(360,800,3),0,'ignore stale portrait backing during rotate');
+assert.equal(f(0,0,3),0);assert.equal(f(800,360,NaN),0);
+css={width:0,height:0};assert.equal(f(800,360,3),0);
+css={width:800,height:360};canvas=false;assert.equal(f(800,360,3),0);
+canvas=true;assert.equal(f(800,360,1e6),.125);assert.equal(f(800,360,.0001),4);
+console.log('PASS exact inline UiScale DPR1, DPR3 actual/native, intermediate, rotation, stale/invalid, bounded; no render surface changes');

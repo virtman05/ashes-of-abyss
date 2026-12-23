@@ -31,14 +31,14 @@ use wasm_bindgen::prelude::*;
 // Embedded harness is a separate gated artifact and exact same-origin parent
 // page, never the main campaign iframe or arbitrary DEV query.
 const devParams=new URLSearchParams(location.search);
-const devToken=devParams.get('visit')||'',devLease=devParams.get('lease')||'';
+const devToken=devParams.get('visit')||'',devLease=devParams.get('lease')||'',devFighter=devParams.get('class')||'';
 const devRunKey='ashes-group-campaign-dev-v1';
 const devTokenValid=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
 export function group_campaign_requested(){
   try{
     return self!==top && parent===top && parent.location.origin===location.origin &&
       /\/group-campaign-dev\/(?:index\.html)?$/.test(parent.location.pathname) &&
-      devParams.get('class')==='archer' && devParams.has('group-campaign-dev') &&
+      ['samurai','barbarian','archer','mage'].includes(devFighter) && devParams.has('group-campaign-dev') &&
       devTokenValid(devToken)&&devTokenValid(devLease) &&
       [...devParams.keys()].every(k=>['group-campaign-dev','class','visit','lease'].includes(k)) &&
       ['group-campaign-dev','class','visit','lease'].every(k=>devParams.getAll(k).length===1);
@@ -49,12 +49,12 @@ function devCurrent(){
   if(!group_campaign_requested())return null;
   try{
     const r=JSON.parse(localStorage.getItem(devRunKey)||'null');
-    return r?.version===1&&r.status==='active'&&r.fighter==='archer'&&r.token===devToken&&r.lease===devLease&&typeof r.started==='boolean'?r:null;
+    return r?.version===1&&r.status==='active'&&r.fighter===devFighter&&r.reward===0&&r.token===devToken&&r.lease===devLease&&typeof r.started==='boolean'?r:null;
   }catch{return null;}
 }
 let devAccepted=false,devFailed=false,devLatest='',devLastWrite=-Infinity,devTerminalSent=false;
 function devPost(type,extra={}){
-  parent.postMessage({type,visit:devToken,lease:devLease,fighter:'archer',...extra},location.origin);
+  parent.postMessage({type,visit:devToken,lease:devLease,fighter:devFighter,...extra},location.origin);
 }
 function devFail(){
   if(!devFailed&&devCurrent())devPost('ashes-group-dev-invalid');
@@ -100,7 +100,7 @@ export function group_campaign_invalid(){devFail();}
 if(group_campaign_requested()){
   window.addEventListener('message',e=>{
     if(e.origin===location.origin&&e.source===parent&&e.data?.type==='ashes-group-dev-start'&&
-       e.data.visit===devToken&&e.data.lease===devLease&&devCurrent()?.started)devAccepted=true;
+       e.data.visit===devToken&&e.data.lease===devLease&&e.data.fighter===devFighter&&devCurrent()?.started)devAccepted=true;
   });
   window.addEventListener('pagehide',()=>{if(devLatest)devFlush();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&devLatest)devFlush();});
@@ -417,6 +417,7 @@ struct GroupArena {
     shield_socket_ready: bool,
     checkpoint: DevCheckpoint,
     campaign_dev: bool,
+    campaign_class: FighterClass,
     campaign_failed: bool,
     campaign_offered: bool,
     campaign_terminal_sent: bool,
@@ -462,34 +463,36 @@ fn save_dev_checkpoint(core: &GroupTraining, armored: bool) -> bool {
     }
 }
 
-fn load_campaign_core(core: GroupTraining) -> (GroupTraining, bool) {
+fn load_campaign_core(core: GroupTraining, expected_class: FighterClass) -> (GroupTraining, bool) {
+    if core.player().class != expected_class {
+        return (core, true);
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let raw = group_campaign_read();
         if raw.is_empty() {
             return (core, false);
         }
-        if let Some(restored) =
-            GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Archer, false)
-        {
+        if let Some(restored) = GroupTraining::decode_dev_checkpoint(&raw, expected_class, false) {
             return (restored, false);
         }
     }
+    let _ = expected_class;
     (core, true)
 }
-fn offer_campaign_core(core: &GroupTraining) -> bool {
+fn offer_campaign_core(core: &GroupTraining, expected_class: FighterClass) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        core.encode_dev_checkpoint(FighterClass::Archer, false)
+        core.encode_dev_checkpoint(expected_class, false)
             .is_some_and(|raw| group_campaign_offer(&raw))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = core;
+        let _ = (core, expected_class);
         false
     }
 }
-fn write_campaign_core(core: &GroupTraining) -> bool {
+fn write_campaign_core(core: &GroupTraining, expected_class: FighterClass) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         // Derived only from the actual core terminal bodies/player; not the
@@ -502,12 +505,12 @@ fn write_campaign_core(core: &GroupTraining) -> bool {
         } else {
             0
         };
-        core.encode_dev_checkpoint(FighterClass::Archer, false)
+        core.encode_dev_checkpoint(expected_class, false)
             .is_some_and(|raw| group_campaign_frame(&raw, terminal, core.player().player_hp))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = core;
+        let _ = (core, expected_class);
         false
     }
 }
@@ -525,8 +528,12 @@ impl Default for GroupArena {
             armored_dev,
         );
         let campaign_dev = group_campaign_requested();
+        // Captured from the fixed query before restore. JS read/offer/tick
+        // independently binds that query class to the persisted token+lease;
+        // the expected Rust class is never inferred from restored JSON.
+        let campaign_class = FighterClass::from_query(&web::duel_class());
         let (core, campaign_failed) = if campaign_dev {
-            load_campaign_core(core)
+            load_campaign_core(core, campaign_class)
         } else {
             (core, false)
         };
@@ -551,6 +558,7 @@ impl Default for GroupArena {
             shield_socket_ready: false,
             checkpoint,
             campaign_dev,
+            campaign_class,
             campaign_failed,
             campaign_offered: false,
             campaign_terminal_sent: false,
@@ -1615,7 +1623,7 @@ fn drive(
             return;
         }
         if !arena.campaign_offered {
-            arena.campaign_offered = offer_campaign_core(&arena.core);
+            arena.campaign_offered = offer_campaign_core(&arena.core, arena.campaign_class);
             if !arena.campaign_offered {
                 arena.campaign_failed = true;
                 group_campaign_invalid();
@@ -1634,7 +1642,8 @@ fn drive(
         }
         if arena.core.won() || arena.core.lost() {
             if !arena.campaign_terminal_sent {
-                arena.campaign_terminal_sent = write_campaign_core(&arena.core);
+                arena.campaign_terminal_sent =
+                    write_campaign_core(&arena.core, arena.campaign_class);
                 if !arena.campaign_terminal_sent {
                     arena.campaign_failed = true;
                     group_campaign_invalid();
@@ -1918,7 +1927,7 @@ fn drive(
     }
     arena.events = events;
     if arena.campaign_dev {
-        let ok = write_campaign_core(&arena.core);
+        let ok = write_campaign_core(&arena.core, arena.campaign_class);
         if !ok {
             arena.campaign_failed = true;
             group_campaign_invalid();

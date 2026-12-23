@@ -1,35 +1,36 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Групповой поход DEV</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#171c1d;color:#f1e7d0;font:15px system-ui}main{max-width:1080px;margin:auto;padding:12px}h1{font-size:22px;margin:0 0 4px}p{margin:6px 0}button{padding:10px 12px;border:1px solid #c69b58;background:#5b4328;color:#fff4d8;border-radius:6px;cursor:pointer;margin:4px}button:disabled{opacity:.45;cursor:default}#arena{width:100%;height:min(78vh,730px);border:1px solid #7d6a52;background:#0e1516;margin-top:8px}#reward{color:#eec877;font-weight:700}#status{min-height:1.5em}
+*{box-sizing:border-box}body{margin:0;background:#171c1d;color:#f1e7d0;font:15px system-ui}main{max-width:1080px;margin:auto;padding:12px}h1{font-size:22px;margin:0 0 4px}p{margin:6px 0}button{padding:10px 12px;border:1px solid #c69b58;background:#5b4328;color:#fff4d8;border-radius:6px;cursor:pointer;margin:4px}select{padding:10px;background:#282c2d;color:#fff4d8;border:1px solid #c69b58;border-radius:6px;margin:4px}button:disabled,select:disabled{opacity:.45;cursor:default}#arena{width:100%;height:min(78vh,730px);border:1px solid #7d6a52;background:#0e1516;margin-top:8px}#reward{color:#eec877;font-weight:700}#status{min-height:1.5em}
 </style></head>
-<body><main><h1>Групповой поход · DEV</h1><p>Одна стандартная лучница, два настоящих противника. Только отдельное локальное сохранение; основной забег и сайт не меняются.</p><div id="status" role="status">Загрузка…</div><div id="reward">Тестовая награда: 0</div><div><button id="new" disabled>Новый бой</button><button id="continue" disabled>Продолжить бой</button><button id="abandon" disabled>Покинуть бой</button></div><iframe id="arena" title="Групповая арена DEV" hidden></iframe></main>
+<body><main><h1>Групповой поход · DEV</h1><p>Один стандартный персонаж на выбор, два настоящих противника. Только отдельное локальное сохранение; основной забег и сайт не меняются.</p><div id="status" role="status">Загрузка…</div><div id="reward">Тестовая награда: 0</div><div><label for="fighter">Класс</label><select id="fighter" disabled><option value="archer" selected>Лучница · 90 HP</option><option value="samurai">Самурай · 100 HP</option><option value="barbarian">Варвар · 120 HP</option><option value="mage">Маг · 85 HP</option></select><button id="new" disabled>Новый бой</button><button id="continue" disabled>Продолжить бой</button><button id="abandon" disabled>Покинуть бой</button></div><iframe id="arena" title="Групповая арена DEV" hidden></iframe></main>
 <script type="module">
 import {runKey,cpKey,validRecord,createEncounter,owns,readyRecord,resultRecord,rotateRecord} from './group-dev-state.mjs';
 const frame=document.getElementById('arena'),status=document.getElementById('status'),reward=document.getElementById('reward');
-const start=document.getElementById('new'),resume=document.getElementById('continue'),abandon=document.getElementById('abandon');
+const start=document.getElementById('new'),resume=document.getElementById('continue'),abandon=document.getElementById('abandon'),fighter=document.getElementById('fighter');
 const lockName='ashes-group-campaign-dev-v1-lock';
-let localToken=null,localLease=null,ready=false,accepted=false,resuming=false;
+let localToken=null,localLease=null,localFighter=null,ready=false,accepted=false,resuming=false;
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 const read=()=>{const raw=localStorage.getItem(runKey);if(raw===null)return null;const r=JSON.parse(raw);if(!validRecord(r))throw Error('invalid DEV record');return r;};
 const write=r=>{if(!validRecord(r))throw Error('invalid DEV write');localStorage.setItem(runKey,JSON.stringify(r));};
 const checkpoint=r=>localStorage.getItem(cpKey(r.token,r.lease));
 const cleanup=r=>{try{localStorage.removeItem(cpKey(r.token,r.lease));}catch{}};
-function fail(message) {status.textContent=message;start.disabled=resume.disabled=abandon.disabled=true;frame.hidden=true;frame.src='about:blank';}
+function fail(message) {status.textContent=message;start.disabled=resume.disabled=abandon.disabled=fighter.disabled=true;frame.hidden=true;frame.src='about:blank';}
 function view(r,message){
   status.textContent=message;reward.textContent='Тестовая награда: '+(r?.reward||0);
-  start.disabled=!!r&&r.status==='active';
-  const mine=owns(r,localToken,localLease);
+  start.disabled=fighter.disabled=!!r&&r.status==='active';
+  if(r)fighter.value=r.fighter;
+  const mine=owns(r,localToken,localLease,localFighter);
   resume.disabled=!mine||!ready||accepted;abandon.disabled=!mine;
 }
 function mount(r,isResume){
-  localToken=r.token;localLease=r.lease;ready=accepted=false;resuming=isResume;
-  const q=new URLSearchParams({'group-campaign-dev':'',class:'archer',visit:r.token,lease:r.lease});
+  localToken=r.token;localLease=r.lease;localFighter=r.fighter;ready=accepted=false;resuming=isResume;
+  const q=new URLSearchParams({'group-campaign-dev':'',class:r.fighter,visit:r.token,lease:r.lease});
   frame.src='../arena/index.html?'+q;frame.hidden=false;
   view(r,isResume?'Восстановление сохранённого боя…':'Загрузка настоящей арены…');
 }
 function sendStart(r){
-  accepted=true;frame.contentWindow.postMessage({type:'ashes-group-dev-start',visit:r.token,lease:r.lease},location.origin);
-  view(r,'Бой активен · X стрелять, Q/E навыки, C/Space защита');
+  accepted=true;frame.contentWindow.postMessage({type:'ashes-group-dev-start',visit:r.token,lease:r.lease,fighter:r.fighter},location.origin);
+  view(r,r.fighter==='archer'?'Бой активен · X стрелять, Q/E навыки, C/Space защита':'Бой активен · X атака, Q/E навыки, C/Space защита');
   frame.focus();
 }
 const locked=fn=>navigator.locks.request(lockName,()=>{try{return fn();}catch(e){fail('Хранилище DEV недоступно: '+e.message);}});
@@ -37,23 +38,23 @@ if(!navigator.locks){fail('DEV требует Web Locks (Chromium, HTTPS или 
 else {
  start.addEventListener('click',()=>locked(()=>{
    const old=read();if(old?.status==='active')return;
-   const r=createEncounter(token(),token());write(r);mount(r,false);
+   const r=createEncounter(token(),token(),fighter.value);if(!r)return;write(r);mount(r,false);
  }));
  resume.addEventListener('click',()=>locked(()=>{
-   const r=read();if(!owns(r,localToken,localLease)||!r.started||!ready||accepted)return;
+   const r=read();if(!owns(r,localToken,localLease,localFighter)||!r.started||!ready||accepted)return;
    sendStart(r);
  }));
  abandon.addEventListener('click',()=>locked(()=>{
-   const r=read();if(!owns(r,localToken,localLease))return;
+   const r=read();if(!owns(r,localToken,localLease,localFighter))return;
    const next={...r,status:'abandoned',reward:0};write(next);cleanup(r);
    frame.hidden=true;frame.src='about:blank';view(next,'Бой покинут · без награды');
  }));
  window.addEventListener('message',e=>{
    if(e.origin!==location.origin||e.source!==frame.contentWindow)return;
    const d=e.data;
-   if(!d||d.visit!==localToken||d.lease!==localLease||d.fighter!=='archer')return;
+   if(!d||d.visit!==localToken||d.lease!==localLease||d.fighter!==localFighter)return;
    locked(()=>{
-     const r=read();if(!owns(r,d.visit,d.lease))return;
+     const r=read();if(!owns(r,d.visit,d.lease,d.fighter))return;
      const raw=checkpoint(r);
      if(d.type==='ashes-group-dev-invalid'){
        const next={...r,status:'abandoned',reward:0};write(next);cleanup(r);view(next,'Несовместимый снимок · без награды');return;
@@ -77,7 +78,7 @@ else {
    if(e.key!==runKey||!localLease)return;
    locked(()=>{
      const r=read();
-     if(!owns(r,localToken,localLease)){
+     if(!owns(r,localToken,localLease,localFighter)){
        frame.hidden=true;frame.src='about:blank';
        view(r,'Другая вкладка владеет этим DEV-боем; перезагрузи страницу для продолжения.');
      }

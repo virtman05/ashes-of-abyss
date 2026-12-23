@@ -72,16 +72,19 @@ async function fight(p) {
   await p.locator('#new').click({timeout:180000});
   const start=await until(p,async()=>{const r=await record(p),s=await last(p);return r?.started&&s?.modelReady&&r;});
   await frame(p).locator('canvas').focus({timeout:180000});
-  await hold(p,'KeyQ',async()=>{const s=await last(p);return s?.clock>.55&&s.q>0;});
+  const flight=await hold(p,'KeyQ',async()=>{const s=await last(p);return s?.flights>0&&s.q>0&&s;});
+  console.log('actual Q flight before reload',flight.clock,flight.flights,flight.q);
   assert.equal((await record(p)).reward,0);
   // Real reload rotates lease and freezes the exact saved snapshot.
   await p.reload({waitUntil:'domcontentloaded',timeout:180000});
   const restored=await until(p,async()=>{const s=await last(p),r=await record(p);return r?.lease!==start.lease&&r.started&&s?.modelReady&&!(await p.locator('#continue').isDisabled())&&{r,s};});
   const raw=await cp(p,restored.r),core=JSON.parse(raw.state);
   assert.equal(restored.r.token,start.token);assert.equal(raw.lease,restored.r.lease);
-  assert.equal(restored.s.clock,core.player.combat_time);assert.equal(restored.s.hp,core.player.player_hp);
+  assert.equal(restored.s.clock,Math.fround(core.player.combat_time));assert.equal(restored.s.hp,core.player.player_hp);
   assert.equal(restored.s.hp0,core.enemies[0].hp);assert.equal(restored.s.hp1,core.enemies[1].hp);
   assert(restored.s.clock>0);
+  const savedFlights=core.flights.reduce((n,w)=>n+w.arrows.length,0);assert.equal(restored.s.flights,savedFlights);
+  console.log("restored actual core",restored.s.clock,restored.s.hp,restored.s.hp0,restored.s.hp1,"flight",savedFlights,"lease rotated",restored.r.lease!==start.lease);
   await p.waitForTimeout(1200);assert.deepEqual(actualFrameFields(await last(p)),actualFrameFields(restored.s));
   await p.locator('#continue').click({timeout:120000});
   await frame(p).locator('canvas').focus({timeout:120000});

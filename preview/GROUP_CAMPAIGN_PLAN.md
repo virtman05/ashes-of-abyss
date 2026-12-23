@@ -334,3 +334,30 @@ package remain untouched. Node unit tests actual Rust win/loss/one-dead
 fixtures pass, actual full browser harness test prepared but not yet
 verified. This is purely local/test and not server anti-cheat or actual
 player inventory, does not enable any real campaign route.
+
+Actual standalone harness acceptance on exact 50712b8, CI 51245976788,
+gated artifact17625939809 verified SHA256
+55a89d9786d16ca2617ec4b0436b9537bb72f12d8a5cc5a4743b40683a730be0.
+Real input Q: t0.65680003166, one live arrow, Q CD5.8431978. Parent reload
+preserved visit and rotated lease; exact f32 clock/HP90/96/112/flight1
+restored and stayed frozen before Continue. Then genuine inputs led to
+both-dead terminal t7.627810955, HP90, one-dead intermediate observed with
+reward0, terminal reward1; old checkpoint cleaned; reload preserved
+terminal bytes and did not add reward. Main campaign bytes unchanged,
+no page/asset errors. Test corrected first assertion to compare f32
+serialized shortest representation via Math.fround and wait live flight.
+This proves fixed-class local DEV transaction only; no real campaign,
+no actual multiplayer, no arbitrary build validation or balance claim.
+
+Follow-up: gate now offers all four STANDARD fighters, default Archer
+(backward-compatible v1 record). Native reproducible full-health contacts
+produce wins for Samurai t11.65 HP100, Barbarian t8.60 HP120, Archer t7.50
+HP90, Mage t8.90 HP85; both bodies zero and exactly 208 actual damage.
+Actual one-dead/loss fixtures for each, old bytes unchanged and wrong-class
+decode rejected. Parent class locked while active, checked across query,
+record, Ready/Start/restore/terminal, independent expected Rust class captured
+before restore; class cannot be inferred from checkpoint. Node cross-class,
+old lease, duplicate checks pass. These are isolated standard DEV fixtures,
+not real campaign balance, arbitrary builds, class-specific gear or server
+anti-cheat. Existing actual Archer browser proof predates this extension;
+new four-class browser evidence pending.

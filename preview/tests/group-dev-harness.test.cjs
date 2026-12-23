@@ -46,8 +46,8 @@ const packet=(state,l=lease)=>JSON.stringify({token,lease:l,state});
   // Execute the actual child inline bridge with disposable fake browser
   // transport/storage; it receives real fixtures, no mutable game APIs.
   const source=fs.readFileSync(path.join(here,'../src/samurai/group_scene.rs'),'utf8').split('inline_js = r#"')[1].split('"#)]')[0].replace(/export function/g,'function');
-  function child(parentPath,query,embedded=true){
-    const store=new Map([[api.runKey,JSON.stringify(r)]]);
+  function child(parentPath,query,embedded=true,record=r){
+    const store=new Map([[api.runKey,JSON.stringify(record)]]);
     const messages=[],events=new Map(),docEvents=new Map();
     const parent={location:{origin:'http://localhost',pathname:parentPath},postMessage:(data,origin)=>messages.push({data,origin})};
     const self={},top=embedded?parent:self;
@@ -62,11 +62,18 @@ const packet=(state,l=lease)=>JSON.stringify({token,lease:l,state});
   for(const [parentPath,params,embedded] of [
     ['/preview/index.html',q,true],['/preview/group-campaign-dev/index.html',q+'&run',true],
     ['/preview/group-campaign-dev/index.html',q+'&ultimate',true],
-    ['/preview/group-campaign-dev/index.html',q.replace('archer','mage'),true],
+    ['/preview/group-campaign-dev/index.html',q.replace('archer','rogue'),true],
     ['/preview/group-campaign-dev/index.html',q,false],
     ['/preview/group-campaign-dev/index.html',q+'&lease='+lease,true],
   ])assert.equal(child(parentPath,params,embedded).context.requested(),false);
   assert.equal(child('/preview/index.html','?group-training&class=archer',false).context.requested(),true);
+  const wrongQuery=child('/preview/group-campaign-dev/index.html',q.replace('archer','mage'));
+  // Syntax selects the gated renderer so it fails closed without launching
+  // a normal arena; persisted Archer cannot be restored as Mage.
+  assert.equal(wrongQuery.context.requested(),true);
+  assert.equal(wrongQuery.context.group_campaign_read(),'!invalid');
+  assert.equal(wrongQuery.context.group_campaign_offer(initial),false);
+  assert.equal(wrongQuery.messages.length,0);
   const c=child('/preview/group-campaign-dev/index.html',q);
   assert.equal(c.context.requested(),true);
   c.store.set(api.cpKey(token,lease),packet(one));
@@ -77,9 +84,9 @@ const packet=(state,l=lease)=>JSON.stringify({token,lease:l,state});
   assert.equal(c.context.group_campaign_can_run(),false);
   assert.equal(c.context.group_campaign_offer(one),true);
   assert.equal(c.messages[0].data.type,'ashes-group-dev-ready');
-  c.events.get('message')({origin:'http://evil',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease}});
+  c.events.get('message')({origin:'http://evil',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease,fighter:'archer'}});
   assert.equal(c.context.group_campaign_can_run(),false);
-  c.events.get('message')({origin:'http://localhost',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease}});
+  c.events.get('message')({origin:'http://localhost',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease,fighter:'archer'}});
   assert.equal(c.context.group_campaign_can_run(),true);
   assert.equal(c.context.group_campaign_frame(win,1,90),true);
   assert.equal(JSON.parse(c.store.get(api.cpKey(token,lease))).state,win);
@@ -91,6 +98,58 @@ const packet=(state,l=lease)=>JSON.stringify({token,lease:l,state});
   assert.equal(c.context.group_campaign_can_run(),false);
   assert.equal(c.context.group_campaign_frame(win,1,90),false);
   assert.equal(c.store.get(api.cpKey(token,newLease)),rotated.raw);
-  console.log('PASS isolated DEV parent/child bridge, actual Rust win/loss/one-dead fixtures; checkpoint lease rotation, duplicate and stale rejection; no campaign integration');
+  // Every standard class has fixed trusted entry HP and actual Rust
+  // terminal/one-dead fixtures. No class inferred from a snapshot/message.
+  for(const [fighter,Class,hp,oneName,winName,lossName] of [
+    ['samurai','Samurai',100,'actual-one-dead-Samurai','actual-win-Samurai','actual-idle-loss'],
+    ['barbarian','Barbarian',120,'actual-one-dead-Barbarian','actual-win-Barbarian','actual-idle-loss-Barbarian'],
+    ['archer','Archer',90,'actual-one-dead','actual-win','actual-archer-idle-loss'],
+    ['mage','Mage',85,'actual-one-dead-Mage','actual-win-Mage','actual-idle-loss-Mage'],
+  ]){
+    const fresh=api.createEncounter(token,lease,fighter),i=fixture('initial-'+Class),
+      partial=fixture(oneName),victory=fixture(winName),defeat=fixture(lossName);
+    assert.equal(api.descriptorFor(fighter).entryHp,hp);
+    const active=api.readyRecord(fresh,packet(i));
+    assert.equal(active.fighter,fighter);assert.equal(active.started,true);
+    assert.equal(api.readSummary(packet(i),active).playerHp,hp);
+    assert.equal(api.readyRecord(fresh,packet(partial)),null);
+    assert.equal(api.readSummary(packet(partial),active).outcome,'in-progress');
+    const terminalMessage={type:'ashes-group-dev-terminal',visit:token,lease,fighter,outcome:'win',hp:JSON.parse(victory).player.player_hp};
+    assert.equal(api.resultRecord(active,terminalMessage,packet(partial)),null);
+    const success=api.resultRecord(active,terminalMessage,packet(victory));
+    assert.equal(success.fighter,fighter);assert.equal(success.status,'win');assert.equal(success.reward,1);
+    assert.equal(api.resultRecord(success,terminalMessage,packet(victory)),null);
+    const failure=api.resultRecord(active,{...terminalMessage,outcome:'loss',hp:0},packet(defeat));
+    assert.equal(failure.fighter,fighter);assert.equal(failure.reward,0);assert.equal(failure.status,'loss');
+    const rotatedClass=api.rotateRecord(active,newLease,packet(partial));
+    assert.equal(rotatedClass.record.fighter,fighter);
+    assert.equal(JSON.parse(rotatedClass.raw).state,partial);
+    assert.equal(api.resultRecord(rotatedClass.record,terminalMessage,packet(victory)),null);
+    const other=fighter==='archer'?'mage':'archer';
+    const otherClass=other==='archer'?'Archer':'Mage';
+    assert.equal(api.readSummary(packet(fixture('initial-'+otherClass)),active),null);
+    assert.equal(api.resultRecord(active,{...terminalMessage,fighter:other},packet(victory)),null);
+    assert.equal(api.readyRecord({...fresh,fighter:other},packet(i)),null);
+    const cq=q.replace('archer',fighter);
+    const c=child('/preview/group-campaign-dev/index.html',cq,true,active);
+    c.store.set(api.cpKey(token,lease),packet(partial));
+    assert.equal(c.context.requested(),true);
+    assert.equal(c.context.group_campaign_read(),partial);
+    assert.equal(c.context.group_campaign_offer(partial),true);
+    assert.equal(c.messages[0].data.fighter,fighter);
+    c.events.get('message')({origin:'http://localhost',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease,fighter:other}});
+    assert.equal(c.context.group_campaign_can_run(),false);
+    c.events.get('message')({origin:'http://localhost',source:c.parent,data:{type:'ashes-group-dev-start',visit:token,lease,fighter}});
+    assert.equal(c.context.group_campaign_can_run(),true);
+    assert.equal(c.context.group_campaign_frame(victory,1,terminalMessage.hp),true);
+    assert.equal(c.messages.at(-1).data.fighter,fighter);
+    c.store.set(api.runKey,JSON.stringify({...active,fighter:other}));
+    assert.equal(c.context.group_campaign_can_run(),false);
+    assert.equal(c.context.group_campaign_frame(victory,1,terminalMessage.hp),false);
+  }
+  assert.equal(api.createEncounter(token,lease,'rogue'),null);
+  assert.equal(api.createEncounter(token,lease,'__proto__'),null);
+  assert.equal(api.createEncounter(token,lease,{name:'archer'}),null);
+  console.log('PASS four fixed standard classes: actual Rust win/loss/one-dead fixtures, class-bound token/lease/Ready/Start/restore/terminal, duplicate and stale rejection; no campaign integration');
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

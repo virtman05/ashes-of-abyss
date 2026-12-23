@@ -14934,6 +14934,48 @@ mod snare_star_tests {
         }
     }
     #[test]
+    fn actual_ash_eater_accepts_linked_x_q_e_moon_thread_snare_sequence() {
+        let mut d = archer(Weapon::Crossbow, Gear::Standard)
+            .with_q_skill(QSkill::MoonThread)
+            .with_mage(true)
+            .with_mini(true);
+        d.target_hp = 200;
+
+        // X: a real Crossbow release, then a confirmed contact.
+        d.input(Keys { light: true, ..Default::default() });
+        let x = d.player.shot_contact(Shot::Normal);
+        d.tick(x + 0.01, 4.0, 1.0);
+        assert_eq!(d.released_shot.take(), Some(Shot::Normal));
+        d.ranged_hit = Some((Shot::Normal, 1.0));
+        d.tick(0.01, 4.0, 1.0);
+        assert!(d.target_hp < 200);
+
+        // Ash Eater commits its visible seal. Q interrupts the real cast;
+        // the confirmed linked hit creates the mark used by the final E.
+        d.target = Action::new(Move::Cast);
+        d.target.elapsed = 0.20;
+        d.input(Keys { dash: true, ..Default::default() });
+        assert_eq!(d.player.pose, Move::Shoot(Shot::Pierce));
+        assert!(d.player.linked);
+        let q = d.player.shot_contact(Shot::Pierce);
+        d.tick(q + 0.01, 4.0, 1.0);
+        assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        d.ranged_linked = true;
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::CastInterrupted));
+        assert!(d.archer_mark_left > 0.0);
+
+        // E: the selected Snare Star lands once on its real marked area.
+        d.input(Keys { heavy: true, ..Default::default() });
+        assert_eq!(d.player.pose, Move::Heavy);
+        assert!(d.player.linked);
+        d.player_spell_distance = 1.0;
+        let before = d.target_hp;
+        assert_eq!(d.tick(HEAVY_CONTACT + 0.01, 4.0, 1.0), Some(Cue::Heavy(50)));
+        assert_eq!(d.target_hp, before - 50);
+        assert_eq!(d.archer_mark_left, 0.0);
+    }
+    #[test]
     fn invalid_classes_cannot_select_snare() {
         for class in [
             FighterClass::Samurai,

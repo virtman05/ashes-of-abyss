@@ -1,0 +1,125 @@
+name: Publish verified Alpha 0.63-dev (6aac436) to Pages
+
+on:
+  push:
+    branches:
+      - pages/alpha-0.63-6aac436
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout stable main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: stable
+
+      - name: Checkout verified Alpha 0.63-dev commit
+        uses: actions/checkout@v4
+        with:
+          ref: pages/alpha-0.63-6aac436
+          path: candidate
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache stable Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: stable -> target
+
+      - name: Build unchanged stable homepage
+        working-directory: stable
+        run: |
+          cargo check --target wasm32-unknown-unknown
+          cargo build --release --target wasm32-unknown-unknown
+          mkdir -p ../dist
+          cp web/index.html ../dist/index.html
+          cp target/wasm32-unknown-unknown/release/ashes_of_the_abyss.wasm ../dist/ashes_of_the_abyss.wasm
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-dejavu-core
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ../dist/font.ttf
+          cp /usr/share/doc/fonts-dejavu-core/copyright ../dist/font-license.txt
+          MQ_DIR=$(find "$HOME/.cargo/registry/src" -type d -name "macroquad-0.4.14" -print -quit)
+          test -n "$MQ_DIR"
+          if [ -f "$MQ_DIR/js/mq_js_bundle.js" ]; then
+            cp "$MQ_DIR/js/mq_js_bundle.js" ../dist/mq_js_bundle.js
+          else
+            REV=$(python3 -c "import json; print(json.load(open('$MQ_DIR/.cargo_vcs_info.json'))['git']['sha1'])")
+            curl -fL --retry 3 "https://raw.githubusercontent.com/not-fl3/macroquad/$REV/js/mq_js_bundle.js" -o ../dist/mq_js_bundle.js
+          fi
+          test -s ../dist/index.html
+          test -s ../dist/ashes_of_the_abyss.wasm
+          test -s ../dist/mq_js_bundle.js
+
+      - name: Cache Alpha Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: candidate/preview -> target
+
+      - name: Build Alpha 0.63-dev browser game
+        working-directory: candidate/preview
+        run: |
+          cargo fmt --all -- --check
+          cargo check --locked --tests --target wasm32-unknown-unknown
+          cargo build --locked --profile wasm-release --target wasm32-unknown-unknown
+
+      - name: Package Alpha preview under /preview/
+        run: |
+          VERSION=$(python3 - <<'PY'
+          import tomllib
+          with open("candidate/preview/Cargo.lock", "rb") as f:
+              lock = tomllib.load(f)
+          print(next(p["version"] for p in lock["package"] if p["name"] == "wasm-bindgen"))
+          PY
+          )
+          cargo install wasm-bindgen-cli --version "$VERSION" --locked
+          mkdir -p dist/preview/arena
+          wasm-bindgen --target web --out-dir dist/preview/arena --out-name ashes_rebirth \
+            candidate/preview/target/wasm32-unknown-unknown/wasm-release/ashes_rebirth.wasm
+          gzip -n -6 -c dist/preview/arena/ashes_rebirth_bg.wasm > dist/preview/arena/engine-gzip.bin
+          gzip -t dist/preview/arena/engine-gzip.bin
+          rm dist/preview/arena/ashes_rebirth_bg.wasm
+          cp -r candidate/preview/assets dist/preview/arena/assets
+          cp candidate/preview/web-run/arena.html dist/preview/arena/index.html
+          cp candidate/preview/web-run/index.html dist/preview/index.html
+          touch dist/.nojekyll
+          test -s dist/preview/index.html
+          test -s dist/preview/arena/ashes_rebirth.js
+          test -s dist/preview/arena/engine-gzip.bin
+          test -s dist/preview/arena/assets/models/characters/samurai/samurai.glb
+          grep -F 'Alpha 0.63-dev' dist/preview/index.html
+          echo "Stable root and verified Alpha 0.63-dev preview packaged:"
+          du -sh dist dist/preview
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload combined Pages site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish stable root plus verified Alpha preview
+        id: deployment
+        uses: actions/deploy-pages@v4

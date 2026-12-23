@@ -195,6 +195,11 @@ pub struct Action {
         serde(default, skip_serializing_if = "RangedCadence::is_bow")
     )]
     ranged_cadence: RangedCadence,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "QSkill::is_dash")
+    )]
+    q_skill: QSkill,
 }
 
 /// Abstract animation/release rhythm for the fantasy archer kits. Existing
@@ -265,7 +270,16 @@ impl Action {
             quick_draw: false,
             heavy_draw: false,
             ranged_cadence: RangedCadence::Bow,
+            q_skill: QSkill::Dash,
         }
+    }
+
+    pub const fn q_contact(self) -> f32 {
+        self.q_skill.contact()
+    }
+
+    pub const fn q_moves(self) -> bool {
+        matches!(self.q_skill, QSkill::Dash)
     }
 
     pub const fn shot_contact(self, shot: Shot) -> f32 {
@@ -329,7 +343,7 @@ impl Action {
             Move::Parry => 0.49,
             Move::Guard => 1.30,
             Move::Cast => 1.42,
-            Move::Dash => 0.42,
+            Move::Dash => self.q_skill.duration(),
             Move::Shoot(shot) => {
                 self.last_shot_contact(shot)
                     + if self.archery {
@@ -370,7 +384,7 @@ impl Action {
     fn link_contact(self) -> Option<(Link, f32, f32)> {
         match self.pose {
             Move::Light(_) => Some((Link::Light, LIGHT_CONTACT, 0.12)),
-            Move::Dash => Some((Link::Q, 0.235, 0.10)),
+            Move::Dash => Some((Link::Q, self.q_contact(), 0.10)),
             Move::Heavy => Some((Link::E, HEAVY_CONTACT, 0.20)),
             Move::Shoot(shot) => Some((
                 match shot {
@@ -721,6 +735,61 @@ pub enum Technique {
     LunarCleave,
     ForwardFracture,
     VoidNova,
+}
+
+/// Independent active Q choice. The alternate magical strikes reuse the
+/// existing committed/contact/link transaction, but have no dash movement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+pub enum QSkill {
+    #[default]
+    Dash,
+    MoonCrescent,
+    GroundSmash,
+}
+impl QSkill {
+    #[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
+    fn is_dash(&self) -> bool {
+        *self == Self::Dash
+    }
+    pub fn from_query(id: &str) -> Self {
+        match id {
+            "moon-crescent" => Self::MoonCrescent,
+            "ground-smash" => Self::GroundSmash,
+            _ => Self::Dash,
+        }
+    }
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Dash => "Рывок",
+            Self::MoonCrescent => "Лунный серп",
+            Self::GroundSmash => "Сотрясение",
+        }
+    }
+    fn for_class(self, class: FighterClass) -> Self {
+        match (self, class) {
+            (Self::MoonCrescent, FighterClass::Samurai)
+            | (Self::GroundSmash, FighterClass::Barbarian) => self,
+            _ => Self::Dash,
+        }
+    }
+    const fn contact(self) -> f32 {
+        match self {
+            Self::Dash => 0.235,
+            Self::MoonCrescent => 0.38,
+            Self::GroundSmash => 0.43,
+        }
+    }
+    const fn duration(self) -> f32 {
+        match self {
+            Self::Dash => 0.42,
+            Self::MoonCrescent => 0.68,
+            Self::GroundSmash => 0.82,
+        }
+    }
 }
 
 impl Technique {
@@ -1320,6 +1389,11 @@ pub struct Duel {
     pub ranged_missed: bool,
     pub rage_surge: bool,
     pub technique: Technique,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "QSkill::is_dash")
+    )]
+    pub q_skill: QSkill,
     pub weapon: Weapon,
     pub armor: Armor,
     pub forge_weapon: u8,
@@ -1470,6 +1544,7 @@ impl Default for Duel {
             ranged_missed: false,
             rage_surge: false,
             technique: Technique::None,
+            q_skill: QSkill::Dash,
             weapon: Weapon::Katana,
             armor: Armor::Ronin,
             forge_weapon: 0,
@@ -2360,6 +2435,7 @@ impl Duel {
 
     pub fn with_class(mut self, class: FighterClass) -> Self {
         self.class = class;
+        self.q_skill = self.q_skill.for_class(class);
         self.player_hp = self.max_hp();
         self.start_hp = self.max_hp();
         self.weapon = match class {
@@ -2414,6 +2490,11 @@ impl Duel {
             ) => Technique::None,
             _ => technique,
         };
+        self
+    }
+
+    pub fn with_q_skill(mut self, skill: QSkill) -> Self {
+        self.q_skill = skill.for_class(self.class);
         self
     }
 
@@ -2776,6 +2857,33 @@ impl Duel {
     /// Alternative active E occupies the same Technique slot as the
     /// existing passives. Geometry is authoritative at contact and exposed
     /// for the matching real arena marker; it is not a visual-only skin.
+    pub fn q_arc(&self) -> f32 {
+        match self.q_skill {
+            QSkill::Dash => 0.12,
+            QSkill::MoonCrescent => 0.82,
+            QSkill::GroundSmash => 0.25,
+        }
+    }
+
+    pub fn q_reach(&self) -> f32 {
+        self.q_reach_after_timers(0.0)
+    }
+
+    /// The arena renders contact after tick, which advances talent timers
+    /// before the physical hit. This predicts that exact dynamic reach.
+    pub fn q_reach_after_timers(&self, dt: f32) -> f32 {
+        let base = match self.q_skill {
+            QSkill::Dash => 1.95,
+            QSkill::MoonCrescent => 4.8,
+            QSkill::GroundSmash => 3.3,
+        };
+        base + if self.class == FighterClass::Samurai && self.talent_evade_left > dt {
+            0.6
+        } else {
+            0.0
+        }
+    }
+
     pub fn heavy_arc(&self) -> f32 {
         match self.technique {
             Technique::LunarCleave => 0.65,
@@ -2959,6 +3067,7 @@ impl Duel {
             .with_cycle(self.cycle)
             .with_class(self.class)
             .with_technique(self.technique)
+            .with_q_skill(self.q_skill)
             .with_equipment(self.weapon, self.armor)
             .with_kit(self.kit)
             .with_cards(self.cards)
@@ -3897,6 +4006,9 @@ impl Duel {
         }
         self.player = Action::new(pose);
         self.player.linked = linked;
+        if pose == Move::Dash {
+            self.player.q_skill = self.q_skill;
+        }
         self.player.archery = self.class == FighterClass::Archer;
         if self.player.archery && matches!(pose, Move::Shoot(_)) {
             self.player.heavy_draw = self.weapon == Weapon::Longbow;
@@ -4121,11 +4233,13 @@ impl Duel {
             self.parry_left = self.defense_recharge();
         } else if keys.dash && self.dash_left <= 0.0 {
             self.begin_action(Move::Dash, linked);
-            self.dash_left = self.q_card_cooldown(if self.gear == Gear::Ash {
-                6.5
-            } else {
-                DASH_RECHARGE
-            });
+            let base = match self.q_skill {
+                QSkill::Dash => DASH_RECHARGE,
+                QSkill::MoonCrescent => 6.5,
+                QSkill::GroundSmash => 6.8,
+            };
+            self.dash_left =
+                self.q_card_cooldown(base + if self.gear == Gear::Ash { 1.5 } else { 0.0 });
         } else if keys.light {
             self.begin_action(Move::Light(1), linked);
             self.combo_hits = 0;
@@ -4590,26 +4704,16 @@ impl Duel {
                     );
                     (1.72, 0.37, damage, Cue::Light(i, damage))
                 }),
-                Move::Dash => self.player.contact_at(0.235).then(|| {
-                    let base = if self.class == FighterClass::Barbarian {
-                        27
-                    } else {
-                        31
+                Move::Dash => self.player.contact_at(self.player.q_contact()).then(|| {
+                    let base = match self.q_skill {
+                        QSkill::MoonCrescent => 27,
+                        QSkill::GroundSmash => 34,
+                        QSkill::Dash if self.class == FighterClass::Barbarian => 27,
+                        QSkill::Dash => 31,
                     };
                     let damage =
                         self.q_card_damage(base + if self.wind_left > 0.0 { 10 } else { 0 });
-                    (
-                        1.95 + if self.class == FighterClass::Samurai
-                            && self.talent_evade_left > 0.0
-                        {
-                            0.6
-                        } else {
-                            0.0
-                        },
-                        0.12,
-                        damage,
-                        Cue::Dash(damage),
-                    )
+                    (self.q_reach(), self.q_arc(), damage, Cue::Dash(damage))
                 }),
                 Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then(|| {
                     let damage = self.heavy_contact_damage(self.target_marks().crimson_marked());
@@ -10376,6 +10480,8 @@ impl Duel {
             && self.cards == base.cards
             && self.class == base.class
             && self.technique == base.technique
+            && self.q_skill == base.q_skill
+            && self.q_skill == self.q_skill.for_class(self.class)
             && self.weapon == base.weapon
             && self.armor == base.armor
             && self.forge_weapon == base.forge_weapon
@@ -10588,6 +10694,13 @@ impl Duel {
             && action(self.target, false)
             && self.target.ranged_cadence == RangedCadence::Bow
             && self.player.ranged_cadence == expected_cadence
+            && self.target.q_skill == QSkill::Dash
+            && self.player.q_skill
+                == if self.player.pose == Move::Dash {
+                    self.q_skill
+                } else {
+                    QSkill::Dash
+                }
             && (expected_cadence == RangedCadence::Bow
                 || self.player.archery && !self.player.heavy_draw)
     }
@@ -13471,4 +13584,293 @@ fn actual_heavy_radius_sample_matches_expiring_talent_contact() {
     d.tick_player_timers(0.02);
     assert!(before > sampled);
     assert!((sampled - d.heavy_radius()).abs() < 0.001);
+}
+
+#[cfg(test)]
+mod independent_q_skill_tests {
+    use super::*;
+    fn build(class: FighterClass, q: QSkill, technique: Technique) -> Duel {
+        Duel::new(false)
+            .with_class(class)
+            .with_technique(technique)
+            .with_q_skill(q)
+    }
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.025, "{} != {}", a, b);
+    }
+    #[test]
+    fn alternate_q_real_commit_contact_delay_sector_cooldown_and_no_dash_flag() {
+        for (id, class, skill, reach, arc, damage, contact, duration, cd) in [
+            (
+                "moon-crescent",
+                FighterClass::Samurai,
+                QSkill::MoonCrescent,
+                4.8,
+                0.82,
+                27,
+                0.38,
+                0.68,
+                6.5,
+            ),
+            (
+                "ground-smash",
+                FighterClass::Barbarian,
+                QSkill::GroundSmash,
+                3.3,
+                0.25,
+                34,
+                0.43,
+                0.82,
+                6.8,
+            ),
+        ] {
+            assert_eq!(QSkill::from_query(id), skill);
+            for other in [
+                FighterClass::Samurai,
+                FighterClass::Barbarian,
+                FighterClass::Archer,
+                FighterClass::Mage,
+            ]
+            .iter()
+            .copied()
+            .filter(|&c| c != class)
+            {
+                assert_eq!(build(other, skill, Technique::None).q_skill, QSkill::Dash);
+            }
+            let mut initial = build(class, skill, Technique::None);
+            initial.target_wait = 100.0;
+            let hp = initial.target_hp;
+            near(initial.q_reach(), reach);
+            near(initial.q_arc(), arc);
+            let mut hit = initial.clone();
+            hit.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            assert_eq!(hit.player.pose, Move::Dash);
+            assert!(!hit.player.q_moves());
+            near(hit.player.q_contact(), contact);
+            near(hit.player.duration(), duration);
+            near(hit.dash_left, cd);
+            assert_eq!(
+                hit.stamina, 100.0,
+                "same Q resource rule, no fake stamina cost"
+            );
+            hit.tick(contact - 0.03, reach - 0.01, arc + 0.01);
+            assert_eq!(hit.target_hp, hp);
+            assert_eq!(
+                hit.tick(0.04, reach - 0.01, arc + 0.01),
+                Some(Cue::Dash(damage))
+            );
+            assert_eq!(hit.target_hp, hp - u16::from(damage));
+            hit.tick(0.04, 1.0, 1.0);
+            assert_eq!(hit.target_hp, hp - u16::from(damage));
+            for (dist, bearing) in [(reach + 0.02, 1.0), (1.2, arc - 0.01), (1.2, -1.0)] {
+                let mut m = initial.clone();
+                m.input(Keys {
+                    dash: true,
+                    ..Default::default()
+                });
+                assert_eq!(m.tick(contact + 0.01, dist, bearing), Some(Cue::Miss));
+                near(m.dash_left, cd - contact - 0.01);
+                assert_eq!(m.target_hp, hp);
+                m.tick(0.5, dist, bearing);
+                m.input(Keys {
+                    dash: true,
+                    ..Default::default()
+                });
+                assert!(m.player.free(), "miss does not reset Q cooldown");
+            }
+            let mut ash = initial;
+            ash.gear = Gear::Ash;
+            ash.cards = Cards::from_query("edge");
+            ash.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            near(ash.dash_left, cd + 3.0);
+            ash.restart();
+            assert_eq!(ash.q_skill, skill);
+            near(ash.q_reach(), reach);
+            assert_eq!(
+                ash.player.q_skill,
+                QSkill::Dash,
+                "idle action marker is default"
+            );
+            let mut original = build(class, QSkill::Dash, Technique::None);
+            original.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            assert!(original.player.q_moves());
+            near(original.player.q_contact(), 0.235);
+            near(original.player.duration(), 0.42);
+            near(original.q_reach(), 1.95);
+            near(original.q_arc(), 0.12);
+            near(original.dash_left, 5.0);
+        }
+    }
+    #[test]
+    fn independent_q_and_e_choices_both_apply_to_actual_consecutive_casts() {
+        for (class, q, tech, q_damage, e_damage, q_time, q_range, e_range) in [
+            (
+                FighterClass::Samurai,
+                QSkill::MoonCrescent,
+                Technique::LunarCleave,
+                27,
+                23,
+                0.38,
+                4.6,
+                4.5,
+            ),
+            (
+                FighterClass::Barbarian,
+                QSkill::GroundSmash,
+                Technique::ForwardFracture,
+                34,
+                23,
+                0.43,
+                3.2,
+                4.8,
+            ),
+        ] {
+            let mut d = build(class, q, tech);
+            d.target_wait = 100.0;
+            let hp = d.target_hp;
+            d.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                d.tick(q_time + 0.01, q_range, 1.0),
+                Some(Cue::Dash(q_damage))
+            );
+            d.tick(0.12, q_range, 1.0);
+            // Real Q->E combo uses the alternate Q's longer committed windup.
+            d.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            if d.player.pose != Move::Heavy {
+                d.tick(0.4, q_range, 1.0);
+                d.input(Keys {
+                    heavy: true,
+                    ..Default::default()
+                });
+            }
+            assert_eq!(d.player.pose, Move::Heavy);
+            assert_eq!(d.player.q_skill, QSkill::Dash);
+            assert_eq!(
+                d.tick(HEAVY_CONTACT + 0.01, e_range, 1.0),
+                Some(Cue::Heavy(e_damage))
+            );
+            assert_eq!(d.target_hp, hp - u16::from(q_damage) - u16::from(e_damage));
+            assert_eq!(d.q_skill, q);
+            assert_eq!(d.technique, tech);
+            d.restart();
+            assert_eq!(d.q_skill, q);
+            assert_eq!(d.technique, tech);
+        }
+    }
+    #[test]
+    fn exact_evade_timer_reach_prediction_matches_confirmed_contact() {
+        let mut d = build(FighterClass::Samurai, QSkill::MoonCrescent, Technique::None);
+        d.target_wait = 100.;
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        d.tick(0.36, 5.2, 1.0);
+        d.talent_evade_left = 0.01;
+        near(d.q_reach(), 5.4);
+        near(d.q_reach_after_timers(0.03), 4.8);
+        let mut active = d.clone();
+        active.talent_evade_left = 0.06;
+        near(active.q_reach_after_timers(0.03), 5.4);
+        assert_eq!(d.tick(0.03, 5.2, 1.0), Some(Cue::Miss));
+        assert!(matches!(active.tick(0.03, 5.2, 1.0), Some(Cue::Dash(_))));
+    }
+    #[test]
+    fn configured_normal_accepts_independent_q_but_group_rejects_it() {
+        for (class, q, hp) in [
+            (FighterClass::Samurai, QSkill::MoonCrescent, 100),
+            (FighterClass::Barbarian, QSkill::GroundSmash, 120),
+        ] {
+            let mut l = PlayerLoadout::standard(class, hp);
+            l.q_skill = q;
+            assert_eq!(Duel::configured(l, EncounterConfig::default()).q_skill, q);
+            let mut l = PlayerLoadout::standard(class, hp);
+            l.q_skill = q;
+            assert!(matches!(
+                group_core::ConfiguredGroupEntry::new(l, 0),
+                Err(group_core::ConfiguredGroupError::IncompatibleLoadout)
+            ));
+        }
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn committed_q_checkpoint_exact_restore_and_missing_forged_marker_rejected() {
+        for (class, q, tech, name, distance) in [
+            (
+                FighterClass::Samurai,
+                QSkill::MoonCrescent,
+                Technique::LunarCleave,
+                "MoonCrescent",
+                4.4,
+            ),
+            (
+                FighterClass::Barbarian,
+                QSkill::GroundSmash,
+                Technique::ForwardFracture,
+                "GroundSmash",
+                3.1,
+            ),
+        ] {
+            let base = build(class, q, tech);
+            let mut d = base.clone();
+            d.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            d.tick(0.1, distance, 1.0);
+            let raw = serde_json::to_value(d.checkpoint_copy()).unwrap();
+            assert_eq!(raw["q_skill"], name);
+            assert_eq!(raw["player"]["q_skill"], name);
+            let mut restored: Duel = serde_json::from_value(raw.clone()).unwrap();
+            assert!(restored.validates_checkpoint(&base));
+            assert!(!restored.validates_checkpoint(&build(class, QSkill::Dash, tech)));
+            let mut forged = raw.clone();
+            forged["player"].as_object_mut().unwrap().remove("q_skill");
+            assert!(!serde_json::from_value::<Duel>(forged)
+                .unwrap()
+                .validates_checkpoint(&base));
+            let mut forged = raw.clone();
+            forged.as_object_mut().unwrap().remove("q_skill");
+            assert!(!serde_json::from_value::<Duel>(forged)
+                .unwrap()
+                .validates_checkpoint(&base));
+            let mut forged = raw;
+            forged["target"]["q_skill"] = serde_json::json!(name);
+            assert!(!serde_json::from_value::<Duel>(forged)
+                .unwrap()
+                .validates_checkpoint(&base));
+            for _ in 0..40 {
+                d.tick(0.01, distance, 1.0);
+                restored.tick(0.01, distance, 1.0);
+                assert_eq!(
+                    serde_json::to_value(d.checkpoint_copy()).unwrap(),
+                    serde_json::to_value(restored.checkpoint_copy()).unwrap()
+                );
+            }
+            assert!(d.target_hp < base.target_hp);
+        }
+        let mut ordinary = build(FighterClass::Samurai, QSkill::Dash, Technique::None);
+        ordinary.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        let old = serde_json::to_value(ordinary).unwrap();
+        assert!(old.get("q_skill").is_none());
+        assert!(old["player"].get("q_skill").is_none());
+    }
 }

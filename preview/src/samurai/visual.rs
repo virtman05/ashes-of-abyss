@@ -1331,6 +1331,11 @@ pub(super) fn animate(
             Move::Light(1) | Move::Windup | Move::CloseSlash(1) => Some("CombatSlash1"),
             Move::Light(2) | Move::CloseSlash(_) => Some("CombatSlash2"),
             Move::Light(_) => Some("CombatSlash3"),
+            Move::Dash if player_class.is_some() && !action.q_moves() => match arena.duel.q_skill {
+                super::duel::QSkill::MoonCrescent => Some("CombatSlash2"),
+                super::duel::QSkill::GroundSmash => Some("BastionSlam"),
+                _ => Some("CombatDash"),
+            },
             Move::Dash | Move::Lunge => Some("CombatDash"),
             Move::Heavy
                 if player_class.is_some()
@@ -1509,6 +1514,12 @@ pub(super) fn animate(
                 )
             } else if authored.is_some() {
                 let contact = match (name, pose) {
+                    ("CombatSlash2", Move::Dash) if player_class.is_some() && !action.q_moves() => {
+                        Some((action.q_contact(), 0.391))
+                    }
+                    ("BastionSlam", Move::Dash) if player_class.is_some() && !action.q_moves() => {
+                        Some((action.q_contact(), 0.60))
+                    }
                     ("BastionCharge", _) => Some((LUNGE_CONTACT, 0.68)),
                     ("BastionSlam", Move::Windup) => Some((0.57, 0.60)),
                     ("BastionSlam", _) => Some((ENEMY_AREA_CONTACT, 0.60)),
@@ -1551,7 +1562,7 @@ pub(super) fn animate(
                                 0.347
                             },
                         )),
-                        Move::Dash => Some((0.235, 0.56)),
+                        Move::Dash => Some((action.q_contact(), 0.56)),
                         Move::Heavy => Some((HEAVY_CONTACT, 0.596)),
                         Move::Windup => Some((0.57, 0.41)),
                         Move::CloseSlash(1) => Some((CLOSE_CONTACT_1, 0.41)),
@@ -1615,7 +1626,7 @@ pub(super) fn animate(
                         ],
                     ),
                     Move::Windup => strike_phase(0.57, 0.28, 0.57),
-                    Move::Dash => strike_phase(0.235, 0.18, 0.53),
+                    Move::Dash => strike_phase(action.q_contact(), 0.18, 0.53),
                     Move::Lunge => strike_phase(LUNGE_CONTACT, 0.20, 0.53),
                     Move::CloseSlash(1) => strike_phase(CLOSE_CONTACT_1, 0.28, 0.57),
                     Move::CloseSlash(_) => strike_phase(CLOSE_CONTACT_2, 0.31, 0.63),
@@ -1721,7 +1732,7 @@ pub(super) fn emphasize_pose(
                 Move::Cleave => super::duel::CLEAVE_CONTACT,
                 Move::Nova => super::duel::NOVA_CONTACT,
                 Move::Windup => 0.57,
-                Move::Dash => 0.235,
+                Move::Dash => action.q_contact(),
                 Move::Lunge => LUNGE_CONTACT,
                 Move::CloseSlash(1) => CLOSE_CONTACT_1,
                 Move::CloseSlash(_) => CLOSE_CONTACT_2,

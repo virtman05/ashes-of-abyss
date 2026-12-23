@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
 const web=fs.readFileSync(path.join(__dirname,'../src/samurai/web.rs'),'utf8');
 const core=fs.readFileSync(path.join(__dirname,'../src/samurai/group_scene.rs'),'utf8');
 const actions=web.slice(web.indexOf('const ACTIONS = ['),web.indexOf('];',web.indexOf('const ACTIONS = ['))+2);
-const query=web.match(/export function duel_class\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_weapon\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_technique\(\) \{[^\n]+\}/)[0];
+const query=web.match(/export function duel_class\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_weapon\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_technique\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_piece\(slot\) \{[\s\S]*?\n\}/)[0];
 const controls=web.slice(web.indexOf('export function duel_controls(gearId'),web.indexOf('export function duel_hud(stamina')).replace(/^export /gm,'');
 function construct(search,explicit,touch=false){
  const all=[];
@@ -54,6 +54,12 @@ for(const touch of [false,true]){
   const normal=construct('?class='+fighter+'&technique='+technique,null,touch),forged=construct(v3+'&technique='+technique,fighter,touch);
   assert.equal(normal.all.find(n=>n.dataset.action==='512').attrs['aria-label'],name);
   assert.equal(forged.all.find(n=>n.dataset.action==='512').attrs['aria-label'],base);
+ }
+ for(const [fighter,qSkill,technique,qName,eName] of [['samurai','moon-crescent','lunar-cleave','Лунный серп','Лунная дуга'],['barbarian','ground-smash','forward-fracture','Сотрясение','Разлом земли']]){
+  const normal=construct('?class='+fighter+'&qSkill='+qSkill+'&technique='+technique,null,touch),forged=construct(v3+'&qSkill='+qSkill+'&technique='+technique,fighter,touch);
+  assert.equal(normal.all.find(n=>n.dataset.action==='64').attrs['aria-label'],qName);
+  assert.equal(normal.all.find(n=>n.dataset.action==='512').attrs['aria-label'],eName);
+  assert.equal(forged.all.find(n=>n.dataset.action==='64').attrs['aria-label'],'Рывок с ударом');
  }
  // Normal/legacy query-wrapper behavior preserved for all classes.
  for(const [fighter,ultimate,first] of [['archer','Небесный ливень','Стрела'],['mage','Падение звезды','Искра'],['barbarian','Раскол земли','Удар'],['samurai','Лунный разлом','Удар']]){

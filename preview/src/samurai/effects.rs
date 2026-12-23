@@ -48,6 +48,7 @@ pub(super) struct Effects {
     skill_arc: Handle<Mesh>,
     // Optional directed E contact meshes, built once for the equipped skill.
     skill_sector: Option<Handle<Mesh>>,
+    q_sector: Option<Handle<Mesh>>,
     skill_crack: Handle<Mesh>,
     skill_sigil: Handle<Mesh>,
     skill_ring: Handle<Mesh>,
@@ -174,6 +175,15 @@ pub(super) fn setup(
         }
         _ => None,
     };
+    let q_sector = match arena.duel.q_skill {
+        super::duel::QSkill::MoonCrescent => {
+            Some(meshes.add(sector_outline_mesh(arena.duel.q_arc(), 0.19, false)))
+        }
+        super::duel::QSkill::GroundSmash => {
+            Some(meshes.add(sector_fracture_mesh(arena.duel.q_arc())))
+        }
+        _ => None,
+    };
     let skill_crack = meshes.add(fracture_mesh());
     let skill_sigil = meshes.add(sigil_mesh());
     let skill_ring = meshes.add(Torus::new(0.94, 1.0));
@@ -230,6 +240,7 @@ pub(super) fn setup(
         skill_arrow_material,
         skill_arc,
         skill_sector,
+        q_sector,
         skill_crack,
         skill_sigil,
         skill_ring,
@@ -259,7 +270,7 @@ fn trail_contact(a: Action) -> Option<f32> {
             _ => None,
         },
         Move::Light(_) => Some(LIGHT_CONTACT),
-        Move::Dash => Some(0.235),
+        Move::Dash => Some(a.q_contact()),
         Move::Heavy => Some(HEAVY_CONTACT),
         Move::Lunge => Some(LUNGE_CONTACT),
         Move::CloseSlash(1) => Some(CLOSE_CONTACT_1),
@@ -962,6 +973,64 @@ pub(super) fn projectile_release(
         }
     }
 }
+/// Stationary Q has its own true-sector mesh and never uses dash dust.
+pub(super) fn alternate_q_contact(
+    commands: &mut Commands,
+    effects: &Effects,
+    skill: super::duel::QSkill,
+    center: Vec3,
+    facing: Vec3,
+    radius: f32,
+) {
+    use super::duel::QSkill::*;
+    let Some(mesh) = &effects.q_sector else {
+        return;
+    };
+    let rot = Quat::from_rotation_y(facing.x.atan2(facing.z));
+    let floor = center.with_y(0.065);
+    match skill {
+        MoonCrescent => {
+            // Narrow expanding edge, visibly distinct from the wide double E.
+            pulse(
+                commands,
+                "Q moon travelling edge",
+                mesh.clone(),
+                effects.skill_tints[2].clone(),
+                floor + Vec3::Y * 0.48,
+                rot,
+                Vec3::new(radius * 0.29, 1., radius * 0.29),
+                Vec3::new(radius, 1., radius),
+                0.32,
+                0.,
+                0.,
+            );
+        }
+        GroundSmash => {
+            // Two bounded, nested fracture fronts, no generic full circle.
+            for (j, tint) in [effects.skill_tints[1].clone(), effects.gold.clone()]
+                .into_iter()
+                .enumerate()
+            {
+                let r = radius * if j == 0 { 1. } else { 0.60 };
+                pulse(
+                    commands,
+                    "Q ground smash fracture front",
+                    mesh.clone(),
+                    tint,
+                    floor + Vec3::Y * (0.03 * j as f32),
+                    rot,
+                    Vec3::new(r * 0.24, 1., r * 0.24),
+                    Vec3::new(r, 1., r),
+                    0.37,
+                    0.,
+                    0.,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Contact effect for the three alternate E skills. Return false for all
 /// existing/default techniques so old effects are completely untouched.
 pub(super) fn alternate_heavy_contact(
@@ -1096,7 +1165,7 @@ mod alternate_e_sector_tests {
     use super::*;
     #[test]
     fn exact_sector_outline_is_inside_real_contact_geometry() {
-        for dot in [0.65_f32, 0.25] {
+        for dot in [0.82_f32, 0.65, 0.25] {
             for rays in [false, true] {
                 let points = sector_outline_vertices(dot, 0.035, rays);
                 assert!(points.len() <= 204);

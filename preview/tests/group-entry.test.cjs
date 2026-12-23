@@ -59,7 +59,8 @@ const entry=freezeGroupEntry(run,run.visit,route,author);yes(entry);equal(entry.
 // victory claim: this is a parent-normalization fixture only.
 const first=author.nextChoices(author.normalize({...state(a),routeVersion:2,routeSeed:'deadbeef'}))[0];
 const cardCase=make('samurai',0,10,{path:[first],cards:['edge']});
-const cardEntry=freezeGroupEntry(cardCase.run,cardCase.run.visit,cardCase.route,author);yes(cardEntry);equal(cardEntry.loadout.cards,['edge']);
+const cardEntry=freezeGroupEntry(cardCase.run,cardCase.run.visit,cardCase.route,author);yes(cardEntry);
+const newQ={...cardCase.run,qSkill:"moon-crescent"};no(freezeGroupEntry(newQ,newQ.visit,cardCase.route,author));no(validateGroupEntry(cardEntry,newQ,newQ.visit,cardCase.route,author));equal(cardEntry.loadout.cards,['edge']);
 const illegalCard={...cardCase.run,cards:['edge','echo']};no(validateGroupEntry(cardEntry,illegalCard,illegalCard.visit,cardCase.route,author));
 const swappedCard={...cardCase.run,cards:['echo']};no(validateGroupEntry(cardEntry,swappedCard,swappedCard.visit,cardCase.route,author));
 const save=json(run); const frozen=json(entry);run.forge.weapon.longbow=3;run.cards.push('echo');equal(entry,frozen);no(validateGroupEntry(entry,run,run.visit,route,author));

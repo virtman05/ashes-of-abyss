@@ -195,6 +195,7 @@ fn player_loadout_from_web() -> PlayerLoadout {
         gear: Gear::from_query(&web::duel_gear()),
         class: FighterClass::from_query(&web::duel_class()),
         technique: Technique::from_query(&web::duel_technique()),
+        q_skill: duel::QSkill::from_query(&web::duel_piece("qSkill")),
         weapon: Weapon::from_query(&web::duel_weapon()),
         armor: Armor::from_query(&web::duel_armor()),
         kit: Kit {
@@ -739,6 +740,15 @@ fn update_duel(
             rotate(&mut player, heading);
         }
     }
+    if arena.duel.player.pose == Move::Dash
+        && (before_action != Move::Dash || arena.duel.player.elapsed == 0.0)
+        && !arena.duel.player.q_moves()
+    {
+        let heading = directed_heavy_heading(walk, delta, arena.facing, arena.duel.q_reach());
+        arena.direction = heading;
+        arena.facing = heading;
+        rotate(&mut player, heading);
+    }
     let action = arena.duel.player;
     if archer
         && (matches!(action.pose, Move::Shoot(_)) || action.pose == Move::Backstep)
@@ -756,7 +766,8 @@ fn update_duel(
         arena.roll_start = Some(player.translation);
     }
     if action.pose != before_action
-        && matches!(action.pose, Move::Dodge | Move::Dash | Move::Backstep)
+        && (matches!(action.pose, Move::Dodge | Move::Backstep)
+            || (action.pose == Move::Dash && action.q_moves()))
     {
         effects::dust(
             &mut commands,
@@ -780,7 +791,7 @@ fn update_duel(
         Move::Backstep if action.elapsed < 0.32 => {
             -arena.direction * (2.1 / 0.32 * dt.min(0.32 - action.elapsed))
         }
-        Move::Dash if action.elapsed < 0.24 => arena.direction * (10.4 * dt),
+        Move::Dash if action.q_moves() && action.elapsed < 0.24 => arena.direction * (10.4 * dt),
         Move::Light(_) if action.elapsed < 0.12 => arena.direction * (1.35 * dt),
         Move::Ultimate(FighterClass::Samurai) if action.elapsed < 0.30 => {
             arena.direction * (4.8 * dt.min(0.30 - action.elapsed))
@@ -1070,8 +1081,10 @@ fn update_duel(
     let heavy_contact = action.pose == Move::Heavy
         && action.elapsed < duel::HEAVY_CONTACT
         && action.elapsed + dt >= duel::HEAVY_CONTACT;
-    let dash_contact =
-        action.pose == Move::Dash && action.elapsed < 0.235 && action.elapsed + dt >= 0.235;
+    let dash_contact = action.pose == Move::Dash
+        && action.elapsed < action.q_contact()
+        && action.elapsed + dt >= action.q_contact();
+    let q_radius = arena.duel.q_reach_after_timers(dt);
     let effect_radius = arena.duel.heavy_contact_radius_after_timers(dt);
     let rich_fx = !arena.mobile && web::duel_flashes_enabled();
     let incoming = arena.duel.ranged_hit.map(|(shot, _)| shot);
@@ -1200,16 +1213,27 @@ fn update_duel(
         });
     }
     if dash_contact {
-        effects::skill_contact(
-            &mut commands,
-            &effects,
-            arena.duel.class,
-            Move::Dash,
-            player.translation,
-            arena.facing,
-            0.0,
-            rich_fx,
-        );
+        if action.q_moves() {
+            effects::skill_contact(
+                &mut commands,
+                &effects,
+                arena.duel.class,
+                Move::Dash,
+                player.translation,
+                arena.facing,
+                0.0,
+                rich_fx,
+            );
+        } else {
+            effects::alternate_q_contact(
+                &mut commands,
+                &effects,
+                arena.duel.q_skill,
+                player.translation,
+                arena.facing,
+                q_radius,
+            );
+        }
     }
     if action.pose == Move::Dodge && action.elapsed < 0.52 && action.elapsed + dt >= 0.52 {
         effects::dust(

@@ -22,6 +22,7 @@ pub(super) struct AreaRing {
     wave: bool,
     annulus: bool,
     bone_weakpoint: bool,
+    q_sector: bool,
 }
 #[derive(Component)]
 pub(super) enum Readout {
@@ -98,8 +99,7 @@ pub(super) fn setup(
         _ => "",
     };
     if !named_weapon.is_empty() {
-        gear_label.push_str(" · ");
-        gear_label.push_str(named_weapon);
+        gear_label = format!("{named_weapon} · {gear_label}");
     }
     if duel.armor == super::duel::Armor::Guard {
         gear_label.push_str(" · Доспех стража");
@@ -792,6 +792,7 @@ pub(super) fn setup(
                     wave,
                     annulus: false,
                     bone_weakpoint: false,
+                    q_sector: false,
                 },
                 Mesh3d(if enemy {
                     area_mesh.clone()
@@ -804,6 +805,30 @@ pub(super) fn setup(
             ));
         }
     }
+    if arena.duel.q_arc() > 0.12 {
+        let mesh = meshes.add(super::effects::sector_outline_mesh(
+            arena.duel.q_arc(),
+            0.035,
+            true,
+        ));
+        let material = materials.add(StandardMaterial {
+            cull_mode: None,
+            ..ring_mat(Color::srgb(0.48, 0.94, 0.75))
+        });
+        commands.spawn((
+            AreaRing {
+                enemy: false,
+                wave: false,
+                annulus: false,
+                bone_weakpoint: false,
+                q_sector: true,
+            },
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    }
     if arena.duel.queen || (arena.duel.mini && arena.duel.mage) {
         commands.spawn((
             AreaRing {
@@ -811,6 +836,7 @@ pub(super) fn setup(
                 wave: false,
                 annulus: true,
                 bone_weakpoint: false,
+                q_sector: false,
             },
             Mesh3d(meshes.add(Torus::new(0.35, 1.0))),
             MeshMaterial3d(materials.add(StandardMaterial {
@@ -830,6 +856,7 @@ pub(super) fn setup(
                 wave: false,
                 annulus: false,
                 bone_weakpoint: true,
+                q_sector: false,
             },
             Mesh3d(meshes.add(bone_weakpoint_mesh())),
             MeshMaterial3d(materials.add(StandardMaterial {
@@ -1124,6 +1151,15 @@ pub(super) fn responsive_hud(
         } else {
             Val::Auto
         };
+    }
+}
+
+fn alternate_q_label(skill: super::duel::QSkill) -> Option<&'static str> {
+    use super::duel::QSkill;
+    match skill {
+        QSkill::MoonCrescent => Some("Лунный серп"),
+        QSkill::GroundSmash => Some("Сотрясение"),
+        _ => None,
     }
 }
 
@@ -1701,6 +1737,26 @@ pub(super) fn update_view(
             }
             continue;
         }
+        if ring.q_sector {
+            let action = duel.player;
+            let showing = action.pose == Move::Dash
+                && !action.q_moves()
+                && action.elapsed < action.q_contact()
+                && !duel.won
+                && !duel.lost;
+            *visible = if showing {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if showing {
+                let radius = duel.q_reach();
+                tr.translation = player + Vec3::Y * 0.045;
+                tr.rotation = Quat::from_rotation_y(arena.facing.x.atan2(arena.facing.z));
+                tr.scale = Vec3::new(radius, 0.70, radius);
+            }
+            continue;
+        }
         if ring.annulus {
             let showing = duel.target.pose == Move::Nova
                 && !duel.won
@@ -1908,6 +1964,11 @@ pub(super) fn update_view(
             Cue::Block(damage) => format!("Барьер · −{damage} HP"),
             _ => text,
         };
+    }
+    if let Cue::Dash(damage) = ongoing {
+        if let Some(label) = alternate_q_label(duel.q_skill) {
+            text = format!("{label} · -{damage} HP");
+        }
     }
     if let Cue::Heavy(damage) = ongoing {
         if let Some(label) = alternate_heavy_label(duel.technique) {
@@ -2205,6 +2266,14 @@ pub(super) fn update_view(
             {
                 text = format!("Удар {n}/3 · взмах");
                 color = GOLD;
+            }
+            Move::Dash
+                if duel.player.elapsed < duel.player.q_contact() && !duel.player.q_moves() =>
+            {
+                if let Some(label) = alternate_q_label(duel.q_skill) {
+                    text = format!("{label} · сектор {:.1} м", duel.q_reach());
+                    color = GOLD;
+                }
             }
             Move::Heavy if duel.player.elapsed < super::duel::HEAVY_CONTACT => {
                 text = format!(

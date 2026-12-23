@@ -6,6 +6,7 @@ pub struct PlayerLoadout {
     pub gear: Gear,
     pub class: FighterClass,
     pub technique: Technique,
+    pub q_skill: QSkill,
     pub weapon: Weapon,
     pub armor: Armor,
     pub kit: Kit,
@@ -27,6 +28,7 @@ impl PlayerLoadout {
             gear: Gear::Standard,
             class,
             technique: Technique::None,
+            q_skill: QSkill::Dash,
             weapon: match class {
                 FighterClass::Samurai => Weapon::Katana,
                 FighterClass::Barbarian => Weapon::Axe,
@@ -70,6 +72,7 @@ impl Duel {
         Self::equipped(encounter.stalker, loadout.gear)
             .with_class(loadout.class)
             .with_technique(loadout.technique)
+            .with_q_skill(loadout.q_skill)
             .with_equipment(loadout.weapon, loadout.armor)
             .with_kit(loadout.kit)
             .with_cards(loadout.cards)
@@ -173,6 +176,7 @@ mod tests {
                         gear,
                         class,
                         technique,
+                        q_skill: QSkill::Dash,
                         weapon,
                         armor,
                         kit,

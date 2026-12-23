@@ -167,6 +167,9 @@ impl FrozenDescriptor {
                 ],
                 Technique::from_query,
             )?,
+            // The frozen V7 descriptor does not admit a non-default Q.
+            // Its deny_unknown_fields schema rejects any added qSkill.
+            q_skill: QSkill::Dash,
             weapon: strict_id(
                 &l.weapon,
                 &[

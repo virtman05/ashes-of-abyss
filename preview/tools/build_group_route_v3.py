@@ -44,7 +44,7 @@ try{
 // Do not run V1 checkpoint startup or fallback migration on this page. A
 // started V3 requires real V7 decoder/lease transport; preserve its raw data.
 ''')
-    s=replace_once(s,'const available=id=>!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id);','const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id);')
+    s=replace_once(s,'const available=id=>!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id);','const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!Object.hasOwn(run,"qSkill")&&!!groupRouteNode(run,id);')
     # Choices are constructed before page('map', ...) sets screen. Mark the
     # actual map transition first, otherwise every returning route button is
     # disabled while available() still sees the preceding shop/reward screen.
@@ -96,7 +96,7 @@ main.arena #group-v3-abandon{position:absolute;z-index:5;right:calc(max(0px,env(
     s=replace_once(s,'let practicePhase=1,devReadOnly=false,devBasis=null;','let practicePhase=1,devReadOnly=false,devBasis=null;')
     s=replace_once(s,'if(devReadOnly||!normalize(candidate))return false;','if(!devLocked||devReadOnly||!normalize(candidate))return false;')
     s=block(s,'try{\n const raw=localStorage.getItem(v4);devBasis=raw;','const owns=id=>','// Live bootstrap below acquires exclusive parent Web Lock before any write.')
-    s=replace_once(s,'const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id);','const available=id=>devLocked&&!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&(devMarketNode(run,id)||(!!groupRouteNode(run,id)||!!duelRouteNode(run,id))&&supportedVisual({loadout:{fighter:run.fighter,weapon:run.weapon,armor:run.armor,kit:{head:run.head,hands:run.hands,feet:run.feet}}}));')
+    s=replace_once(s,'const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!Object.hasOwn(run,"qSkill")&&!!groupRouteNode(run,id);','const available=id=>devLocked&&!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&(devMarketNode(run,id)||!Object.hasOwn(run,"qSkill")&&(!!groupRouteNode(run,id)||!!duelRouteNode(run,id))&&supportedVisual({loadout:{fighter:run.fighter,weapon:run.weapon,armor:run.armor,kit:{head:run.head,hands:run.hands,feet:run.feet}}}));')
     s=replace_once(s,'page("map","Карта забега · V3 DEV (без запуска)",','page("map","Карта забега · V3 DEV",')
     s=s.replace('Guard + Sweeper · подготовка без запуска','Guard + Sweeper · настоящий DEV бой').replace('Два противника · DEV, запуск выключен','Два противника · DEV').replace('Подготовь точный комплект и здоровье; реальный V7 вход ещё не подключён.','Точный комплект и здоровье сохраняются; после победы доступна цепочка Торговец → Бастион → Лесная лавка → Дозор. Остальные бои пока отключены.')
     s=block(s,'function enter(id){','function clearVisit(draft=run){','''function enter(id){

@@ -825,6 +825,25 @@ for(const [fighter,tech,range,damage,cooldown] of [["samurai","lunar-cleave",4.6
 }
 console.log("PASS: actual active E choice UI, replacement, save/reload, class-specific stats and arena URL");
 
+// Independent Q selection composes with the E technique and carries through
+// normalization/NG+, but the normal default omits the optional field.
+for(const [fighter,qSkill,eSkill,damage,cd] of [["samurai","moon-crescent","lunar-cleave",27,6.5],["barbarian","ground-smash","forward-fracture",34,6.8]]){
+ const ui=setup();call(ui,"chooseClass",fighter);call(ui,"setCampPane","talents");
+ const buttons=()=>ui.el["#active-skill-choice"].children[2].children.map(c=>c.children.find(b=>b.dataset.qskill));
+ assert.equal(buttons()[0].attributes["aria-pressed"],"true");assert.equal(Object.hasOwn(state(ui),"qSkill"),false);
+ buttons()[1].events.click();call(ui,"chooseTechnique",eSkill);
+ assert.equal(state(ui).qSkill,qSkill);assert.equal(state(ui).technique,eSkill);assert.equal(state(ui).talents,0);
+ const stat=name=>ui.value("compareStats(run).find(x=>x[0]=== "+JSON.stringify(name)+")[1]");
+ assert.equal(stat("Базовый урон Q"),damage);assert.equal(stat("Откат Q без сбросов, с"),cd);
+ assert.equal(state(reload(ui)).qSkill,qSkill);assert.equal(ui.value('newCycle(1,0,run).qSkill'),qSkill);
+ assert.equal(ui.value('normalize({...run,fighter:"mage"}).qSkill'),undefined);
+ buttons()[0].events.click();assert.equal(Object.hasOwn(state(ui),"qSkill"),false);assert.equal(state(ui).technique,eSkill);
+ buttons()[1].events.click();call(ui,"setCampPane","route");open(ui,"north-gate");
+ assert.equal(new URL(baseSrc(ui),origin).searchParams.get("qSkill"),qSkill);assert.equal(new URL(baseSrc(ui),origin).searchParams.get("technique"),eSkill);
+ call(ui,"chooseQSkill",null);assert.equal(state(ui).qSkill,qSkill);
+}
+console.log("PASS: independent Q selection combines with E technique, old defaults unchanged, NG+ carry, actual arena query");
+
 // Visual equipment mock DOM and salvage transaction fixtures, not a played
 // campaign. The game state and confirmation path are the existing ones.
 {

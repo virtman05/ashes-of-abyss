@@ -633,11 +633,11 @@ export function duel_status(text, technique) {
     if (hint && hint.textContent !== technique) hint.textContent = technique;
 }
 export function duel_controls(gearId, gearLabel) {
-    return duel_controls_for_class(gearId, gearLabel, duel_class(), duel_weapon(), duel_technique());
+    return duel_controls_for_class(gearId, gearLabel, duel_class(), duel_weapon(), duel_technique(), duel_piece("qSkill"));
 }
 // Existing normal duel still uses its original query class. The group passes
 // its actual admitted typed player class, never guesses from the query.
-export function duel_controls_for_class(gearId, gearLabel, fighter, weapon="", technique="") {
+export function duel_controls_for_class(gearId, gearLabel, fighter, weapon="", technique="", qSkill="") {
     if (ui) return ui.touch;
     if (!["samurai","barbarian","archer","mage"].includes(fighter)) return false;
     const barbarian=fighter==="barbarian",archer=fighter==="archer",magician=fighter==="mage";
@@ -654,6 +654,7 @@ export function duel_controls_for_class(gearId, gearLabel, fighter, weapon="", t
         <meter id="ashes-duel-stamina" min="0" max="100" value="100">100%</meter>${barbarian?'<label for="ashes-duel-rage">Ярость</label><meter id="ashes-duel-rage" min="0" max="100" value="0">0%</meter>':''}${magician?'<label for="ashes-duel-mana">Мана</label><meter id="ashes-duel-mana" min="0" max="100" value="100">100%</meter>':''}</div>`;
     const gear = panel.querySelector('#ashes-duel-gear');
     gear.textContent = gearLabel;
+    gear.title = gearLabel;
     gear.dataset.gear = gearId || 'standard';
     gear.classList.toggle('duel-sr-only', !gearId);
     const ultimateName = magician?'Падение звезды':archer?'Небесный ливень':barbarian?'Раскол земли':'Лунный разлом';
@@ -681,7 +682,7 @@ export function duel_controls_for_class(gearId, gearLabel, fighter, weapon="", t
       #ashes-duel-mana{accent-color:#bfa2ff} #ashes-duel-mana::-webkit-meter-optimum-value{background:#a78af6}
       .duel-version {top:max(5px,env(safe-area-inset-top));color:#f4cc9d;letter-spacing:.07em;font-size:10px}
       #ashes-duel-gear:not(.duel-sr-only) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 27px);
-        left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
+        left:50%;transform:translateX(-50%);width:max-content;max-width:calc(24vw - 12px);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;padding:3px 8px;
         border:1px solid #827356;border-radius:20px;background:#13111be8;color:#ffe8ce;font-size:clamp(9px,2.4vw,11px);}
       #ashes-duel-technique:not(:empty) {position:absolute;top:calc(max(0px,env(safe-area-inset-top)) + 86px);
         left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:3px 8px;
@@ -874,7 +875,8 @@ export function duel_controls_for_class(gearId, gearLabel, fighter, weapon="", t
     const rangedLabels=rangedKit==='crossbow'?{16:['Болт','Рунный болт'],64:['Печать','Печать пробоя'],512:['Каскад','Кристальный каскад']}:rangedKit==='arcane-pistol'?{16:['Искра','Арканная искра'],64:['Импульс','Импульс разлома'],512:['Россыпь','Арканная россыпь']}:{16:['Стрела','Стрела'],64:['Пробой','Пробивная стрела'],512:['Веер','Веер стрел']};
     const baseActions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:rangedLabels[a[2]]?[...rangedLabels[a[2]],a[2],a[2]===16?'Удерж. ЛКМ/X':a[2]===64?'Q':'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
     const alternateE=fighter==='samurai'&&technique==='lunar-cleave'?['Дуга','Лунная дуга']:fighter==='barbarian'&&technique==='forward-fracture'?['Разлом','Разлом земли']:fighter==='mage'&&technique==='void-nova'?['Пульс','Пульс пустоты']:null;
-    const actions=alternateE?baseActions.map(a=>a[2]===512?[...alternateE,512,'E']:a):baseActions;
+    const alternateQ=fighter==='samurai'&&qSkill==='moon-crescent'?['Серп','Лунный серп']:fighter==='barbarian'&&qSkill==='ground-smash'?['Сотряс.','Сотрясение']:null;
+    const actions=baseActions.map(a=>a[2]===512&&alternateE?[...alternateE,512,'E']:a[2]===64&&alternateQ?[...alternateQ,64,'Q']:a);
     pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);
     if(touch){
         const actionsPad=panel.querySelector('#ashes-duel-actions');

@@ -48,7 +48,7 @@ const NAMES: [&str; 14] = [
 ];
 
 const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
-const AUTHORED: [&str; 49] = [
+const AUTHORED: [&str; 50] = [
     "CoffinChop",
     "ObsidianCleave",
     "ExecutionerSweep",
@@ -66,6 +66,7 @@ const AUTHORED: [&str; 49] = [
     "EaterRitual",
     "EaterMeteor",
     "HunterPounce",
+    "PostureBreak",
     "UltimateMoon",
     "UltimateQuake",
     "UltimateRain",
@@ -1209,11 +1210,13 @@ pub(super) fn animate(
             .flatten();
         let stuck_bastion =
             actor.actor == Actor::Target && arena.duel.bastion_stuck && action.pose == Move::Open;
+        let broken_posture = target && arena.duel.posture_broken();
         let committed_boss = actor.actor == Actor::Target
             && (arena.duel.boss || arena.duel.mini)
             && (guard_contact.is_some()
                 || action.pose.is_cast()
                 || stuck_bastion
+                || broken_posture
                 || (bastion && action.pose == Move::Guard));
         let flinch = arena.flinches[actor.actor.index()].filter(|_| {
             !knife_contact
@@ -1251,6 +1254,7 @@ pub(super) fn animate(
                 && !arena.duel.stalker
                 && !arena.duel.mage;
         let authored = match pose {
+            Move::Countered if broken_posture => Some("PostureBreak"),
             Move::Guard if bastion => Some("BastionBrace"),
             Move::Lunge if bastion => Some("BastionCharge"),
             Move::Windup | Move::AreaWindup if bastion => Some("BastionSlam"),
@@ -1412,7 +1416,19 @@ pub(super) fn animate(
                     ],
                 )
             };
-            let phase = if stuck_bastion {
+            let phase = if broken_posture {
+                sample(
+                    t,
+                    &[
+                        (0., 0.),
+                        (0.25, 0.10),
+                        (0.50, 0.22),
+                        (1.6, 0.66),
+                        (2.0, 0.80),
+                        (2.4, 0.999),
+                    ],
+                )
+            } else if stuck_bastion {
                 sample(t, &[(0.0, 0.0), (0.25, 0.12), (2.10, 0.70), (2.80, 0.999)])
             } else if let Some(hit) = flinch {
                 sample(

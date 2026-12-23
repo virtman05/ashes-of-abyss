@@ -4,8 +4,8 @@ use bevy::prelude::*;
 
 use super::{
     duel::{
-        Cue, Move, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN, CAST_CONTACT, CAST_RADIUS,
-        ENEMY_AREA_CONTACT, HEAVY_CONTACT,
+        Cue, Move, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN, BASTION_BRACE_CENTERS,
+        BASTION_BRACE_RADIUS, CAST_CONTACT, CAST_RADIUS, ENEMY_AREA_CONTACT, HEAVY_CONTACT,
     },
     visual::Fallback,
     web, Actor, Arena, PLAYER_START, TARGET_START,
@@ -584,6 +584,52 @@ pub(super) fn setup(
                 Visibility::Hidden,
             ));
         }
+    }
+    if arena.duel.mini && arena.duel.shield {
+        // Static flat inlays, not new colliders or danger discs. The gold rim
+        // is the exact radius of the phase-II anchored impact interaction.
+        // Shared primitives/materials, eight small draws, no added lights.
+        let grate = meshes.add(Cylinder::new(BASTION_BRACE_RADIUS - 0.06, 0.018));
+        let rim = meshes.add(Torus::new(
+            BASTION_BRACE_RADIUS - 0.055,
+            BASTION_BRACE_RADIUS,
+        ));
+        let iron = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.10, 0.19, 0.20),
+            perceptual_roughness: 0.87,
+            ..default()
+        });
+        let brass_marker = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.88, 0.67, 0.32),
+            unlit: true,
+            ..default()
+        });
+        for [x, z] in BASTION_BRACE_CENTERS {
+            commands.spawn((
+                Name::new("Bastion arena grate"),
+                Mesh3d(grate.clone()),
+                MeshMaterial3d(iron.clone()),
+                Transform::from_xyz(x, 0.024, z),
+            ));
+            commands.spawn((
+                Name::new("Bastion grate exact radius"),
+                Mesh3d(rim.clone()),
+                MeshMaterial3d(brass_marker.clone()),
+                Transform::from_xyz(x, 0.042, z).with_scale(Vec3::new(1.0, 0.22, 1.0)),
+            ));
+            for dz in [-0.24, 0.24] {
+                commands.spawn((
+                    Name::new("Bastion grate rail"),
+                    Mesh3d(cube.clone()),
+                    MeshMaterial3d(brass_marker.clone()),
+                    Transform::from_xyz(x, 0.044, z + dz).with_scale(Vec3::new(1.34, 0.018, 0.078)),
+                ));
+            }
+        }
+        info!(
+            "Bastion arena grates: {:?}, exact radius {:.2}m",
+            BASTION_BRACE_CENTERS, BASTION_BRACE_RADIUS
+        );
     }
     let shadow_mesh = meshes.add(super::floor_mesh::contact_shadow_mesh());
     let shadow_material = materials.add(StandardMaterial {
@@ -1628,6 +1674,9 @@ pub(super) fn update_view(
             Cue::Ready => duel.mini_phase_hint().to_owned(),
             Cue::Win => format!("Победа · {} повержен", duel.mini_name()),
             Cue::ElitePhase => format!("Фаза {} · {}", duel.elite_phase(), duel.mini_phase_hint()),
+            Cue::EliteOpen | Cue::StalkerOpen if duel.bastion_stuck && duel.elite_phase() == 2 => {
+                "Щит застрял в решётке! Контратака Q / E / F".to_owned()
+            }
             Cue::EliteOpen | Cue::StalkerOpen if duel.bastion_stuck => {
                 "Щит застрял! Контратака Q / E / F".to_owned()
             }
@@ -1642,6 +1691,9 @@ pub(super) fn update_view(
             Cue::CleaveWarning if duel.stalker => {
                 "Охотник · размашистый удар, уйди поперёк".to_owned()
             }
+            Cue::LungeWarning if duel.bastion_brace_armed() => {
+                "Рывок к решётке · уйди с линии".to_owned()
+            }
             Cue::LungeWarning if duel.shield => {
                 "Щитоносец готовит рывок · вбок или точный C".to_owned()
             }
@@ -1649,6 +1701,9 @@ pub(super) fn update_view(
                 "Щитоносец промахнулся · готовься к повторному удару".to_owned()
             }
             Cue::LungeMiss if duel.shield => "Щитоносец промахнулся · контратакуй".to_owned(),
+            Cue::AreaWindup if duel.bastion_brace_armed() => {
+                "Удар по решётке · выйди из круга".to_owned()
+            }
             Cue::AreaWindup if duel.shield && duel.bastion_anchor.is_some() => {
                 "Удар по отмеченной позиции · выйди из круга".to_owned()
             }
@@ -1680,6 +1735,9 @@ pub(super) fn update_view(
     }
     if duel.mini && duel.stalker && duel.target.pose == Move::Retreat && !duel.won && !duel.lost {
         text = "Охотник отступает · догони точным Q".to_owned();
+    }
+    if duel.hunter_reading_attack() && ongoing == Cue::CleaveWarning {
+        text = "Охотник предугадал повтор · уклонись вбок".to_owned();
     }
     if let Some(tactic) = duel.ash_eater_tactic(ongoing) {
         text = tactic.to_owned();
@@ -2094,12 +2152,23 @@ pub(super) fn update_view(
         }
         build.push_str(talent);
     }
-    let flow = duel.flow_status();
-    if !flow.is_empty() {
-        if !build.is_empty() {
-            build.push_str(" · ");
+    let chain = duel.class_chain_status();
+    if !chain.is_empty() {
+        build = if build.is_empty() {
+            chain
+        } else {
+            format!("{chain} · {build}")
+        };
+    } else {
+        // The confirmed-contact prompt takes precedence over the old input-link
+        // counter, rather than adding a second competing mobile prompt.
+        let flow = duel.flow_status();
+        if !flow.is_empty() {
+            if !build.is_empty() {
+                build.push_str(" · ");
+            }
+            build.push_str(&flow);
         }
-        build.push_str(&flow);
     }
     web::duel_status(
         &format!(

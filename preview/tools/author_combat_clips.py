@@ -294,6 +294,16 @@ bone_contact=aim_staff(sample('Light2',.61),[.23,.04,.97])
 bone_follow=aim_staff(sample('Light2',.74),[.88,.28,-.38])
 clips['ExecutionerSweep']=[(0,idle),(.20,bone_load),(.43,bone_load),(.63,bone_contact),(.81,bone_follow),(1,idle)]
 
+# Stance break: actual low, grounded brace, not the generic 0.4-second
+# recoil stretched to 2.4s. Distinct fall, two breathing poses, recovery.
+posture_low = aim_staff(sample('Dodge', .60), [0., -.32, .95])
+posture_breathe = aim_staff(blend(posture_low, sample('Dodge', .63), .22), [0., -.25, .97])
+posture_rise = aim_staff(blend(posture_low, sample('Parry', .28), .72), [0., -.16, .99])
+clips['PostureBreak']=[
+ (0,idle),(.10,sample('HitReaction',.28)),(.22,posture_low),
+ (.43,posture_breathe),(.66,posture_low),(.80,posture_breathe),
+ (.91,posture_rise),(1,idle)]
+ 
 # The few dozen samples per clip only include skeleton curves. Keep the scene
 # root/names unchanged so Bevy hashes precisely the same AnimationTargetId.
 newnodes=[]

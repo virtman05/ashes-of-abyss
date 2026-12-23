@@ -350,6 +350,18 @@ pub const ARENA_Z_MIN: f32 = -7.75;
 pub const ARENA_Z_MAX: f32 = 6.85;
 pub const ARENA_EDGE_PAD: f32 = 0.12;
 
+/// Two shallow floor grates, rendered at the same world coordinates in
+/// stage.rs. They are not walls or damage zones: only an anchored Bastion
+/// phase-II slam whose marked center overlaps one can snag its weapon.
+pub const BASTION_BRACE_CENTERS: [[f32; 2]; 2] = [[-2.8, 2.0], [2.8, 2.0]];
+pub const BASTION_BRACE_RADIUS: f32 = 0.9;
+
+pub fn bastion_brace_contains([x, z]: [f32; 2]) -> bool {
+    BASTION_BRACE_CENTERS
+        .iter()
+        .any(|&[cx, cz]| (x - cx).powi(2) + (z - cz).powi(2) <= BASTION_BRACE_RADIUS.powi(2))
+}
+
 pub fn clamp_arena(x: f32, z: f32) -> [f32; 2] {
     [
         x.clamp(-ARENA_HALF_WIDTH, ARENA_HALF_WIDTH),
@@ -1105,6 +1117,41 @@ impl Posture {
     }
 }
 
+/// Solo boss pilot: an actual contact chain, not the input-flow counter.
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+struct ClassChain {
+    step: u8,
+    left: f32,
+    flash: f32,
+}
+impl ClassChain {
+    fn is_empty(&self) -> bool {
+        self.step == 0 && self.left == 0.0 && self.flash == 0.0
+    }
+}
+
+/// Hunter remembers only recent confirmed leading hits. Not input spam,
+/// misses, followup arrows, or a predictive read of the next dodge.
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+struct HunterRead {
+    normals: u8,
+    left: f32,
+    reactive_sweep: bool,
+}
+impl HunterRead {
+    fn is_empty(&self) -> bool {
+        self.normals == 0 && self.left == 0. && !self.reactive_sweep
+    }
+}
+
 #[derive(Clone)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
@@ -1162,6 +1209,16 @@ pub struct Duel {
         serde(default, skip_serializing_if = "Posture::is_empty")
     )]
     posture: Posture,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "ClassChain::is_empty")
+    )]
+    class_chain: ClassChain,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "HunterRead::is_empty")
+    )]
+    hunter_read: HunterRead,
     pub practice_phase: u8,
     pub combat_time: f32,
     pub stalker: bool,
@@ -1285,6 +1342,8 @@ impl Default for Duel {
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
             posture: Posture::default(),
+            class_chain: ClassChain::default(),
+            hunter_read: HunterRead::default(),
             practice_phase: 1,
             combat_time: 0.0,
             stalker: false,
@@ -1434,7 +1493,7 @@ impl Duel {
         } else if self.shield {
             [
                 "Пробей защиту или зайди сбоку",
-                "Уходи от отмеченного повторного удара",
+                "Заманивай удар на решётку, уходи из круга",
                 "Дождись застрявшего щита",
             ]
         } else if self.mage {
@@ -1545,6 +1604,16 @@ impl Duel {
             _ => self.enemy_hp_max(),
         };
         self
+    }
+
+    /// The marked slam already has one authoritative world anchor. Reuse
+    /// that saved value and the existing stuck/Open state; no extra timer or
+    /// collectible can be reset by changing position after the marker locks.
+    pub fn bastion_brace_armed(&self) -> bool {
+        self.mini
+            && self.shield
+            && self.boss_phase == 2
+            && self.bastion_anchor.is_some_and(bastion_brace_contains)
     }
 
     pub fn is_king(&self) -> bool {
@@ -1783,12 +1852,46 @@ impl Duel {
     /// next slot in a fixed cycle. Every third committed step in later
     /// phases can be a lane sweep; the close chain and leap remain distinct
     /// threats, with their original visible hit geometry.
+    fn hunter_read_enabled(&self) -> bool {
+        self.mini && self.stalker && self.boss_phase >= 2
+    }
+    fn hunter_observe_contact(&mut self, cue: Cue) {
+        if !self.hunter_read_enabled() {
+            return;
+        }
+        if matches!(cue, Cue::Light(..) | Cue::Arrow(Shot::Normal, _)) {
+            self.hunter_read.normals = self.hunter_read.normals.saturating_add(1).min(3);
+            self.hunter_read.left = 4.0;
+        } else {
+            self.hunter_read.normals = 0;
+            self.hunter_read.left = 0.;
+        }
+    }
+    fn hunter_tick_read(&mut self, dt: f32) {
+        self.hunter_read.left = (self.hunter_read.left - dt).max(0.);
+        if self.hunter_read.left == 0. {
+            self.hunter_read.normals = 0;
+        }
+    }
+    fn hunter_scheduled_sweep(&self) -> bool {
+        self.boss_phase >= 2 && self.elite_pattern == 1
+            || self.boss_phase == 3 && self.elite_pattern == 2
+    }
+    fn hunter_reactive_sweep(&self, distance: f32) -> bool {
+        self.hunter_read_enabled()
+            && self.hunter_read.normals == 3
+            && self.hunter_read.left > 0.
+            && distance <= 3.2
+            && !self.hunter_scheduled_sweep()
+    }
+    pub fn hunter_reading_attack(&self) -> bool {
+        self.hunter_read.reactive_sweep && self.target.pose == Move::Cleave
+    }
     fn hunter_next(&self, distance: f32) -> Option<(Move, Cue, bool)> {
         if distance > 3.3 {
             return None;
         }
-        let sweep = self.boss_phase >= 2 && self.elite_pattern == 1
-            || self.boss_phase == 3 && self.elite_pattern == 2;
+        let sweep = self.hunter_scheduled_sweep() || self.hunter_reactive_sweep(distance);
         let (pose, cue) = if sweep && distance <= 3.2 {
             (Move::Cleave, Cue::CleaveWarning)
         } else if distance <= 1.73 {
@@ -3159,8 +3262,10 @@ impl Duel {
             self.archer_defensive_gear();
             self.boss_defense();
             self.talent_dodge();
+            self.chain_defense(FighterClass::Archer);
             Cue::DodgeAvoided
         } else {
+            self.chain_reset_progress();
             let damage = self.typed_damage(
                 (12 + 2 * self.cycle)
                     .saturating_sub(self.direct_reduction())
@@ -3180,6 +3285,9 @@ impl Duel {
                 Cue::Hurt(damage)
             }
         };
+        if self.lost {
+            self.class_chain = ClassChain::default();
+        }
         self.signal(cue);
         Some(cue)
     }
@@ -3208,6 +3316,93 @@ impl Duel {
             return format!("Темп {}/2 · связка Q +14", self.archer_focus_hits);
         }
         String::new()
+    }
+
+    pub fn class_chain_enabled(&self) -> bool {
+        self.mini || self.boss
+    }
+
+    fn chain_reset_progress(&mut self) {
+        self.class_chain.step = 0;
+        self.class_chain.left = 0.0;
+    }
+
+    // Only the confirmed defense branches call this; input C/Space never does.
+    fn chain_defense(&mut self, class: FighterClass) {
+        if self.class_chain_enabled() && self.class == class && !self.won && !self.lost {
+            self.class_chain.step = 1;
+            self.class_chain.left = 4.0;
+        }
+    }
+
+    /// The caller invokes this once for a confirmed leading attack contact.
+    /// No damage or cooldown alteration. Return only Samurai's bonus posture,
+    /// accumulated through the usual phase-safe target transaction.
+    fn chain_contact(&mut self, cue: Cue) -> u8 {
+        if !self.class_chain_enabled() {
+            return 0;
+        }
+        let step = self.class_chain.step;
+        let next = match (self.class, step, cue) {
+            (FighterClass::Samurai, _, Cue::Light(1, _)) => 1,
+            (FighterClass::Samurai, 1, Cue::Light(2, _)) => 2,
+            (FighterClass::Samurai, 2, Cue::Heavy(_)) => 3,
+            (FighterClass::Barbarian, 1, Cue::Dash(_)) => 2,
+            (FighterClass::Barbarian, 2, Cue::Heavy(_)) => 3,
+            (FighterClass::Archer, 1, Cue::Arrow(Shot::Normal, _)) => 2,
+            (FighterClass::Archer, 2, Cue::Arrow(Shot::Pierce, _)) => 3,
+            (FighterClass::Mage, 1, Cue::Arrow(Shot::Normal, _)) => 2,
+            (FighterClass::Mage, 2, Cue::Heavy(_)) => 3,
+            _ => 0,
+        };
+        if next == 3 {
+            self.chain_reset_progress();
+            self.class_chain.flash = 2.0;
+            match self.class {
+                FighterClass::Samurai if self.posture_enabled() && !self.posture_broken() => 12,
+                FighterClass::Mage => {
+                    self.mana = (self.mana + 10.0).min(100.0);
+                    0
+                }
+                _ => {
+                    self.stamina = (self.stamina + 10.0).min(100.0);
+                    0
+                }
+            }
+        } else if next > 0 {
+            self.class_chain.step = next;
+            self.class_chain.left = 4.0;
+            0
+        } else {
+            self.chain_reset_progress();
+            0
+        }
+    }
+
+    pub fn class_chain_status(&self) -> String {
+        if !self.class_chain_enabled() || self.won || self.lost {
+            return String::new();
+        }
+        if self.class_chain.flash > 0.0 && self.class_chain.step == 0 {
+            return match self.class {
+                FighterClass::Samurai if self.posture_enabled() => "Связка клинка завершена",
+                FighterClass::Mage => "Связка печатей завершена",
+                _ => "Связка завершена",
+            }
+            .into();
+        }
+        let hint = match (self.class, self.class_chain.step) {
+            (FighterClass::Samurai, 1) => "Попади вторым X",
+            (FighterClass::Samurai, 2) => "Попади E",
+            (FighterClass::Barbarian, 1) => "Попади Q",
+            (FighterClass::Barbarian, 2) => "Попади E",
+            (FighterClass::Archer, 1) => "Попади X",
+            (FighterClass::Archer, 2) => "Попади Q",
+            (FighterClass::Mage, 1) => "Попади X",
+            (FighterClass::Mage, 2) => "Попади E",
+            _ => return String::new(),
+        };
+        format!("Связка: {} · {:.0} с", hint, self.class_chain.left.ceil())
     }
 
     pub fn flow_status(&self) -> String {
@@ -3604,6 +3799,7 @@ impl Duel {
         self.target_hp = self.target_hp.saturating_sub(u16::from(damage));
         if self.target_hp == 0 {
             self.posture = Posture::default();
+            self.hunter_read = HunterRead::default();
             self.won = true;
             self.king_core = false;
             self.rot_pools = [RotPool::default(); 3];
@@ -3627,6 +3823,7 @@ impl Duel {
             self.elite_phase_two = true;
             self.elite_pattern = 0;
             self.posture = Posture::default();
+            self.hunter_read = HunterRead::default();
             if self.mini || self.boss {
                 self.player_hp = self
                     .player_hp
@@ -3795,6 +3992,11 @@ impl Duel {
     /// One authoritative advancement regardless of enemy count.
     fn tick_player_timers(&mut self, dt: f32) {
         self.combat_time += dt;
+        self.class_chain.flash = (self.class_chain.flash - dt).max(0.0);
+        self.class_chain.left = (self.class_chain.left - dt).max(0.0);
+        if self.class_chain.left == 0.0 {
+            self.class_chain.step = 0;
+        }
         self.cue_left = (self.cue_left - dt).max(0.0);
         self.reflection_left = (self.reflection_left - dt).max(0.0);
         self.talent_guard_left = (self.talent_guard_left - dt).max(0.0);
@@ -4015,6 +4217,7 @@ impl Duel {
         }
         self.tick_player_timers(dt);
         self.tick_posture(dt);
+        self.hunter_tick_read(dt);
         let phase_before = self.boss_phase;
         let mut posture_gain = 0_u8;
         let recovery_rate = if (self.boss || self.mini) && self.target.free() {
@@ -4031,6 +4234,9 @@ impl Duel {
         let ranged_followup = std::mem::take(&mut self.ranged_followup);
         let attack = self.take_player_contact(incoming, ranged_followup);
         let mut outcome = std::mem::take(&mut self.ranged_missed).then_some(Cue::Miss);
+        if outcome.is_some() {
+            self.chain_reset_progress();
+        }
         if let Some(contact) = attack {
             let PlayerContact {
                 reach: _,
@@ -4063,6 +4269,9 @@ impl Duel {
                         && self.talent_combo_left > 0.0
                         && matches!(cue, Cue::Dash(_)));
                 if guarded && !interrupts {
+                    if !ranged_followup {
+                        self.chain_reset_progress();
+                    }
                     if matches!(cue, Cue::Light(..)) {
                         self.combo_hits = 0;
                     }
@@ -4115,6 +4324,8 @@ impl Duel {
                     };
                     self.confirmed_crimson_contact(cue);
                     self.apply_confirmed_player_contact(cue);
+                    let chain_posture = self.chain_contact(cue);
+                    self.hunter_observe_contact(cue);
                     if let Some(result) = self.damage_target(damage) {
                         outcome = Some(result);
                     } else if finisher {
@@ -4127,6 +4338,7 @@ impl Duel {
                         self.target_missed = false;
                         outcome = Some(Cue::StanceFinisher(damage));
                     } else {
+                        posture_gain = posture_gain.saturating_add(chain_posture);
                         if Self::posture_skill(cue) {
                             posture_gain = posture_gain.saturating_add(
                                 if matches!(cue, Cue::Heavy(_) | Cue::Arrow(Shot::Volley, _)) {
@@ -4187,6 +4399,9 @@ impl Duel {
                     }
                 }
             } else {
+                if !ranged_followup {
+                    self.chain_reset_progress();
+                }
                 if matches!(cue, Cue::Light(..)) {
                     self.combo_hits = 0;
                 }
@@ -4294,6 +4509,7 @@ impl Duel {
                     // Geometric escapes and parries still end the close chain.
                     self.target_missed = (self.stalker || self.elite || self.mini) && close != 1;
                     self.apply_confirmed_evade();
+                    self.chain_defense(FighterClass::Archer);
                     posture_gain = posture_gain.saturating_add(20);
                     outcome = Some(Cue::DodgeAvoided);
                 } else if self.class == FighterClass::Barbarian
@@ -4321,6 +4537,7 @@ impl Duel {
                         self.resolve_confirmed_barbarian_block(direct, self.mini || self.boss),
                     );
                     if !self.lost {
+                        self.chain_defense(FighterClass::Barbarian);
                         posture_gain = posture_gain.saturating_add(25);
                     }
                     if self.mini && self.elite && !self.chapter2 && !self.lost {
@@ -4393,7 +4610,10 @@ impl Duel {
                         self.mini || self.boss,
                     ));
                     if ward && !self.lost {
+                        self.chain_defense(FighterClass::Mage);
                         posture_gain = posture_gain.saturating_add(16);
+                    } else {
+                        self.chain_reset_progress();
                     }
                 }
             } else if lunge || close != 0 {
@@ -4415,6 +4635,7 @@ impl Duel {
                     self.archer_defensive_gear();
                     self.boss_defense();
                     self.talent_dodge();
+                    self.chain_defense(FighterClass::Archer);
                     outcome = Some(Cue::DodgeAvoided);
                 } else {
                     outcome = Some(Cue::LungeMiss);
@@ -4496,9 +4717,14 @@ impl Duel {
                 } else if self.mini
                     && self.shield
                     && state == Move::AreaWindup
-                    && self.bastion_anchor.take().is_some()
+                    && self.bastion_anchor.is_some()
                 {
-                    self.bastion_stuck = self.boss_phase == 3;
+                    // The impact has already resolved its normal hurt/evade
+                    // contact. A phase-II grate changes recovery only; phase
+                    // III still gets its original guaranteed stuck window.
+                    let brace = self.target.contact_done && self.bastion_brace_armed();
+                    self.bastion_anchor = None;
+                    self.bastion_stuck = self.boss_phase == 3 || brace;
                     outcome.get_or_insert(Cue::EliteOpen);
                     Move::Open
                 } else if (self.queen && self.boss_phase >= 2
@@ -4648,6 +4874,14 @@ impl Duel {
                     self.bastion_pressure(self.mini_next(), distance)
                 };
                 if let Some((pose, cue, anchor)) = intent {
+                    // Read a repeated pattern only at the next attack decision;
+                    // a previously committed warning cannot be replaced.
+                    if self.hunter_reactive_sweep(distance) && pose == Move::Cleave {
+                        self.hunter_read = HunterRead {
+                            reactive_sweep: true,
+                            ..Default::default()
+                        };
+                    }
                     self.elite_pattern = (self.elite_pattern + 1) % 3;
                     self.target_missed = false;
                     self.target = Action::new(pose);
@@ -4730,9 +4964,26 @@ impl Duel {
                 }
             }
         }
+        if self.target.pose != Move::Cleave {
+            self.hunter_read.reactive_sweep = false;
+        }
         if self.won || self.lost {
             self.posture = Posture::default();
-        } else if self.boss_phase == phase_before && self.earn_posture(posture_gain) {
+            self.hunter_read = HunterRead::default();
+            self.class_chain = ClassChain::default();
+        } else {
+            if self.boss_phase != phase_before {
+                self.class_chain = ClassChain::default();
+            }
+            if matches!(outcome, Some(Cue::Hurt(_))) {
+                self.chain_reset_progress();
+            }
+        }
+        if !self.won
+            && !self.lost
+            && self.boss_phase == phase_before
+            && self.earn_posture(posture_gain)
+        {
             outcome = Some(Cue::StanceBreak);
         }
         if self.player.pose != Move::Heavy {
@@ -9296,6 +9547,104 @@ mod bastion_phase_tests {
     }
 
     #[test]
+    fn phase_two_floor_grate_is_position_not_collision_or_free_damage() {
+        let [cx, cz] = BASTION_BRACE_CENTERS[0];
+        assert!(bastion_brace_contains([cx, cz]));
+        assert!(bastion_brace_contains([
+            cx + BASTION_BRACE_RADIUS - 0.01,
+            cz
+        ]));
+        assert!(!bastion_brace_contains([
+            cx + BASTION_BRACE_RADIUS + 0.01,
+            cz
+        ]));
+        assert!(!bastion_brace_contains([0.0, 0.0]));
+        assert!(!bastion_brace_contains([f32::NAN, cz]));
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            for inside_hit in [false, true] {
+                let mut outcomes = Vec::new();
+                for anchor in [[cx, cz], [0.0, 0.0]] {
+                    let mut d = bastion("2").with_class(class);
+                    d.bastion_anchor = Some(anchor);
+                    assert_eq!(d.bastion_brace_armed(), bastion_brace_contains(anchor));
+                    d.target = Action::new(Move::AreaWindup);
+                    d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+                    d.player_location = [anchor[0] + if inside_hit { 0.0 } else { 2.5 }, anchor[1]];
+                    let hp = d.player_hp;
+                    let enemy = d.target_hp;
+                    d.tick(0.02, 4.0, 1.0);
+                    assert!(d.bastion_impact);
+                    assert_eq!(d.player_hp < hp, inside_hit);
+                    assert_eq!(d.target_hp, enemy);
+                    let actual_damage = hp - d.player_hp;
+                    d.target.elapsed = d.target.duration();
+                    d.tick(0.01, 4.0, 1.0);
+                    assert_eq!(d.target.pose, Move::Open);
+                    assert_eq!(d.bastion_stuck, bastion_brace_contains(anchor));
+                    assert!(d.bastion_anchor.is_none());
+                    assert_eq!(d.target_hp, enemy);
+                    outcomes.push((actual_damage, d.target_action_duration()));
+                }
+                assert_eq!(
+                    outcomes[0].0, outcomes[1].0,
+                    "grate never changes hit damage"
+                );
+                assert_eq!(outcomes[0].1, 2.8);
+                assert!(outcomes[1].1 < 2.8);
+            }
+        }
+        for phase in ["1", "3"] {
+            let mut d = bastion(phase);
+            d.bastion_anchor = Some([cx, cz]);
+            assert!(!d.bastion_brace_armed());
+        }
+        let mut other = Duel::new(true).with_mini(true).with_practice_phase("2");
+        other.bastion_anchor = Some([cx, cz]);
+        assert!(!other.bastion_brace_armed());
+    }
+
+    #[test]
+    fn floor_grate_anchor_and_stuck_window_survive_checkpoint_copy() {
+        let base = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_shield(true)
+            .with_mini(true);
+        let mut d = base.clone();
+        while d.boss_phase == 1 {
+            d.damage_target(255);
+        }
+        let [cx, cz] = BASTION_BRACE_CENTERS[1];
+        d.bastion_anchor = Some([cx, cz]);
+        d.player_location = [cx - 2.5, cz];
+        d.target = Action::new(Move::AreaWindup);
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        let mut restored = d.checkpoint_copy();
+        assert!(restored.validates_checkpoint(&base));
+        for scenario in [&mut d, &mut restored] {
+            assert!(scenario.bastion_brace_armed());
+            scenario.tick(0.02, 4.0, 1.0);
+            scenario.target.elapsed = scenario.target.duration();
+            scenario.tick(0.01, 4.0, 1.0);
+            assert!(scenario.bastion_stuck && scenario.boss_open());
+        }
+        assert_eq!(restored.target_hp, d.target_hp);
+        assert_eq!(restored.player_hp, d.player_hp);
+        let mut frozen = restored.checkpoint_copy();
+        assert!(frozen.validates_checkpoint(&base));
+        frozen.target.elapsed = 2.70;
+        frozen.tick(0.01, 4.0, 1.0);
+        assert!(frozen.bastion_stuck && frozen.boss_open());
+        frozen.target.elapsed = 2.80;
+        frozen.tick(0.01, 4.0, 1.0);
+        assert!(!frozen.bastion_stuck && !frozen.boss_open());
+    }
+
+    #[test]
     fn final_shield_impact_has_finite_recovery_without_requiring_ultimate() {
         let mut d = bastion("3").with_ultimate_available(false);
         d.target = Action::new(Move::AreaWindup);
@@ -9466,6 +9815,18 @@ impl Duel {
             || !(0.0..=172800.0).contains(&self.combat_time)
             || !(1..=3).contains(&self.boss_phase)
             || self.elite_pattern > 3
+            || self.class_chain.step > 2
+            || !(0.0..=4.0).contains(&self.class_chain.left)
+            || !(0.0..=2.0).contains(&self.class_chain.flash)
+            || (self.class_chain.step == 0) != (self.class_chain.left == 0.0)
+            || ((!self.class_chain_enabled() || self.won || self.lost)
+                && !self.class_chain.is_empty())
+            || self.hunter_read.normals > 3
+            || !(0.0..=4.0).contains(&self.hunter_read.left)
+            || ((self.hunter_read.normals == 0) != (self.hunter_read.left == 0.))
+            || (!self.hunter_read_enabled() && !self.hunter_read.is_empty())
+            || (self.hunter_read.reactive_sweep && self.target.pose != Move::Cleave)
+            || ((self.won || self.lost) && !self.hunter_read.is_empty())
             || self.posture.strain > 100
             || !(0.0..=4.0).contains(&self.posture.rest)
             || (!self.posture_enabled() && !self.posture.is_empty())
@@ -10632,5 +10993,317 @@ mod posture_tests {
         d.tick(2.41, 10., 1.);
         assert_eq!(d.posture_value(), 0);
         assert!(!d.posture_broken());
+    }
+}
+
+#[cfg(test)]
+mod confirmed_class_chain_tests {
+    use super::*;
+    fn boss(class: FighterClass) -> Duel {
+        let mut d = Duel::new(false).with_mini(true).with_class(class);
+        d.target_wait = 100.0;
+        d
+    }
+    fn hit(d: &mut Duel, pose: Move, t: f32, distance: f32) -> Option<Cue> {
+        d.player = Action::new(pose);
+        d.player.elapsed = t - 0.005;
+        d.tick(0.01, distance, 1.0)
+    }
+    fn ranged(d: &mut Duel, shot: Shot, followup: bool) {
+        d.ranged_hit = Some((shot, 1.0));
+        d.ranged_followup = followup;
+        d.tick(0.01, 1.3, 1.0);
+    }
+    fn defense(d: &mut Duel, pose: Move, elapsed: f32) -> Option<Cue> {
+        d.target = Action::new(Move::Windup);
+        d.target.elapsed = 0.565;
+        d.player = Action::new(pose);
+        d.player.elapsed = elapsed;
+        d.tick(0.01, 1.3, 1.0)
+    }
+    #[test]
+    fn samurai_two_landed_lights_and_heavy_earn_posture_not_bonus_hp_damage() {
+        let mut d = boss(FighterClass::Samurai);
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        assert_eq!(d.class_chain.step, 1);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 1.3);
+        assert_eq!(d.class_chain.step, 2);
+        let mut control = d.clone();
+        control.chain_reset_progress();
+        d.heavy_left = 4.0;
+        control.heavy_left = 4.0;
+        hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        hit(&mut control, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(d.target_hp, control.target_hp);
+        assert_eq!(d.posture_value(), control.posture_value() + 12);
+        assert_eq!(d.heavy_left, control.heavy_left);
+        assert_eq!(d.class_chain.step, 0);
+        assert!(d.class_chain.flash > 0.0);
+        hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(d.posture_value(), 36);
+    }
+    #[test]
+    fn samurai_existing_break_completion_returns_stamina_not_phantom_posture() {
+        let mut d = boss(FighterClass::Samurai);
+        assert!(d.earn_posture(100));
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 1.3);
+        d.stamina = 30.0;
+        d.stamina_delay = 1.0;
+        assert!(matches!(
+            hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3),
+            Some(Cue::StanceFinisher(_))
+        ));
+        assert_eq!(d.stamina, 40.0);
+        assert_eq!(d.posture_value(), 0);
+        assert_eq!(d.class_chain_status(), "Связка клинка завершена");
+    }
+    #[test]
+    fn new_phase_drops_target_chain_and_no_false_completion_flash() {
+        let mut d = boss(FighterClass::Samurai);
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 1.3);
+        d.target_hp = (u32::from(d.enemy_hp_max()) * 2 / 3 + 1) as u16;
+        assert_eq!(
+            hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3),
+            Some(Cue::ElitePhase)
+        );
+        assert_eq!(d.boss_phase, 2);
+        assert_eq!(d.posture_value(), 0);
+        assert!(d.class_chain.is_empty());
+    }
+    #[test]
+    fn missed_middle_contact_or_repeat_wrong_hit_breaks_sequence() {
+        let mut d = boss(FighterClass::Samurai);
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 9.0);
+        hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(d.posture_value(), 12);
+        assert_eq!(d.class_chain.flash, 0.0);
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        d.tick(4.1, 9.0, 1.0);
+        assert_eq!(d.class_chain.step, 0);
+        assert_eq!(d.class_chain.left, 0.0);
+    }
+    #[test]
+    fn barbarian_actual_block_then_q_e_returns_stamina_once() {
+        let mut d = boss(FighterClass::Barbarian);
+        assert!(matches!(
+            defense(&mut d, Move::Parry, 0.1),
+            Some(Cue::Block(_))
+        ));
+        assert_eq!(d.class_chain.step, 1);
+        d.target = Action::new(Move::Idle);
+        d.target_wait = 100.0;
+        hit(&mut d, Move::Dash, 0.235, 1.3);
+        assert_eq!(d.class_chain.step, 2);
+        d.stamina = 30.0;
+        d.stamina_delay = 1.0;
+        hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(d.stamina, 40.0);
+        hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(d.stamina, 40.0);
+        let mut bad = boss(FighterClass::Barbarian);
+        assert!(matches!(
+            defense(&mut bad, Move::Parry, 0.5),
+            Some(Cue::Hurt(_))
+        ));
+        assert_eq!(bad.class_chain.step, 0);
+    }
+    #[test]
+    fn archer_confirmed_evade_normal_pierce_only_not_volley_waves_or_empty_roll() {
+        let mut d = boss(FighterClass::Archer);
+        d.player = Action::new(Move::Dodge);
+        d.tick(0.1, 1.3, 1.0);
+        assert_eq!(d.class_chain.step, 0);
+        assert_eq!(defense(&mut d, Move::Dodge, 0.30), Some(Cue::DodgeAvoided));
+        assert_eq!(d.class_chain.step, 1);
+        d.target = Action::new(Move::Idle);
+        d.target_wait = 100.0;
+        ranged(&mut d, Shot::Volley, true);
+        assert_eq!(d.class_chain.step, 1);
+        ranged(&mut d, Shot::Normal, false);
+        assert_eq!(d.class_chain.step, 2);
+        d.stamina = 30.0;
+        d.stamina_delay = 1.0;
+        ranged(&mut d, Shot::Pierce, false);
+        assert_eq!(d.stamina, 40.0);
+        ranged(&mut d, Shot::Pierce, false);
+        assert_eq!(d.stamina, 40.0);
+        d.chain_defense(FighterClass::Archer);
+        ranged(&mut d, Shot::Normal, false);
+        d.ranged_missed = true;
+        d.tick(0.01, 1.3, 1.0);
+        assert_eq!(d.class_chain.step, 0);
+    }
+    #[test]
+    fn mage_requires_ward_contact_then_spark_and_paid_storm() {
+        let mut d = boss(FighterClass::Mage);
+        assert!(matches!(
+            defense(&mut d, Move::Parry, 0.1),
+            Some(Cue::Block(_))
+        ));
+        assert_eq!(d.class_chain.step, 1);
+        d.target = Action::new(Move::Idle);
+        d.target_wait = 100.0;
+        ranged(&mut d, Shot::Normal, false);
+        assert_eq!(d.class_chain.step, 2);
+        d.player = Action::new(Move::Idle);
+        d.mana = 70.0;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.mana, 28.0);
+        assert!(d.heavy_left > 0.0);
+        d.player.elapsed = HEAVY_CONTACT - 0.005;
+        d.player_spell_distance = 1.3;
+        let mut control = d.clone();
+        control.chain_reset_progress();
+        d.tick(0.01, 1.3, 1.0);
+        control.tick(0.01, 1.3, 1.0);
+        assert!((d.mana - control.mana - 10.0).abs() < 0.001);
+        assert_eq!(d.target_hp, control.target_hp);
+        assert_eq!(d.heavy_left, control.heavy_left);
+    }
+    #[test]
+    fn group_sentinel_never_accrues_chain() {
+        let mut d = Duel::new(false);
+        assert!(!d.class_chain_enabled());
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 1.3);
+        assert!(d.class_chain.is_empty());
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn legacy_checkpoint_and_mid_chain_roundtrip_preserve_single_completion() {
+        let mut base = boss(FighterClass::Samurai);
+        base.target_wait = 10.0;
+        let legacy = serde_json::to_value(base.checkpoint_copy()).unwrap();
+        assert!(legacy.get("class_chain").is_none());
+        assert!(serde_json::from_value::<Duel>(legacy)
+            .unwrap()
+            .class_chain
+            .is_empty());
+        let mut d = base.clone();
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 1.3);
+        let mut resumed: Duel =
+            serde_json::from_str(&serde_json::to_string(&d.checkpoint_copy()).unwrap()).unwrap();
+        assert!(resumed.validates_checkpoint(&base));
+        hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        hit(&mut resumed, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(resumed.posture_value(), d.posture_value());
+        assert_eq!(resumed.target_hp, d.target_hp);
+        assert_eq!(resumed.class_chain.step, 0);
+        assert!(resumed.class_chain.flash > 0.0);
+        resumed.class_chain.step = 3;
+        assert!(!resumed.validates_checkpoint(&base));
+    }
+}
+
+#[cfg(test)]
+mod hunter_read_tests {
+    use super::*;
+    fn hunter() -> Duel {
+        let mut d = Duel::new(true).with_mini(true).with_practice_phase("2");
+        d.elite_pattern = 0;
+        d.target_wait = 100.;
+        d
+    }
+    fn hit(d: &mut Duel, p: Move, t: f32, distance: f32) {
+        d.player = Action::new(p);
+        d.player.elapsed = t - 0.005;
+        d.tick(0.01, distance, 1.);
+    }
+    #[test]
+    fn hunter_reacts_only_after_three_recent_confirmed_normals_on_next_attack() {
+        let mut d = hunter();
+        assert_eq!(d.hunter_next(1.3).unwrap().0, Move::CloseSlash(1));
+        hit(&mut d, Move::Light(1), LIGHT_CONTACT, 1.3);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 8.);
+        assert_eq!(d.hunter_read.normals, 1);
+        hit(&mut d, Move::Light(2), LIGHT_CONTACT, 1.3);
+        hit(&mut d, Move::Light(3), LIGHT_CONTACT, 1.3);
+        assert!(d.hunter_reactive_sweep(1.3));
+        assert_eq!(d.hunter_next(1.3).unwrap().0, Move::Cleave);
+        assert_eq!(d.hunter_next(3.25).unwrap().0, Move::Lunge);
+        d.target = Action::new(Move::CloseSlash(1));
+        d.target.elapsed = 0.1;
+        d.target_wait = 0.;
+        d.tick(0.01, 1.3, 1.);
+        assert_eq!(d.target.pose, Move::CloseSlash(1));
+        assert!(!d.hunter_reading_attack());
+        d.target = Action::new(Move::Idle);
+        d.tick(0.01, 1.3, 1.);
+        assert_eq!(d.target.pose, Move::Cleave);
+        assert!(d.hunter_reading_attack());
+        assert_eq!(d.hunter_read.normals, 0);
+        assert_eq!(d.target.elapsed, 0.);
+        assert_eq!(d.active_boss_warning(), Some(Cue::CleaveWarning));
+    }
+    #[test]
+    fn hunter_varied_attack_and_expiry_prevent_read() {
+        let mut d = hunter();
+        for n in 1..=3 {
+            hit(&mut d, Move::Light(n), LIGHT_CONTACT, 1.3);
+        }
+        hit(&mut d, Move::Heavy, HEAVY_CONTACT, 1.3);
+        assert_eq!(d.hunter_read.normals, 0);
+        for n in 1..=3 {
+            hit(&mut d, Move::Light(n), LIGHT_CONTACT, 1.3);
+        }
+        d.tick(4.1, 10., 1.);
+        assert_eq!(d.hunter_read.normals, 0);
+        let mut ordinary = Duel::new(true);
+        hit(&mut ordinary, Move::Light(1), LIGHT_CONTACT, 1.3);
+        assert!(ordinary.hunter_read.is_empty());
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn hunter_reactive_sweep_checkpoint_does_not_repeat_or_lose_tell() {
+        let base = Duel::new(true).with_mini(true);
+        let mut d = base.clone();
+        while d.boss_phase == 1 {
+            d.damage_target(255);
+        }
+        d.target = Action::new(Move::Idle);
+        d.target_wait = 1.;
+        d.elite_pattern = 0;
+        for n in 1..=3 {
+            hit(&mut d, Move::Light(n), LIGHT_CONTACT, 1.3);
+        }
+        d.target_wait = 0.;
+        d.tick(0.01, 1.3, 1.);
+        assert!(d.hunter_reading_attack());
+        assert!(d.validates_checkpoint(&base));
+        let raw = serde_json::to_string(&d.checkpoint_copy()).unwrap();
+        let mut restored: Duel = serde_json::from_str(&raw).unwrap();
+        assert!(restored.validates_checkpoint(&base));
+        assert!(restored.hunter_reading_attack());
+        for _ in 0..15 {
+            assert_eq!(d.tick(0.1, 4., 1.), restored.tick(0.1, 4., 1.));
+        }
+        assert_eq!(
+            serde_json::to_string(&d.checkpoint_copy()).unwrap(),
+            serde_json::to_string(&restored.checkpoint_copy()).unwrap()
+        );
+        assert!(serde_json::to_value(base)
+            .unwrap()
+            .get("hunter_read")
+            .is_none());
+    }
+    #[test]
+    fn archer_confirmed_normal_reads_but_secondary_and_special_do_not() {
+        let mut d = hunter().with_class(FighterClass::Archer);
+        for _ in 0..3 {
+            d.ranged_hit = Some((Shot::Normal, 1.));
+            d.tick(0.01, 2.1, 1.);
+        }
+        assert_eq!(d.hunter_next(2.1).unwrap().0, Move::Cleave);
+        d.ranged_hit = Some((Shot::Pierce, 1.));
+        d.tick(0.01, 2.1, 1.);
+        assert_eq!(d.hunter_read.normals, 0);
+        assert_eq!(d.hunter_next(2.1).unwrap().0, Move::Lunge);
     }
 }

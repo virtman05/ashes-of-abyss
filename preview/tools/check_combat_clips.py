@@ -22,7 +22,7 @@ j,b=read(root/'samurai/combat-clips.glb')
 assert not j.get('meshes')
 path=paths(j)
 required={'CombatRoll','BladeRoll','AxeRoll','MageRoll','BladeGuard','AxeGuard','HeavyRecoil','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley','BowStrafe','BowStrafePierce','BowStrafeVolley','UltimateMoon','UltimateQuake','UltimateRain','UltimateStar'}
-required |= {'CoffinChop','ObsidianCleave','ExecutionerSweep','BastionBrace','BastionCharge','BastionSlam','BastionStuck','BastionSweep','QueenSeal','QueenEcho','QueenNova','QueenMeteor','QueenLunge','QueenOpen','EaterRitual','EaterMeteor','HunterPounce'}
+required |= {'CoffinChop','ObsidianCleave','ExecutionerSweep','BastionBrace','BastionCharge','BastionSlam','BastionStuck','BastionSweep','QueenSeal','QueenEcho','QueenNova','QueenMeteor','QueenLunge','QueenOpen','EaterRitual','EaterMeteor','HunterPounce','PostureBreak'}
 assert {a['name'] for a in j['animations']}==required
 targets={path[c['target']['node']] for a in j['animations'] for c in a['channels']}
 for ref in ['samurai/samurai.glb','archer/eirin.glb']:
@@ -95,3 +95,17 @@ for joint in ['hand_l','hand_r']:
  _,claw=socket('HunterPounce',.58,joint,(0,0,0))
  assert claw[2]>.95
 print('PASS: exported shield bracing/charge, grounded maul/stuck head, three meteor contact poses, Queen nova direction and Hunter claw sockets.')
+
+# Broken posture lowers torso visibly while both feet remain grounded and
+# the clip returns to neutral. No new geometry or root transform.
+stand=frame('PostureBreak',0)
+for t in (.22,.43,.66,.80):
+ low=frame('PostureBreak',t)
+ assert low('pelvis')[0][1] < stand('pelvis')[0][1]-.34
+ assert low('neck_01')[0][1] < stand('neck_01')[0][1]-.36
+ for foot in ('foot_l','foot_r'):
+  assert .02<low(foot)[0][1]<.18,(t,foot,low(foot)[0])
+ assert socket('PostureBreak',t,'hand_r',(0,.04,.68*.82))[0][1]>.10
+end=frame('PostureBreak',1)
+assert all(abs(x-y)<1e-5 for x,y in zip(end('pelvis')[0],stand('pelvis')[0]))
+print('PASS: grounded low posture break, clear two-second hold, weapon floor clearance and neutral recovery.')

@@ -226,3 +226,18 @@ Playwright 30с снимка дала timeout под высокой нагруз
 перенесена перед стеной, королевский трон обрамляют две засохшие кроны
 вне коллайдера, у цитадели вместо кубиков отдельные гранёные кристаллы.
 Новая сцена и камера пока проверены типизацией, не реальным кадром.
+
+### Real bbdef screenshot pass and further corrections
+CI 51237783903 normal archive 17622258454 (SHA-256
+68a26a06a2de3f0f40cac894be86a93bfa04aee482c41ecddea94c07c5732f58).
+Real rendered Bone, King and Queen at 960×720, loaded correct rigs,
+no HTTP or JS errors. Separate actual Mage F (two impact bits, interrupted
+at HP61) and Eirin F (three impact bits, interrupted at HP66), expected
+clips played. The software renderer reused a screencast frame around
+contact; do not treat these as precise frame-timing proof. Both aerial
+effects still partly cross the top HUD, and a prior actual 360×800 capture
+had the warning covering the boss health bar. Next candidate lowers
+star/halo formation, adds actual health phase divider notches, moves the
+mobile warning into its own row and portrait controls below it. Baked
+vertex colors darken slabs toward walls, one opaque draw and unchanged
+geometry. Actual new candidate capture pending.

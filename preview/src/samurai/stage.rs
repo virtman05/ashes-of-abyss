@@ -691,11 +691,18 @@ pub(super) fn setup(
     add_ui(
         &mut commands,
         arena.mobile,
+        if arena.duel.boss || arena.duel.mini {
+            3
+        } else if arena.duel.elite {
+            2
+        } else {
+            1
+        },
         &assets.load("fonts/Carlito-Regular.ttf"),
     );
 }
 
-fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
+fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, font: &Handle<Font>) {
     let font_at = |font_size| TextFont {
         font: font.clone(),
         font_size,
@@ -718,6 +725,11 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                 row.spawn((
                     Node {
                         min_width: Val::Px(if mobile { 112. } else { 200. }),
+                        width: if !left && phases > 1 {
+                            Val::Percent(if mobile { 53. } else { 38. })
+                        } else {
+                            Val::Auto
+                        },
                         max_width: Val::Percent(if mobile { 53.0 } else { 38.0 }),
                         border: UiRect::all(Val::Px(1.0)),
                         flex_direction: FlexDirection::Column,
@@ -743,7 +755,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                     col.spawn((
                         Node {
                             width: Val::Percent(100.),
-                            height: Val::Px(8.),
+                            height: Val::Px(if !left && phases > 1 { 11. } else { 8. }),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.21, 0.18, 0.21)),
@@ -757,7 +769,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                             },
                             Node {
                                 width: Val::Percent(100.),
-                                height: Val::Px(8.),
+                                height: Val::Percent(100.),
                                 ..default()
                             },
                             BackgroundColor(if left {
@@ -766,6 +778,25 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
                                 Color::srgb(0.85, 0.46, 0.22)
                             }),
                         ));
+                        // Actual phase boundaries: two thirds and one third for
+                        // bosses/minibosses, half for the ordinary elite.
+                        // Overlay dark notches over the fill and empty track;
+                        // they remain in place as HP changes.
+                        if !left && phases > 1 {
+                            for n in 1..phases {
+                                back.spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Percent(100. * f32::from(n) / f32::from(phases)),
+                                        top: Val::Px(0.),
+                                        width: Val::Px(2.),
+                                        height: Val::Percent(100.),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgb(0.09, 0.055, 0.04)),
+                                ));
+                            }
+                        }
                     });
                 });
             }
@@ -774,7 +805,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
         .spawn((
             Node {
                 width: Val::Percent(100.),
-                top: Val::Px(if mobile { 54. } else { 68. }),
+                top: Val::Px(if mobile { 78. } else { 68. }),
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -787,7 +818,7 @@ fn add_ui(commands: &mut Commands, mobile: bool, font: &Handle<Font>) {
             column.spawn((
                 Readout::Cue,
                 Text::new(""),
-                font_at(if mobile { 17. } else { 24. }),
+                font_at(if mobile { 15. } else { 24. }),
                 TextColor(GOLD),
                 BackgroundColor(Color::srgba(0.06, 0.045, 0.04, 0.92)),
                 BorderColor(Color::srgb(0.49, 0.37, 0.24)),

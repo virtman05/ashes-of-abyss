@@ -243,3 +243,13 @@ No arbitrary build URL or campaign entry is enabled.
 The separate explicit top-level DEV training `&ultimate` uses existing
 group F pulse authority; the standard training mode remains F-disabled.
 See GROUP_F_SCENE_REPORT.md. Browser verification still required.
+
+### Confirmed incoming actions
+The shared confirmed-evade, Samurai parry and Barbarian partial-block
+transactions now drive ordinary group contacts (not mere geometric
+misses), with actual-context boss defense false for the ordinary Guard
+and Sweeper. No additional reward on late or wrong-facing defense, and
+lethal partial block remains loss. Normal Duel exact serialized
+frame/outcome comparisons: 1024 evade frames and 1536 parry/block
+frames byte-identical. Group still excludes boss armor, reflection,
+arbitrary loadout and campaign reward/resume integration.

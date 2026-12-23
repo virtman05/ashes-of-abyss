@@ -45,9 +45,9 @@ async function approach(p,reach,both=true){
  page.on('pageerror',e=>{if(!e.message.startsWith('Using exceptions for control flow'))errors.push(String(e));});
  try{
   await c.addInitScript(()=>{window.__ashesGroupTelemetry=true;window.groupSamples=[];window.addEventListener('ashes-group-telemetry',e=>{window.groupLast=e.detail;window.groupSamples.push(e.detail);});});
-  await page.goto(url);assert(await page.evaluate(()=>self===top));const before=await store(page);
+  await page.goto(url,{waitUntil:'domcontentloaded',timeout:180000});assert(await page.evaluate(()=>self===top));const before=await store(page);
   await until(page,async()=>{const s=await last(page);return s?.modelReady&&s.hp===spec.hp&&s.hp0===96&&s.hp1===112&&s.ultimateDev&&s.ultimateReady;});
-  await page.locator('canvas').focus();
+  await page.locator('canvas').focus({timeout:180000});
   assert(await page.locator('#ashes-ultimate').isVisible());
   assert.equal(await page.locator('#ashes-ultimate .ultimate-state').textContent(),'Готова');
   await shot(page,'F-ready');

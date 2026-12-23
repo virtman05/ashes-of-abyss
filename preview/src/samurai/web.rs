@@ -606,6 +606,11 @@ export function duel_controls(gearId, gearLabel) {
       #ashes-duel-overlay.is-touch #ashes-duel-technique:not(:empty){bottom:calc(max(0px,env(safe-area-inset-bottom)) + 213px)}
       @media(max-width:420px){#ashes-duel-overlay.is-touch #ashes-duel-actions button:not([data-action="16"]){font-size:clamp(10px,2.8vw,12px)}}
       @media(max-width:350px){#ashes-duel-overlay.is-touch #ashes-effects > div{width:calc(100vw - 190px);min-width:120px}}
+      @media(max-width:559px){
+        #ashes-duel-overlay.is-touch #ashes-duel-sound,
+        #ashes-duel-overlay.is-touch #ashes-effects{top:calc(max(0px,env(safe-area-inset-top)) + 132px)}
+        .duel-training-restart{top:calc(max(0px,env(safe-area-inset-top)) + 184px)}
+      }
       @media(min-width:560px) and (max-height:500px){
         #ashes-duel-overlay.is-touch .duel-vigor{
           left:calc(max(0px,env(safe-area-inset-left)) + 174px);right:calc(max(0px,env(safe-area-inset-right)) + 240px);

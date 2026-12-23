@@ -1812,7 +1812,12 @@ impl Duel {
     }
 
     fn boss_defense(&mut self) {
-        if self.class == FighterClass::Barbarian && (self.mini || self.boss) {
+        self.boss_defense_for(self.mini || self.boss);
+    }
+
+    /// The caller identifies the actual attacker, not an inert group target.
+    fn boss_defense_for(&mut self, boss_like: bool) {
+        if self.class == FighterClass::Barbarian && boss_like {
             self.riposte_left = 4.0;
         }
         if self.boss_relic == BossRelic::Crown {
@@ -2568,6 +2573,73 @@ impl Duel {
         }
     }
 
+    /// Full rewards for a real incoming contact avoided by a legal
+    /// i-frame/backstep. Geometric misses, reflected projectiles, rot pools
+    /// and the special Bastion escape keep their existing separate subsets.
+    /// Caller consumes the enemy's contact token before calling once.
+    fn apply_confirmed_evade(&mut self) {
+        if self.gear == Gear::Mirror {
+            self.relic_ready = true;
+        }
+        if self.technique == Technique::WindStep {
+            self.wind_left = 4.0;
+            self.dash_left = (self.dash_left - 2.0).max(0.0);
+        }
+        if self.cards.has(Cards::BREATH) {
+            self.stamina = (self.stamina + 14.0).min(100.0);
+        }
+        if self.set_count(SetPiece::Wind) == 4 {
+            self.heavy_left = (self.heavy_left - 2.5).max(0.0);
+        }
+        self.archer_defensive_gear();
+        self.boss_defense();
+        self.talent_dodge();
+    }
+
+    /// One actual, frontal, correctly timed sword parry. Geometry and
+    /// target recovery belong to the caller; only player rewards live here.
+    fn apply_confirmed_samurai_parry(&mut self, boss_like: bool) {
+        if self.technique == Technique::Riposte {
+            self.riposte_left = 3.0;
+        }
+        if self.armor == Armor::Guard {
+            self.stamina = (self.stamina + 16.0).min(100.0);
+        }
+        self.boss_defense_for(boss_like);
+        self.talent_guard();
+    }
+
+    /// Resolve a real barbarian direct block after the caller calculates the
+    /// attacker's base damage, NG scaling and player's direct armor reduction.
+    /// No target state or attack-token logic is accessed here.
+    fn resolve_confirmed_barbarian_block(&mut self, direct: u8, boss_like: bool) -> Cue {
+        let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
+        let damage = self.absorb_relic(self.typed_damage(damage, DamageKind::Physical));
+        self.talent_guard();
+        self.boss_defense_for(boss_like);
+        self.player_hp = self.player_hp.saturating_sub(damage);
+        self.rage = (self.rage
+            + if self.technique == Technique::Berserk {
+                40
+            } else {
+                25
+            })
+        .min(100);
+        if self.armor == Armor::Guard {
+            self.stamina = (self.stamina + 16.0).min(100.0);
+        }
+        if self.set_count(SetPiece::Guard) == 4 {
+            self.stamina = (self.stamina + 12.0).min(100.0);
+        }
+        self.lost = self.player_hp == 0;
+        if self.lost {
+            self.player = Action::new(Move::Down);
+            Cue::Loss
+        } else {
+            Cue::Block(damage)
+        }
+    }
+
     pub fn reflected_impact(&mut self) -> Option<Cue> {
         if self.won || self.lost {
             return None;
@@ -3125,22 +3197,7 @@ impl Duel {
             if self.player.pose == Move::Dodge
                 && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
             {
-                if self.gear == Gear::Mirror {
-                    self.relic_ready = true;
-                }
-                if self.technique == Technique::WindStep {
-                    self.wind_left = 4.0;
-                    self.dash_left = (self.dash_left - 2.0).max(0.0);
-                }
-                if self.cards.has(Cards::BREATH) {
-                    self.stamina = (self.stamina + 14.0).min(100.0);
-                }
-                if self.set_count(SetPiece::Wind) == 4 {
-                    self.heavy_left = (self.heavy_left - 2.5).max(0.0);
-                }
-                self.archer_defensive_gear();
-                self.boss_defense();
-                self.talent_dodge();
+                self.apply_confirmed_evade();
                 outcome = Some(Cue::DodgeAvoided);
                 continue;
             }
@@ -3689,22 +3746,7 @@ impl Duel {
                     // Invulnerability defeats this hit, not the next swing.
                     // Geometric escapes and parries still end the close chain.
                     self.target_missed = (self.stalker || self.elite || self.mini) && close != 1;
-                    if self.gear == Gear::Mirror {
-                        self.relic_ready = true;
-                    }
-                    if self.technique == Technique::WindStep {
-                        self.wind_left = 4.0;
-                        self.dash_left = (self.dash_left - 2.0).max(0.0);
-                    }
-                    if self.cards.has(Cards::BREATH) {
-                        self.stamina = (self.stamina + 14.0).min(100.0);
-                    }
-                    if self.set_count(SetPiece::Wind) == 4 {
-                        self.heavy_left = (self.heavy_left - 2.5).max(0.0);
-                    }
-                    self.archer_defensive_gear();
-                    self.boss_defense();
-                    self.talent_dodge();
+                    self.apply_confirmed_evade();
                     outcome = Some(Cue::DodgeAvoided);
                 } else if self.class == FighterClass::Barbarian
                     && !area
@@ -3727,31 +3769,9 @@ impl Duel {
                     let direct = (direct + 2 * self.cycle + if self.chapter2 { 2 } else { 0 })
                         .saturating_sub(self.direct_reduction())
                         .max(1);
-                    let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
-                    let damage = self.absorb_relic(self.typed_damage(damage, DamageKind::Physical));
-                    self.talent_guard();
-                    self.boss_defense();
-                    self.player_hp = self.player_hp.saturating_sub(damage);
-                    self.rage = (self.rage
-                        + if self.technique == Technique::Berserk {
-                            40
-                        } else {
-                            25
-                        })
-                    .min(100);
-                    if self.armor == Armor::Guard {
-                        self.stamina = (self.stamina + 16.0).min(100.0);
-                    }
-                    if self.set_count(SetPiece::Guard) == 4 {
-                        self.stamina = (self.stamina + 12.0).min(100.0);
-                    }
-                    self.lost = self.player_hp == 0;
-                    outcome = Some(if self.lost {
-                        self.player = Action::new(Move::Down);
-                        Cue::Loss
-                    } else {
-                        Cue::Block(damage)
-                    });
+                    outcome = Some(
+                        self.resolve_confirmed_barbarian_block(direct, self.mini || self.boss),
+                    );
                 } else if self.class == FighterClass::Samurai
                     && !area
                     && !spell
@@ -3763,14 +3783,7 @@ impl Duel {
                 {
                     self.target = Action::new(Move::Countered);
                     self.target_wait = 0.30;
-                    if self.technique == Technique::Riposte {
-                        self.riposte_left = 3.0;
-                    }
-                    if self.armor == Armor::Guard {
-                        self.stamina = (self.stamina + 16.0).min(100.0);
-                    }
-                    self.boss_defense();
-                    self.talent_guard();
+                    self.apply_confirmed_samurai_parry(self.mini || self.boss);
                     outcome = Some(Cue::Parry);
                 } else {
                     let damage = if cleave {

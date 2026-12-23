@@ -1950,16 +1950,19 @@ pub(super) fn update_ultimates(
                         continue;
                     }
                     let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
-                    tr.translation = center + Vec3::Y * (2.65 * (1.0 - fall) + 0.40);
+                    // Keep the focus below the upper HUD at the
+                    // normal combat camera; it still descends on
+                    // the existing final impact clock.
+                    tr.translation = center + Vec3::Y * (1.95 * (1.0 - fall) + 0.40);
                     tr.rotation = Quat::from_rotation_y(t * 2.8) * Quat::from_rotation_z(t * 0.32);
-                    tr.scale = Vec3::splat(0.22 + 0.62 * (t / 1.1).min(1.0));
+                    tr.scale = Vec3::splat(0.34 + 0.50 * (t / 1.1).min(1.0));
                 } else {
                     let n = (*i - 3) as f32;
                     if n < 6.0 && t <= 1.34 {
                         let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
                         let a = n * std::f32::consts::TAU / 6.0 + t * 3.0;
                         tr.translation = center
-                            + Vec3::new(a.cos() * 0.46, 2.80 * (1.0 - fall) + 1.10, a.sin() * 0.46);
+                            + Vec3::new(a.cos() * 0.46, 2.0 * (1.0 - fall) + 0.88, a.sin() * 0.46);
                         tr.rotation = Quat::from_rotation_arc(Vec3::Z, Vec3::NEG_Y);
                         tr.scale = Vec3::new(0.12, 0.12, 1.5 + fall * 0.65);
                         continue;
@@ -2091,13 +2094,13 @@ fn archer_spectacle(
                 return true;
             }
             if i == 2 {
-                tr.translation = target + Vec3::Y * (3.25 + 0.35 * (t * 4.0).sin());
+                tr.translation = target + Vec3::Y * (2.55 + 0.25 * (t * 4.0).sin());
                 tr.scale = Vec3::splat(0.28 + 0.12 * (t * 11.0).sin().abs());
                 return t < times.last().unwrap().0;
             }
             if i >= 28 {
                 if i == 28 || i == 29 {
-                    tr.translation = target + Vec3::Y * (3.5 + (i - 28) as f32 * 0.35);
+                    tr.translation = target + Vec3::Y * (2.7 + (i - 28) as f32 * 0.25);
                     tr.rotation = Quat::from_rotation_y(t * 4.0)
                         * Quat::from_rotation_z(0.32 * ((i - 28) as f32 * 2.0 - 1.0));
                     tr.scale = Vec3::new(radius * 0.68, 0.9, radius * 0.68);

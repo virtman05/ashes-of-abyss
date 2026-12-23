@@ -1106,11 +1106,12 @@ impl GroupTraining {
             let p = self.player.player_location;
             let cue = if !kind.hits(origin, heading, p) {
                 Cue::AreaBlast
-            } else if kind == EnemyKind::Guard && self.player.precise_backstep() {
-                Cue::DodgeAvoided
-            } else if self.player.player.pose == Move::Dodge
-                && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.player.elapsed)
+            } else if (kind == EnemyKind::Guard && self.player.precise_backstep())
+                || (self.player.player.pose == Move::Dodge
+                    && (DODGE_IFRAME_START..=DODGE_IFRAME_END)
+                        .contains(&self.player.player.elapsed))
             {
+                self.player.apply_confirmed_evade();
                 Cue::DodgeAvoided
             } else if kind == EnemyKind::Guard
                 && self.player.class == FighterClass::Barbarian
@@ -1122,19 +1123,7 @@ impl GroupTraining {
                     .base_damage()
                     .saturating_sub(self.player.direct_reduction())
                     .max(1);
-                let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
-                let damage = self
-                    .player
-                    .absorb_relic(self.player.typed_damage(damage, DamageKind::Physical));
-                self.player.player_hp = self.player.player_hp.saturating_sub(damage);
-                self.player.rage = (self.player.rage + 25).min(100);
-                self.player.lost = self.player.player_hp == 0;
-                if self.player.lost {
-                    self.player.player = Action::new(Move::Down);
-                    Cue::Loss
-                } else {
-                    Cue::Block(damage)
-                }
+                self.player.resolve_confirmed_barbarian_block(direct, false)
             } else if kind == EnemyKind::Guard
                 && self.player.class == FighterClass::Samurai
                 && self.player.player.pose == Move::Parry
@@ -1142,6 +1131,7 @@ impl GroupTraining {
                 && dot(self.facing, unit(sub(origin, p))) > 0.05
             {
                 e.recover(1.15, false);
+                self.player.apply_confirmed_samurai_parry(false);
                 Cue::Parry
             } else {
                 let damage = kind.base_damage();
@@ -3258,6 +3248,363 @@ mod tests {
             g.player.combat_time, time,
             "terminal event cannot be re-advanced"
         );
+    }
+
+    /// Dev-only defensive loadout fixture. This is not a curated route
+    /// or visible training build; only the real evade transaction is tested.
+    fn defensive_proc_fixture(class: FighterClass) -> GroupTraining {
+        let mut g = fixture();
+        let mut player = Duel::equipped(false, Gear::Mirror)
+            .with_class(class)
+            .with_ultimate_available(false)
+            .with_technique(Technique::WindStep)
+            .with_cards(Cards::from_query("breath"))
+            .with_equipment(
+                match class {
+                    FighterClass::Samurai => Weapon::Katana,
+                    FighterClass::Barbarian => Weapon::Axe,
+                    FighterClass::Archer => Weapon::Recurve,
+                    FighterClass::Mage => Weapon::RuneStaff,
+                },
+                Armor::Wind,
+            )
+            .with_kit(Kit {
+                head: SetPiece::Wind,
+                hands: SetPiece::Wind,
+                feet: SetPiece::Wind,
+            })
+            .with_talents(Talents::from_query("48"));
+        player.player_location = P;
+        player.stamina = 70.;
+        player.mana = 45.;
+        player.rage = 30;
+        player.dash_left = 6.;
+        player.heavy_left = 7.;
+        g.player = player;
+        g.active = Some(0);
+        g.next_attacker = 1;
+        g.grace = 0.;
+        let e = &mut g.enemies[0];
+        e.position = [0., -1.3];
+        e.heading = [0., 1.];
+        e.enter(EnemyPose::Windup);
+        e.elapsed = e.kind.warning() - 0.20;
+        g
+    }
+
+    /// Explicit nonpublic fixture for the confirmed guard transaction.
+    fn guard_proc_fixture(class: FighterClass) -> GroupTraining {
+        let mut g = fixture();
+        let mut player = Duel::equipped(false, Gear::Bastion)
+            .with_class(class)
+            .with_ultimate_available(false)
+            .with_technique(if class == FighterClass::Samurai {
+                Technique::Riposte
+            } else {
+                Technique::Berserk
+            })
+            .with_cards(Cards::from_query("shell"))
+            .with_equipment(
+                if class == FighterClass::Samurai {
+                    Weapon::Katana
+                } else {
+                    Weapon::Axe
+                },
+                Armor::Guard,
+            )
+            .with_kit(Kit {
+                head: SetPiece::Guard,
+                hands: SetPiece::Guard,
+                feet: SetPiece::Guard,
+            })
+            .with_talents(Talents::from_query("3"));
+        player.player_location = P;
+        player.stamina = 35.;
+        player.rage = 20;
+        // Pre-earned Bastion charge, not a new group reward.
+        player.relic_barrier_left = 6.;
+        g.player = player;
+        g.active = Some(0);
+        g.next_attacker = 1;
+        g.grace = 0.;
+        let e = &mut g.enemies[0];
+        e.position = [0., -1.3];
+        e.heading = [0., 1.];
+        e.enter(EnemyPose::Windup);
+        e.elapsed = e.kind.warning() - 0.20;
+        g
+    }
+
+    #[test]
+    fn actual_group_samurai_parry_matches_normal_player_rewards_and_its_own_enemy_recovery() {
+        let mut g = guard_proc_fixture(FighterClass::Samurai);
+        let mut normal = g.player.clone();
+        normal.target = Action::new(Move::Windup);
+        normal.target.elapsed = 0.57 - 0.20;
+        normal.target_wait = 10.;
+        let mut hit = None;
+        for i in 0..6 {
+            let keys = Keys {
+                parry: i == 0,
+                ..Default::default()
+            };
+            if i == 0 {
+                normal.input(keys);
+            }
+            let frame = g.step(DT, keys, P, FORWARD);
+            let cue = normal.tick(DT, 1.3, 1.);
+            if let Some(incoming) = frame.incoming {
+                hit = Some(incoming.cue);
+                assert_eq!(cue, Some(Cue::Parry));
+                break;
+            }
+        }
+        assert_eq!(hit, Some(Cue::Parry));
+        assert_eq!(g.player.player_hp, normal.player_hp);
+        assert_eq!(g.player.stamina, normal.stamina);
+        assert_eq!(g.player.riposte_left, 3.);
+        assert_eq!(g.player.riposte_left, normal.riposte_left);
+        assert_eq!(g.player.talent_guard_left, 3.);
+        assert!(g.player.player.contact_done && g.player.player.talent_recover);
+        assert_eq!(g.player.player.contact_done, normal.player.contact_done);
+        assert_eq!(g.player.relic_barrier_left, normal.relic_barrier_left);
+        assert_eq!(g.enemies[0].pose, EnemyPose::Recovery);
+        assert!(!g.enemies[0].recovery_contacted);
+        assert_eq!(g.active, Some(0));
+        assert_eq!(g.player.target.pose, Move::Idle);
+        let next = g.step(DT, Keys::default(), P, FORWARD);
+        assert!(next.incoming.is_none());
+        assert!(g.player.riposte_left < 3.);
+    }
+
+    #[test]
+    fn actual_group_barbarian_block_matches_normal_player_rewards_but_actual_attacker_damage() {
+        let mut g = guard_proc_fixture(FighterClass::Barbarian);
+        let mut normal = g.player.clone();
+        normal.target = Action::new(Move::Windup);
+        normal.target.elapsed = 0.57 - 0.20;
+        normal.target_wait = 10.;
+        let start = g.player.player_hp;
+        let mut hit = None;
+        let mut normal_hit = None;
+        for i in 0..6 {
+            let keys = Keys {
+                parry: i == 0,
+                ..Default::default()
+            };
+            if i == 0 {
+                normal.input(keys);
+            }
+            let frame = g.step(DT, keys, P, FORWARD);
+            let cue = normal.tick(DT, 1.3, 1.);
+            if let Some(incoming) = frame.incoming {
+                hit = Some(incoming.cue);
+                normal_hit = cue;
+                break;
+            }
+        }
+        // Group Guard 18 minus direct reduction 8, 35% =>3, Bastion /2=>1.
+        // Normal enemy base24 is not silently copied into the group.
+        assert_eq!(hit, Some(Cue::Block(1)));
+        assert_eq!(normal_hit, Some(Cue::Block(2)));
+        assert_eq!(g.player.player_hp, start - 1);
+        assert_eq!(normal.player_hp, start - 2);
+        assert_eq!(g.player.stamina, normal.stamina);
+        assert_eq!(g.player.rage, 60);
+        assert_eq!(g.player.rage, normal.rage);
+        assert_eq!(g.player.relic_barrier_left, 0.);
+        assert_eq!(g.player.talent_guard_left, 3.);
+        assert_eq!(g.player.talent_guard_left, normal.talent_guard_left);
+        assert!(g.player.player.contact_done && g.player.player.talent_recover);
+        assert_eq!(
+            g.player.riposte_left, 0.,
+            "ordinary enemy is not a boss counter window"
+        );
+        assert_eq!(g.enemies[0].pose, EnemyPose::Recovery);
+        let next = g.step(DT, Keys::default(), P, FORWARD);
+        assert!(next.incoming.is_none());
+        assert_eq!(g.player.rage, 60);
+    }
+
+    #[test]
+    fn group_late_or_wrong_facing_parry_does_not_grant_talent_or_counter_rewards() {
+        for class in [FighterClass::Samurai, FighterClass::Barbarian] {
+            let mut g = guard_proc_fixture(class);
+            let mut hit = None;
+            for i in 0..6 {
+                let frame = g.step(
+                    DT,
+                    Keys {
+                        parry: i == 0,
+                        ..Default::default()
+                    },
+                    P,
+                    [0., 1.],
+                );
+                if let Some(incoming) = frame.incoming {
+                    hit = Some(incoming.cue);
+                    break;
+                }
+            }
+            assert!(matches!(hit, Some(Cue::Hurt(_))));
+            assert_eq!(g.player.talent_guard_left, 0.);
+            assert_eq!(g.player.riposte_left, 0.);
+            if class == FighterClass::Barbarian {
+                assert_eq!(g.player.rage, 30);
+            }
+            // Real attacker contact after the already committed parry
+            // window elapsed must hurt, even when facing the right way.
+            let mut late = guard_proc_fixture(class);
+            late.player.player = Action::new(Move::Parry);
+            late.player.player.elapsed = 0.41;
+            late.enemies[0].elapsed = late.enemies[0].kind.warning() - 0.02;
+            let frame = late.step(DT, Keys::default(), P, FORWARD);
+            assert!(matches!(frame.incoming.map(|c| c.cue), Some(Cue::Hurt(_))));
+            assert_eq!(late.player.talent_guard_left, 0.);
+            assert_eq!(late.player.riposte_left, 0.);
+        }
+        let mut lethal = guard_proc_fixture(FighterClass::Barbarian);
+        lethal.player.player_hp = 1;
+        let mut hit = None;
+        for i in 0..6 {
+            let frame = lethal.step(
+                DT,
+                Keys {
+                    parry: i == 0,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            if let Some(incoming) = frame.incoming {
+                hit = Some(incoming.cue);
+                break;
+            }
+        }
+        assert_eq!(hit, Some(Cue::Loss));
+        assert!(lethal.lost());
+        assert_eq!(lethal.player.player.pose, Move::Down);
+    }
+
+    #[test]
+    fn actual_group_evade_uses_one_shared_player_transaction_matching_normal_duel() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let mut g = defensive_proc_fixture(class);
+            let mut normal = g.player.clone();
+            normal.target = Action::new(Move::Windup);
+            normal.target.elapsed = 0.57 - 0.20;
+            normal.target_wait = 10.;
+            let mut hit = None;
+            let mut before_stamina = 0.;
+            for i in 0..6 {
+                let keys = Keys {
+                    dodge: i == 0,
+                    ..Default::default()
+                };
+                if i == 0 {
+                    normal.input(keys);
+                    before_stamina = normal.stamina;
+                }
+                let frame = g.step(DT, keys, P, FORWARD);
+                let cue = normal.tick(DT, 1.3, 1.);
+                if let Some(incoming) = frame.incoming {
+                    hit = Some(incoming.cue);
+                    assert_eq!(cue, Some(Cue::DodgeAvoided));
+                    break;
+                }
+            }
+            assert_eq!(hit, Some(Cue::DodgeAvoided));
+            assert_eq!(g.player.player_hp, normal.player_hp);
+            assert!(g.player.relic_ready);
+            assert_eq!(g.player.relic_ready, normal.relic_ready);
+            assert_eq!(g.player.stamina, normal.stamina);
+            assert_eq!(before_stamina + 14., g.player.stamina);
+            assert_eq!(g.player.dash_left, normal.dash_left);
+            assert_eq!(g.player.heavy_left, normal.heavy_left);
+            assert_eq!(g.player.wind_left, normal.wind_left);
+            assert_eq!(g.player.talent_evade_left, normal.talent_evade_left);
+            assert_eq!(g.player.rage, normal.rage);
+            assert_eq!(g.player.mana, normal.mana);
+            // Recovery does not repeat the confirmed token or the refund.
+            let stamina = g.player.stamina;
+            let next = g.step(DT, Keys::default(), P, FORWARD);
+            assert!(next.incoming.is_none());
+            assert_eq!(g.player.stamina, stamina);
+        }
+    }
+
+    #[test]
+    fn actual_archer_backstep_uses_defensive_armor_and_set_once_on_real_contact() {
+        let mut g = defensive_proc_fixture(FighterClass::Archer);
+        g.player.armor = Armor::Guard;
+        g.player.kit = Kit {
+            head: SetPiece::Guard,
+            hands: SetPiece::Guard,
+            feet: SetPiece::Guard,
+        };
+        g.player.stamina = 35.;
+        let mut normal = g.player.clone();
+        normal.target = Action::new(Move::Windup);
+        normal.target.elapsed = 0.57 - 0.20;
+        normal.target_wait = 10.;
+        let mut hit = None;
+        for i in 0..6 {
+            let keys = Keys {
+                parry: i == 0,
+                ..Default::default()
+            };
+            if i == 0 {
+                normal.input(keys);
+            }
+            let frame = g.step(DT, keys, P, FORWARD);
+            let cue = normal.tick(DT, 1.3, 1.);
+            if let Some(incoming) = frame.incoming {
+                hit = Some(incoming.cue);
+                assert_eq!(cue, Some(Cue::DodgeAvoided));
+                break;
+            }
+        }
+        assert_eq!(hit, Some(Cue::DodgeAvoided));
+        assert_eq!(g.player.stamina, normal.stamina);
+        assert!(g.player.stamina > 35. + 14. + 16. + 12.);
+        assert!(g.player.relic_ready);
+        assert_eq!(g.player.talent_evade_left, 3.);
+        assert_eq!(g.player.heavy_left, normal.heavy_left);
+        let before = g.player.stamina;
+        let next = g.step(DT, Keys::default(), P, FORWARD);
+        assert!(next.incoming.is_none());
+        assert!((g.player.stamina - before - 29. * DT).abs() < 0.001);
+    }
+
+    #[test]
+    fn group_geometric_miss_does_not_grant_confirmed_evade_reward() {
+        let mut g = defensive_proc_fixture(FighterClass::Samurai);
+        let mut hit = None;
+        for i in 0..6 {
+            let frame = g.step(
+                DT,
+                Keys {
+                    dodge: i == 0,
+                    ..Default::default()
+                },
+                [3., 0.],
+                FORWARD,
+            );
+            if let Some(incoming) = frame.incoming {
+                hit = Some(incoming.cue);
+                break;
+            }
+        }
+        assert_eq!(hit, Some(Cue::AreaBlast));
+        assert!(!g.player.relic_ready);
+        assert_eq!(g.player.wind_left, 0.);
+        assert_eq!(g.player.talent_evade_left, 0.);
+        assert_eq!(g.player.stamina, 70. - g.player.dodge_cost());
     }
 
     #[test]

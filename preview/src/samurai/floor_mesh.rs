@@ -75,6 +75,18 @@ pub(super) fn slab_mesh() -> Mesh {
             }
         }
     }
+    // Baked broad occlusion under the surrounding masonry, interpolated
+    // over the existing vertices. One opaque draw, no shadowmap, no extra
+    // geometry, and no dark gameplay indicator on the walkable plane.
+    let colors: Vec<[f32; 4]> = pos
+        .iter()
+        .map(|p| {
+            let edge = (p[0].abs() / 7.92).max((p[2] + 0.62).abs() / 7.92);
+            let t = ((edge - 0.48) / 0.52).clamp(0.0, 1.0);
+            let shade = 1.0 - 0.30 * t * t * (3.0 - 2.0 * t);
+            [shade, shade, shade, 1.0]
+        })
+        .collect();
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -82,6 +94,7 @@ pub(super) fn slab_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normal)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(Indices::U32(indices))
 }
 

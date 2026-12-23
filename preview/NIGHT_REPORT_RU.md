@@ -928,3 +928,13 @@ Rust summary, strict settlement + canonical draft, один save перед
 неподдерживаемые не понижаются. Generated VM prep/live и 57 state
 assertions с явным transport stub (не реальный бой) pass; 264 codec +
 старые58 bytes, warm checks pass. Реальный gated браузер обязателен.
+V3 source review before browser: actual typed class (not absent class query)
+now controls BowVisualPlugin and correct explicit class controls labels,
+normal/legacy query wrapper unchanged. Node exact inline DOM all four
+classes desktop/touch action/F/mana/rage, actual Archer hold/release bits,
+invalid class rejects. No actual Archer V3 yet; root compiles, next artifact.
+V3 parent source audit: абсолютный iframe потенциально закрывал кнопки
+Continue/abandon; новая только generated DEV overlay z8/status и 44px
+Continue, скрывается после старта; abandon z5 в штатном верхнем слоте,
+ошибка видна в overlay. Канонический normal CSS не меняется. Структурный
+CSS test + VM ready/hide/failed-save PASS, реальный browser hit-test нужен.

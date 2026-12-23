@@ -5,21 +5,27 @@ let devLocked=false,v3SceneReady=false,v3Ready=false,v3Accepted=false,v3Mode=nul
 const supportedVisual=entry=>entry?.loadout?.weapon===defaultWeapon(entry.loadout.fighter)&&entry.loadout.armor==='ronin'&&['head','hands','feet'].every(k=>entry.loadout.kit[k]==='plain');
 function currentV3(){try{return devLocked&&!devReadOnly&&localStorage.getItem(v4)===devBasis&&run.visit?.groupEntry?run.visit:null;}catch{return null;}}
 const canonicalEqual=(a,b)=>a===b||!!a&&!!b&&typeof a==='object'&&typeof b==='object'&&Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&canonicalEqual(a[k],b[k]));
+function v3Notice(message,show=false){
+ notice(message);const label=document.querySelector('#group-v3-message'),panel=document.querySelector('#group-v3-overlay');
+ if(label)label.textContent=message;if(panel&&show)panel.hidden=false;
+}
 function v3Apply(plan){
- if(!devLocked||devReadOnly||!plan||!commitV3Plan(localStorage,plan)){notice('DEV V3: запись не сохранена; бой и снимок оставлены для повторной загрузки.');return false;}
+ if(!devLocked||devReadOnly||!plan||!commitV3Plan(localStorage,plan)){v3Notice('DEV V3: запись не сохранена; перезагрузи страницу для восстановления боя.',true);return false;}
  run=plan.next;devBasis=JSON.stringify(run);return true;
 }
-function v3Stop(message){if(frame){frame.remove();frame=null;}v3SceneReady=v3Ready=v3Accepted=false;notice(message);const b=document.querySelector('#group-v3-continue');if(b)b.disabled=true;}
+function v3Stop(message){if(frame){frame.remove();frame=null;}v3SceneReady=v3Ready=v3Accepted=false;v3Notice(message,true);const b=document.querySelector('#group-v3-continue');if(b)b.disabled=true;}
 function v3Raw(){const v=currentV3();return v?.lease?localStorage.getItem(devCheckpointKey(v.checkpointToken,v.lease)):null;}
 function v3Codec(){try{return frame?.contentWindow?.__ashesV7Codec||null;}catch{return null;}}
 function v3Mount(mode){
  const v=currentV3();if(!v?.lease||!supportedVisual(v.groupEntry)){v3Stop('Точный комплект ещё не поддерживается V3 рендерером.');return;}
  v3Mode=mode;v3SceneReady=v3Ready=v3Accepted=false;
  page('combat','Схватка у каменных ворот · V3 DEV','<p>Guard + Sweeper · отдельный тестовый забег. Продолжение только после проверки сохранения Rust. Основной забег не изменяется.</p>');
+ const panel=document.createElement('section');panel.id='group-v3-overlay';panel.setAttribute('aria-label','Вход в групповой бой');
+ const label=document.createElement('p');label.id='group-v3-message';label.setAttribute('role','status');label.setAttribute('aria-live','polite');panel.append(label);
  const cont=action('Продолжить бой',()=>{
   const active=currentV3();if(!active?.started||run.groupPendingLease!=null||!v3Ready||v3Accepted||!frame)return;
-  v3Accepted=true;cont.disabled=true;frame.contentWindow.postMessage({type:'ashes-group-v7-start',visit:active.checkpointToken,lease:active.lease},location.origin);notice('Бой активен · X/Q/E, F, C/Space');frame.contentWindow?.focus();
- },{primary:true,disabled:true});cont.id='group-v3-continue';view.append(cont);
+  v3Accepted=true;cont.disabled=true;cont.hidden=true;panel.hidden=true;frame.contentWindow.postMessage({type:'ashes-group-v7-start',visit:active.checkpointToken,lease:active.lease},location.origin);notice('Бой активен · X/Q/E, F, C/Space');frame.contentWindow?.focus();
+ },{primary:true,disabled:true});cont.id='group-v3-continue';panel.append(cont);view.append(panel);
  const exit=action('Покинуть бой…',()=>{
   const active=currentV3();if(!active||run.groupPendingLease!=null)return;
   if(active.started&&!v3Ready)return;
@@ -31,7 +37,7 @@ function v3Mount(mode){
  });exit.id='group-v3-abandon';view.append(exit);arenaFullscreenControl();
  const child=document.createElement('iframe');frame=child;child.title='3D групповая арена V3 DEV';child.allow='fullscreen; autoplay';
  child.src='../arena/index.html?'+new URLSearchParams({'group-route-v3-dev':'',visit:v.checkpointToken,lease:v.lease});view.append(child);
- notice(mode==='rotation'?'Проверка старого снимка Rust…':'Загрузка настоящей арены V3…');
+ v3Notice(mode==='rotation'?'Проверка старого снимка Rust…':'Загрузка настоящей арены V3…',true);
 }
 function v3Resume(){
  const v=currentV3();if(!v||!supportedVisual(v.groupEntry)){v3Stop('Несовместимый вход V3; сохранение не изменено.');return;}
@@ -52,7 +58,7 @@ function v3HandleReady(){
  if(!plan){v3Stop('Rust отклонил начальный/восстановленный снимок.');return;}
  if(!v3Apply(plan))return;v3Ready=true;
  const b=document.querySelector('#group-v3-continue');if(b)b.disabled=false;
- notice('Восстановлено/готово без лечения · нажми Продолжить бой');
+ v3Notice('Восстановлено/готово без лечения · нажми Продолжить бой',true);
 }
 window.addEventListener('message',e=>{
  const v=currentV3();if(!v||!frame||e.origin!==location.origin||e.source!==frame.contentWindow||e.data?.visit!==v.checkpointToken||e.data?.lease!==v.lease)return;

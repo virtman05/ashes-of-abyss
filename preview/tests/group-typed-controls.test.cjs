@@ -1,0 +1,63 @@
+/* Execute the exact inline controls constructor with disposable mocked DOM.
+ * Checks class labels/hold mechanics, not real WebGL/browser layout. The
+ * actual group plugin selects BowVisualPlugin from its typed admitted core. */
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const web=fs.readFileSync(path.join(__dirname,'../src/samurai/web.rs'),'utf8');
+const core=fs.readFileSync(path.join(__dirname,'../src/samurai/group_scene.rs'),'utf8');
+const actions=web.slice(web.indexOf('const ACTIONS = ['),web.indexOf('];',web.indexOf('const ACTIONS = ['))+2);
+const query=web.match(/export function duel_class\(\) \{[^\n]+\}/)[0];
+const controls=web.slice(web.indexOf('export function duel_controls(gearId'),web.indexOf('export function duel_hud(stamina')).replace(/^export /gm,'');
+function construct(search,explicit,touch=false){
+ const all=[];
+ function element(tag){
+  const n={tag,children:[],attrs:{},dataset:{},style:{},events:{},classList:{toggle(){},add(){}},textContent:'',innerHTML:'',
+   append(...kids){for(const k of kids){if(k.parent)k.parent.children=k.parent.children.filter(x=>x!==k);k.parent=n;n.children.push(k);}},
+   setAttribute(k,v){n.attrs[k]=v;},addEventListener(k,f){n.events[k]=f;},setPointerCapture(){},
+   querySelector(sel){
+    const find=x=>sel.startsWith('#')?x.id===sel.slice(1):sel.startsWith('[data-action=')?x.dataset.action===sel.match(/"([^"]+)"/)[1]:x.selector===sel;
+    const walk=x=>x.children.find(y=>find(y))||x.children.map(walk).find(Boolean);
+    let result=walk(n);if(result)return result;
+    if(sel==='#ashes-duel-gear'||sel==='.ultimate-state'){result=element('span');result.selector=sel;if(sel.startsWith('#'))result.id=sel.slice(1);n.append(result);return result;}
+    return null;
+   }
+  };all.push(n);return n;
+ }
+ const body=element('body'),head=element('head');
+ const sandbox={URLSearchParams,location:{search},matchMedia:()=>({matches:touch}),navigator:{maxTouchPoints:touch?1:0},
+  document:{body,head,createElement:element,addEventListener(){},getElementById:id=>all.find(n=>n.id===id)||element('meter')},
+  window:{addEventListener(){}},installAudio(){},installEffects(){},is_campaign:()=>false};
+ vm.createContext(sandbox);
+ vm.runInContext('let ui=null,down=0,presses=0,stickX=0,stickY=0;'+actions+'\n'+query.replace('export ','')+'\n'+controls+'\nglobalThis.bits=()=>({down,presses});',sandbox);
+ if(explicit===null)sandbox.duel_controls('standard','group');else sandbox.duel_controls_for_class('standard','group',explicit);
+ return {all,body,sandbox};
+}
+const v3='?group-route-v3-dev=&visit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&lease=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+for(const touch of [false,true]){
+ const actual=construct(v3,'archer',touch);
+ assert.equal(actual.sandbox.duel_class(),'samurai','V3 intentionally has no query class');
+ const ult=actual.all.find(n=>n.id==='ashes-ultimate'),pad=actual.all.find(n=>n.id==='ashes-duel-actions');
+ assert.equal(ult.attrs['aria-label'],'Ульта: Небесный ливень');
+ assert.equal(pad.attrs['aria-label'],'Приёмы Эйрин');
+ const action=bit=>actual.all.find(n=>n.dataset.action===String(bit));
+ assert.equal(action(16).attrs['aria-label'],'Стрела');assert.equal(action(32).attrs['aria-label'],'Отскок');assert.equal(action(64).attrs['aria-label'],'Пробивная стрела');assert.equal(action(512).attrs['aria-label'],'Веер стрел');
+ const event={pointerType:'touch',pointerId:5,preventDefault(){},stopPropagation(){}};
+ action(16).events.pointerdown(event);assert.equal(actual.sandbox.bits().down,16);action(16).events.pointerup(event);assert.equal(actual.sandbox.bits().down,0);
+ // Normal/legacy query-wrapper behavior preserved for all classes.
+ for(const [fighter,ultimate,first] of [['archer','Небесный ливень','Стрела'],['mage','Падение звезды','Искра'],['barbarian','Раскол земли','Удар'],['samurai','Лунный разлом','Удар']]){
+  const old=construct('?class='+fighter,null,touch),typed=construct(v3,fighter,touch);
+  const oldU=old.all.find(n=>n.id==='ashes-ultimate'),newU=typed.all.find(n=>n.id==='ashes-ultimate');
+  assert.equal(oldU.attrs['aria-label'],'Ульта: '+ultimate);assert.equal(newU.attrs['aria-label'],oldU.attrs['aria-label']);
+  assert.deepEqual(typed.all.filter(n=>n.dataset.action).map(n=>n.attrs['aria-label']),old.all.filter(n=>n.dataset.action).map(n=>n.attrs['aria-label']));
+  const panel=typed.all.find(n=>n.id==='ashes-duel-overlay');
+  assert.equal(panel.innerHTML.includes('id="ashes-duel-mana"'),fighter==='mage');
+  assert.equal(panel.innerHTML.includes('id="ashes-duel-rage"'),fighter==='barbarian');
+ }
+}
+assert.equal(construct(v3,'invalid').all.some(n=>n.id==='ashes-duel-overlay'),false);
+const plugin=core.slice(core.indexOf('impl Plugin for GroupScenePlugin'),core.indexOf('#[derive(Resource)]\nstruct GroupArena'));
+assert(plugin.includes('app.init_resource::<GroupArena>();'));
+assert(plugin.includes('app.world().resource::<GroupArena>().core.player().class == FighterClass::Archer'));
+assert(!plugin.includes('web::duel_class()'));
+assert(core.includes('web::duel_controls_for_class('));
+console.log('PASS actual inline explicit typed controls (V3 no query class) all four classes desktop/touch, Archer hold/release, old query parity; source typed real BowVisualPlugin registration. No browser/WASM claim.');

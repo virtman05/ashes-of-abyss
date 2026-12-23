@@ -551,8 +551,14 @@ export function duel_status(text, technique) {
     if (hint && hint.textContent !== technique) hint.textContent = technique;
 }
 export function duel_controls(gearId, gearLabel) {
+    return duel_controls_for_class(gearId, gearLabel, duel_class());
+}
+// Existing normal duel still uses its original query class. The group passes
+// its actual admitted typed player class, never guesses from the query.
+export function duel_controls_for_class(gearId, gearLabel, fighter) {
     if (ui) return ui.touch;
-    const barbarian=duel_class()==="barbarian",archer=duel_class()==="archer",magician=duel_class()==="mage";
+    if (!["samurai","barbarian","archer","mage"].includes(fighter)) return false;
+    const barbarian=fighter==="barbarian",archer=fighter==="archer",magician=fighter==="mage";
     const touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
     const panel = document.createElement('div');
     panel.id = 'ashes-duel-overlay';
@@ -874,6 +880,7 @@ extern "C" {
     pub fn duel_ultimate_hud(state: u8);
     pub fn duel_status(text: &str, technique: &str);
     pub fn duel_controls(gear_id: &str, gear_label: &str) -> bool;
+    pub fn duel_controls_for_class(gear_id: &str, gear_label: &str, fighter: &str) -> bool;
     pub fn duel_hud(
         stamina: f32,
         dodge_ready_s: f32,
@@ -968,6 +975,10 @@ pub fn duel_status(_: &str, _: &str) {}
 pub fn duel_hud(_: f32, _: f32, _: f32, _: f32, _: u8, _: f32, _: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_controls(_: &str, _: &str) -> bool {
+    false
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_controls_for_class(_: &str, _: &str, _: &str) -> bool {
     false
 }
 #[cfg(not(target_arch = "wasm32"))]

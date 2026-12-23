@@ -77,6 +77,17 @@ function resumeVisit(){
     return s
 
 def live_adapter(s, adapter):
+    # Canonical arena iframe covers the whole viewport. Only the gated V3
+    # page needs its own parent controls above it; do not alter normal CSS.
+    s=replace_once(s,'</style></head>','''</style><style id="group-v3-parent-controls">
+main.arena #group-v3-overlay{position:absolute;z-index:8;left:50%;top:50%;transform:translate(-50%,-50%);width:min(350px,calc(100% - 24px));padding:14px;border:1px solid #978568;border-radius:12px;background:#171c1eed;color:#f4ead5;box-shadow:0 12px 48px #000b;text-align:center}
+main.arena #group-v3-overlay[hidden],main.arena #group-v3-continue[hidden]{display:none!important}
+main.arena #group-v3-message{margin:0 0 10px;font:600 14px/1.4 system-ui;overflow-wrap:anywhere}
+main.arena #group-v3-continue{width:100%;min-height:44px;padding:.55rem .75rem;touch-action:manipulation}
+main.arena #group-v3-abandon{position:absolute;z-index:5;right:calc(max(0px,env(safe-area-inset-right)) + 9px);top:calc(max(0px,env(safe-area-inset-top)) + 72px);min-height:44px;padding:.4rem .65rem;background:#15191dde;border:1px solid #978568;color:#f4ead5;font:600 12px system-ui;touch-action:manipulation}
+@media(pointer:coarse),(max-width:780px){main.arena #group-v3-abandon{top:calc(max(0px,env(safe-area-inset-top)) + 112px)}}
+@media(max-width:559px){main.arena #group-v3-abandon{top:calc(max(0px,env(safe-area-inset-top)) + 132px)}}
+</style></head>''')
     s=replace_once(s,"import {devRunKey,groupRouteNode,devRouteAuthority,newDevRun,enterDevGroup} from './group-route-v3.mjs';", "import {devRunKey,devCheckpointKey,groupRouteNode,devRouteAuthority,newDevRun,enterDevGroup} from './group-route-v3.mjs';\nimport {freshV3Lease,proposeV3Rotation,completeV3Rotation,readyV3,finishV3,commitV3Plan} from './group-v3-parent-state.mjs';")
     s=replace_once(s,'let practicePhase=1,devReadOnly=false,devBasis=null;','let practicePhase=1,devReadOnly=false,devBasis=null;')
     s=replace_once(s,'if(devReadOnly||!normalize(candidate))return false;','if(!devLocked||devReadOnly||!normalize(candidate))return false;')

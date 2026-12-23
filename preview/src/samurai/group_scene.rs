@@ -670,26 +670,28 @@ fn group_status(
 pub struct GroupScenePlugin;
 impl Plugin for GroupScenePlugin {
     fn build(&self, app: &mut App) {
-        if web::duel_class() == "archer" {
+        // V3 intentionally does not carry a class query. Resolve the real
+        // admitted GroupArena first and install the real Eirin nock plugin
+        // from its typed single player, not a URL default.
+        app.init_resource::<GroupArena>();
+        if app.world().resource::<GroupArena>().core.player().class == FighterClass::Archer {
             app.add_plugins(crate::bow_visual::BowVisualPlugin);
         }
-        app.init_resource::<GroupArena>()
-            .add_systems(Startup, setup)
-            .add_systems(
-                Update,
-                (
-                    load_rigs,
-                    drive,
-                    animate,
-                    update_visuals,
-                    armored_warning,
-                    sync_arrows,
-                    mage_fx,
-                    ultimate_fx,
-                    update_hud,
-                )
-                    .chain(),
-            );
+        app.add_systems(Startup, setup).add_systems(
+            Update,
+            (
+                load_rigs,
+                drive,
+                animate,
+                update_visuals,
+                armored_warning,
+                sync_arrows,
+                mage_fx,
+                ultimate_fx,
+                update_hud,
+            )
+                .chain(),
+        );
     }
 }
 
@@ -1185,7 +1187,14 @@ fn setup(
     assets: Res<AssetServer>,
     mut arena: ResMut<GroupArena>,
 ) {
-    arena.mobile = web::duel_controls("standard", "Групповая тренировка · без наград");
+    let fighter = match arena.core.player().class {
+        FighterClass::Samurai => "samurai",
+        FighterClass::Barbarian => "barbarian",
+        FighterClass::Archer => "archer",
+        FighterClass::Mage => "mage",
+    };
+    arena.mobile =
+        web::duel_controls_for_class("standard", "Групповая тренировка · без наград", fighter);
     group_controls_ready();
     commands.insert_resource(ClearColor(Color::srgb(0.095, 0.10, 0.13)));
     commands.insert_resource(AmbientLight {

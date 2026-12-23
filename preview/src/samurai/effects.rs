@@ -49,6 +49,7 @@ pub(super) struct Effects {
     // Optional directed E contact meshes, built once for the equipped skill.
     skill_sector: Option<Handle<Mesh>>,
     q_sector: Option<Handle<Mesh>>,
+    snare_spires: Option<Handle<Mesh>>,
     skill_crack: Handle<Mesh>,
     skill_sigil: Handle<Mesh>,
     skill_ring: Handle<Mesh>,
@@ -185,6 +186,10 @@ pub(super) fn setup(
         }
         _ => None,
     };
+    let snare_spires = arena
+        .duel
+        .snare_star()
+        .then(|| meshes.add(strokes_mesh(snare_spire_vertices())));
     let skill_crack = meshes.add(fracture_mesh());
     let skill_sigil = meshes.add(sigil_mesh());
     let skill_ring = meshes.add(Torus::new(0.94, 1.0));
@@ -242,6 +247,7 @@ pub(super) fn setup(
         skill_arc,
         skill_sector,
         q_sector,
+        snare_spires,
         skill_crack,
         skill_sigil,
         skill_ring,
@@ -686,8 +692,27 @@ fn snare_star_vertices(warning: bool) -> Vec<[f32; 3]> {
             &mut out,
             Vec2::new(p[0], p[2]),
             Vec2::new(q[0], q[2]),
-            if warning { 0.027 } else { 0.073 },
+            if warning { 0.027 } else { 0.105 },
         );
+    }
+    out
+}
+
+// Five low constellation shards, all batched in one mesh/draw call.
+// Each is two crossed vertical diamonds. No particles or light entities.
+fn snare_spire_vertices() -> Vec<[f32; 3]> {
+    let mut out = Vec::new();
+    for i in 0..5 {
+        let a = std::f32::consts::TAU * i as f32 / 5.;
+        let dir = [a.sin(), a.cos()];
+        let center = [dir[0] * 0.58, dir[1] * 0.58];
+        for axis in [dir, [-dir[1], dir[0]]] {
+            let lo = [center[0], 0.03, center[1]];
+            let hi = [center[0], 0.72, center[1]];
+            let left = [center[0] - axis[0] * 0.07, 0.28, center[1] - axis[1] * 0.07];
+            let right = [center[0] + axis[0] * 0.07, 0.28, center[1] + axis[1] * 0.07];
+            out.extend([lo, left, hi, lo, hi, right]);
+        }
     }
     out
 }
@@ -1199,9 +1224,8 @@ pub(super) fn alternate_heavy_contact(
             }
         }
         SnareStar => {
-            // The one actual Heavy contact activates the locked glyph, even
-            // for a whiff. No target tracking, arrow Flight, delayed extra
-            // damage, or second cosmetic explosion.
+            // One real ground activation (including a genuine miss). Target
+            // impact sparks elsewhere still require authoritative HP loss.
             if let Some(mesh) = &effects.skill_sector {
                 pulse(
                     commands,
@@ -1210,36 +1234,43 @@ pub(super) fn alternate_heavy_contact(
                     effects.skill_tints[2].clone(),
                     floor + Vec3::Y * 0.04,
                     Quat::IDENTITY,
-                    Vec3::new(radius * 0.54, 1., radius * 0.54),
+                    Vec3::new(radius * 0.66, 1., radius * 0.66),
                     Vec3::new(radius, 1., radius),
-                    0.34,
+                    0.42,
                     0.,
                     0.,
                 );
             }
-            // Short upright glints confined to the actual locked disk.
-            let n = if rich { 5 } else { 3 };
-            for i in 0..n {
-                let a = std::f32::consts::TAU * i as f32 / n as f32;
-                let dir = Vec3::new(a.sin(), 0., a.cos());
+            if let Some(mesh) = &effects.snare_spires {
                 pulse(
                     commands,
-                    "Snare star rising glint",
-                    effects.spark_mesh.clone(),
-                    if i % 2 == 0 {
-                        effects.gold.clone()
-                    } else {
-                        effects.skill_tints[2].clone()
-                    },
-                    floor + dir * radius * 0.46 + Vec3::Y * 0.15,
-                    Quat::from_rotation_y(a),
-                    Vec3::new(0.065, 0.10, 0.065),
-                    Vec3::new(0.045, 0.64, 0.045),
-                    0.28,
+                    "Snare star five rising runes",
+                    mesh.clone(),
+                    effects.gold.clone(),
+                    floor + Vec3::Y * 0.06,
+                    Quat::IDENTITY,
+                    Vec3::new(radius * 0.86, 0.34, radius * 0.86),
+                    Vec3::new(radius, 1.08, radius),
+                    0.32,
                     0.,
-                    1.0,
+                    0.,
                 );
             }
+            // Short exact-radius boundary accent, contained within the disk
+            // and below the hostile warning marker's important upper geometry.
+            pulse(
+                commands,
+                "Snare star radial contact crest",
+                effects.skill_ring.clone(),
+                effects.skill_tints[2].clone(),
+                floor + Vec3::Y * 0.12,
+                Quat::IDENTITY,
+                Vec3::new(radius * 0.45, 0.11, radius * 0.45),
+                Vec3::new(radius, 0.09, radius),
+                0.24,
+                0.,
+                0.,
+            );
         }
         VoidNova => {
             // Player-centered dephasing violet/cyan pulse. Neither ring
@@ -1304,6 +1335,12 @@ mod alternate_e_sector_tests {
         assert!(warning.iter().any(|p| r(p) > 0.999));
         assert!(warning.iter().all(|p| r(p) <= 1.0001 && p[1] == 0.));
         assert!(impact.iter().all(|p| r(p) < 0.80 && p[1] == 0.));
+        let spires = snare_spire_vertices();
+        assert_eq!(spires.len(), 60);
+        assert!(spires
+            .iter()
+            .all(|p| r(p) < 0.45 && (0.03..=0.72).contains(&p[1])));
+        assert!(spires.iter().any(|p| p[1] >= 0.71));
     }
 
     #[test]

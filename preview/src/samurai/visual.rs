@@ -48,7 +48,7 @@ const NAMES: [&str; 14] = [
 ];
 
 const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
-const AUTHORED: [&str; 52] = [
+const AUTHORED: [&str; 53] = [
     "CoffinChop",
     "ObsidianCleave",
     "ExecutionerSweep",
@@ -58,6 +58,7 @@ const AUTHORED: [&str; 52] = [
     "BastionStuck",
     "BastionSweep",
     "QueenSeal",
+    "SnareStarCast",
     "QueenEcho",
     "QueenNova",
     "QueenMeteor",
@@ -1209,7 +1210,7 @@ fn alternate_heavy_clip(technique: super::duel::Technique) -> Option<(&'static s
         LunarCleave => Some(("ObsidianCleave", 0.63)),
         ForwardFracture => Some(("CoffinChop", 0.60)),
         VoidNova => Some(("QueenNova", 0.64)),
-        SnareStar => Some(("QueenSeal", 0.66)),
+        SnareStar => Some(("SnareStarCast", 0.66)),
         _ => None,
     }
 }
@@ -1594,12 +1595,11 @@ pub(super) fn animate(
                     ("QueenNova", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.64)),
                     ("EaterRitual", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.66)),
                     ("QueenLunge" | "HunterPounce", _) => Some((LUNGE_CONTACT, 0.58)),
-                    ("ObsidianCleave" | "CoffinChop" | "QueenNova" | "QueenSeal", Move::Heavy)
-                        if player_class.is_some() =>
-                    {
-                        alternate_heavy_clip(arena.duel.technique)
-                            .map(|(_, fraction)| (HEAVY_CONTACT, fraction))
-                    }
+                    (
+                        "ObsidianCleave" | "CoffinChop" | "QueenNova" | "SnareStarCast",
+                        Move::Heavy,
+                    ) if player_class.is_some() => alternate_heavy_clip(arena.duel.technique)
+                        .map(|(_, fraction)| (HEAVY_CONTACT, fraction)),
                     ("CoffinChop", Move::Windup) => Some((0.57, 0.60)),
                     ("CoffinChop", Move::AreaWindup) => Some((ENEMY_AREA_CONTACT, 0.60)),
                     ("ObsidianCleave", Move::AreaWindup) => Some((ENEMY_AREA_CONTACT, 0.63)),
@@ -1939,7 +1939,7 @@ mod alternate_e_clip_tests {
             (Technique::LunarCleave, "ObsidianCleave", 0.63),
             (Technique::ForwardFracture, "CoffinChop", 0.60),
             (Technique::VoidNova, "QueenNova", 0.64),
-            (Technique::SnareStar, "QueenSeal", 0.66),
+            (Technique::SnareStar, "SnareStarCast", 0.66),
         ] {
             assert!(AUTHORED.contains(&expected));
             assert_eq!(

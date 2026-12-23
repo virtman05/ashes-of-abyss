@@ -12,7 +12,18 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
 #loadout-slot{background:#262d24;border-color:#716549}.gear-item strong{display:block;font-size:.94rem}.gear-item p{margin:.2rem 0;color:var(--dim);font-size:.83rem}.gear-item button{padding:.35rem .7rem;margin-top:.36rem}.equipped{color:var(--leaf);font-size:.8rem}
 @media(min-width:781px) and (hover:hover) and (pointer:fine){.has-loadout .play-grid{grid-template-columns:minmax(0,1fr) clamp(310px,32vw,350px)}#loadout{grid-column:2;grid-row:1;position:sticky;top:.8rem;max-height:calc(100dvh - 1.6rem);overflow:auto;overscroll-behavior:contain}#loadout summary{display:none}#loadout-heading{display:block}}
 @media(max-width:780px),(hover:none),(pointer:coarse){#loadout{grid-row:1;padding:.35rem .75rem}#loadout[open]{padding-bottom:.8rem}}
-#active-skill-choice:empty{display:none}#active-skill-choice .gear-list{margin:.35rem 0 .7rem}#active-skill-choice .gear-item p{margin:.25rem 0;font-size:.86rem}#active-skill-choice .gear-item button{width:100%;margin-top:.35rem}#techniques:empty{display:none}#techniques .gear-item{border-color:#66583f}
+#active-skill-choice:empty{display:none}#active-skill-choice .gear-list{margin:.35rem 0 .7rem}#techniques:empty{display:none}#techniques .gear-item{border-color:#66583f}
+#active-skill-choice .active-skill-card{padding:.32rem;min-width:0}
+#active-skill-choice .active-skill-button{width:100%;display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;gap:.55rem;text-align:left;min-height:64px;padding:.42rem;margin:0;background:#201c1a;border:1px solid transparent;color:var(--ink)}
+#active-skill-choice .active-skill-button[aria-pressed=true]{background:linear-gradient(145deg,#534022,#2b2218);border-color:#e4bd7e;box-shadow:inset 0 0 0 1px #e4bd7e33}
+#active-skill-choice .active-skill-button:hover{border-color:var(--gold)}
+.active-skill-icon{width:42px;height:42px;display:grid;place-items:center;position:relative;color:#e5c27c;background:#211a18;border:1px solid #977144;border-radius:6px;flex:none}
+.active-skill-icon[data-key=E]{color:#a7d7e1;border-color:#688e8f}.active-skill-icon svg{width:28px;height:28px;max-height:none;margin:0}
+.active-skill-key{position:absolute;right:-4px;bottom:-4px;font:700 .62rem/1 system-ui;padding:.18rem .22rem;border-radius:3px;border:1px solid currentColor;background:#171b1b}
+.active-skill-copy{min-width:0;display:grid;gap:.16rem}.active-skill-copy strong{font-size:.92rem;line-height:1.2}.active-skill-brief{color:#d1c3ae;font-size:.78rem;line-height:1.25}.active-skill-state{color:var(--gold);font-size:.68rem;line-height:1.2}.active-skill-button[aria-pressed=true] .active-skill-state{color:#f5dc9a;font-weight:700}
+#loadout #active-skill-choice .active-skill-details>summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;font:600 .73rem/1.2 system-ui;color:#c8b69e;padding:.25rem .4rem;cursor:pointer;list-style:none}
+#active-skill-choice .active-skill-details p{margin:0 .4rem .35rem;padding-top:.35rem;border-top:1px solid #64523e;font-size:.78rem;line-height:1.4;color:var(--dim)}
+@media(min-width:660px){#active-skill-choice .gear-list{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
 .map-trail{max-height:14rem;background:#141d1b;border:1px solid var(--line);border-radius:.7rem}.map-trail text{font:600 10px system-ui}.map-key{display:flex;flex-wrap:wrap;gap:.45rem .8rem;font-size:.74rem;color:var(--dim)}.merchant{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;margin-bottom:.75rem}.merchant-stock{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}.merchant-stock .gear-item{display:flex;flex-direction:column;align-items:flex-start;gap:.22rem;min-width:0}.merchant-stock .gear-item button{width:100%;margin-top:auto;min-height:44px}.merchant-stock .merchant-price{font-weight:750;color:var(--gold);margin-top:auto}.merchant-stock .merchant-lot{color:#c6a9dc;font-size:.73rem}.merchant-intro{color:var(--gold)}.stats{display:flex;gap:.5rem;flex-wrap:wrap}.stat{display:inline-block;padding:.22rem .52rem;border-radius:.42rem;background:#28302a;font-size:.9rem}.stat strong{color:var(--gold)}.next-phase{color:var(--gold);font-size:.77rem;font-weight:650;letter-spacing:.11em;text-transform:uppercase}.arena-help{margin:.65rem 0}.arena-help summary{min-height:44px;display:flex;align-items:center;cursor:pointer}.danger{border-color:#a6655a!important}.warn{color:#fac7af}.route[data-kind=elite]{border-color:#a6655a}.summary-note{min-height:1.55em}
 /* The map stays a normal document; touch battles take the entire viewport. */
 @media all{
@@ -1984,6 +1995,41 @@ function compareItem(id){
  }
  if(!equipmentWide.matches)document.querySelector("#gear-comparison").scrollIntoView?.({block:"start"});
 }
+// Only authored class skill choices. Glyphs are original decorative SVGs;
+// the existing buttons, labels, save routines and exact full rules remain.
+const activeSkillGlyphs={
+ "q-samurai":"M2 12h16 M12 6l6 6-6 6 M3 6l4 4 M3 18l4-4",
+ "q-barbarian":"M2 12h16 M12 6l6 6-6 6 M4 3l5 4 M4 21l5-4",
+ "q-mage":"M13 2l-7 11h6l-1 9 7-12h-6Z", "q-archer":"M2 12h18 M15 7l5 5-5 5 M4 9l-2 3 2 3",
+ "e-samurai":"M6 4a9 9 0 1 1-3 12 M2 12l1 5 5-2 M12 6v12", "e-barbarian":"M12 2v10 M8 4h8v6H8Z M2 17l5-3 5 3 5-3 5 3 M4 21h16",
+ "e-mage":"M12 2l5 5-5 5-5-5Z M4 14a8 5 0 1 0 16 0 8 5 0 1 0-16 0", "e-archer":"M3 19L20 12 3 5 M3 12h17 M16 9l4 3-4 3",
+ "moon-crescent":"M18 3Q4 6 9 16Q12 21 21 19Q8 25 3 14Q0 5 18 3Z M15 10l5 2-4 3",
+ "ground-smash":"M4 3l6 7 M10 2l4 4-5 5-4-4Z M2 17h20 M4 21l5-4 3 4 3-4 5 4",
+ "star-charges":"M4 3l1 3 3 1-3 1-1 3-1-3L0 7l3-1Z M11 9l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z M19 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z",
+ "moon-thread":"M2 12Q8 5 14 12T22 12 M2 8l5-4 M2 16l5 4 M14 12l4-4 4 4-4 4Z",
+ "lunar-cleave":"M3 19Q5 4 21 3Q10 10 11 19Z M3 19l9-8 M16 5l4 4",
+ "forward-fracture":"M12 2v8 M3 11l9 5 9-5 M2 20l5-4 5 5 5-5 5 4",
+ "void-nova":"M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z M12 9l3 3-3 3-3-3Z",
+ "snare-star":"M12 2l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z M3 16v4h4 M21 16v4h-4 M3 4h3 M21 4h-3"
+};
+function activeSkillBrief(key,id,r){
+ if(!id)return key==="Q"?(r.fighter==="mage"?"Дальний снаряд · 30 маны":r.fighter==="archer"?"Один пробивной импульс":"Сближение и удар"):(r.fighter==="mage"?"Зона на враге":r.fighter==="archer"?"Три залпа выбранного оружия":"Удар вокруг, включая за спиной");
+ if(id==="star-charges"||id==="moon-thread"){
+  const q=qProfile({...r,qSkill:id}),damage=q.damage+" + "+q.follow+(q.waves===3?" + "+q.follow:"");
+  return (q.waves===3?"3 имп. · ":"2 волны · ")+damage+" · "+q.range+" м · "+q.cd+" с"+(q.mana?" · "+q.mana+" маны":" · короче дальность");
+ }
+ const briefs={"moon-crescent":"27 урона · 4,8 м · 6,5 с · без рывка","ground-smash":"34 урона · 3,3 м · 6,8 с · фронт","lunar-cleave":"Сектор 99° · +8 урона · +1,4 м · 9,5 с","forward-fracture":"Сектор 151° · +5 урона · +1,35 м · 9 с","void-nova":"Волна вокруг себя · −4 урона · 32 маны","snare-star":"Задержка · 32 урона · радиус 1,65 м · 9 с"};
+ return briefs[id]+(id==="snare-star"?". Дальность закладки: "+(archerKits[r.weapon].range-(r.talents&(1<<15)?1.5:0))+" м.":"");
+}
+function decorateActiveSkill(card,b,key,id,name,effect,chosen){
+ card.className="gear-item active-skill-card";b.className="active-skill-button";b.textContent="";
+ const icon=document.createElement("span"),badge=document.createElement("span"),copy=document.createElement("span"),title=document.createElement("strong"),brief=document.createElement("span"),state=document.createElement("small");
+ icon.className="active-skill-icon";icon.dataset.key=key;icon.setAttribute("aria-hidden","true");
+ icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+activeSkillGlyphs[id||key.toLowerCase()+"-"+run.fighter]+'"/></svg>';
+ badge.className="active-skill-key";badge.textContent=key;icon.append(badge);copy.className="active-skill-copy";title.textContent=name;brief.className="active-skill-brief";brief.id="skill-brief-"+key.toLowerCase()+"-"+(id||"default");brief.textContent=activeSkillBrief(key,id,run);state.className="active-skill-state";state.textContent=chosen?"✓ Выбран":"Выбрать";copy.append(title,brief,state);b.append(icon,copy);b.setAttribute("aria-describedby",brief.id);
+ const details=document.createElement("details"),summary=document.createElement("summary"),full=document.createElement("p");details.className="active-skill-details";summary.textContent="Подробно";summary.setAttribute("aria-label","Описание навыка "+key+": "+name);full.textContent=effect;details.append(summary,full);card.append(b,details);
+}
+
 function gearCard(card,id,name,effect,active,locked=false){
  const b=action("",()=>compareItem(id));b.className="gear-card-button";b.dataset.item=id;b.setAttribute("aria-pressed",String(comparison===id));b.setAttribute("aria-label","Сравнить: "+name);
  const title=document.createElement("strong"),desc=document.createElement("span"),tag=document.createElement("small"),icon=document.createElement("span");
@@ -2106,10 +2152,10 @@ function renderLoadout(refocus="",talentRefocus=-1){
   const candidate=qProfile({...run,qSkill:qAlternative.id});
   const variantMetrics=candidate.waves?" База: "+candidate.damage+" + "+candidate.follow+(candidate.waves===3?" + "+candidate.follow:"")+" при всех попаданиях; "+candidate.range+" м, "+candidate.cd+" с.":"";
   for(const [id,name,effect] of [[null,baseQName(run),run.fighter==="mage"?"Один дальний магический снаряд за 30 маны.":run.fighter==="archer"?"Один мощный пробивной импульс выбранного оружия.":"Быстро сокращает дистанцию и наносит удар."],[qAlternative.id,qAlternative.name,qAlternative.effect+variantMetrics]]){
-   const card=document.createElement("article");card.className="gear-item";gearInfo(card,name,effect);
+   const card=document.createElement("article");
    const chosen=id===null?!activeQ(run):run.qSkill===id;
    const b=action(chosen?"✓ Выбран":"Выбрать",()=>chooseQSkill(id),{primary:chosen,disabled:!canEquip()});
-   b.setAttribute("aria-label","Навык Q: "+name);b.setAttribute("aria-pressed",String(chosen));b.dataset.qskill=id||"default";card.append(b);choices.append(card);
+   b.setAttribute("aria-label","Навык Q: "+name);b.setAttribute("aria-pressed",String(chosen));b.dataset.qskill=id||"default";decorateActiveSkill(card,b,"Q",id,name,effect,chosen);choices.append(card);
    if(refocus==="qskill:"+(id||"default"))nextFocus=b;
   }
   activePanel.append(choices);
@@ -2121,10 +2167,10 @@ function renderLoadout(refocus="",talentRefocus=-1){
   const note=document.createElement("p");note.className="dim";note.textContent="Выбирай до боя. Новый приём занимает слот техники вместо пассивной техники.";activePanel.append(note);
   const choices=document.createElement("div");choices.className="gear-list";
   for(const [id,name,effect] of [[null,baseEName(run),run.fighter==="mage"?"Зона закрепляется на враге.":run.fighter==="archer"?"Три отдельных залпа выбранного оружия.":"Удар вокруг персонажа, в том числе сзади."],[alternate.id,alternate.name,alternate.effect+(run.fighter==="archer"?" Дальность закладки: "+(archerKits[run.weapon].range-(run.talents&(1<<15)?1.5:0))+" м.":"")]]){
-   const card=document.createElement("article");card.className="gear-item";gearInfo(card,name,effect);
+   const card=document.createElement("article");
    const chosen=id===null?!activeE(run):run.technique===id;
    const b=action(chosen?"✓ Выбран":"Выбрать",()=>{if(id===null){if(activeE(run))chooseTechnique(run.technique);}else if(run.technique!==id)chooseTechnique(id);},{primary:chosen,disabled:!canEquip()});
-   b.setAttribute("aria-label","Навык E: "+name);b.setAttribute("aria-pressed",String(chosen));b.dataset.skill=id||"default";card.append(b);choices.append(card);
+   b.setAttribute("aria-label","Навык E: "+name);b.setAttribute("aria-pressed",String(chosen));b.dataset.skill=id||"default";decorateActiveSkill(card,b,"E",id,name,effect,chosen);choices.append(card);
    if(refocus==="tech:"+alternate.id&&chosen)nextFocus=b;
   }
   activePanel.append(choices);

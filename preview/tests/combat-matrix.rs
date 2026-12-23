@@ -904,6 +904,165 @@ impl Arena {
         }
         Some((walk, keys, false))
     }
+    // Ash is a separate three-meteor/double-seal encounter, not an
+    // ordinary area warning to flee in a straight line. Choose a safe
+    // endpoint that is actually reachable around the enemy collision body.
+    fn ash_safe_point(&self, center: V, radius: f32, preferred: f32, travel_budget: f32) -> V {
+        let start = (self.p - center).unit();
+        let base = if start.zero() { V(1., 0.) } else { start };
+        let mut best = None;
+        for i in 0..=24 {
+            let ideal = if i == 24 {
+                self.p
+            } else {
+                center + base.rotate(i as f32 * std::f32::consts::TAU / 24.) * (radius + 0.24)
+            };
+            let point = ideal.inside();
+            if point.dist(center) < radius + 0.12
+                || point.dist(self.enemy) < 0.90
+                || !self.queen_path_clear(point)
+            {
+                continue;
+            }
+            let travel = point.dist(self.p);
+            let shortfall = (travel - travel_budget).max(0.);
+            let score =
+                shortfall * 10. + travel * 0.45 + (point.dist(self.enemy) - preferred).abs() * 0.8;
+            if best.is_none_or(|(_, s)| score < s) {
+                best = Some((point, score));
+            }
+        }
+        best.map_or(self.p, |(p, _)| p)
+    }
+    fn ash_channel_controls(&mut self) -> Option<(V, Keys, bool)> {
+        let d = &self.d;
+        let pose = d.target.pose;
+        if !d.mini || !d.mage || d.class == FighterClass::Archer || !matches!(pose,Move::Cast|Move::EchoCast|Move::MeteorRain|Move::Nova)
+            // Keep the original Archer reflection/retreat controller.
+            || self.arrows.iter().any(|a| a.reflected)
+        {
+            return None;
+        }
+        let archer = false;
+        let mage = d.class == FighterClass::Mage;
+        let ranged = mage;
+        let dist = self.p.dist(self.enemy);
+        let toward = (self.enemy - self.p).unit();
+        let preferred = if ranged { 3.6 } else { 1.48 };
+        let speed = 4.65;
+        let now = d.target.elapsed;
+        let index = if pose == Move::MeteorRain {
+            METEOR_WARN.iter().position(|t| *t + METEOR_FALL >= now)
+        } else {
+            None
+        };
+        let contact = match pose {
+            Move::MeteorRain => index.map(|i| METEOR_WARN[i] + METEOR_FALL),
+            Move::Cast => Some(CAST_CONTACT),
+            Move::EchoCast => Some(ECHO_CONTACT),
+            Move::Nova => Some(NOVA_CONTACT),
+            _ => None,
+        };
+        let remaining = contact.map_or(0., |t| (t - now) / d.enemy_action_rate());
+        let event_key = self
+            .pose_instance
+            .wrapping_mul(4)
+            .wrapping_add(index.map_or(0, |i| i as u32 + 1));
+        let mut danger = false;
+        let mut goal = self.p;
+        if remaining <= 0.0 {
+            // The currently committed impact has already resolved. Prepare
+            // the next actual seal/recovery while it is safe to move.
+            if dist > preferred + 0.12 {
+                goal = self.enemy - toward * preferred;
+            } else if ranged && dist < preferred - 0.2 {
+                goal = (self.enemy - toward * preferred).inside();
+            }
+        } else if let Some(i) = index {
+            if let Some([x, z]) = d.meteor_centers[i] {
+                let center = V(x, z);
+                danger = d.ground_hazard().contains(i, (self.p - center).arr());
+                goal =
+                    self.ash_safe_point(center, METEOR_RADIUS, preferred, speed * remaining * 0.88);
+            }
+        } else if pose.is_cast() {
+            let center = self.cast_center;
+            danger = self.p.dist(center) <= CAST_RADIUS;
+            goal = self.ash_safe_point(center, CAST_RADIUS, preferred, speed * remaining * 0.88);
+            if self.tactic == Tactic::Rotation && d.player.free() {
+                let can_q = d.dash_left <= 0. && (!mage || d.mana >= d.mana_cost_q());
+                let can_e = d.heavy_left <= 0. && (!mage || d.mana >= d.mana_cost_e());
+                let qtime = d.diagnostic_q_contact() + if mage { dist / 13. } else { 0. };
+                if can_q
+                    && (ranged || pose == Move::EchoCast)
+                    && remaining > qtime + 0.09
+                    && dist < q_policy_range(d, ranged, 0.35)
+                {
+                    return Some((
+                        V(0., 0.),
+                        Keys {
+                            dash: true,
+                            ..Default::default()
+                        },
+                        false,
+                    ));
+                }
+                if can_e
+                    && remaining > HEAVY_CONTACT + 0.10
+                    && dist <= e_policy_range(d, archer, mage, 0.15)
+                {
+                    return Some((
+                        V(0., 0.),
+                        Keys {
+                            heavy: true,
+                            ..Default::default()
+                        },
+                        false,
+                    ));
+                }
+            }
+        } else if pose == Move::Nova {
+            danger = (NOVA_INNER..=NOVA_OUTER).contains(&dist);
+            let inward = (dist - NOVA_INNER + 0.22).max(0.);
+            let outward = (NOVA_OUTER - dist + 0.22).max(0.);
+            if dist >= NOVA_INNER - 0.10 && dist <= NOVA_OUTER + 0.10 {
+                goal = if !ranged && inward <= speed * remaining * 0.88 || inward <= outward {
+                    self.enemy - toward * (NOVA_INNER - 0.22)
+                } else {
+                    self.ash_safe_point(self.enemy, NOVA_OUTER, preferred, speed * remaining * 0.88)
+                };
+            }
+        }
+        let travel = goal.dist(self.p);
+        let mut walk = if travel > 0.08 && self.queen_path_clear(goal) {
+            (goal - self.p).unit()
+        } else {
+            V(0., 0.)
+        };
+        let mut keys = Keys::default();
+        if self.defense_for != Some((pose, event_key))
+            && danger
+            && remaining > 0.
+            && remaining <= 0.22
+            && (!d.player.free() || travel > speed * remaining * 0.85 || walk.zero())
+        {
+            if d.player.can_dodge() && d.dodge_left <= 0. && d.stamina >= d.dodge_cost() {
+                keys.dodge = true;
+                if walk.zero() {
+                    walk = self.escape(pose, DODGE_DISTANCE);
+                }
+                self.defense_for = Some((pose, event_key));
+            } else if mage
+                && d.parry_left <= 0.
+                && d.mana >= d.mana_cost_ward()
+                && (d.player.free() || d.can_cancel_parry())
+            {
+                keys.parry = true;
+                walk = V(0., 0.);
+            }
+        }
+        Some((walk, keys, false))
+    }
     fn controls_revised(&mut self) -> (V, Keys, bool) {
         let pose = self.d.target.pose;
         if pose != self.last_pose {
@@ -911,6 +1070,9 @@ impl Arena {
             self.last_pose = pose;
         }
         if let Some(control) = self.queen_channel_controls() {
+            return control;
+        }
+        if let Some(control) = self.ash_channel_controls() {
             return control;
         }
         let d = &self.d;
@@ -1553,6 +1715,20 @@ impl Arena {
         let mut cue = self.d.tick(DT, delta.len(), facing);
         let attack_cue = cue;
         let before_return = self.d.player_hp;
+        if self.trace
+            && self.d.mini
+            && self.d.mage
+            && phase == 3
+            && (matches!(
+                attack_cue,
+                Some(Cue::CastMiss | Cue::CastInterrupted | Cue::EchoWarning)
+            ) || (pre_pose == Move::Countered && self.d.target_hp < ehp))
+        {
+            eprintln!("ASH_III t={:.3} pose={:?}@{:.3} action={:?} gap={:.3} seal_gap={:.3} hp={}→{} enemy_hp={}→{} cue={:?} target_after={:?} counter={:.3}",
+                self.d.combat_time, pre_pose, before_target_elapsed, a.pose, delta.len(),
+                self.p.dist(self.cast_center), hp, before_return, ehp, self.d.target_hp,
+                attack_cue, self.d.target.pose, self.d.ash_interrupt_remaining().unwrap_or(0.));
+        }
         let loss = u32::from(hp.saturating_sub(before_return));
         if self.trace && loss > 0 {
             eprintln!("HURT t={:.3} phase={} enemy={:?}@{:.3} player={:?}@{:.3} dist={:.3} face={:.3} bearing={:.3} hp={}→{} cue={:?} Ccd={:.3} rollcd={:.3} stamina={:.1} keys=({},{},{},{},{}) rot={}",self.d.combat_time,phase,pre_pose,before_target_elapsed,a.pose,before_pose_elapsed,delta.len(),facing,self.d.target_bearing,hp,before_return,attack_cue,before_c_cd,before_roll_cd,self.d.stamina,keys.light,keys.parry,keys.dodge,keys.dash,keys.heavy,rot_due);
@@ -2031,6 +2207,86 @@ fn main() {
 #[cfg(test)]
 mod harness_tests {
     use super::*;
+    #[test]
+    fn ash_phase_three_first_seal_geometric_exit_retains_real_second_seal_counter() {
+        for class in [FighterClass::Samurai, FighterClass::Barbarian] {
+            for tier in [Tier::Starter, Tier::ActiveAlt] {
+                // Legitimate practice-phase entry; same full start HP and
+                // default spawn as the ordinary matrix, no reposition or
+                // cooldown writes. Save Q/E until the visible second seal.
+                let d = build(class, tier)
+                    .create(class, Encounter::AshEater)
+                    .with_practice_phase("3");
+                let mut a = Arena::new(d, Tactic::Basic, Controller::Revised);
+                let mut escaped_first = false;
+                let mut armed = false;
+                let mut interrupted = false;
+                let mut late_contact = false;
+                let mut start_counter_hp = 0;
+                for _ in 0..60 * 90 {
+                    let before = a.d.target.pose;
+                    let elapsed = a.d.target.elapsed;
+                    let hp = a.d.player_hp;
+                    let ehp = a.d.target_hp;
+                    // Holding the whole ordinary DPS rotation is not needed:
+                    // deliberately reserve Q/E for the second visibly locked mark.
+                    a.tactic = if before == Move::EchoCast && escaped_first {
+                        Tactic::Rotation
+                    } else {
+                        Tactic::Basic
+                    };
+                    if before == Move::Cast && elapsed < CAST_CONTACT {
+                        armed = true;
+                    }
+                    a.step();
+                    if armed
+                        && before == Move::Cast
+                        && elapsed < CAST_CONTACT
+                        && a.d.target.pose == Move::Cast
+                        && a.d.target.elapsed >= CAST_CONTACT
+                    {
+                        escaped_first = a.p.dist(a.cast_center) > CAST_RADIUS
+                            && hp == a.d.player_hp
+                            && a.d.player.pose != Move::Dodge;
+                        armed = false;
+                    }
+                    if before == Move::EchoCast
+                        && escaped_first
+                        && a.d.ash_interrupt_remaining().is_some()
+                        && a.d.target_hp < ehp
+                        && hp == a.d.player_hp
+                    {
+                        interrupted = true;
+                        start_counter_hp = a.d.player_hp;
+                        eprintln!("ASH PRACTICE {:?}/{:?} safe-first→second-interrupt t={:.3} gap={:.3} action={:?} player={} enemy_delta={} window={:.3}",
+                            class,tier,a.d.combat_time,a.p.dist(a.enemy),a.d.player.pose,hp,ehp-a.d.target_hp,a.d.ash_interrupt_remaining().unwrap());
+                    }
+                    if interrupted
+                        && before == Move::Countered
+                        && elapsed > 0.93
+                        && a.d.target_hp < ehp
+                        && a.d.player_hp == start_counter_hp
+                    {
+                        late_contact = true;
+                        eprintln!("ASH PRACTICE {:?}/{:?} late actual contact at counter {:.3} gap={:.3} damage={}",class,tier,elapsed,a.p.dist(a.enemy),ehp-a.d.target_hp);
+                        break;
+                    }
+                    if before == Move::EchoCast && a.d.target.pose != Move::EchoCast {
+                        escaped_first = false;
+                    }
+                    if a.d.lost || a.d.won {
+                        break;
+                    }
+                }
+                assert!(
+                    interrupted && late_contact,
+                    "{:?}/{:?} failed real phase III counter",
+                    class,
+                    tier
+                );
+            }
+        }
+    }
     #[test]
     fn no_forged_contact() {
         let mut a = Arena::new(

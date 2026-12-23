@@ -22,7 +22,7 @@ j,b=read(root/'samurai/combat-clips.glb')
 assert not j.get('meshes')
 path=paths(j)
 required={'CombatRoll','BladeRoll','AxeRoll','MageRoll','BladeGuard','AxeGuard','HeavyRecoil','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley','BowStrafe','BowStrafePierce','BowStrafeVolley','UltimateMoon','UltimateQuake','UltimateRain','UltimateStar'}
-required |= {'CoffinChop','ObsidianCleave','ExecutionerSweep','BastionBrace','BastionCharge','BastionSlam','BastionStuck','BastionSweep','QueenSeal','QueenEcho','QueenNova','QueenMeteor','QueenLunge','QueenOpen','EaterRitual','EaterMeteor','HunterPounce','PostureBreak','BladeVictory','BossCollapse'}
+required |= {'SnareStarCast','CoffinChop','ObsidianCleave','ExecutionerSweep','BastionBrace','BastionCharge','BastionSlam','BastionStuck','BastionSweep','QueenSeal','QueenEcho','QueenNova','QueenMeteor','QueenLunge','QueenOpen','EaterRitual','EaterMeteor','HunterPounce','PostureBreak','BladeVictory','BossCollapse'}
 assert {a['name'] for a in j['animations']}==required
 targets={path[c['target']['node']] for a in j['animations'] for c in a['channels']}
 for ref in ['samurai/samurai.glb','archer/eirin.glb']:
@@ -126,3 +126,23 @@ for t in (.83,1):
  p=frame('BossCollapse',t)
  assert .02<p('pelvis')[0][1]<.14 and .08<p('neck_01')[0][1]<.24
 print('PASS: terminal-only grounded blade settlement and held boss collapse, no actor-root motion.')
+
+# Snare is a planted non-projectile cast. Both feet and pelvis remain
+# stationary at every authored key, and the casting hand rises then points
+# toward the ground at the contact frame. No body-root translation.
+snare=next(a for a in j['animations'] if a['name']=='SnareStarCast')
+assert all(j['nodes'][c['target']['node']]['name']!='root' for c in snare['channels'])
+ready=frame('SnareStarCast',0)
+for t in (.16,.36,.52,.66,.75,.88,1):
+ pose=frame('SnareStarCast',t)
+ for bone in ('foot_l','foot_r','pelvis'):
+  assert math.dist(pose(bone)[0],ready(bone)[0])<1e-5,(t,bone,pose(bone)[0],ready(bone)[0])
+wrist_load=frame('SnareStarCast',.36)('hand_r')[0]
+wrist_contact=frame('SnareStarCast',.66)('hand_r')[0]
+left_contact=frame('SnareStarCast',.66)('hand_l')[0]
+assert wrist_load[1]>wrist_contact[1]+.25,(wrist_load,wrist_contact)
+assert wrist_contact[2]>ready('hand_r')[0][2]+.20,(wrist_contact,ready('hand_r')[0])
+assert left_contact[1]<wrist_load[1]-.40,(left_contact,wrist_load)
+_,palm=socket('SnareStarCast',.66,'hand_r',(0,0,0))
+assert palm[1]<-.70 and palm[2]>.5,palm
+print('PASS: Eirin Snare Star distinct gathered/raised/ground-mark pose and planted feet/pelvis.')

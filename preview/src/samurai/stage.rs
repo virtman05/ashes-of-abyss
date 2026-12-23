@@ -1291,6 +1291,53 @@ fn queen_two_readout_names_real_safe_regions() {
     assert!(queen_seal_readout(true, Some("E")).contains("2/2 · ранний E"));
 }
 
+// Show the real opportunity in the double-seal sequence, not a new
+// recovery or guaranteed interruption. The current circle has already
+// resolved when the first-cast tail starts.
+fn ash_melee_readout(pose: Move, elapsed: f32, early_e: bool, ready: bool) -> Option<&'static str> {
+    match pose {
+        Move::Cast if elapsed < CAST_CONTACT => Some(if early_e {
+            "Печать 1/2 · выйди сбоку\nИли прерви ранним E"
+        } else {
+            "Печать 1/2 · выйди сбоку\nСохрани Q/E на вторую"
+        }),
+        Move::Cast => Some("Печать прошла · приблизься сбоку\nQ/E на вторую"),
+        Move::EchoCast if elapsed < super::duel::ECHO_CONTACT => Some(if ready {
+            "Печать 2/2 · Q/E до удара\nИли выйди из круга"
+        } else {
+            "Печать 2/2 · выйди из круга"
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ash_melee_readout_follows_real_cast_and_recovery() {
+    assert!(ash_melee_readout(Move::Cast, 0., true, true)
+        .unwrap()
+        .contains("ранним E"));
+    assert!(
+        ash_melee_readout(Move::Cast, CAST_CONTACT - 0.01, false, true)
+            .unwrap()
+            .contains("Сохрани")
+    );
+    assert!(ash_melee_readout(Move::Cast, CAST_CONTACT, false, true)
+        .unwrap()
+        .contains("приблизься"));
+    assert!(ash_melee_readout(Move::EchoCast, 0., false, true)
+        .unwrap()
+        .contains("Q/E до удара"));
+    assert!(ash_melee_readout(Move::EchoCast, 0., false, false)
+        .unwrap()
+        .contains("выйди из круга"));
+    assert_eq!(
+        ash_melee_readout(Move::EchoCast, super::duel::ECHO_CONTACT, false, true),
+        None
+    );
+    assert_eq!(ash_melee_readout(Move::MeteorRain, 0., false, true), None);
+}
+
 fn cue_text(cue: Cue) -> (String, Color) {
     match cue {
         Cue::Ready => ("Зал клинков".to_owned(), GOLD),
@@ -2425,6 +2472,34 @@ pub(super) fn update_view(
                 color = Color::srgb(0.46, 0.95, 0.8);
             }
             _ => {}
+        }
+    }
+    if duel.mini
+        && duel.mage
+        && duel.elite_phase() >= 2
+        && !duel.won
+        && !duel.lost
+        && matches!(
+            duel.class,
+            super::duel::FighterClass::Samurai | super::duel::FighterClass::Barbarian
+        )
+    {
+        if let Some(remaining) = duel.ash_interrupt_remaining() {
+            text = format!("Печать сорвана · контратака {:.1} с", remaining).replace('.', ",");
+            color = GOLD;
+        } else if let Some(notice) = ash_melee_readout(
+            duel.target.pose,
+            duel.target.elapsed,
+            duel.target.elapsed < CAST_CONTACT * 0.20
+                && duel.heavy_left <= 0.0
+                && duel.player.free()
+                && player.xz().distance(enemy.xz()) <= duel.heavy_radius(),
+            duel.target.elapsed < super::duel::ECHO_CONTACT * 0.25
+                && duel.player.free()
+                && (duel.dash_left <= 0.0 || duel.heavy_left <= 0.0),
+        ) {
+            text = notice.to_owned();
+            color = Color::srgb(1.0, 0.62, 0.40);
         }
     }
     if let Some(step) = duel.queen_orbit_step() {

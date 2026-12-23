@@ -315,6 +315,28 @@ clips['BladeVictory']=[(0,settled),(.18,sample('Light1', .78)),
 clips['BossCollapse']=retime('Death',[(0,0),(.18,.15),(.39,.30),
  (.62,.50),(.83,.75),(1,1)])
 
+# Eirin's ground Snare Star: keep the exact idle pelvis and both feet.
+# Left hand cradles a held bow/prop; free right hand gathers a star at
+# chest, arcs above shoulder, then brands the chosen ground point.
+# All of this is an authored stationary gesture, never an arrow release.
+def snare_pose(turn, pitch, upper, lower, palm):
+ p=copy.deepcopy(idle)
+ for joint,weight in [('spine_01',.25),('spine_02',.35),('spine_03',.40)]:
+  k=(names[joint],'rotation')
+  p[k]=(R.from_quat(p[k])*R.from_rotvec([pitch*weight,turn*weight,0.])).as_quat()
+ # Bow stays down and off the casting arm, exposing the open-hand action.
+ joint_frame(p,'upperarm_l',[.34,-.85,.40],[0,0,1])
+ joint_frame(p,'lowerarm_l',[.05,-.36,.93],[0,0,1])
+ joint_frame(p,'upperarm_r',upper,[0,0,1])
+ joint_frame(p,'lowerarm_r',lower,[0,0,1])
+ return aim_staff(p,palm,'hand_r')
+snare_gather=snare_pose(-.20,-.06,[-.34,-.66,.68],[.30,.79,.53],[.0,.90,.38])
+snare_raise=snare_pose(-.30,-.10,[-.66,.48,.58],[-.17,.77,.62],[-.22,.93,.29])
+snare_mark=snare_pose(.21,.16,[-.32,-.33,.89],[-.15,-.43,.89],[.05,-.78,.62])
+snare_recoil=snare_pose(.08,.08,[-.55,-.58,.60],[-.30,-.72,.62],[-.28,-.85,.45])
+clips['SnareStarCast']=[(0,idle),(.16,snare_gather),(.36,snare_raise),(.52,snare_raise),
+ (.66,snare_mark),(.75,snare_recoil),(.88,blend(snare_recoil,idle,.65)),(1,idle)]
+
 # The few dozen samples per clip only include skeleton curves. Keep the scene
 # root/names unchanged so Bevy hashes precisely the same AnimationTargetId.
 newnodes=[]

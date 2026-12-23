@@ -900,6 +900,31 @@ for(const [fighter,qSkill,weapon,damage,follow,cd,range,waves] of [
 console.log("PASS: ranged Q choices all six weapon profiles, correct base stats and tradeoffs, save/reload and real URL");
 
 
+// Skill presentation is concise by default but retains the complete rule.
+// The two existing selector buttons are the only state-changing controls.
+{
+ const icons=new Set();
+ for(const fighter of ["samurai","barbarian","archer","mage"]){
+  const ui=setup();call(ui,"chooseClass",fighter);call(ui,"setCampPane","talents");
+  const panel=ui.el["#active-skill-choice"],before=ui.store.get("ashes-harness-run-v4"),stateBefore=state(ui);
+  for(const [key,index,ds] of [["Q",2,"qskill"],["E",5,"skill"]]){
+   const cards=panel.children[index].children;assert.equal(cards.length,2);
+   for(const [i,card] of cards.entries()){
+    const b=card.children[0],detail=card.children[1],icon=b.children[0],copy=b.children[1],brief=copy.children[1];
+    assert.equal(b.className,"active-skill-button");assert(b.dataset[ds]);assert.equal(b.attributes["aria-pressed"],String(i===0));
+    assert.match(b.attributes["aria-label"],new RegExp("^Навык "+key+":"));assert.equal(b.attributes["aria-describedby"],brief.id);
+    assert.equal(icon.dataset.key,key);assert.equal(icon.attributes["aria-hidden"],"true");assert.equal(icon.children[0].textContent,key);assert.match(icon.html,/<svg.*<path d="M/);icons.add(icon.html);
+    assert(brief.textContent.length<=100&&brief.textContent.length>0);assert.equal(copy.children[2].textContent,i===0?"✓ Выбран":"Выбрать");
+    assert.equal(detail.className,"active-skill-details");assert.equal(detail.children[0].textContent,"Подробно");assert(detail.children[1].textContent.length>=brief.textContent.length||i===0);
+    detail.open=true;detail.open=false;assert.equal(ui.store.get("ashes-harness-run-v4"),before);assert.deepEqual(state(ui),stateBefore);
+   }
+  }
+  panel.children[2].children[1].children[0].events.click();const q=state(ui).qSkill;panel.children[5].children[1].children[0].events.click();assert.equal(state(ui).qSkill,q);assert.equal(state(ui).talents,0);
+ }
+ assert.equal(icons.size,16,"all eight base and eight alternate skill glyphs visibly distinct");
+ console.log("PASS: 16 distinct skill glyphs, concise briefs/full rules, accessible key/state labels, read-only details and independent actual choice");
+}
+
 // Visual equipment mock DOM and salvage transaction fixtures, not a played
 // campaign. The game state and confirmation path are the existing ones.
 {

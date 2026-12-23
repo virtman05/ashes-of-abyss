@@ -794,3 +794,41 @@ summary будущего точного Rust decoder + реальных функ
 подмена HP, stale lease, duplicate visit, чужой профиль/версия отклонены.
 Нужны реальный V7+ decoder и единая атомарная транзакция существующей
 карты (localStorage compare не CAS); без включения обычной группы.
+Exact9b9a76 gated actual Longbow PASS: видимая подпись «Длинный лук ·
+фиксированный DEV», range9, реальная готовая геометрия, HP90/96/112.
+Настоящий Q Pierce t.7531001, нативный socket[-.222904,1.241611,3.774182],
+flights=rendered=1, без мгновенного урона/пропажи. K сохраняет Longbow
+V4 с летящей стрелой; 1.2с frozen, reload точные bytes и state, та же
+отрисованная стрела и freeze1.2с. Continue t.8031, реальный один hit48
+t.9031: Guard96→48, Sweeper112, герой90, impact1, flight0. Main run/combat
+и legacy Archer bytes неизменны, ошибок нет. Скриншот не получен (timeout),
+реальная rig telemetry подтверждена, не выдаём это за снимок; top-level
+по дизайну без lease, без наград кампании. /tmp/a64-longbow-gated-exact.
+Каноническая бухгалтерия обычного боя вынесена в prepareCombatDraft:
+сначала detached draft и один успешный save, лишь затем смена run,
+удаление checkpoint и визуальная награда. Существующие проверки
+origin/visit/lease и V1 контакта сохранены. 36 старых suites карты
+и 2 новых проверки сохранения/отказа прошли: simulated quota отказ
+win/F/loss не расходует visit, checkpoint и результат остаются;
+повторная запись/reload выдаёт награду один раз. Будущий group plan
+использует тот же переход в тесте без записи; реальный Rust decoder,
+сериализация tab/lease и очистка group сохранения ещё нужны. Реальный
+браузерный естественный Gate win новой версии обязателен перед выпуском.
+V7 внутренний strict ordinary-group envelope {kind,version,visit,lease,state}
+над проверенным физическим V4/V6; старые DEV пакеты не проходят V7 и
+наоборот. Точный 32 lowerhex token/lease и trusted ConfiguredGroupEntry
+проверяет все физические параметры, F, cycle, два тела/позы/HP/позиции.
+Реальный native Longbow NG2 wounded71, летящая стрела/restore,
+one-down ongoing, настоящий win256 и живой герой, реальный idle loss0;
+summary исключительно из полного Rust decode. Четыре богатых класса
+cycle3 actual pulse/F consumed и per-frame restore. 227 native/259 codec,
+58 старых fixtures побайтно. Parent route/path/order карты проверяет JS
+отдельно, V7 adapter и сериализованная транзакция ещё не подключены,
+старый gate остаётся fail-closed. Не обычная кампания.
+Exact9b normal после общей Longbow helper: реальная Recurve натяжение
+.24870с, отдельное попадание9 (96→87), Longbow .35020с и12 (96→84),
+разница .10150с; BowFocus, настоящий release, реальный лог extended
+limbs only Longbow. Кадры различают удлинённое золотистое плечо и более
+короткий нейтральный лук, хват сохранён. SHA engine
+50d4cd46c1e86e4b9948946d208e12a4fb331594bec6cad37f203bbcde6c0a5b,
+/a64-longbow-normal-evidence. No errors/save, не все кадры анимации.

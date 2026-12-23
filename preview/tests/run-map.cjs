@@ -917,3 +917,46 @@ console.log("PASS: eight distinct read-only build plans, valid class/slot/techni
  assert.equal(t.value('new Set(Object.values(artifactGlyphs)).size'),names.length);
  console.log("PASS: each ordinary, rare, epic and legendary artifact has its own icon");
 }
+
+// Detached canonical accounting: a failed parent write must not consume the
+// visit, award or delete the durable terminal checkpoint. Retry really awards
+// once. Bridge checkpoint fixtures only (not simulated/played combat).
+{
+ const tx=setup();open(tx,"north-gate");const before=state(tx),record=tx.store.get("ashes-harness-run-v4");
+ tx.value('globalThis.savedSetter=localStorage.setItem;localStorage.setItem=(k,v)=>{if(k==="ashes-harness-run-v4")throw Error("quota");return savedSetter(k,v)}');
+ win(tx,74,{ultimateUsed:true});
+ assert.deepEqual(state(tx),before);assert.equal(tx.store.get("ashes-harness-run-v4"),record);assert.equal(tx.value("screen"),"combat");
+ const cp=tx.store.get(CHECKPOINT);assert.equal(JSON.parse(JSON.parse(cp).state).duel.player_hp,74);
+ tx.value('localStorage.setItem=savedSetter');
+ win(tx,74,{ultimateUsed:true});const after=state(tx);assert.equal(after.visit,null);assert.equal(after.gold,30);assert.equal(after.wounds,26);assert.equal(after.ultimateRest,true);assert(after.inventory.includes("seal"));assert.equal(after.pendingCard,"north-gate");assert.equal(tx.store.has(CHECKPOINT),false);
+ win(tx,74,{ultimateUsed:true});assert.deepEqual(state(tx),after);
+ const replay=reload(tx);assert.deepEqual(state(replay),after);
+ const failF=setup();open(failF,"north-gate");const fBefore=state(failF);
+ failF.value('globalThis.savedSetter=localStorage.setItem;localStorage.setItem=(k,v)=>{if(k==="ashes-harness-run-v4")throw Error("quota");return savedSetter(k,v)}');
+ send(failF,{type:"ashes-samurai-ultimate",stalker:false,elite:false,boss:false});assert.deepEqual(state(failF),fBefore);
+ assert.equal(JSON.parse(JSON.parse(failF.store.get(CHECKPOINT)).state).duel.ultimate_used,true);
+ failF.value('localStorage.setItem=savedSetter');win(failF,91,{ultimateUsed:true});assert.equal(state(failF).ultimateRest,true);
+ const failLoss=setup();open(failLoss,"north-gate");const lostBefore=state(failLoss);
+ failLoss.value('globalThis.savedSetter=localStorage.setItem;localStorage.setItem=(k,v)=>{if(k==="ashes-harness-run-v4")throw Error("quota");return savedSetter(k,v)}');
+ send(failLoss,{type:"ashes-samurai-loss",stalker:false,elite:false,boss:false});assert.deepEqual(state(failLoss),lostBefore);assert(failLoss.store.has(CHECKPOINT));
+ failLoss.value('localStorage.setItem=savedSetter');send(failLoss,{type:"ashes-samurai-loss",stalker:false,elite:false,boss:false});assert.equal(state(failLoss).outcome,"lost");assert.equal(state(failLoss).gold,0);assert.equal(state(failLoss).path.length,0);assert(!failLoss.store.has(CHECKPOINT));
+ console.log("PASS: detached normal win/F/loss save failure retains active visit and checkpoint; retry/reload commits once, no duplicate output");
+}
+(async()=>{
+ const {freezeGroupEntry}=await import('../web-run/group-entry.mjs');const {prepareGroupSettlement}=await import('../web-run/group-settlement.mjs');
+ const a=setup(),map={normalize:r=>json(a.value('normalize('+JSON.stringify(r)+')')),nextChoices:r=>json(a.value('nextChoices('+JSON.stringify(r)+')')),hp:r=>a.value('hp('+JSON.stringify(r)+')'),maxHp:r=>a.value('maxHp('+JSON.stringify(r)+')'),rankOf:(r,k)=>a.value('rankOf('+JSON.stringify(r)+','+JSON.stringify(k)+')')};
+ // Synthetic future descriptor/decoder fixture with ordinary node authority
+ // from actual map. No group activation or commit invoked here.
+ const r=map.normalize({...state(a),routeVersion:2,routeSeed:'deadbeef',wounds:12}),id=map.nextChoices(r)[0],route={kind:'ordinary-group',id};
+ r.visit={id,hp:map.hp(r),started:false,checkpointToken:'a'.repeat(32),lease:null,ultimateBlocked:false,ultimateUsed:false};
+ const entry=freezeGroupEntry(r,r.visit,route,map);assert(entry);r.visit={...r.visit,started:true,lease:'b'.repeat(32),groupEntry:entry};
+ const basis=JSON.stringify(r),decoded={kind:'ordinary-group',version:7,visit:r.visit.checkpointToken,lease:r.visit.lease,entry:json(entry),playerHp:64,ultimateUsed:true,enemies:[{id:0,kind:'Guard',hp:0,pose:'Down'},{id:1,kind:'Sweeper',hp:0,pose:'Down'}]};
+ const frameSource={},authority={...map,origin,frameSource,configuredCheckpointVersion:7,readPersistedRecord:()=>basis,readValidatedGroupCheckpoint:()=>decoded};
+ const event={origin,source:frameSource,data:{type:'ashes-group-terminal',visit:decoded.visit,lease:decoded.lease,outcome:'win',hp:decoded.playerHp,ultimateUsed:true}};
+ const plan=prepareGroupSettlement(event,r,route,authority);assert(plan);
+ const prepared=call(a,"prepareCombatDraft",r,plan);assert(prepared);assert.equal(prepared.draft.visit,null);assert.equal(prepared.draft.wounds,36);assert.equal(prepared.draft.gold,30);assert.equal(prepared.draft.ultimateRest,true);assert.equal(prepared.draft.pendingCard,id);assert.deepEqual(JSON.stringify(r),basis);
+ for(const mod of [{woundDelta:0},{ultimateRest:false},{remainingHp:99},{lease:'c'.repeat(32)},{visit:'c'.repeat(32)},{node:'bad'},{basis:'bad'}])assert.equal(call(a,"prepareCombatDraft",r,{...plan,...mod}),null);
+ decoded.enemies[1].hp=1;decoded.enemies[1].pose='Approach';assert.equal(prepareGroupSettlement(event,r,route,authority),null);
+ // No real ordinary group route or group checkpoint cleanup exists yet.
+ console.log("PASS: future strict group settlement plan feeds same detached canonical accounting; one-dead and changed plan rejected; no reward written");
+})().catch(err=>{console.error(err);process.exitCode=1;});

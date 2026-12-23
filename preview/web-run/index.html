@@ -1146,8 +1146,8 @@ function migrateLegacy(raw){
 }
 let practicePhase=1;
 let run=emptyRun(),screen="map",frame=null,abandonBack=null,storageBlocked=false,loadingRecovery=false;
-function save(){
- try{localStorage.setItem(v4,JSON.stringify(run));storageBlocked=false;return true;}
+function save(candidate=run){
+ try{localStorage.setItem(v4,JSON.stringify(candidate));storageBlocked=false;return true;}
  catch{storageBlocked=true;return false;}
 }
 try{
@@ -1388,10 +1388,10 @@ function renderCardOffer(){
  box.append(title,hint,grid,action("Пропустить карты",skipCard));view.append(box);
 }
 function focus(){title.focus();}
-function grant(id){
+function grant(id,draft=run){
  if(!isOwn(gearList,id))return false;
- if(owns(id)){run.dust=Math.min(999,run.dust+artifactMeta[id].dust);return false;}
- run.inventory.push(id);return true;
+ if(draft.inventory.includes(id)){draft.dust=Math.min(999,draft.dust+artifactMeta[id].dust);return false;}
+ draft.inventory.push(id);return true;
 }
 function syncArenaFullscreen(){
  const b=document.querySelector("#arena-fullscreen");if(!b)return;
@@ -1437,9 +1437,9 @@ function resumeVisit(){
  else if(s.kind==="event")altar();
  else chest();
 }
-function clearVisit(){
- const id=run.visit.id;
- run.path.push(id);run.visit=null;
+function clearVisit(draft=run){
+ const id=draft.visit.id;
+ draft.path.push(id);draft.visit=null;
  return stops[id];
 }
 function collectChest(){
@@ -1892,6 +1892,67 @@ function renderLoadout(refocus=""){
  renderComparison();renderBuildGuide();
  if(refocus){if(nextFocus&&!nextFocus.disabled)nextFocus.focus({preventScroll:true});else slotButtons[selectedSlot].focus({preventScroll:true});}
 }
+// One canonical detached accounting transition for validated combat plans.
+// This does not validate engine contacts or authorize a group route. Normal
+// V1 and future configured group each need their own exact decoder/guard.
+function prepareCombatDraft(source,plan){
+ const visit=source?.visit,node=stops[visit?.id];
+ if(!visit?.started||source.outcome!==null||!isCombat(node)||!nextChoices(source).includes(visit.id)||
+    !plan||plan.basis!==JSON.stringify(source)||plan.node!==visit.id||plan.visit!==visit.checkpointToken||plan.lease!==visit.lease||
+    plan.entryHp!==visit.hp||!Number.isInteger(plan.remainingHp)||plan.remainingHp<0||plan.remainingHp>visit.hp||
+    typeof plan.ultimateUsed!=="boolean"||(visit.ultimateBlocked&&plan.ultimateUsed)||(visit.ultimateUsed&&!plan.ultimateUsed))return null;
+ const draft=JSON.parse(plan.basis);
+ if(plan.kind==="ultimate"){
+  if(visit.ultimateUsed||!plan.ultimateUsed||plan.ultimateRest!==true||plan.remainingHp===0)return null;
+  draft.visit.ultimateUsed=true;draft.ultimateRest=true;
+  return {draft,view:"status",args:[]};
+ }
+ const win=plan.kind==="win";
+ if(!win&&plan.kind!=="loss"||win!==(plan.remainingHp>0))return null;
+ const rest=win?!visit.ultimateBlocked&&plan.ultimateUsed:(visit.ultimateBlocked||plan.ultimateUsed);
+ const wounds=win?visit.hp-plan.remainingHp:0;
+ if(plan.ultimateRest!==rest||plan.woundDelta!==wounds)return null;
+ draft.ultimateRest=rest;
+ if(!win){draft.visit=null;draft.outcome="lost";return {draft,view:"finish",args:["defeat"]};}
+ draft.wounds=Math.min(140,draft.wounds+wounds);clearVisit(draft);draft.gold+=30;
+ if(node.kind!=="boss"&&draft.cards.length<3)draft.pendingCard=draft.path.at(-1);
+ let awardedBoss=null;
+ if(node.kind==="boss"){
+  const id=node.queen?"eclipse":"crown";
+  if(!draft.bossLoot.includes(id)){draft.bossLoot.push(id);awardedBoss=id;}
+ }
+ if(node.kind==="boss"&&draft.campaign===2&&draft.path.at(-1)==="rot-king"){
+  draft.wounds=Math.max(0,draft.wounds-30);return {draft,view:"reward",args:["Король гнили повержен · "+(awardedBoss?"Корона гнили":"Корона гнили уже в инвентаре")+" · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!","",true,awardedBoss]};
+ }
+ if(node.kind==="boss"){draft.outcome="won";draft.best=Math.max(draft.best,draft.cycle);return {draft,view:"finish",args:[awardedBoss?"rare":"victory"]};}
+ if(node.mini){
+  const freshRelic=grant(node.mini,draft),freshSecondary=grant(node.reward,draft);
+  if(node.kind==="elite")draft.wounds=Math.max(0,draft.wounds-25);
+  const salvageText=[!freshRelic?gearList[node.mini].name+" → +"+artifactMeta[node.mini].dust+" оскол.":null,!freshSecondary&&isOwn(gearList,node.reward)?gearList[node.reward].name+" → +"+artifactMeta[node.reward].dust+" оскол.":null].filter(Boolean).join("; ");
+  return {draft,view:"reward",slot:"talisman",args:[(freshRelic?"Реликвия: "+gearList[node.mini].name:"Дубликат реликвии разобран")+" · +30 монет"+(node.kind==="elite"?" · перевязка до 25 HP":""),salvageText?("Разбор дубликатов: "+salvageText+". "):"",freshRelic,freshRelic?node.mini:null,freshSecondary?node.reward:null]};
+ }
+ if(node.kind==="elite"){draft.wounds=Math.max(0,draft.wounds-25);return {draft,view:"reward",args:["Элитный страж повержен · +30 монет · перевязка до 25 HP"]};}
+ const fresh=grant(node.reward,draft);
+ return {draft,view:"reward",args:[fresh?gearList[node.reward].name+" · +30 монет":"+30 монет",fresh?"":"Дубликат разобран: +"+artifactMeta[node.reward].dust+" осколков.",fresh,fresh?node.reward:null]};
+}
+function commitCombatPlan(plan){
+ const prepared=prepareCombatDraft(run,plan);if(!prepared)return false;
+ // Fail closed on stale local state. This is not a cross-tab CAS; an actual
+ // group campaign transaction must serialize lease rotation and parent writes.
+ try{if(localStorage.getItem(v4)!==plan.basis)return false;}catch{return false;}
+ if(!save(prepared.draft)){notice("Сохранение недоступно. Бой сохранён; перезагрузи страницу для завершения без повторной награды.");return false;}
+ run=prepared.draft;
+ if(prepared.view==="status"){status();return true;}
+ removeCombatCheckpoint(plan.visit);
+ if(prepared.slot)selectedSlot=prepared.slot;
+ if(prepared.view==="finish"){finish(...prepared.args);focus();}else reward(...prepared.args);
+ return true;
+}
+function normalCombatPlan(kind,remainingHp,ultimateUsed){
+ const visit=run.visit;
+ return {basis:JSON.stringify(run),kind,node:visit.id,visit:visit.checkpointToken,lease:visit.lease,entryHp:visit.hp,remainingHp,ultimateUsed,
+  ultimateRest:kind==="win"?!visit.ultimateBlocked&&ultimateUsed:(visit.ultimateBlocked||ultimateUsed),woundDelta:kind==="win"?visit.hp-remainingHp:0};
+}
 window.addEventListener("message",e=>{
  if(e.origin!==location.origin||!frame||e.source!==frame.contentWindow||!e.data||typeof e.data!=="object")return;
  if(screen==="training"){
@@ -1925,44 +1986,17 @@ window.addEventListener("message",e=>{
  if(!run.visit.started)return;
  if(d.type==="ashes-samurai-ultimate"){
   if(run.visit.ultimateBlocked||run.visit.ultimateUsed)return;
-  run.visit.ultimateUsed=true;run.ultimateRest=true;save();status();
-  return;
+  // Preserve the existing normal event guard; only its parent write is now detached.
+  commitCombatPlan(normalCombatPlan("ultimate",run.visit.hp,true));return;
  }
  const checkpoint=readCombatCheckpoint(run.visit);
- const token=run.visit.checkpointToken;
  if(d.type==="ashes-samurai-loss"){
   if(!checkpoint?.duel.lost)return;
-  if(checkpoint.duel.ultimate_used)run.ultimateRest=true;
-  run.visit=null;run.outcome="lost";if(save())removeCombatCheckpoint(token);finish("defeat");focus();return;
+  commitCombatPlan(normalCombatPlan("loss",0,checkpoint.duel.ultimate_used));return;
  }
  if(d.type!=="ashes-samurai-win"||!Number.isInteger(d.hp)||d.hp<1||d.hp>run.visit.hp||
     !checkpoint?.duel.won||checkpoint.duel.player_hp!==d.hp)return;
- // Removing this visit before rendering makes a duplicate/stale result harmless.
- run.ultimateRest=!run.visit.ultimateBlocked&&(run.visit.ultimateUsed||checkpoint.duel.ultimate_used);
- run.wounds=Math.min(140,run.wounds+(run.visit.hp-d.hp));
- clearVisit();run.gold+=30;
- if(s.kind!=="boss"&&run.cards.length<3)run.pendingCard=run.path.at(-1);
- let awardedBoss=null;
- if(s.kind==="boss"){
-  const id=s.queen?"eclipse":"crown";
-  if(!run.bossLoot.includes(id)){run.bossLoot.push(id);awardedBoss=id;}
- }
- if(s.kind==="boss"&&run.campaign===2&&run.path.at(-1)==="rot-king"){
-  run.wounds=Math.max(0,run.wounds-30);if(save())removeCombatCheckpoint(token);reward("Король гнили повержен · "+(awardedBoss?"Корона гнили":"Корона гнили уже в инвентаре")+" · +30 монет · перевязка до 30 HP. Открыта Цитадель пепла!","",true,awardedBoss);return;
- }
- if(s.kind==="boss"){run.outcome="won";run.best=Math.max(run.best,run.cycle);if(save())removeCombatCheckpoint(token);finish(awardedBoss?"rare":"victory");focus();return;}
- if(s.mini){
-  const freshRelic=grant(s.mini),freshSecondary=grant(s.reward);
-  if(s.kind==="elite")run.wounds=Math.max(0,run.wounds-25);
-  if(save())removeCombatCheckpoint(token);
-  selectedSlot="talisman";
-  const salvageText=[!freshRelic?gearList[s.mini].name+" → +"+artifactMeta[s.mini].dust+" оскол.":null,!freshSecondary&&isOwn(gearList,s.reward)?gearList[s.reward].name+" → +"+artifactMeta[s.reward].dust+" оскол.":null].filter(Boolean).join("; ");
-  reward((freshRelic?"Реликвия: "+gearList[s.mini].name:"Дубликат реликвии разобран")+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":""),salvageText?("Разбор дубликатов: "+salvageText+". "):"",freshRelic,freshRelic?s.mini:null,freshSecondary?s.reward:null);
-  return;
- }
- if(s.kind==="elite"){run.wounds=Math.max(0,run.wounds-25);if(save())removeCombatCheckpoint(token);reward("Элитный страж повержен · +30 монет · перевязка до 25 HP");return;}
- const newItem=grant(s.reward);if(save())removeCombatCheckpoint(token);
- reward(newItem?gearList[s.reward].name+" · +30 монет":"+30 монет",newItem?"":"Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",newItem,newItem?s.reward:null);
+ commitCombatPlan(normalCombatPlan("win",d.hp,checkpoint.duel.ultimate_used));
 });
 map();
 if(loadingRecovery)notice("Загрузка арены прервана. Можно выбрать тот же узел, прогресс сохранён.");

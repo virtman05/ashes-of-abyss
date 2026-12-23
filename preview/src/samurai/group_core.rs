@@ -568,6 +568,56 @@ impl ScaledGroupEntry {
     }
 }
 
+/// New envelope family for an eventual ordinary campaign visit. The nested
+/// physical state retains its V4/V6 codec, and never enables a legacy packet
+/// as a campaign packet. No route parser or storage/reward authority lives here.
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+const CONFIGURED_CAMPAIGN_VERSION: u8 = 7;
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfiguredCampaignPacket {
+    kind: String,
+    version: u8,
+    visit: String,
+    lease: String,
+    state: GroupTraining,
+}
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+fn valid_campaign_token(token: &str) -> bool {
+    token.len() == 32
+        && token
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// This summary comes only from a successfully decoded, complete V7 packet.
+/// A parent adapter must attach its original validated frozen descriptor
+/// (including route/path/order), not reconstruct it from this physical state.
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConfiguredCampaignSummary {
+    pub kind: &'static str,
+    pub version: u8,
+    pub visit: String,
+    pub lease: String,
+    pub player_hp: u8,
+    pub ultimate_used: bool,
+    pub enemies: [ConfiguredCampaignEnemy; 2],
+}
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub(crate) struct ConfiguredCampaignEnemy {
+    pub id: u8,
+    pub kind: EnemyKind,
+    pub hp: u16,
+    pub pose: EnemyPose,
+}
+
 /// Internal ordinary-pair admission for a fully specified, already authorized
 /// normal loadout. This is not a request parser or campaign/renderer gate.
 /// Keep the initialized expected player private; every restore compares all
@@ -2054,6 +2104,85 @@ impl GroupTraining {
             [EnemyKind::Guard, EnemyKind::Sweeper],
             entry.cycle,
         )
+    }
+
+    /// New native/codec-only V7 boundary. The caller must independently own
+    /// the original frozen descriptor and lease. Snapshot fields never choose
+    /// the expected build. V4/V5/V6 DEV methods above stay byte-identical.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub(crate) fn encode_campaign_checkpoint_v7(
+        &self,
+        entry: &ConfiguredGroupEntry,
+        visit: &str,
+        lease: &str,
+    ) -> Option<String> {
+        if !valid_campaign_token(visit) || !valid_campaign_token(lease) {
+            return None;
+        }
+        let mut state = self.clone();
+        state.player = state.player.checkpoint_copy();
+        if !state.validates_snapshot_cycle(
+            &entry.expected,
+            [EnemyKind::Guard, EnemyKind::Sweeper],
+            entry.cycle,
+        ) {
+            return None;
+        }
+        let raw = serde_json::to_string(&ConfiguredCampaignPacket {
+            kind: "ordinary-group".into(),
+            version: CONFIGURED_CAMPAIGN_VERSION,
+            visit: visit.into(),
+            lease: lease.into(),
+            state,
+        })
+        .ok()?;
+        (raw.len() <= 65536).then_some(raw)
+    }
+
+    /// Requires trusted persisted packet lease, not an incoming query lease.
+    /// A future owner may rotate the lease only after this decode and under
+    /// serialized parent ownership; there is no automatic lease migration.
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub(crate) fn decode_campaign_checkpoint_v7(
+        raw: &str,
+        entry: &ConfiguredGroupEntry,
+        visit: &str,
+        lease: &str,
+    ) -> Option<(Self, ConfiguredCampaignSummary)> {
+        if raw.len() > 65536 || !valid_campaign_token(visit) || !valid_campaign_token(lease) {
+            return None;
+        }
+        let packet: ConfiguredCampaignPacket = serde_json::from_str(raw).ok()?;
+        if packet.kind != "ordinary-group"
+            || packet.version != CONFIGURED_CAMPAIGN_VERSION
+            || packet.visit != visit
+            || packet.lease != lease
+            || !packet.state.validates_snapshot_cycle(
+                &entry.expected,
+                [EnemyKind::Guard, EnemyKind::Sweeper],
+                entry.cycle,
+            )
+        {
+            return None;
+        }
+        let mut state = packet.state;
+        state.player = state.player.checkpoint_copy();
+        let enemy = |i: usize| ConfiguredCampaignEnemy {
+            id: i as u8,
+            kind: state.enemies[i].kind,
+            hp: state.enemies[i].hp,
+            pose: state.enemies[i].pose,
+        };
+        let summary = ConfiguredCampaignSummary {
+            kind: "ordinary-group",
+            version: CONFIGURED_CAMPAIGN_VERSION,
+            visit: packet.visit,
+            lease: packet.lease,
+            player_hp: state.player.player_hp,
+            ultimate_used: state.player.ultimate_used,
+            enemies: [enemy(0), enemy(1)],
+        };
+        Some((state, summary))
     }
 
     /// Expected rune belongs to trusted configuration, not the snapshot.
@@ -5746,6 +5875,8 @@ mod tests {
     #[cfg(feature = "checkpoint-codec")]
     #[test]
     fn configured_entry_checkpoint_exact_frozen_loadout_cycle_and_f_availability() {
+        const VISIT: &str = "0123456789abcdef0123456789abcdef";
+        const LEASE: &str = "fedcba9876543210fedcba9876543210";
         for class in [
             FighterClass::Samurai,
             FighterClass::Barbarian,
@@ -5762,14 +5893,30 @@ mod tests {
                 serde_json::to_string(&normal).unwrap()
             );
             let initial = g.encode_configured_checkpoint(&entry).unwrap();
+            let campaign = g
+                .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+                .unwrap();
+            let (_, summary) =
+                GroupTraining::decode_campaign_checkpoint_v7(&campaign, &entry, VISIT, LEASE)
+                    .unwrap();
+            assert_eq!(summary.player_hp, 71);
+            assert!(!summary.ultimate_used);
             assert!(GroupTraining::decode_configured_checkpoint(&initial, &entry).is_some());
             assert!(GroupTraining::decode_dev_checkpoint(&initial, class, false).is_none());
             // Every immutable field and original F entitlement must match the
             // trusted external descriptor, not the snapshot's claimed values.
             let other = ConfiguredGroupEntry::new(rich_normal_loadout(class, false), 3).unwrap();
             assert!(GroupTraining::decode_configured_checkpoint(&initial, &other).is_none());
+            assert!(
+                GroupTraining::decode_campaign_checkpoint_v7(&campaign, &other, VISIT, LEASE)
+                    .is_none()
+            );
             let other = ConfiguredGroupEntry::new(rich_normal_loadout(class, true), 2).unwrap();
             assert!(GroupTraining::decode_configured_checkpoint(&initial, &other).is_none());
+            assert!(
+                GroupTraining::decode_campaign_checkpoint_v7(&campaign, &other, VISIT, LEASE)
+                    .is_none()
+            );
             for i in 0..12 {
                 let mut l = rich_normal_loadout(class, true);
                 match i {
@@ -5791,6 +5938,10 @@ mod tests {
                     GroupTraining::decode_configured_checkpoint(&initial, &wrong).is_none(),
                     "{class:?} changed field {i}"
                 );
+                assert!(GroupTraining::decode_campaign_checkpoint_v7(
+                    &campaign, &wrong, VISIT, LEASE
+                )
+                .is_none());
             }
             // Real F with this exact build, restore after first pulse, then
             // every frame/remaining pulse and actual damage must match.
@@ -5805,7 +5956,16 @@ mod tests {
             let first = first_armored_f_pulse(&mut g);
             assert_eq!(first.ultimate_pulses, 1);
             let raw = g.encode_configured_checkpoint(&entry).unwrap();
-            let mut restored = GroupTraining::decode_configured_checkpoint(&raw, &entry).unwrap();
+            let campaign = g
+                .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+                .unwrap();
+            let (mut restored, summary) =
+                GroupTraining::decode_campaign_checkpoint_v7(&campaign, &entry, VISIT, LEASE)
+                    .unwrap();
+            assert_eq!(summary.player_hp, g.player.player_hp);
+            assert!(summary.ultimate_used);
+            assert_eq!(summary.enemies.map(|e| e.hp), g.enemies.map(|e| e.hp));
+            assert_eq!(restored.encode_configured_checkpoint(&entry).unwrap(), raw);
             assert!(!restored.activate_test_ultimate());
             let mut seen = 1;
             for _ in 0..45 {
@@ -5819,6 +5979,20 @@ mod tests {
                     g.encode_configured_checkpoint(&entry).unwrap(),
                     restored.encode_configured_checkpoint(&entry).unwrap()
                 );
+                let packet = restored
+                    .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+                    .unwrap();
+                let (decoded, summary) =
+                    GroupTraining::decode_campaign_checkpoint_v7(&packet, &entry, VISIT, LEASE)
+                        .unwrap();
+                assert!(summary.ultimate_used);
+                assert_eq!(summary.enemies.map(|e| e.hp), g.enemies.map(|e| e.hp));
+                assert_eq!(
+                    g.encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+                        .unwrap(),
+                    packet
+                );
+                restored = decoded;
                 if g.won() || g.player.player.free() {
                     break;
                 }

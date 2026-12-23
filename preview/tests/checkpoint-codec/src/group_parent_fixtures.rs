@@ -3,8 +3,11 @@
 // validator. Otherwise runs the same native contact assertions without I/O.
 use crate::duel::{
     clamp_arena,
-    group_core::{EnemyPose, GroupTraining, ScaledGroupEntry, StandardGroupEntry},
-    FighterClass, Keys,
+    group_core::{
+        ConfiguredGroupEntry, EnemyKind, EnemyPose, GroupTraining, ScaledGroupEntry,
+        StandardGroupEntry,
+    },
+    FighterClass, Keys, PlayerLoadout, Weapon,
 };
 use std::path::PathBuf;
 
@@ -478,4 +481,226 @@ fn fixed_entry_fixtures(ng2: bool) {
         assert!(g.lost() && g.enemies().iter().all(|e| e.alive()));
         dump_profile("loss", &g);
     }
+}
+
+#[test]
+fn configured_v7_real_contacts_terminal_and_lease_are_not_legacy() {
+    const VISIT: &str = "0123456789abcdef0123456789abcdef";
+    const LEASE: &str = "fedcba9876543210fedcba9876543210";
+    const NEXT: &str = "abcdef0123456789abcdef0123456789";
+    let class = FighterClass::Archer;
+    let mut loadout = PlayerLoadout::standard(class, 71);
+    loadout.weapon = Weapon::Longbow;
+    let entry = ConfiguredGroupEntry::new(loadout, 2).unwrap();
+    let mut g = GroupTraining::from_configured_entry(&entry);
+    let initial = g
+        .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+        .unwrap();
+    let (_, summary) =
+        GroupTraining::decode_campaign_checkpoint_v7(&initial, &entry, VISIT, LEASE).unwrap();
+    assert_eq!(
+        (summary.version, summary.player_hp, summary.ultimate_used),
+        (7, 71, false)
+    );
+    assert_eq!(
+        summary.enemies.map(|e| (e.id, e.kind, e.hp, e.pose)),
+        [
+            (0, EnemyKind::Guard, 120, EnemyPose::Approach),
+            (1, EnemyKind::Sweeper, 136, EnemyPose::Approach)
+        ]
+    );
+    let legacy = g.encode_configured_checkpoint(&entry).unwrap();
+    assert!(GroupTraining::decode_campaign_checkpoint_v7(&legacy, &entry, VISIT, LEASE).is_none());
+    assert!(GroupTraining::decode_configured_checkpoint(&initial, &entry).is_none());
+    assert!(GroupTraining::decode_campaign_checkpoint_v7(&initial, &entry, VISIT, NEXT).is_none());
+    assert!(GroupTraining::decode_campaign_checkpoint_v7(&initial, &entry, NEXT, LEASE).is_none());
+    assert!(g
+        .encode_campaign_checkpoint_v7(&entry, "bad", LEASE)
+        .is_none());
+    let wrong = ConfiguredGroupEntry::new(PlayerLoadout::standard(class, 71), 2).unwrap();
+    assert!(GroupTraining::decode_campaign_checkpoint_v7(&initial, &wrong, VISIT, LEASE).is_none());
+    let v: serde_json::Value = serde_json::from_str(&initial).unwrap();
+    for version in [1, 4, 5, 6, 8] {
+        let mut b = v.clone();
+        b["version"] = version.into();
+        assert!(
+            GroupTraining::decode_campaign_checkpoint_v7(&b.to_string(), &entry, VISIT, LEASE)
+                .is_none()
+        );
+    }
+    for (field, val) in [
+        ("kind", serde_json::json!("group-training")),
+        ("other", serde_json::json!(true)),
+        ("visit", serde_json::json!(NEXT)),
+        ("lease", serde_json::json!(NEXT)),
+    ] {
+        let mut b = v.clone();
+        b[field] = val;
+        assert!(
+            GroupTraining::decode_campaign_checkpoint_v7(&b.to_string(), &entry, VISIT, LEASE)
+                .is_none()
+        );
+    }
+    for (field, val) in [
+        ("target_hp", serde_json::json!(0)),
+        ("player_hp", serde_json::json!(72)),
+        ("ultimate_used", serde_json::json!(true)),
+    ] {
+        let mut b = v.clone();
+        b["state"]["player"][field] = val;
+        assert!(
+            GroupTraining::decode_campaign_checkpoint_v7(&b.to_string(), &entry, VISIT, LEASE)
+                .is_none()
+        );
+    }
+    let mut b = v.clone();
+    b["state"]["enemies"].as_array_mut().unwrap().swap(0, 1);
+    assert!(
+        GroupTraining::decode_campaign_checkpoint_v7(&b.to_string(), &entry, VISIT, LEASE)
+            .is_none()
+    );
+    let mut b = v.clone();
+    b["state"]["enemies"][0]["hp"] = 121.into();
+    assert!(
+        GroupTraining::decode_campaign_checkpoint_v7(&b.to_string(), &entry, VISIT, LEASE)
+            .is_none()
+    );
+
+    // Real Longbow inputs, movement and planar native socket fixture. Save
+    // mid-flight and continue the actual one authoritative combat state.
+    let mut restored_once = false;
+    let mut one = false;
+    let mut total = 0u32;
+    for _ in 0..30000 {
+        let p = g.player().player_location;
+        let nearest = g
+            .enemies()
+            .iter()
+            .filter(|e| e.alive())
+            .min_by(|a, b| length(sub(a.position, p)).total_cmp(&length(sub(b.position, p))))
+            .copied();
+        let Some(e) = nearest else {
+            break;
+        };
+        let d = length(sub(e.position, p));
+        let aim = unit(sub(e.position, p));
+        let outward = mul(aim, -1.);
+        let retreat = add(p, mul(outward, 0.5));
+        let clamped = clamp_arena(retreat[0], retreat[1]);
+        let walk = if d < 4.2 {
+            if length(sub(clamped, p)) < 0.24 {
+                [aim[1], -aim[0]]
+            } else {
+                outward
+            }
+        } else if d > 5.0 {
+            aim
+        } else {
+            [0., 0.]
+        };
+        let danger = g.active().is_some_and(|i| {
+            let t = g.enemies()[i];
+            t.pose == EnemyPose::Windup
+                && t.elapsed >= t.kind.warning() - 0.20
+                && t.kind.hits(t.position, t.heading, p)
+        });
+        let dodge = danger && g.player().dodge_left <= 0. && g.player().player.can_dodge();
+        let free = g.player().player.free();
+        let keys = Keys {
+            light: !dodge,
+            dash: !dodge && free && g.player().dash_left <= 0.,
+            heavy: !dodge && free && g.player().heavy_left <= 0. && g.player().dash_left > 0.,
+            dodge,
+            ..Default::default()
+        };
+        g.locomotion(walk != [0., 0.]);
+        g.begin_input(keys, if dodge { outward } else { aim });
+        let p = g.controller_position(walk, 0.05);
+        let ev = g.resolve_after_move_with_socket(0.05, p, Some((p, 1.2)));
+        total += ev.hits.iter().map(|x| *x as u32).sum::<u32>();
+        if !restored_once && !g.flights().is_empty() {
+            let raw = g
+                .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+                .unwrap();
+            let (restored, summary) =
+                GroupTraining::decode_campaign_checkpoint_v7(&raw, &entry, VISIT, LEASE).unwrap();
+            assert!(summary.enemies.iter().all(|e| e.hp > 0));
+            assert_eq!(
+                restored
+                    .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+                    .unwrap(),
+                raw
+            );
+            g = restored;
+            restored_once = true;
+        }
+        if !one && g.enemies().iter().filter(|e| !e.alive()).count() == 1 {
+            let raw = g
+                .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+                .unwrap();
+            let (_, summary) =
+                GroupTraining::decode_campaign_checkpoint_v7(&raw, &entry, VISIT, LEASE).unwrap();
+            assert_eq!(
+                summary
+                    .enemies
+                    .iter()
+                    .filter(|e| e.pose == EnemyPose::Down && e.hp == 0)
+                    .count(),
+                1
+            );
+            assert!(summary.player_hp > 0);
+            one = true;
+        }
+        if g.won() || g.lost() {
+            break;
+        }
+    }
+
+    assert!(restored_once && one && g.won() && !g.lost());
+    assert_eq!(total, 256);
+    let raw = g
+        .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+        .unwrap();
+    let (restored, summary) =
+        GroupTraining::decode_campaign_checkpoint_v7(&raw, &entry, VISIT, LEASE).unwrap();
+    assert_eq!(summary.player_hp, g.player().player_hp);
+    assert!(summary.player_hp > 0 && !summary.ultimate_used);
+    assert_eq!(
+        summary.enemies.map(|e| (e.id, e.kind, e.hp, e.pose)),
+        [
+            (0, EnemyKind::Guard, 0, EnemyPose::Down),
+            (1, EnemyKind::Sweeper, 0, EnemyPose::Down)
+        ]
+    );
+    assert_eq!(
+        restored
+            .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+            .unwrap(),
+        raw
+    );
+    // Explicit owner-controlled re-encoding only, old lease never accepted by new lease.
+    let rotated = restored
+        .encode_campaign_checkpoint_v7(&entry, VISIT, NEXT)
+        .unwrap();
+    assert!(GroupTraining::decode_campaign_checkpoint_v7(&rotated, &entry, VISIT, LEASE).is_none());
+    assert!(GroupTraining::decode_campaign_checkpoint_v7(&rotated, &entry, VISIT, NEXT).is_some());
+    let mut loss = GroupTraining::from_configured_entry(&entry);
+    for _ in 0..6000 {
+        let p = loss.player().player_location;
+        loss.step(0.05, Keys::default(), p, [0., -1.]);
+        if loss.lost() {
+            break;
+        }
+    }
+    assert!(loss.lost() && !loss.won());
+    let raw = loss
+        .encode_campaign_checkpoint_v7(&entry, VISIT, LEASE)
+        .unwrap();
+    let (_, summary) =
+        GroupTraining::decode_campaign_checkpoint_v7(&raw, &entry, VISIT, LEASE).unwrap();
+    assert_eq!(summary.player_hp, 0);
+    assert!(summary
+        .enemies
+        .iter()
+        .all(|e| e.hp > 0 && e.pose != EnemyPose::Down));
 }

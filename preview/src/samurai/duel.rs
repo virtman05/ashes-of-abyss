@@ -14953,8 +14953,8 @@ mod snare_star_tests {
         // Ash Eater commits its visible seal. Q interrupts the real cast;
         // the confirmed linked hit creates the mark used by the final E.
         d.target = Action::new(Move::Cast);
-        d.target.elapsed = 0.20;
-        d.tick(0.10, 4.0, 1.0); // finish X's link window; keep Ash's seal live
+        d.target.elapsed = 0.05;
+        d.tick(0.10, 4.0, 1.0); // finish X's link window; Q still lands inside the tell
         d.input(Keys { dash: true, ..Default::default() });
         assert_eq!(d.player.pose, Move::Shoot(Shot::Pierce));
         assert!(d.player.linked);

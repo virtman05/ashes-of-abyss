@@ -724,7 +724,23 @@ fn update_duel(
         rotate(&mut player, heading);
     }
     if arena.duel.player.pose == Move::Heavy && before_action != Move::Heavy {
-        if arena.duel.heavy_targets_area() {
+        if arena.duel.snare_star() {
+            let [x, z] = arena.duel.snare_star_center(
+                [player.translation.x, player.translation.z],
+                [target.translation.x, target.translation.z],
+            );
+            arena.player_cast_center = Vec3::new(x, target.translation.y, z);
+            // A deliberate ground cast faces the paid anchor, not movement
+            // input. The anchor stays frozen throughout the windup.
+            let heading = (arena.player_cast_center - player.translation)
+                .with_y(0.0)
+                .normalize_or_zero();
+            if heading != Vec3::ZERO {
+                arena.facing = heading;
+                arena.direction = heading;
+                rotate(&mut player, heading);
+            }
+        } else if arena.duel.heavy_targets_area() {
             arena.player_cast_center = target.translation;
         } else if magician {
             // Void Nova is player-centered, not the old target-locked spell.
@@ -1210,6 +1226,7 @@ fn update_duel(
             );
         }
         web::duel_sound(match arena.duel.class {
+            FighterClass::Archer if arena.duel.snare_star() => "spell-impact",
             FighterClass::Mage => "spell-impact",
             FighterClass::Barbarian => "ground-impact",
             _ => "blade-contact",
@@ -1419,6 +1436,7 @@ fn update_duel(
                 "dash"
             }),
             Move::Heavy => web::duel_sound(match arena.duel.class {
+                FighterClass::Archer if arena.duel.snare_star() => "magic",
                 FighterClass::Mage => "magic",
                 FighterClass::Barbarian => "axe-sweep",
                 _ => "sweep",

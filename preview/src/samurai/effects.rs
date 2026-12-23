@@ -173,6 +173,7 @@ pub(super) fn setup(
         super::duel::Technique::ForwardFracture => {
             Some(meshes.add(sector_fracture_mesh(arena.duel.heavy_arc())))
         }
+        super::duel::Technique::SnareStar => Some(meshes.add(snare_star_mesh(false))),
         _ => None,
     };
     let q_sector = match arena.duel.q_skill {
@@ -656,6 +657,45 @@ pub(super) fn sector_outline_mesh(dot: f32, width: f32, rays: bool) -> Mesh {
     strokes_mesh(sector_outline_vertices(dot, width, rays))
 }
 
+// A true circular boundary plus an inset engraved star. No opaque
+// disk: hostile markers remain visible through the player's ground spell.
+// The contact variant omits the perimeter and illuminates only the star.
+fn snare_star_vertices(warning: bool) -> Vec<[f32; 3]> {
+    let polar = |r: f32, a: f32| [r * a.sin(), 0., r * a.cos()];
+    let mut out = Vec::new();
+    if warning {
+        for i in 0..36 {
+            let a = std::f32::consts::TAU * i as f32 / 36.;
+            let b = std::f32::consts::TAU * (i + 1) as f32 / 36.;
+            let p = polar(1., a);
+            let q = polar(1., b);
+            let r = polar(0.964, b);
+            let s = polar(0.964, a);
+            out.extend([p, q, r, p, r, s]);
+        }
+    }
+    for i in 0..10 {
+        let a = std::f32::consts::TAU * i as f32 / 10.;
+        let b = std::f32::consts::TAU * (i + 1) as f32 / 10.;
+        let inner = 0.34;
+        let outer = 0.82;
+        let p = polar(if i % 2 == 0 { outer } else { inner }, a);
+        let q = polar(if i % 2 == 0 { inner } else { outer }, b);
+        // Same stroke formula, entirely inset within radius one.
+        stroke(
+            &mut out,
+            Vec2::new(p[0], p[2]),
+            Vec2::new(q[0], q[2]),
+            if warning { 0.027 } else { 0.073 },
+        );
+    }
+    out
+}
+
+pub(super) fn snare_star_mesh(warning: bool) -> Mesh {
+    strokes_mesh(snare_star_vertices(warning))
+}
+
 fn sector_fracture_mesh(dot: f32) -> Mesh {
     let half = dot.acos();
     let mut vertices = Vec::new();
@@ -1079,7 +1119,7 @@ pub(super) fn alternate_q_contact(
     }
 }
 
-/// Contact effect for the three alternate E skills. Return false for all
+/// Contact effect for the alternate E skills. Return false for all
 /// existing/default techniques so old effects are completely untouched.
 pub(super) fn alternate_heavy_contact(
     commands: &mut Commands,
@@ -1091,7 +1131,7 @@ pub(super) fn alternate_heavy_contact(
     radius: f32,
     rich: bool,
 ) -> bool {
-    use super::duel::Technique::{ForwardFracture, LunarCleave, VoidNova};
+    use super::duel::Technique::{ForwardFracture, LunarCleave, SnareStar, VoidNova};
     let yaw = facing.x.atan2(facing.z);
     let floor = center.with_y(0.065);
     match technique {
@@ -1158,6 +1198,49 @@ pub(super) fn alternate_heavy_contact(
                 ));
             }
         }
+        SnareStar => {
+            // The one actual Heavy contact activates the locked glyph, even
+            // for a whiff. No target tracking, arrow Flight, delayed extra
+            // damage, or second cosmetic explosion.
+            if let Some(mesh) = &effects.skill_sector {
+                pulse(
+                    commands,
+                    "Snare star actual locked contact",
+                    mesh.clone(),
+                    effects.skill_tints[2].clone(),
+                    floor + Vec3::Y * 0.04,
+                    Quat::IDENTITY,
+                    Vec3::new(radius * 0.54, 1., radius * 0.54),
+                    Vec3::new(radius, 1., radius),
+                    0.34,
+                    0.,
+                    0.,
+                );
+            }
+            // Short upright glints confined to the actual locked disk.
+            let n = if rich { 5 } else { 3 };
+            for i in 0..n {
+                let a = std::f32::consts::TAU * i as f32 / n as f32;
+                let dir = Vec3::new(a.sin(), 0., a.cos());
+                pulse(
+                    commands,
+                    "Snare star rising glint",
+                    effects.spark_mesh.clone(),
+                    if i % 2 == 0 {
+                        effects.gold.clone()
+                    } else {
+                        effects.skill_tints[2].clone()
+                    },
+                    floor + dir * radius * 0.46 + Vec3::Y * 0.15,
+                    Quat::from_rotation_y(a),
+                    Vec3::new(0.065, 0.10, 0.065),
+                    Vec3::new(0.045, 0.64, 0.045),
+                    0.28,
+                    0.,
+                    1.0,
+                );
+            }
+        }
         VoidNova => {
             // Player-centered dephasing violet/cyan pulse. Neither ring
             // exceeds the actual radial reach, and no opaque disc obscures
@@ -1211,6 +1294,18 @@ pub(super) fn alternate_heavy_contact(
 #[cfg(test)]
 mod alternate_e_sector_tests {
     use super::*;
+    #[test]
+    fn snare_star_warning_is_exact_disk_and_impact_is_inset() {
+        let warning = snare_star_vertices(true);
+        let impact = snare_star_vertices(false);
+        assert_eq!(warning.len(), 276);
+        assert_eq!(impact.len(), 60);
+        let r = |p: &[f32; 3]| p[0] * p[0] + p[2] * p[2];
+        assert!(warning.iter().any(|p| r(p) > 0.999));
+        assert!(warning.iter().all(|p| r(p) <= 1.0001 && p[1] == 0.));
+        assert!(impact.iter().all(|p| r(p) < 0.80 && p[1] == 0.));
+    }
+
     #[test]
     fn exact_sector_outline_is_inside_real_contact_geometry() {
         for dot in [0.82_f32, 0.65, 0.25] {

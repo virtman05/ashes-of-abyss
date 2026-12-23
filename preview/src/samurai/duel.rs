@@ -778,6 +778,7 @@ pub enum Technique {
     LunarCleave,
     ForwardFracture,
     VoidNova,
+    SnareStar,
 }
 
 /// Independent active Q choice. The alternate magical strikes reuse the
@@ -862,6 +863,7 @@ impl Technique {
             "lunar-cleave" => Self::LunarCleave,
             "forward-fracture" => Self::ForwardFracture,
             "void-nova" => Self::VoidNova,
+            "snare-star" => Self::SnareStar,
             _ => Self::None,
         }
     }
@@ -881,6 +883,7 @@ impl Technique {
             Self::LunarCleave => "Лунная дуга",
             Self::ForwardFracture => "Разлом земли",
             Self::VoidNova => "Пульс пустоты",
+            Self::SnareStar => "Ловчая звезда",
         }
     }
 }
@@ -2627,7 +2630,7 @@ impl Duel {
             )
             | (
                 FighterClass::Samurai | FighterClass::Barbarian | FighterClass::Mage,
-                Technique::EagleEye | Technique::ArrowChain,
+                Technique::EagleEye | Technique::ArrowChain | Technique::SnareStar,
             )
             | (
                 FighterClass::Samurai | FighterClass::Barbarian | FighterClass::Archer,
@@ -3097,7 +3100,29 @@ impl Duel {
     }
 
     pub fn heavy_targets_area(&self) -> bool {
-        self.class == FighterClass::Mage && self.technique != Technique::VoidNova
+        (self.class == FighterClass::Mage && self.technique != Technique::VoidNova)
+            || self.snare_star()
+    }
+
+    pub fn snare_star(&self) -> bool {
+        self.class == FighterClass::Archer && self.technique == Technique::SnareStar
+    }
+
+    /// Maximum distance from caster to the committed ground center.
+    pub fn snare_star_range(&self) -> f32 {
+        self.shot_range()
+    }
+
+    /// Use the same planar anchor for the actual renderer and diagnostic.
+    pub fn snare_star_center(&self, caster: [f32; 2], target: [f32; 2]) -> [f32; 2] {
+        let delta = [target[0] - caster[0], target[1] - caster[1]];
+        let distance = delta[0].hypot(delta[1]);
+        let scale = if distance > self.snare_star_range() {
+            self.snare_star_range() / distance
+        } else {
+            1.0
+        };
+        [caster[0] + delta[0] * scale, caster[1] + delta[1] * scale]
     }
 
     pub fn heavy_radius(&self) -> f32 {
@@ -3111,6 +3136,7 @@ impl Duel {
 
     fn heavy_radius_at(&self, combo_left: f32) -> f32 {
         let radius = match self.weapon {
+            _ if self.snare_star() => 1.65,
             Weapon::Storm => 3.8,
             Weapon::Axe => 3.5,
             Weapon::Maul => 4.1,
@@ -3156,6 +3182,7 @@ impl Duel {
             Technique::LunarCleave => base + 8,
             Technique::ForwardFracture => base + 5,
             Technique::VoidNova => base.saturating_sub(4),
+            Technique::SnareStar => 32,
             _ => base,
         }
     }
@@ -3548,6 +3575,7 @@ impl Duel {
                 Cue::Arrow(Shot::Pierce, _) if context.guard_or_cast => 65,
                 Cue::Arrow(Shot::Pierce, _) => 45,
                 Cue::Arrow(Shot::Volley, _) => 42,
+                Cue::Heavy(_) if self.snare_star() => 42,
                 _ => self.boss_armor_percent(),
             }
         } else {
@@ -3815,7 +3843,9 @@ impl Duel {
             return 0;
         }
         // A genuine well-timed backstep earns a single enhanced volley, not a buff on C press.
-        if matches!(cue, Cue::Arrow(Shot::Volley, _)) && self.bastion_counter_left > 0.0 {
+        let snare = self.snare_star() && matches!(cue, Cue::Heavy(_));
+        if (matches!(cue, Cue::Arrow(Shot::Volley, _)) || snare) && self.bastion_counter_left > 0.0
+        {
             self.bastion_counter_left = 0.0;
             return 22;
         }
@@ -3834,8 +3864,10 @@ impl Duel {
                 marks.archer_left = 4.0;
                 bonus
             }
-            Cue::Arrow(Shot::Volley, _)
-                if marks.archer_left > 0.0 && (linked || self.talents.has(1)) =>
+            Cue::Arrow(Shot::Volley, _) | Cue::Heavy(_)
+                if (matches!(cue, Cue::Arrow(Shot::Volley, _)) || snare)
+                    && marks.archer_left > 0.0
+                    && (linked || self.talents.has(1)) =>
             {
                 marks.archer_left = 0.0;
                 if self.talents.has(1) {
@@ -4394,8 +4426,17 @@ impl Duel {
         }
         if self.class == FighterClass::Archer {
             if keys.heavy && self.heavy_left <= 0.0 {
-                self.begin_action(Move::Shoot(Shot::Volley), linked);
+                let snare = self.snare_star();
+                self.begin_action(
+                    if snare {
+                        Move::Heavy
+                    } else {
+                        Move::Shoot(Shot::Volley)
+                    },
+                    linked,
+                );
                 let base = match self.weapon {
+                    _ if snare => 9.0,
                     Weapon::Crossbow => 10.0,
                     Weapon::ArcanePistol => 6.5,
                     _ => 8.0,
@@ -5171,7 +5212,13 @@ impl Duel {
                     let damage = damage
                         .saturating_add(self.boss_hit_bonus(cue))
                         .saturating_add(self.rune_hit(cue))
-                        .saturating_add(self.archer_combo_hit(cue, ranged_linked));
+                        .saturating_add(self.archer_combo_hit(
+                            cue,
+                            ranged_linked
+                                || self.snare_star()
+                                    && matches!(cue, Cue::Heavy(_))
+                                    && self.player.linked,
+                        ));
                     let damage = self.talent_critical(damage, cue);
                     let counter = self.class == FighterClass::Barbarian
                         && self.riposte_left > 0.0
@@ -10975,6 +11022,14 @@ impl Duel {
                 RangedCadence::Bow
             };
         action(self.player, true)
+            && (!self.snare_star() || self.player.pose != Move::Shoot(Shot::Volley))
+            && (self.player.pose != Move::Heavy
+                || self.class != FighterClass::Archer
+                || self.snare_star()
+                    && self.player.archery
+                    && self.player.contact_done == (self.player.elapsed >= HEAVY_CONTACT)
+                    && self.player.volley_waves == 0
+                    && self.player.arrow_fan == 0)
             && action(self.target, false)
             && self.target.ranged_cadence == RangedCadence::Bow
             && self.player.ranged_cadence == expected_cadence
@@ -14758,4 +14813,171 @@ fn queen_two_hud_uses_actual_landed_bits_and_only_phase_two() {
     d.boss_phase = 2;
     d.lost = true;
     assert_eq!(d.queen_orbit_step(), None);
+}
+
+#[cfg(test)]
+mod snare_star_tests {
+    use super::*;
+    fn archer(weapon: Weapon, gear: Gear) -> Duel {
+        let mut d = Duel::equipped(false, gear)
+            .with_class(FighterClass::Archer)
+            .with_technique(Technique::SnareStar)
+            .with_equipment(weapon, Armor::Ronin);
+        d.target_wait = 10.0;
+        d
+    }
+    fn begin(d: &mut Duel) {
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.player.pose, Move::Heavy);
+    }
+    #[test]
+    fn actual_ground_skill_all_kits_has_one_delayed_contact_and_range_limited_anchor() {
+        for (weapon, range) in [
+            (Weapon::Recurve, 7.0),
+            (Weapon::Longbow, 9.0),
+            (Weapon::Crossbow, 8.5),
+            (Weapon::ArcanePistol, 4.8),
+        ] {
+            let mut d = archer(weapon, Gear::Standard);
+            assert!(d.snare_star() && d.heavy_targets_area());
+            assert_eq!(d.snare_star_range(), range);
+            assert_eq!(d.snare_star_center([0., 0.], [0., 12.]), [0., range]);
+            assert_eq!(d.snare_star_center([1., 2.], [1., 2.]), [1., 2.]);
+            assert_eq!(d.heavy_radius(), 1.65);
+            begin(&mut d);
+            assert_eq!(d.heavy_left, 9.);
+            d.player_spell_distance = 1.64;
+            let hp = d.target_hp;
+            assert_eq!(d.tick(HEAVY_CONTACT - 0.02, range, -1.0), None);
+            assert_eq!(d.target_hp, hp);
+            assert!(d.released_shot.is_none());
+            assert_eq!(d.tick(0.03, range, -1.0), Some(Cue::Heavy(32)));
+            assert_eq!(d.target_hp, hp - 32);
+            assert!(d.released_shot.is_none());
+            assert_eq!(d.tick(0.1, range, -1.0), None);
+            assert_eq!(d.target_hp, hp - 32);
+            let mut miss = archer(weapon, Gear::Standard);
+            begin(&mut miss);
+            miss.player_spell_distance = 1.66;
+            assert_eq!(miss.tick(HEAVY_CONTACT + 0.01, 0.5, 1.0), Some(Cue::Miss));
+            assert!(miss.heavy_left > 8.);
+            let mut default = archer(weapon, Gear::Standard).with_technique(Technique::None);
+            default.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            assert_eq!(default.player.pose, Move::Shoot(Shot::Volley));
+        }
+    }
+    #[test]
+    fn actual_miss_does_not_spend_mirror_but_one_contact_does() {
+        let mut d = archer(Weapon::Recurve, Gear::Mirror);
+        d.relic_ready = true;
+        begin(&mut d);
+        assert!((d.heavy_radius() - 2.45).abs() < 0.001);
+        d.player_spell_distance = 2.44;
+        assert_eq!(d.tick(HEAVY_CONTACT + 0.01, 5., 1.), Some(Cue::Heavy(44)));
+        assert!(!d.relic_ready);
+        assert_eq!(d.heavy_radius(), 1.65);
+        let mut miss = archer(Weapon::Recurve, Gear::Mirror);
+        miss.relic_ready = true;
+        begin(&mut miss);
+        miss.player_spell_distance = 2.46;
+        assert_eq!(miss.tick(HEAVY_CONTACT + 0.01, 5., 1.), Some(Cue::Miss));
+        assert!(miss.relic_ready);
+        let mut ash = archer(Weapon::ArcanePistol, Gear::Ash);
+        begin(&mut ash);
+        assert_eq!(ash.heavy_left, 7.5);
+    }
+    #[test]
+    fn actual_linked_q_mark_is_consumed_on_ground_contact_not_miss() {
+        for hit in [true, false] {
+            let mut d = archer(Weapon::Recurve, Gear::Standard);
+            d.target_hp = 200;
+            d.input(Keys {
+                light: true,
+                ..Default::default()
+            });
+            let normal = d.player.shot_contact(Shot::Normal);
+            d.tick(normal + 0.01, 4., 1.);
+            assert_eq!(d.released_shot.take(), Some(Shot::Normal));
+            d.ranged_hit = Some((Shot::Normal, 1.));
+            d.tick(0.10, 4., 1.);
+            d.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            assert_eq!(d.player.pose, Move::Shoot(Shot::Pierce));
+            assert!(d.player.linked);
+            let q = d.player.shot_contact(Shot::Pierce);
+            d.tick(q + 0.01, 4., 1.);
+            assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+            d.ranged_hit = Some((Shot::Pierce, 1.));
+            d.ranged_linked = true;
+            d.tick(0.10, 4., 1.);
+            assert!(d.archer_mark_left > 0.);
+            d.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            assert_eq!(d.player.pose, Move::Heavy);
+            assert!(d.player.linked);
+            let anchor = d.snare_star_center([0., 0.], [0., 4.]);
+            let current: [f32; 2] = if hit { [1., 4.] } else { [1.8, 4.] };
+            d.player_spell_distance = (current[0] - anchor[0]).hypot(current[1] - anchor[1]);
+            let cue = d.tick(HEAVY_CONTACT + 0.01, 6., 1.);
+            assert_eq!(cue, Some(if hit { Cue::Heavy(50) } else { Cue::Miss }));
+            assert_eq!(d.archer_mark_left == 0., hit);
+        }
+    }
+    #[test]
+    fn invalid_classes_cannot_select_snare() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Mage,
+        ] {
+            assert_eq!(
+                Duel::new(false)
+                    .with_class(class)
+                    .with_technique(Technique::SnareStar)
+                    .technique,
+                Technique::None
+            );
+        }
+        assert_eq!(Technique::from_query("snare-star"), Technique::SnareStar);
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn committed_ground_contact_checkpoint_roundtrip_and_forged_contact_reject() {
+        let base = archer(Weapon::Crossbow, Gear::Standard);
+        let mut d = base.clone();
+        begin(&mut d);
+        d.tick(0.30, 5., 1.);
+        let raw = serde_json::to_string(&d.checkpoint_copy()).unwrap();
+        let mut restored: Duel = serde_json::from_str(&raw).unwrap();
+        assert!(restored.validates_checkpoint(&base));
+        d.player_spell_distance = 1.0;
+        restored.player_spell_distance = 1.0;
+        assert_eq!(d.tick(0.31, 5., 1.), restored.tick(0.31, 5., 1.));
+        assert_eq!(
+            serde_json::to_string(&d.checkpoint_copy()).unwrap(),
+            serde_json::to_string(&restored.checkpoint_copy()).unwrap()
+        );
+        let hp = restored.target_hp;
+        let mut resumed: Duel =
+            serde_json::from_str(&serde_json::to_string(&restored.checkpoint_copy()).unwrap())
+                .unwrap();
+        assert!(resumed.validates_checkpoint(&base));
+        resumed.player_spell_distance = 0.;
+        resumed.tick(0.10, 5., 1.);
+        assert_eq!(hp, resumed.target_hp);
+        let mut forged = restored;
+        forged.player.contact_done = false;
+        assert!(!forged.validates_checkpoint(&base));
+        assert!(!d.validates_checkpoint(&base.clone().with_technique(Technique::None)));
+    }
 }

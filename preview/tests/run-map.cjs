@@ -824,6 +824,31 @@ for(const [fighter,tech,range,damage,cooldown] of [["samurai","lunar-cleave",4.6
  buttons()[1].events.click();call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(new URL(baseSrc(ui),origin).searchParams.get("technique"),tech);
 }
 console.log("PASS: actual active E choice UI, replacement, save/reload, class-specific stats and arena URL");
+// Archer's ground E replaces only the passive slot, not the independent Q
+// or kit. Display every weapon's actual placement range (not projectile Q).
+{
+ const ui=setup();call(ui,"chooseClass","archer");call(ui,"setCampPane","talents");
+ call(ui,"chooseQSkill","moon-thread");call(ui,"chooseTechnique","eagle-eye");
+ const buttons=()=>ui.el["#active-skill-choice"].children.at(-1).children.map(c=>c.children.find(b=>b.dataset.skill));
+ assert.equal(buttons()[0].attributes["aria-pressed"],"true");
+ buttons()[1].events.click();assert.equal(state(ui).technique,"snare-star");assert.equal(state(ui).qSkill,"moon-thread");
+ assert.equal(state(ui).talents,0);assert.equal(state(reload(ui)).technique,"snare-star");
+ assert.equal(ui.value('newCycle(1,0,run).technique'),"snare-star");
+ assert.equal(ui.value('normalize({...run,fighter:"mage"}).technique'),null);
+ for(const [weapon,range,base] of [["recurve",7,"Веер стрел"],["longbow",9,"Веер стрел"],["crossbow",8.5,"Кристальный каскад"],["arcane-pistol",4.8,"Арканная россыпь"]]){
+  const r='{...run,weapon:'+JSON.stringify(weapon)+'}';
+  const stat=name=>ui.value("compareStats("+r+").find(x=>x[0]=== "+JSON.stringify(name)+")[1]");
+  assert.equal(stat("Базовый урон E"),32);assert.equal(stat("Базовый радиус E, м"),1.65);assert.equal(stat("Дальность закладки E, м"),range);assert.equal(stat("Откат E без сбросов, с"),9);
+  assert.equal(ui.value("baseEName("+r+")"),base);
+  assert.equal(ui.value("compareStats("+r+").some(x=>x[0].includes('2-й и 3-й залпы'))"),false);
+ }
+ buttons()[0].events.click();assert.equal(state(ui).technique,null);assert.equal(state(ui).qSkill,"moon-thread");
+ buttons()[1].events.click();call(ui,"setCampPane","route");open(ui,"north-gate");
+ const url=new URL(baseSrc(ui),origin);assert.equal(url.searchParams.get("technique"),"snare-star");assert.equal(url.searchParams.get("qSkill"),"moon-thread");
+ call(ui,"chooseTechnique","eagle-eye");assert.equal(state(ui).technique,"snare-star");
+}
+console.log("PASS: Archer locked-ground E choice all kits, no wave stats, passive replacement and independent Q, actual URL");
+
 
 // Independent Q selection composes with the E technique and carries through
 // normalization/NG+, but the normal default omits the optional field.

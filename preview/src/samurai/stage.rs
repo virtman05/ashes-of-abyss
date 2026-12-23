@@ -763,7 +763,10 @@ pub(super) fn setup(
     // Both warning and moving wave use the actual E sector if selected.
     // Allocate once, not every frame, and keep every enemy/default ring unchanged.
     let directed_e = arena.duel.heavy_arc() > -1.0;
-    let player_area_mesh = if directed_e {
+    let snare = arena.duel.snare_star();
+    let player_area_mesh = if snare {
+        meshes.add(super::effects::snare_star_mesh(true))
+    } else if directed_e {
         meshes.add(super::effects::sector_outline_mesh(
             arena.duel.heavy_arc(),
             0.035,
@@ -775,10 +778,12 @@ pub(super) fn setup(
     for enemy in [false, true] {
         let color = if enemy {
             Color::srgb(1.0, 0.21, 0.14)
+        } else if snare {
+            Color::srgb(0.52, 0.94, 0.81)
         } else {
             Color::srgb(1.0, 0.76, 0.25)
         };
-        let material = materials.add(if !enemy && directed_e {
+        let material = materials.add(if !enemy && (directed_e || snare) {
             StandardMaterial {
                 cull_mode: None,
                 ..ring_mat(color)
@@ -1193,6 +1198,7 @@ fn alternate_heavy_label(technique: super::duel::Technique) -> Option<&'static s
         Technique::LunarCleave => Some("Лунная дуга"),
         Technique::ForwardFracture => Some("Разлом земли"),
         Technique::VoidNova => Some("Пульс пустоты"),
+        Technique::SnareStar => Some("Ловчая звезда"),
         _ => None,
     }
 }
@@ -1910,6 +1916,7 @@ pub(super) fn update_view(
                 super::duel::Technique::LunarCleave
                     | super::duel::Technique::ForwardFracture
                     | super::duel::Technique::VoidNova
+                    | super::duel::Technique::SnareStar
             );
         // Alternate contact FX use the actual pre-consumption contact radius.
         // Hide the charge marker after contact rather than shrinking it when
@@ -1918,6 +1925,7 @@ pub(super) fn update_view(
             || duel.won
             || duel.lost
             || (alternate_e && t >= contact)
+            || (!ring.enemy && ring.wave && duel.snare_star())
             || (!ring.wave && t > contact + 0.10)
         {
             *visible = Visibility::Hidden;

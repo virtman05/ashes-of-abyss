@@ -1204,11 +1204,12 @@ fn repeated_q_clock_hits_every_authored_release() {
 // Retimed existing full-body authored actions. Contact fractions come
 // from tools/author_combat_clips.py and remain tied to the real 0.59s hit.
 fn alternate_heavy_clip(technique: super::duel::Technique) -> Option<(&'static str, f32)> {
-    use super::duel::Technique::{ForwardFracture, LunarCleave, VoidNova};
+    use super::duel::Technique::{ForwardFracture, LunarCleave, SnareStar, VoidNova};
     match technique {
         LunarCleave => Some(("ObsidianCleave", 0.63)),
         ForwardFracture => Some(("CoffinChop", 0.60)),
         VoidNova => Some(("QueenNova", 0.64)),
+        SnareStar => Some(("QueenSeal", 0.66)),
         _ => None,
     }
 }
@@ -1593,7 +1594,7 @@ pub(super) fn animate(
                     ("QueenNova", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.64)),
                     ("EaterRitual", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.66)),
                     ("QueenLunge" | "HunterPounce", _) => Some((LUNGE_CONTACT, 0.58)),
-                    ("ObsidianCleave" | "CoffinChop" | "QueenNova", Move::Heavy)
+                    ("ObsidianCleave" | "CoffinChop" | "QueenNova" | "QueenSeal", Move::Heavy)
                         if player_class.is_some() =>
                     {
                         alternate_heavy_clip(arena.duel.technique)
@@ -1938,6 +1939,7 @@ mod alternate_e_clip_tests {
             (Technique::LunarCleave, "ObsidianCleave", 0.63),
             (Technique::ForwardFracture, "CoffinChop", 0.60),
             (Technique::VoidNova, "QueenNova", 0.64),
+            (Technique::SnareStar, "QueenSeal", 0.66),
         ] {
             assert!(AUTHORED.contains(&expected));
             assert_eq!(

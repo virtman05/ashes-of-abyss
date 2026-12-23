@@ -50,7 +50,7 @@ for(const touch of [false,true]){
   assert.deepEqual([16,64,512].map(bit=>normal.all.find(n=>n.dataset.action===String(bit)).attrs['aria-label']),names);
   assert.deepEqual([16,64,512].map(bit=>forged.all.find(n=>n.dataset.action===String(bit)).attrs['aria-label']),['Стрела','Пробивная стрела','Веер стрел']);
  }
- for(const [fighter,technique,name,base] of [['samurai','lunar-cleave','Лунная дуга','Круговой взмах'],['barbarian','forward-fracture','Разлом земли','Раскол'],['mage','void-nova','Пульс пустоты','Буря пепла']]){
+ for(const [fighter,technique,name,base] of [['samurai','lunar-cleave','Лунная дуга','Круговой взмах'],['barbarian','forward-fracture','Разлом земли','Раскол'],['mage','void-nova','Пульс пустоты','Буря пепла'],['archer','snare-star','Ловчая звезда','Веер стрел']]){
   const normal=construct('?class='+fighter+'&technique='+technique,null,touch),forged=construct(v3+'&technique='+technique,fighter,touch);
   assert.equal(normal.all.find(n=>n.dataset.action==='512').attrs['aria-label'],name);
   assert.equal(forged.all.find(n=>n.dataset.action==='512').attrs['aria-label'],base);

@@ -747,7 +747,10 @@ impl ConfiguredGroupEntry {
             || matches!(loadout.weapon, Weapon::Crossbow | Weapon::ArcanePistol)
             || matches!(
                 loadout.technique,
-                Technique::LunarCleave | Technique::ForwardFracture | Technique::VoidNova
+                Technique::LunarCleave
+                    | Technique::ForwardFracture
+                    | Technique::VoidNova
+                    | Technique::SnareStar
             )
         {
             return Err(IncompatibleLoadout);
@@ -6112,6 +6115,12 @@ mod tests {
         assert_eq!(ConfiguredGroupEntry::new(l, 0).err(), Some(InvalidTalents));
         let mut l = make();
         l.technique = Technique::ArrowChain;
+        assert_eq!(
+            ConfiguredGroupEntry::new(l, 0).err(),
+            Some(IncompatibleLoadout)
+        );
+        let mut l = PlayerLoadout::standard(FighterClass::Archer, 71);
+        l.technique = Technique::SnareStar;
         assert_eq!(
             ConfiguredGroupEntry::new(l, 0).err(),
             Some(IncompatibleLoadout)

@@ -68,6 +68,8 @@ for(const [fighter,qSkill] of [["mage","star-charges"],["archer","moon-thread"],
  const alternate={...k.run,qSkill};no(freezeGroupEntry(alternate,alternate.visit,k.route,author));no(validateGroupEntry(base,alternate,alternate.visit,k.route,author));
  no(Object.hasOwn(base.loadout,"qSkill"));
 }
+const snareCase=make("archer",0,10,{}),snareEntry=freezeGroupEntry(snareCase.run,snareCase.run.visit,snareCase.route,author);yes(snareEntry);
+const snareRun={...snareCase.run,technique:"snare-star"};no(freezeGroupEntry(snareRun,snareRun.visit,snareCase.route,author));no(validateGroupEntry(snareEntry,snareRun,snareRun.visit,snareCase.route,author));
 const illegalCard={...cardCase.run,cards:['edge','echo']};no(validateGroupEntry(cardEntry,illegalCard,illegalCard.visit,cardCase.route,author));
 const swappedCard={...cardCase.run,cards:['echo']};no(validateGroupEntry(cardEntry,swappedCard,swappedCard.visit,cardCase.route,author));
 const save=json(run); const frozen=json(entry);run.forge.weapon.longbow=3;run.cards.push('echo');equal(entry,frozen);no(validateGroupEntry(entry,run,run.visit,route,author));

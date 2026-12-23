@@ -9,7 +9,7 @@ const ids=['fighter','equipped','bossRelic','rune','technique','weapon','armor',
 // Actual map normalize/nextChoices/hp/maxHp/rankOf are the authority. Passing a
 // raw browser query or replacing them with a permissive validator is invalid.
 function project(run,visit,route,authority,initial,kind="ordinary-group"){
- if(!run||Object.hasOwn(run,"qSkill")||!visit||!route||!authority||route.kind!==kind||route.id!==visit.id||
+ if(!run||Object.hasOwn(run,"qSkill")||run.technique==="snare-star"||!visit||!route||!authority||route.kind!==kind||route.id!==visit.id||
     run.routeVersion!==(authority.groupRouteVersion===3?3:2)||!seed(run.routeSeed)||run.outcome!==null||!int(run.campaign,1,2)||!int(run.cycle,0,4)||
     !run.visit||!exact(visit,run.visit)||!token(visit.checkpointToken)||typeof run.ultimateRest!=='boolean'||typeof visit.started!=='boolean'||typeof visit.ultimateBlocked!=='boolean'||typeof visit.ultimateUsed!=='boolean')return null;
  if(authority.groupRouteVersion===3){

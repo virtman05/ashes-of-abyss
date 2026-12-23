@@ -188,6 +188,7 @@ fn build(c: FighterClass, t: Tier) -> Build {
         match c {
             Samurai => (Technique::LunarCleave, QSkill::MoonCrescent),
             Barbarian => (Technique::ForwardFracture, QSkill::GroundSmash),
+            Archer if matches!(t, Tier::Active) => (Technique::SnareStar, QSkill::MoonThread),
             Archer => (Technique::ArrowChain, QSkill::MoonThread),
             Mage => (Technique::VoidNova, QSkill::StarCharges),
         }
@@ -391,7 +392,9 @@ fn q_policy_range(d: &Duel, ranged: bool, margin: f32) -> f32 {
     }
 }
 fn e_policy_range(d: &Duel, archer: bool, mage: bool, margin: f32) -> f32 {
-    if archer {
+    if d.snare_star() {
+        d.snare_star_range() - margin
+    } else if archer {
         d.shot_range_for(Shot::Volley) - margin
     } else if mage && d.heavy_targets_area() {
         6.0
@@ -1384,7 +1387,17 @@ impl Arena {
             self.facing = enemy_dir;
         }
         if self.d.player.pose == Move::Heavy && previous != Move::Heavy {
-            if mage {
+            if self.d.snare_star() {
+                let [x, z] = self
+                    .d
+                    .snare_star_center([self.p.0, self.p.1], [self.enemy.0, self.enemy.1]);
+                self.player_cast_center = V(x, z);
+                let heading = (self.player_cast_center - self.p).unit();
+                if !heading.zero() {
+                    self.direction = heading;
+                    self.facing = heading;
+                }
+            } else if mage {
                 self.player_cast_center = if self.d.heavy_targets_area() {
                     self.enemy
                 } else {

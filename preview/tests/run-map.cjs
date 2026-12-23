@@ -763,6 +763,31 @@ call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(ui.el["#camp-n
 call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"route");
 console.log("PASS: camp navigation isolated from campaign, preview never saves, Eirin static weapon numbers match Rust, locked confirmation, combat UI lock");
 
+// Visual equipment mock DOM and salvage transaction fixtures, not a played
+// campaign. The game state and confirmation path are the existing ones.
+{
+ const key="ashes-harness-run-v4";
+ for(const [fighter,base,alt] of [["barbarian","axe","maul"],["mage","staff","orb"],["archer","recurve","longbow"]]){
+  const ui=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],fighter})]]);
+  call(ui,"setCampPane","equipment");call(ui,"selectSlot","weapon");
+  const icons=json(ui.value('equipmentPanel.children[0].children.map(c=>{const b=c.children.find(x=>x.dataset.item);return [b.dataset.item,b.children[0].html]})'));
+  const glyph=Object.fromEntries(icons);assert(glyph[base]&&glyph[alt]&&glyph[base]!==glyph[alt]);
+  const original=ui.store.get(key);call(ui,"compareItem",alt);assert.equal(ui.el["#doll-figure"].dataset.weapon,alt);assert.equal(ui.store.get(key),original);
+  ui.el["#compare-back"].events.click();assert.equal(ui.el["#doll-figure"].dataset.weapon,base);assert.equal(ui.store.get(key),original);
+  call(ui,"compareItem",alt);ui.el["#compare-equip"].events.click();assert.equal(state(ui).weapon,alt);assert.equal(state(reload(ui)).weapon,alt);
+ }
+ const ui=setup([[key,JSON.stringify({campaign:2,path:["north-gate"],inventory:["seal","mirror"],equipped:"seal",dust:0})]]);
+ call(ui,"setCampPane","equipment");call(ui,"selectSlot","talisman");ui.el["#rarity-filter"].value="3";call(ui,"renderLoadout");call(ui,"compareItem","mirror");
+ const prior=ui.store.get(key);assert.equal(ui.el["#doll-figure"].dataset.charm,"mirror");assert.equal(ui.store.get(key),prior);
+ call(ui,"salvage","seal");assert.equal(ui.store.get(key),prior); // currently equipped protected
+ call(ui,"salvage","mirror");assert.equal(ui.value("comparison"),null);assert.equal(ui.value("selectedSlot"),"talisman");assert.equal(ui.el["#rarity-filter"].value,"3");
+ assert.equal(ui.el["#doll-figure"].dataset.charm,"seal");assert.equal(ui.el["#doll-figure"].dataset.preview,"false");assert.equal(ui.el["#doll-tryon"].hidden,true);
+ assert.equal(ui.el["#compare-equip"].disabled,true);assert.equal(ui.el["#loadout-items"].children[0].textContent,"Нет артефактов этого уровня.");
+ assert.equal(ui.el["#salvage-choices"].children[0].textContent,"Нет лишних вещей для разбора.");
+ assert.deepEqual(state(ui).inventory,["seal"]);assert.equal(state(ui).dust,5);const saved=ui.store.get(key);call(ui,"salvage","mirror");assert.equal(ui.store.get(key),saved);assert.deepEqual(state(reload(ui)),state(ui));
+ console.log("PASS: per-weapon glyph identity, unsaved try-on/Back, real equip persistence, removed artifact clears comparison, empty rarity/salvage, protected/double dismantle");
+}
+
 // Damage/radius tradeoff mirrors actual Duel::heavy_damage, e_card_damage,
 // take_player_contact and forged_leading_damage. Forge only applies to
 // leading contact; echo reduces each Eirin wave separately.

@@ -41,12 +41,12 @@ main.has-loadout{max-width:1070px}.play-grid{display:grid;grid-template-columns:
  #class-controls[data-locked=true]{display:none}
  #locked-class-summary:not([hidden]){display:block}
 }
-.doll-figure .axe,.doll-figure .bare-head{display:none}
-.doll-figure[data-fighter=barbarian] .axe,.doll-figure[data-fighter=barbarian] .bare-head{display:block}
+.doll-figure .axe,.doll-figure .maul,.doll-figure .bare-head{display:none}
+.doll-figure[data-fighter=barbarian][data-weapon=axe] .axe,.doll-figure[data-fighter=barbarian][data-weapon=maul] .maul,.doll-figure[data-fighter=barbarian] .bare-head{display:block}
 .doll-figure[data-fighter=barbarian] .blade,.doll-figure[data-fighter=barbarian] .hat{display:none}
 .doll-figure[data-fighter=barbarian] .armor-plate{fill:#674e35;stroke:#b5925e}
-.doll-figure .bow,.doll-figure .hood,.doll-figure .staff{display:none}
-.doll-figure[data-fighter=mage] .staff,.doll-figure[data-fighter=mage] .bare-head{display:block}
+.doll-figure .bow,.doll-figure .hood,.doll-figure .mage-hood,.doll-figure .staff,.doll-figure .orb{display:none}
+.doll-figure[data-fighter=mage][data-weapon=staff] .staff,.doll-figure[data-fighter=mage][data-weapon=orb] .orb,.doll-figure[data-fighter=mage][data-head=plain] .mage-hood{display:block}
 .doll-figure[data-fighter=mage] .blade,.doll-figure[data-fighter=mage] .hat{display:none}
 .doll-figure[data-fighter=mage] .armor-plate{fill:#4c386c;stroke:#a392d5}
 .doll-figure[data-fighter=mage]:not([data-head=plain]) .hat{display:block}
@@ -233,8 +233,8 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 .gear-card-button[aria-pressed=true]{outline:1px solid #e8ba70;outline-offset:3px}
 .gear-item[data-locked=true]{border-style:dashed;opacity:.76}
 .gear-item:has(.gear-card-button[aria-pressed=true]){border-color:#e4b96e}
-.doll-figure[data-weapon=longbow] .bow{stroke:#f2c56d;stroke-width:3}
-.doll-figure[data-weapon=longbow] .bow:first-of-type{transform:scaleY(1.13);transform-origin:center}
+.doll-figure[data-weapon=longbow] .bow{transform:scaleY(1.13);transform-box:fill-box;transform-origin:center}
+.doll-figure[data-weapon=longbow] .bow-limb{stroke:#f2c56d;stroke-width:3}
 .doll-figure[data-preview=true]{outline:1px dashed #e4b96e;outline-offset:3px;border-radius:4px}
 #doll-tryon{color:#eac48f;font-size:.8rem;margin:.5rem 0}
 .gear-card-button .gear-desc{display:block;color:var(--dim);font-size:.83rem;margin:.25rem 0}
@@ -435,9 +435,13 @@ main.arena #arena-fullscreen{position:absolute;z-index:6;top:calc(max(0px,env(sa
       <path class="armor-plate bracer" d="M22 104 31 105 34 128 29 137 16 132ZM98 104 89 105 86 128 91 137 104 132Z"/>
       <path d="M15 139 27 140 27 151 22 156 14 150ZM93 139 105 140 106 150 98 156 93 151Z" fill="#655c48" stroke="#938667"/>
       <path class="hood" d="M37 38Q39 12 60 10Q81 12 83 38L76 54 69 36Q60 28 51 36L44 54Z" fill="#46634a" stroke="#ad9e69" stroke-width="2"/>
-      <path class="bow" d="M9 112Q45 143 9 181" fill="none" stroke="#c49756" stroke-width="4"/><path class="bow" d="M9 112 9 181" stroke="#f1dbc0" stroke-width="1"/>
-      <path class="staff" d="M13 68 19 218" stroke="#9b7545" stroke-width="4"/><circle class="staff" cx="13" cy="68" r="7" fill="#bda0ff" stroke="#eee5ff" stroke-width="2"/><path class="blade" d="M13 149 5 216 0 224 3 227 11 222 21 152Z"/>
-      <path class="axe" d="M13 146 7 211 11 219 16 213 22 149Z" fill="#604830" stroke="#b48b5d"/><path class="axe" d="M5 196 23 197 29 212 22 224 3 222 0 210Z" fill="#8d9394" stroke="#e0cba6" stroke-width="2"/><path d="M9 151 23 153M18 146 20 135" stroke="#c5a96c" stroke-width="3" stroke-linecap="round"/>
+      <path class="mage-hood" d="M35 42Q37 12 60 10Q83 12 85 42L76 56 70 35Q60 28 50 35L44 56Z" fill="#493067" stroke="#a392d5" stroke-width="2"/>
+      <g class="bow"><path class="bow-limb" d="M9 112Q45 143 9 181" fill="none" stroke="#c49756" stroke-width="4"/><path d="M9 112 9 181" stroke="#f1dbc0" stroke-width="1"/></g>
+      <g class="staff"><path d="M13 68 19 218" stroke="#9b7545" stroke-width="4"/><circle cx="13" cy="68" r="7" fill="#bda0ff" stroke="#eee5ff" stroke-width="2"/></g>
+      <g class="orb"><path d="M12 109 19 155" stroke="#9b7545" stroke-width="4"/><circle cx="12" cy="109" r="10" fill="#bda0ff" stroke="#eee5ff" stroke-width="2"/><path d="M6 105 13 102 17 111 11 116Z" fill="#e2d2ff"/></g>
+      <path class="blade" d="M13 149 5 216 0 224 3 227 11 222 21 152Z"/>
+      <g class="axe"><path d="M13 146 7 211 11 219 16 213 22 149Z" fill="#604830" stroke="#b48b5d"/><path d="M5 196 23 197 29 212 22 224 3 222 0 210Z" fill="#8d9394" stroke="#e0cba6" stroke-width="2"/></g>
+      <g class="maul"><path d="M13 146 7 211 11 219 16 213 22 149Z" fill="#604830" stroke="#b48b5d"/><path d="M2 194 24 194 28 201 25 223 1 223 0 202Z" fill="#737d80" stroke="#dfcba6" stroke-width="2"/><path d="M1 200H28M1 217H25" stroke="#c2c9c7" stroke-width="3"/></g><path d="M9 151 23 153M18 146 20 135" stroke="#c5a96c" stroke-width="3" stroke-linecap="round"/>
       </g>
       <!-- Non-overlapping direct regions; adjacent native slot buttons remain
            large touch/keyboard alternatives for the small portrait silhouette. -->
@@ -1640,7 +1644,8 @@ function canSmith(){return !run.outcome&&run.path.some(id=>isCombat(stops[id]))&
 function salvage(id){
  if(!canEquip()||!owns(id)||id===run.equipped||!isOwn(gearList,id))return;
  run.inventory=run.inventory.filter(x=>x!==id);run.dust=Math.min(999,run.dust+artifactMeta[id].dust);save();
- if(screen==="smith")smith();else{status();renderLoadout();}
+ if(selectedSlot==="talisman"&&comparison===id)comparison=null;
+ if(screen==="smith")smith();else{status();renderLoadout();document.querySelector("#inventory-salvage summary").focus({preventScroll:true});}
  campCue("dismantle","Разобрано: "+gearList[id].name+" · +"+artifactMeta[id].dust+" осколков");notice("Разобрано: "+gearList[id].name+" · +"+artifactMeta[id].dust+" осколков");
 }
 function confirmSalvage(id){
@@ -1870,7 +1875,7 @@ function compareStats(r){
 function renderComparison(){
  const box=document.querySelector("#gear-comparison");box.replaceChildren();
  const key=selectedSlot==="talisman"?"equipped":selectedSlot,cur=run[key],table=key==="equipped"?gearList:equipment[key];
- const selected=Object.hasOwn(table,comparison),candidate=selected?comparison:cur;
+ const selected=Object.hasOwn(table,comparison)&&(key!=="equipped"||owns(comparison)),candidate=selected?comparison:cur;
  const after={...run,[key]:candidate};
  const figure=document.querySelector("#doll-figure"),tryon=document.querySelector("#doll-tryon");
  for(const k of ["weapon","armor","head","hands","feet"])figure.dataset[k]=after[k];
@@ -1916,8 +1921,11 @@ function gearCard(card,id,name,effect,active,locked=false){
  const b=action("",()=>compareItem(id));b.className="gear-card-button";b.dataset.item=id;b.setAttribute("aria-pressed",String(comparison===id));b.setAttribute("aria-label","Сравнить: "+name);
  const title=document.createElement("strong"),desc=document.createElement("span"),tag=document.createElement("small"),icon=document.createElement("span");
  const shapes={bow:'M4 3 Q19 12 4 21 M4 3 L4 21 M2 12H20 M16 9l4 3-4 3',staff:'M7 21L15 5 M12 2l4 1 4 4-5 4-4-4Z',axe:'M5 22L15 3 M13 5Q17 2 21 5L19 12L12 9',blade:'M4 20L19 3 21 2 20 6 8 20 M4 14l6 6',head:'M3 16v-6a9 9 0 0 1 18 0v6H3 M7 16v4 M17 16v4',armor:'M4 4l5 2h6l5-2 2 7-5 3v8H7v-8l-5-3Z',hands:'M6 3H18L20 21H4Z M5 10H19 M5 16H19',feet:'M6 3H15v11l6 3v4H3v-6l3-3Z',talisman:'M4 2Q12 15 20 2 M12 11l5 5-5 6-5-6Z'};
+ // Distinct glyphs for distinct equipped 3D weapon shapes, not just class.
+ const weaponGlyphs={maul:'M5 22L15 9 M11 3L22 7 19 14 8 10Z M10 5l11 4',orb:'M7 21l5-8 M18 3a6 6 0 1 0-5 11 6 6 0 1 0 5-11Z M12 6l4-1 2 4',longbow:'M4 1Q22 12 4 23 M4 1L4 23 M2 12H20 M16 9l4 3-4 3'};
  const type=selectedSlot==="weapon"?({archer:"bow",mage:"staff",barbarian:"axe"})[run.fighter]||"blade":selectedSlot;
- icon.className="gear-icon";icon.setAttribute("aria-hidden","true");icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+(artifactGlyphs[id]||shapes[type])+'"/></svg>';
+ const glyph=selectedSlot==="weapon"&&weaponGlyphs[id]||artifactGlyphs[id]||shapes[type];
+ icon.className="gear-icon";icon.setAttribute("aria-hidden","true");icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+glyph+'"/></svg>';
  b.append(icon);
  title.textContent=name;desc.className="gear-desc";desc.textContent=effect;tag.className="gear-state";b.dataset.state=active?"✓ Надето":locked?"🔒 Закрыто":"Доступно";tag.textContent=comparison===id?"Сравнение выбрано · "+b.dataset.state:b.dataset.state;
  if(selectedSlot==="talisman"){
@@ -2016,8 +2024,11 @@ function renderLoadout(refocus=""){
   if(id!==run.equipped&&canEquip()){const b=action("Разобрать "+g.name+" · +"+artifactMeta[id].dust+" оскол.",()=>confirmSalvage(id));salvageChoices.append(b);}
   items.append(card);
  }
- if(!run.inventory.length){
-  const empty=document.createElement("li");empty.className="gear-item dim";empty.textContent="Пока пусто. Талисманы дают бои, торговцы и сундуки.";items.append(empty);
+ if(!items.children.length){
+  const empty=document.createElement("li");empty.className="gear-item dim";empty.textContent=run.inventory.length?"Нет артефактов этого уровня.":"Пока пусто. Талисманы дают бои, торговцы и сундуки.";items.append(empty);
+ }
+ if(!salvageChoices.children.length){
+  const empty=document.createElement("p");empty.className="dim";empty.textContent=!canEquip()?"Разбор сейчас недоступен.":"Нет лишних вещей для разбора.";salvageChoices.append(empty);
  }
  const heading=document.createElement("h3");heading.className="gear-section-title";heading.textContent="Техника "+(run.fighter==="mage"?"мага":run.fighter==="archer"?"лучницы":run.fighter==="barbarian"?"варвара":"самурая");techniquesPanel.append(heading);
  const list=document.createElement("ul");list.className="gear-list";

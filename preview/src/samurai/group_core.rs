@@ -655,6 +655,45 @@ impl CuratedGroupBuild {
     }
 }
 
+/// Native-only explicit armored F fixture, never selected by a renderer or
+/// saved campaign profile. Other class F geometry and Samurai piercing talent
+/// are tested against the actual ShieldBearer without setting boss/mini flags.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum ArmoredUltimateBuild {
+    Standard(FighterClass),
+    SamuraiPierce,
+}
+#[cfg(test)]
+impl ArmoredUltimateBuild {
+    fn player(self) -> Duel {
+        let class = match self {
+            Self::Standard(class) => class,
+            Self::SamuraiPierce => FighterClass::Samurai,
+        };
+        let mut p = GroupTraining::base_player()
+            .with_class(class)
+            .with_ultimate_available(true);
+        if matches!(self, Self::SamuraiPierce) {
+            p = p.with_talents(Talents::from_query("12288"));
+        }
+        p
+    }
+    fn group(self) -> GroupTraining {
+        let mut g = GroupTraining::armored_dev_core();
+        let mut p = self.player();
+        p.player_location = g.player.player_location;
+        g.player = p;
+        g
+    }
+    fn validates(self, g: &GroupTraining) -> bool {
+        g.validates_snapshot_against_kinds(
+            &self.player(),
+            [EnemyKind::ShieldBearer, EnemyKind::Sweeper],
+        )
+    }
+}
+
 impl Default for GroupTraining {
     fn default() -> Self {
         Self::new()
@@ -1252,15 +1291,18 @@ impl GroupTraining {
             for index in 0..2 {
                 let enemy = self.enemies[index];
                 let delta = sub(enemy.position, self.player.player_location);
-                // Current standard training enemies have no frontal shield
-                // stance or boss armor. Do not invent one for this dev test.
+                // Only an actual active frontal shield can stop the sword F.
+                // The ordinary pair has ShieldStance::Absent; no enemy here
+                // is a boss/mini, and F does not use ordinary armor scaling.
+                let frontal_guard = matches!(enemy.shield, ShieldStance::Guard(_))
+                    && dot(enemy.heading, unit(mul(delta, -1.))) >= 0.25;
                 if enemy.alive()
                     && self.player.ultimate_pulse_hits(
                         pulse,
                         length(delta),
                         dot(self.facing, unit(delta)),
                         enemy.position,
-                        false,
+                        frontal_guard,
                     )
                 {
                     let actual = self.damage_enemy_hp(index, damage);
@@ -2532,6 +2574,166 @@ mod tests {
         assert!(g.begin_input(Keys::default(), [0., 1.]));
         let p = g.controller_position([0., 0.], DT);
         g.resolve_after_move_with_release(DT, p, Some(p))
+    }
+
+    fn armored_f_fixture(build: ArmoredUltimateBuild) -> GroupTraining {
+        let mut g = build.group();
+        g.player.player_location = P;
+        g.enemies[0].position = [-0.7, -1.7];
+        g.enemies[1].position = [0.7, -1.7];
+        g.enemies[0].start_shield_guard(P);
+        // Ordinary completed Sweeper recovery gives a real interval for F;
+        // neither body is marked as a boss, mini, or special parry state.
+        g.enemies[1].recover(g.enemies[1].kind.recovery(), true);
+        g.active = Some(1);
+        g.next_attacker = 0;
+        g.grace = 0.;
+        assert!(build.validates(&g));
+        g
+    }
+
+    fn first_armored_f_pulse(g: &mut GroupTraining) -> FrameEvents {
+        for _ in 0..45 {
+            let f = ultimate_frame(g);
+            if f.ultimate_pulses != 0 {
+                return f;
+            }
+        }
+        panic!("real armored F pulse never emitted");
+    }
+
+    #[test]
+    fn armored_samurai_f_front_block_side_and_open_hit_no_armor_multiplier() {
+        let build = ArmoredUltimateBuild::Standard(FighterClass::Samurai);
+        let mut g = armored_f_fixture(build);
+        assert!(g.activate_test_ultimate());
+        assert!(!g.activate_test_ultimate());
+        let first = first_armored_f_pulse(&mut g);
+        assert_eq!(first.ultimate_pulses, 1);
+        assert_eq!(first.ultimate_hits, [0, 42]);
+        assert_eq!(g.enemies[0].hp, 124);
+        assert_eq!(g.enemies[1].hp, 70);
+        assert!(matches!(g.enemies[0].shield, ShieldStance::Guard(_)));
+        let mut seen = 1;
+        for _ in 0..30 {
+            let f = ultimate_frame(&mut g);
+            assert_eq!(seen & f.ultimate_pulses, 0);
+            seen |= f.ultimate_pulses;
+            assert_eq!(f.ultimate_hits[0], 0);
+            if g.player.player.free() {
+                break;
+            }
+        }
+        assert_eq!(seen, 0b111);
+        assert_eq!(g.enemies[0].hp, 124);
+        assert_eq!(g.enemies[1].hp, 0);
+        assert!(!g.won());
+        assert!(g.player.ultimate_used);
+        assert!(!g.player.ultimate_available);
+        assert!(!g.activate_test_ultimate());
+        assert!(build.validates(&g));
+        let mut side = armored_f_fixture(build);
+        // Model the player having walked around the genuinely locked Guard
+        // heading. Its stance remains active, but actual bearing is rear.
+        side.enemies[0].heading = mul(side.enemies[0].heading, -1.);
+        assert!(side.activate_test_ultimate());
+        let first = first_armored_f_pulse(&mut side);
+        assert_eq!(first.ultimate_hits, [42, 42]);
+        assert!(matches!(side.enemies[0].shield, ShieldStance::Guard(_)));
+        let mut open = armored_f_fixture(build);
+        // Exact existing guard-break transition, then a real F pulse while
+        // its local Open timer is still active. No fake boss +25% damage.
+        open.enemies[0].break_shield_guard();
+        assert!(open.activate_test_ultimate());
+        let first = first_armored_f_pulse(&mut open);
+        assert_eq!(first.ultimate_hits, [42, 42]);
+        assert!(matches!(open.enemies[0].shield, ShieldStance::Open(_)));
+        assert!(build.validates(&open));
+    }
+
+    #[test]
+    fn armored_f_talent_and_quake_overhead_exception_use_actual_geometry() {
+        for (build, damage) in [
+            (ArmoredUltimateBuild::SamuraiPierce, 29),
+            (ArmoredUltimateBuild::Standard(FighterClass::Barbarian), 124),
+            (ArmoredUltimateBuild::Standard(FighterClass::Archer), 40),
+            (ArmoredUltimateBuild::Standard(FighterClass::Mage), 35),
+        ] {
+            let mut g = armored_f_fixture(build);
+            assert!(g.activate_test_ultimate());
+            // All classes have actual spatial checks; the frontal shield is
+            // ignored by the piercing talent, quake and overhead casts.
+            let first = first_armored_f_pulse(&mut g);
+            assert_eq!(first.ultimate_pulses, 1);
+            assert_eq!(first.ultimate_hits[0], damage);
+            assert!(first.ultimate_hits[1] > 0);
+            assert!(g.player.ultimate_used);
+            assert!(build.validates(&g));
+        }
+    }
+
+    #[test]
+    fn armored_f_real_incoming_interruption_spends_charge_no_pulse() {
+        let build = ArmoredUltimateBuild::Standard(FighterClass::Samurai);
+        let mut g = armored_f_fixture(build);
+        g.enemies[1].enter(EnemyPose::Windup);
+        g.enemies[1].elapsed = g.enemies[1].kind.warning() - 0.20;
+        assert!(g.activate_test_ultimate());
+        let mut incoming = None;
+        for _ in 0..8 {
+            let f = ultimate_frame(&mut g);
+            assert_eq!(f.ultimate_pulses, 0);
+            assert_eq!(f.ultimate_hits, [0, 0]);
+            if let Some(c) = f.incoming {
+                incoming = Some(c.cue);
+                break;
+            }
+        }
+        assert!(matches!(incoming, Some(Cue::Hurt(_))));
+        assert_eq!(g.player.ultimate_landed, 0);
+        assert_eq!(g.enemies.map(|e| e.hp), [124, 112]);
+        assert!(g.player.ultimate_used);
+        assert!(!g.activate_test_ultimate());
+        assert!(build.validates(&g));
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn armored_f_front_blocked_pulse_restore_no_replay_and_strict_profile() {
+        let build = ArmoredUltimateBuild::Standard(FighterClass::Samurai);
+        let mut g = armored_f_fixture(build);
+        assert!(g.activate_test_ultimate());
+        assert_eq!(first_armored_f_pulse(&mut g).ultimate_hits, [0, 42]);
+        let raw = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&raw).unwrap();
+        assert!(build.validates(&restored));
+        assert!(!ArmoredUltimateBuild::SamuraiPierce.validates(&restored));
+        assert!(!restored.validates_snapshot_config(Rune::None, true));
+        assert!(GroupTraining::decode_dev_checkpoint(&raw, FighterClass::Samurai, true).is_none());
+        assert!(!restored.activate_test_ultimate());
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.player.ultimate_landed = 0;
+        assert!(!build.validates(&bad));
+        let mut seen = 1;
+        for _ in 0..30 {
+            let a = ultimate_frame(&mut g);
+            let b = ultimate_frame(&mut restored);
+            assert_eq!(a.ultimate_pulses, b.ultimate_pulses);
+            assert_eq!(a.ultimate_hits, b.ultimate_hits);
+            assert_eq!(seen & b.ultimate_pulses, 0);
+            seen |= b.ultimate_pulses;
+            assert_eq!(
+                serde_json::to_string(&g).unwrap(),
+                serde_json::to_string(&restored).unwrap()
+            );
+            assert!(build.validates(&restored));
+            if restored.player.player.free() {
+                break;
+            }
+        }
+        assert_eq!(seen, 0b111);
+        assert_eq!(restored.enemies.map(|e| e.hp), [124, 0]);
+        assert!(!restored.won());
     }
 
     #[test]

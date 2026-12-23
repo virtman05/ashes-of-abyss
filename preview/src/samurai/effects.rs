@@ -1585,6 +1585,109 @@ fn moon_crescent(blue: bool) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
 }
+/// Raised, two-band crescent for Lunar Rift. Same 64 triangles as the
+/// original flat crescent: 16 segments, two bands. A white narrow cutting
+/// bevel and deeper curved cyan-blue body read from the normal top-down
+/// combat camera instead of collapsing into a pair of waist-high lines.
+/// The visual radius remains inside the actual forward attack wedge.
+fn lunar_blade_mesh() -> Mesh {
+    let n = 16;
+    let sample = |i: usize, band: usize| {
+        let t = i as f32 / n as f32;
+        let a = (t - 0.5) * 2.65;
+        let taper = (std::f32::consts::PI * t).sin().max(0.0);
+        let (r, y, color) = match band {
+            0 => (1.0, 0.22 * taper, [1.0, 1.0, 1.0, 1.0]),
+            1 => (1.0 - 0.105 * taper, 0.05 * taper, [0.48, 0.94, 1.0, 1.0]),
+            _ => (1.0 - 0.46 * taper, -0.34 * taper, [0.14, 0.32, 0.87, 1.0]),
+        };
+        (Vec3::new(r * a.sin(), y, r * a.cos()), color)
+    };
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let mut normals = Vec::new();
+    for i in 0..n {
+        for b in 0..2 {
+            for id in [
+                [(i, b), (i + 1, b), (i + 1, b + 1)],
+                [(i, b), (i + 1, b + 1), (i, b + 1)],
+            ] {
+                let t = id.map(|(i, b)| sample(i, b));
+                let normal = (t[1].0 - t[0].0)
+                    .cross(t[2].0 - t[0].0)
+                    .normalize_or_zero()
+                    .to_array();
+                for (p, c) in t {
+                    positions.push(p.to_array());
+                    colors.push(c);
+                    normals.push(normal);
+                }
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
+/// Arc presentation uses existing authored pulse clocks, never modifies
+/// hit tests. Keep charge tight; the two raised crescents appear together
+/// only in the short real attack window, then recede before the next slash.
+fn lunar_blade_pose(
+    slot: usize,
+    t: f32,
+    radius: f32,
+    facing: Vec3,
+    center: Vec3,
+) -> Option<Transform> {
+    let times = FighterClass::Samurai.ultimate_times();
+    let last = times.iter().enumerate().rev().find(|(_, p)| p.0 <= t);
+    let age = last.map_or(-1., |(_, p)| t - p.0);
+    let contact = (0.0..0.24).contains(&age);
+    if slot > 1 || slot == 1 && !contact {
+        return None;
+    }
+    let index = if contact {
+        last.unwrap().0
+    } else {
+        times
+            .iter()
+            .position(|p| p.0 >= t)
+            .unwrap_or(times.len() - 1)
+    };
+    let yaw = facing.x.atan2(facing.z);
+    let phase = if contact {
+        (age / 0.24).clamp(0., 1.)
+    } else {
+        0.0
+    };
+    let radius = if contact {
+        // Outer blade reaches the real arc radius without exceeding it.
+        radius
+            * if slot == 0 {
+                0.89 + 0.09 * phase
+            } else {
+                0.70 + 0.22 * phase
+            }
+    } else {
+        (0.72 + 0.38 * (t / FighterClass::Samurai.ultimate_duration()).clamp(0., 1.)).min(radius)
+    };
+    let tilt = [0.28, -0.33, 0.12][index];
+    let echo = if slot == 0 { 0.0 } else { 0.16 };
+    Some(
+        Transform::from_translation(center + Vec3::Y * (0.94 + echo))
+            .with_rotation(
+                Quat::from_rotation_y(yaw)
+                    * Quat::from_rotation_x(tilt + if slot == 0 { 0.0 } else { -0.21 }),
+            )
+            .with_scale(Vec3::new(radius, 1.0, radius)),
+    )
+}
+
 /// A tapered cross-shaped trail rather than a solid fluorescent bar.
 /// +Z is the bright leading tip; the tail has zero alpha. Shared by the
 /// Archer charge specks and the actual timed sky-volley presentation.
@@ -1827,7 +1930,7 @@ fn setup_ultimate_visuals(
     let sky_arrow = (class == FighterClass::Archer).then(|| meshes.add(sky_arrow_mesh()));
     let sky_emblem = (class == FighterClass::Archer).then(|| meshes.add(sky_bow_emblem()));
     let crescent = if class == FighterClass::Samurai {
-        Some(meshes.add(moon_crescent(true)))
+        Some(meshes.add(lunar_blade_mesh()))
     } else {
         None
     };
@@ -2050,20 +2153,11 @@ pub(super) fn update_ultimates(
             FighterClass::Samurai => {
                 // Three sweeping crescents follow the actual landed contact clocks.
                 if *i < 2 {
-                    let hit = last_hit.map_or(0.0, |at| t - at);
-                    let active = age >= 0.0 && age < 0.24;
-                    let r = if active {
-                        impact_radius * (0.78 + hit * 0.9)
+                    if let Some(pose) = lunar_blade_pose(*i, t, impact_radius, facing, center) {
+                        *tr = pose;
                     } else {
-                        0.72 + phase * 0.72
-                    };
-                    let yaw = facing.x.atan2(facing.z);
-                    let tilt = [0.35, -0.46, 0.12][impact_index];
-                    tr.translation = center + Vec3::Y * (0.95 + *i as f32 * 0.16);
-                    tr.rotation =
-                        Quat::from_rotation_y(yaw + if *i == 0 { 0.0 } else { hit * 2.7 - 0.12 })
-                            * Quat::from_rotation_x(tilt);
-                    tr.scale = Vec3::new(r, 1.0, r);
+                        vis.set_if_neq(Visibility::Hidden);
+                    }
                 } else if *i > 2 && age >= 0.0 && age < 0.24 {
                     let n = (*i - 3) as f32;
                     let angle =
@@ -2464,6 +2558,36 @@ mod idle_change_tests {
                 let b = Vec3::from_array(tri[1]);
                 let c = Vec3::from_array(tri[2]);
                 assert!((b - a).cross(c - a).y > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn lunar_crescent_budget_and_reveal_follow_authored_pulses() {
+        use bevy::render::mesh::VertexAttributeValues;
+        let mesh = lunar_blade_mesh();
+        let Some(VertexAttributeValues::Float32x3(verts)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions")
+        };
+        assert_eq!(verts.len(), 64 * 3);
+        assert!(verts
+            .iter()
+            .all(|p| p[0].hypot(p[2]) <= 1.00001 && p[1] >= -0.341 && p[1] <= 0.221));
+        assert!(verts.iter().any(|p| p[1] < -0.30));
+        for radius in [2.45, 3.10] {
+            let at = FighterClass::Samurai.ultimate_times();
+            assert!(lunar_blade_pose(0, 0.1, radius, Vec3::Z, Vec3::ZERO).is_some());
+            assert!(lunar_blade_pose(1, 0.1, radius, Vec3::Z, Vec3::ZERO).is_none());
+            for (time, _) in at {
+                for slot in 0..=1 {
+                    let pose =
+                        lunar_blade_pose(slot, *time + 0.02, radius, Vec3::Z, Vec3::ZERO).unwrap();
+                    assert!(pose.scale.x <= radius && pose.scale.z <= radius);
+                    assert!(pose.scale.x >= radius * 0.70);
+                }
+                assert!(lunar_blade_pose(1, *time + 0.25, radius, Vec3::Z, Vec3::ZERO).is_none());
             }
         }
     }

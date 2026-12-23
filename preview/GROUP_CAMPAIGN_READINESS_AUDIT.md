@@ -109,3 +109,13 @@ completed victory restores; neither group nor legacy duel can skip/refund
 charge via map reload, chest, shop or old lease. NG scaling/wounds preserved
 across risk-route progression. Client-only state is not an anti-cheat system;
 ranked player echoes will need server-side validation in later work.
+
+## Armored ultimate parity (native-only)
+
+Existing actual front Guard plus heading dot >=.25 now reaches
+`ultimate_pulse_hits`; no invented boss/armor multiplier. Actual Samurai
+front A0/B42, side/rear/open A42/B42, piercing talent29, Barb124 capped,
+Archer40/Mage35; incoming before first pulse still spends charge. V5
+serialized continuation identical across a genuinely blocked pulse,
+wrong profile/talent/pulse mask rejects. 216 native/240 codec, all prior
+58 fixtures byte-identical. No renderer profile or campaign entry.

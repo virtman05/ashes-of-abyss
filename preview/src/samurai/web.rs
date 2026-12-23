@@ -633,11 +633,11 @@ export function duel_status(text, technique) {
     if (hint && hint.textContent !== technique) hint.textContent = technique;
 }
 export function duel_controls(gearId, gearLabel) {
-    return duel_controls_for_class(gearId, gearLabel, duel_class());
+    return duel_controls_for_class(gearId, gearLabel, duel_class(), duel_weapon());
 }
 // Existing normal duel still uses its original query class. The group passes
 // its actual admitted typed player class, never guesses from the query.
-export function duel_controls_for_class(gearId, gearLabel, fighter) {
+export function duel_controls_for_class(gearId, gearLabel, fighter, weapon="") {
     if (ui) return ui.touch;
     if (!["samurai","barbarian","archer","mage"].includes(fighter)) return false;
     const barbarian=fighter==="barbarian",archer=fighter==="archer",magician=fighter==="mage";
@@ -870,7 +870,7 @@ export function duel_controls_for_class(gearId, gearLabel, fighter) {
         for(const ev of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(ev,release);
     }
     // Actual admitted ranged kit controls. All buttons keep the existing input bits.
-    const rangedKit=archer?duel_weapon():'';
+    const rangedKit=archer?weapon:'';
     const rangedLabels=rangedKit==='crossbow'?{16:['Болт','Рунный болт'],64:['Печать','Печать пробоя'],512:['Каскад','Кристальный каскад']}:rangedKit==='arcane-pistol'?{16:['Искра','Арканная искра'],64:['Импульс','Импульс разлома'],512:['Россыпь','Арканная россыпь']}:{16:['Стрела','Стрела'],64:['Пробой','Пробивная стрела'],512:['Веер','Веер стрел']};
     const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:rangedLabels[a[2]]?[...rangedLabels[a[2]],a[2],a[2]===16?'Удерж. ЛКМ/X':a[2]===64?'Q':'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
     pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);

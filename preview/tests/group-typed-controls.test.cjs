@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
 const web=fs.readFileSync(path.join(__dirname,'../src/samurai/web.rs'),'utf8');
 const core=fs.readFileSync(path.join(__dirname,'../src/samurai/group_scene.rs'),'utf8');
 const actions=web.slice(web.indexOf('const ACTIONS = ['),web.indexOf('];',web.indexOf('const ACTIONS = ['))+2);
-const query=web.match(/export function duel_class\(\) \{[^\n]+\}/)[0];
+const query=web.match(/export function duel_class\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_weapon\(\) \{[^\n]+\}/)[0];
 const controls=web.slice(web.indexOf('export function duel_controls(gearId'),web.indexOf('export function duel_hud(stamina')).replace(/^export /gm,'');
 function construct(search,explicit,touch=false){
  const all=[];
@@ -28,7 +28,7 @@ function construct(search,explicit,touch=false){
   document:{body,head,createElement:element,addEventListener(){},getElementById:id=>all.find(n=>n.id===id)||element('meter')},
   window:{addEventListener(){}},installAudio(){},installEffects(){},is_campaign:()=>false};
  vm.createContext(sandbox);
- vm.runInContext('let ui=null,down=0,presses=0,stickX=0,stickY=0,routeV3Entry=null;'+actions+'\n'+query.replace('export ','')+'\n'+controls+'\nglobalThis.bits=()=>({down,presses});',sandbox);
+ vm.runInContext('let ui=null,down=0,presses=0,stickX=0,stickY=0,routeV3Entry=null;'+actions+'\n'+query.replace(/^export /gm,'')+'\n'+controls+'\nglobalThis.bits=()=>({down,presses});',sandbox);
  if(explicit===null)sandbox.duel_controls('standard','group');else sandbox.duel_controls_for_class('standard','group',explicit);
  return {all,body,sandbox};
 }
@@ -43,6 +43,13 @@ for(const touch of [false,true]){
  assert.equal(action(16).attrs['aria-label'],'Стрела');assert.equal(action(32).attrs['aria-label'],'Отскок');assert.equal(action(64).attrs['aria-label'],'Пробивная стрела');assert.equal(action(512).attrs['aria-label'],'Веер стрел');
  const event={pointerType:'touch',pointerId:5,preventDefault(){},stopPropagation(){}};
  action(16).events.pointerdown(event);assert.equal(actual.sandbox.bits().down,16);action(16).events.pointerup(event);assert.equal(actual.sandbox.bits().down,0);
+ // New alternate kits use the normal query adapter; strict group does not
+ // derive weapon from arbitrary URL parameters.
+ for(const [weapon,names] of [['crossbow',['Рунный болт','Печать пробоя','Кристальный каскад']],['arcane-pistol',['Арканная искра','Импульс разлома','Арканная россыпь']]]){
+  const normal=construct('?class=archer&weapon='+weapon,null,touch),forged=construct(v3+'&weapon='+weapon,'archer',touch);
+  assert.deepEqual([16,64,512].map(bit=>normal.all.find(n=>n.dataset.action===String(bit)).attrs['aria-label']),names);
+  assert.deepEqual([16,64,512].map(bit=>forged.all.find(n=>n.dataset.action===String(bit)).attrs['aria-label']),['Стрела','Пробивная стрела','Веер стрел']);
+ }
  // Normal/legacy query-wrapper behavior preserved for all classes.
  for(const [fighter,ultimate,first] of [['archer','Небесный ливень','Стрела'],['mage','Падение звезды','Искра'],['barbarian','Раскол земли','Удар'],['samurai','Лунный разлом','Удар']]){
   const old=construct('?class='+fighter,null,touch),typed=construct(v3,fighter,touch);

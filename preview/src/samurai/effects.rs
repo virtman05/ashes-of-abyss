@@ -1004,6 +1004,53 @@ fn rot_root_mesh() -> Mesh {
     mesh
 }
 
+/// Single-sided ground stamp and one shared ornamented rim. The continuous
+/// outer band remains the authoritative contact boundary; inner dashes and
+/// eight inward-pointing ticks suggest the meteor's centre without changing
+/// the radius. No shaders, textures, new entities or transparency stack.
+fn meteor_ground_mesh(ornamented: bool) -> Mesh {
+    let mut verts = Vec::<[f32; 3]>::new();
+    let pt = |r: f32, a: f32| [r * a.cos(), 0.0, r * a.sin()];
+    let mut band = |r0: f32, r1: f32, a: f32, b: f32| {
+        verts.extend_from_slice(&[
+            pt(r0, a),
+            pt(r1, b),
+            pt(r1, a),
+            pt(r0, a),
+            pt(r0, b),
+            pt(r1, b),
+        ]);
+    };
+    use std::f32::consts::TAU;
+    if ornamented {
+        for i in 0..64 {
+            let a = i as f32 * TAU / 64.0;
+            let b = (i + 1) as f32 * TAU / 64.0;
+            band(0.956, 1.0, a, b);
+            if i % 8 < 5 {
+                band(0.78, 0.798, a, b);
+            }
+        }
+        for i in 0..8 {
+            let a = i as f32 * TAU / 8.0;
+            verts.extend_from_slice(&[pt(0.61, a), pt(0.75, a + 0.035), pt(0.75, a - 0.035)]);
+        }
+    } else {
+        for i in 0..64 {
+            let a = i as f32 * TAU / 64.0;
+            let b = (i + 1) as f32 * TAU / 64.0;
+            verts.extend_from_slice(&[[0., 0., 0.], pt(1.0, b), pt(1.0, a)]);
+        }
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; verts.len()]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, verts);
+    mesh
+}
+
 fn setup_meteor_visuals(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -1027,9 +1074,9 @@ fn setup_meteor_visuals(
             ..default()
         })
     };
-    let rim = mat(materials, Color::srgb(1.0, 0.24, 0.06), false);
-    let danger = mat(materials, Color::srgba(1.0, 0.17, 0.035, 0.23), true);
-    let rock = mat(materials, Color::srgb(0.67, 0.24, 0.12), false);
+    let rim = mat(materials, Color::srgb(1.0, 0.37, 0.10), false);
+    let danger = mat(materials, Color::srgba(1.0, 0.18, 0.04, 0.20), true);
+    let rock = mat(materials, Color::srgb(0.48, 0.17, 0.085), false);
     let glow = mat(materials, Color::srgb(1.0, 0.75, 0.22), false);
     let trail = mat(materials, Color::srgba(1.0, 0.48, 0.13, 0.72), true);
     use super::duel::{GroundHazard, ORBIT_INNER, ORBIT_OUTER};
@@ -1210,18 +1257,20 @@ fn setup_meteor_visuals(
     // meshes, rather than three flat orange spheres. Same fifteen entities,
     // same contacts and exact marked ground circle.
     let meteor_stone = meshes.add(super::floor_mesh::crystal_mesh());
+    let meteor_ground = meshes.add(meteor_ground_mesh(false));
+    let meteor_rim = meshes.add(meteor_ground_mesh(true));
     let meteor_wake = meshes.add(sky_streak_mesh());
     for index in 0..3 {
         for (kind, mesh, material, name) in [
             (
                 MeteorKind::Ring,
-                ring.clone(),
+                meteor_rim.clone(),
                 rim.clone(),
                 "Meteor radius ring",
             ),
             (
                 MeteorKind::Disk,
-                disk.clone(),
+                meteor_ground.clone(),
                 danger.clone(),
                 "Meteor marked ground",
             ),
@@ -1443,7 +1492,7 @@ pub(super) fn update_meteors(
                 }
             }
             MeteorKind::Ring => {
-                transform.translation = Vec3::new(x, 0.095 + 0.003 * visual.index as f32, z);
+                transform.translation = Vec3::new(x, 0.063 + 0.003 * visual.index as f32, z);
                 // Exact radius during warning; impact ring then expands for 0.25s.
                 let radius = METEOR_RADIUS * if landed { 1.0 + pulse * 0.20 } else { 1.0 };
                 transform.scale = Vec3::new(radius, 0.8, radius);
@@ -1465,8 +1514,8 @@ pub(super) fn update_meteors(
                 }
             }
             MeteorKind::Glow => {
-                transform.translation = Vec3::new(x + 0.08, y - 0.08, z + 0.10);
-                transform.scale = Vec3::splat(0.27);
+                transform.translation = Vec3::new(x + 0.05, y - 0.07, z + 0.09);
+                transform.scale = Vec3::splat(0.19);
                 if landed {
                     visibility.set_if_neq(Visibility::Hidden);
                 }
@@ -2252,6 +2301,33 @@ mod idle_change_tests {
     fn assert_clean(app: &App) {
         let d = app.world().resource::<Dirty>();
         assert_eq!((d.transforms, d.visibility, d.lamps), (0, 0, 0));
+    }
+
+    #[test]
+    fn meteor_stamp_is_planar_with_exact_outer_contact_radius() {
+        use bevy::render::mesh::VertexAttributeValues;
+        for (ornamented, expected) in [(false, 64 * 3), (true, 64 * 6 + 40 * 6 + 8 * 3)] {
+            let mesh = meteor_ground_mesh(ornamented);
+            let Some(VertexAttributeValues::Float32x3(verts)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            assert_eq!(verts.len(), expected);
+            let mut max_radius = 0.0f32;
+            for v in verts {
+                assert_eq!(v[1], 0.0);
+                max_radius = max_radius.max(v[0].hypot(v[2]));
+                assert!(v[0].hypot(v[2]) <= 1.00001);
+            }
+            assert!((max_radius - 1.0).abs() < 0.00001);
+            for tri in verts.chunks_exact(3) {
+                let a = Vec3::from_array(tri[0]);
+                let b = Vec3::from_array(tri[1]);
+                let c = Vec3::from_array(tri[2]);
+                assert!((b - a).cross(c - a).y > 0.0);
+            }
+        }
     }
 
     #[test]

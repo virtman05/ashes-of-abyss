@@ -309,3 +309,11 @@ real damage and expected clips, Samurai CombatDash/CombatSweep/UltimateMoon
 (3 actual F pulse bits), Barbarian CombatDash/AxeSlam/UltimateQuake
 (1 actual F pulse bit), no HTTP/page errors. Software screencast repeated
 frames; do not claim precise contact screenshots or human performance.
+
+- Meteor: replaced only the meteor circle's double-sided volume with
+  a flat single layer and exact 1.0-radius continuous decorated rim,
+  inner dashed band and inward ticks. Same 15 entities, same radius and
+  timings, smaller hot core. Source test checks planar bound and winding;
+  browser verification pending. Camera offscreen locator uses true view
+  projection, eight directional sectors, and horizontal world metres.
+  No changes to camera, targeting, collision, or controls.

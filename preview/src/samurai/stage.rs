@@ -27,6 +27,7 @@ pub(super) enum Readout {
     Player,
     Target,
     Cue,
+    EnemyLocator,
     #[cfg(not(target_arch = "wasm32"))]
     Skill,
 }
@@ -886,6 +887,25 @@ fn add_ui(commands: &mut Commands, mobile: bool, phases: u8, font: &Handle<Font>
                 },
             ));
         });
+    // Offscreen target hint: independent from the HP bars, threat text,
+    // movement pad and cast controls; no layout shift when it disappears.
+    commands.spawn((
+        Readout::EnemyLocator,
+        Text::new(""),
+        font_at(if mobile { 12. } else { 15. }),
+        TextColor(GOLD),
+        BackgroundColor(Color::NONE),
+        BorderRadius::all(Val::Px(4.0)),
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(8.),
+            top: Val::Percent(44.),
+            max_width: Val::Percent(42.),
+            padding: UiRect::axes(Val::Px(5.), Val::Px(3.)),
+            ..default()
+        },
+        GlobalZIndex(2),
+    ));
 }
 
 fn cue_text(cue: Cue) -> (String, Color) {
@@ -1025,6 +1045,86 @@ fn cue_text(cue: Cue) -> (String, Color) {
     }
 }
 
+/// Screen-space cue, not a directional input change. Bevy NDC +Y is up.
+/// A target behind the camera projects backwards: derive a downwards
+/// direction from camera-local X and depth instead of mirroring its NDC.
+fn offscreen_target_arrow(ndc: Option<[f32; 3]>, camera_local: [f32; 3]) -> Option<&'static str> {
+    let [cx, _, cz] = camera_local;
+    let [dx, dy] = if cz >= 0.0 {
+        [cx, -cz.max(0.1)]
+    } else {
+        let [x, y, z] = ndc?;
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return None;
+        }
+        // No locator for a centre already onscreen.
+        if (0.0..=1.0).contains(&z) && x.abs() <= 1.0 && y.abs() <= 1.0 {
+            return None;
+        }
+        [x, y]
+    };
+    if !dx.is_finite() || !dy.is_finite() || dx * dx + dy * dy < 1e-8 {
+        return None;
+    }
+    let x = dx.abs();
+    let y = dy.abs();
+    Some(if x > y * 2.414 {
+        if dx > 0.0 {
+            "→"
+        } else {
+            "←"
+        }
+    } else if y > x * 2.414 {
+        if dy > 0.0 {
+            "↑"
+        } else {
+            "↓"
+        }
+    } else {
+        match (dx > 0.0, dy > 0.0) {
+            (true, true) => "↗",
+            (true, false) => "↘",
+            (false, true) => "↖",
+            (false, false) => "↙",
+        }
+    })
+}
+
+#[cfg(test)]
+mod enemy_locator_tests {
+    use super::*;
+    #[test]
+    fn locator_stays_hidden_for_visible_target_and_uses_actual_projection() {
+        let facing = [0.0, 0.0, -5.0];
+        assert_eq!(offscreen_target_arrow(Some([0.8, -0.5, 0.2]), facing), None);
+        assert_eq!(
+            offscreen_target_arrow(Some([1.2, 0.1, 0.2]), facing),
+            Some("→")
+        );
+        assert_eq!(
+            offscreen_target_arrow(Some([-1.3, -1.1, 0.2]), facing),
+            Some("↙")
+        );
+        assert_eq!(
+            offscreen_target_arrow(Some([0.0, 1.3, 0.2]), facing),
+            Some("↑")
+        );
+        assert_eq!(
+            offscreen_target_arrow(Some([0.0, 0.0, 0.2]), [0., 0., 3.]),
+            Some("↓")
+        );
+        assert_eq!(
+            offscreen_target_arrow(Some([-4.0, 4.0, 0.2]), [2., 0., 2.]),
+            Some("↘")
+        );
+        assert_eq!(offscreen_target_arrow(None, facing), None);
+        assert_eq!(
+            offscreen_target_arrow(Some([f32::NAN, 0., 0.]), facing),
+            None
+        );
+    }
+}
+
 pub(super) fn update_view(
     time: Res<Time>,
     arena: Res<Arena>,
@@ -1037,7 +1137,10 @@ pub(super) fn update_view(
             Without<LungeMark>,
         ),
     >,
-    mut camera: Query<&mut Transform, (With<RoomCamera>, Without<Feedback>, Without<AreaRing>)>,
+    mut camera: Query<
+        (&Camera, &mut Transform),
+        (With<RoomCamera>, Without<Feedback>, Without<AreaRing>),
+    >,
     mut feedback: Query<
         (
             &mut Transform,
@@ -1072,7 +1175,12 @@ pub(super) fn update_view(
     >,
     build_rings: Query<(&BuildRing, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut readouts: Query<(&Readout, &mut Text, &mut TextColor)>,
+    mut readouts: Query<(
+        &Readout,
+        &mut Text,
+        &mut TextColor,
+        Option<&mut BackgroundColor>,
+    )>,
     mut bars: Query<(&HealthBar, &mut Node)>,
 ) {
     let duel = &arena.duel;
@@ -1111,7 +1219,8 @@ pub(super) fn update_view(
         .find(|(&a, _)| a == Actor::Target)
         .map(|(_, t)| t.translation)
         .unwrap_or(TARGET_START);
-    if let Ok(mut cam) = camera.get_single_mut() {
+    let mut locator = String::new();
+    if let Ok((camera_projection, mut cam)) = camera.get_single_mut() {
         let impact = arena
             .flinches
             .iter()
@@ -1178,6 +1287,18 @@ pub(super) fn update_view(
             desired_rotation,
             1.0 - (-time.delta_secs().min(0.1) * 8.0).exp(),
         );
+        if !duel.won && !duel.lost && camera_projection.logical_viewport_size().is_some() {
+            let enemy_center = enemy + Vec3::Y * 0.95;
+            let local = cam.rotation.inverse() * (enemy_center - cam.translation);
+            // Use this frame's smoothed transform, not the previous
+            // propagation's GlobalTransform; the cue tracks the rendered view.
+            let ndc = camera_projection.world_to_ndc(&GlobalTransform::from(*cam), enemy_center);
+            if let Some(arrow) = offscreen_target_arrow(ndc.map(|p| p.to_array()), local.to_array())
+            {
+                let metres = Vec2::new(enemy.x - player.x, enemy.z - player.z).length();
+                locator = format!("{arrow} Враг · {:.1} м", metres).replace('.', ",");
+            }
+        }
     }
     if let Ok((mut tr, mut visible, material)) = feedback.get_single_mut() {
         let flash = arena.flash.filter(|(cue, _, timer)| {
@@ -1694,7 +1815,7 @@ pub(super) fn update_view(
     } else {
         String::new()
     };
-    for (kind, mut label, mut tint) in &mut readouts {
+    for (kind, mut label, mut tint, background) in &mut readouts {
         let value = match kind {
             Readout::Player => format!(
                 "{}  {}/{}",
@@ -1706,6 +1827,19 @@ pub(super) fn update_view(
             Readout::Cue => {
                 tint.0 = color;
                 text.clone()
+            }
+            Readout::EnemyLocator => {
+                if let Some(mut background) = background {
+                    let desired = if locator.is_empty() {
+                        Color::NONE
+                    } else {
+                        Color::srgba(0.06, 0.045, 0.04, 0.92)
+                    };
+                    if background.0 != desired {
+                        background.0 = desired;
+                    }
+                }
+                locator.clone()
             }
             #[cfg(not(target_arch = "wasm32"))]
             Readout::Skill => {

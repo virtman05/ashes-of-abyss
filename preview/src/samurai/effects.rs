@@ -1852,6 +1852,131 @@ fn sky_bow_emblem() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
+/// Starfall's ritual seal. An unbroken outer border is the exact gameplay
+/// radius; small inner diamonds/engraved arc fragments are ornament, not
+/// extra hit zones. Open floor keeps enemy warning decals visible.
+fn mage_ritual_seal_mesh() -> Mesh {
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    let point = |r: f32, a: f32| [r * a.cos(), 0.0, r * a.sin()];
+    let outer = [1.0, 1.0, 1.0, 1.0];
+    let etched = [0.78, 0.63, 1.0, 1.0];
+    let mut band = |inner: f32, out: f32, a: f32, b: f32, tint: [f32; 4]| {
+        positions.extend_from_slice(&[
+            point(inner, a),
+            point(out, b),
+            point(out, a),
+            point(inner, a),
+            point(inner, b),
+            point(out, b),
+        ]);
+        colors.extend_from_slice(&[tint; 6]);
+    };
+    for i in 0..64 {
+        let a = i as f32 * std::f32::consts::TAU / 64.;
+        let b = (i + 1) as f32 * std::f32::consts::TAU / 64.;
+        band(0.952, 1.0, a, b, outer);
+        if i % 16 < 6 {
+            band(0.73, 0.75, a, b, etched);
+        }
+    }
+    drop(band);
+    // Eight narrow open diamonds around the centre distinguish the spell
+    // from an ordinary circle without drawing a second collision boundary.
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.;
+        let v = [
+            point(0.82, a),
+            point(0.66, a + 0.085),
+            point(0.52, a),
+            point(0.66, a - 0.085),
+        ];
+        let inner = [
+            point(0.765, a),
+            point(0.66, a + 0.045),
+            point(0.58, a),
+            point(0.66, a - 0.045),
+        ];
+        for j in 0..4 {
+            let k = (j + 1) % 4;
+            for x in [v[j], v[k], inner[k], v[j], inner[k], inner[j]] {
+                positions.push(x);
+                colors.push(etched);
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; positions.len()])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+/// Four-point fragments in two crossed planes, same 16 triangles as the
+/// shared streak. Before Starfall they orbit/descend; after the actual
+/// final pulse they scatter like broken pieces of the central star.
+fn mage_star_fragment_mesh() -> Mesh {
+    let outline = [
+        (0., 0.5),
+        (0.115, 0.12),
+        (0.46, 0.),
+        (0.115, -0.11),
+        (0., -0.5),
+        (-0.115, -0.11),
+        (-0.46, 0.),
+        (-0.115, 0.12),
+    ];
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    for axis in [Vec3::X, Vec3::Y] {
+        let normal = axis.cross(Vec3::Z).normalize_or_zero().to_array();
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            let col = |k: usize| {
+                if k == 0 {
+                    [1., 1., 1., 0.96]
+                } else if k % 2 == 0 {
+                    [0.88, 0.76, 1., 0.45]
+                } else {
+                    [1., 0.92, 1., 0.86]
+                }
+            };
+            let point = |k: usize| axis * outline[k].0 + Vec3::Z * outline[k].1;
+            for (p, c) in [
+                (Vec3::ZERO, [1., 1., 1., 1.]),
+                (point(i), col(i)),
+                (point(j), col(j)),
+            ] {
+                positions.push(p.to_array());
+                colors.push(c);
+                normals.push(normal);
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
+/// First/second pulse's existing rule radius is always the outer seal.
+/// The former expanding post-impact ring implied a smaller hit area.
+fn mage_ritual_radius(slot: usize, t: f32, radius: f32, radius_scale: f32) -> f32 {
+    if slot == 0 {
+        radius
+    } else if t < 1.34 {
+        radius * 0.52
+    } else {
+        ((0.7 + ((t - 1.34) * 8.0).min(3.5)) * radius_scale).min(radius)
+    }
+}
+
 /// A faceted six-point star for the mage's descending focus. It has a
 /// compact bright body and long tapering points, with no collision/trigger.
 fn astral_star_mesh() -> Mesh {
@@ -1921,12 +2046,15 @@ fn setup_ultimate_visuals(
     } else {
         meshes.add(Sphere::new(1.0).mesh().uv(14, 7))
     };
-    let shards = if matches!(class, FighterClass::Archer | FighterClass::Mage) {
+    let shards = if class == FighterClass::Mage {
+        meshes.add(mage_star_fragment_mesh())
+    } else if class == FighterClass::Archer {
         meshes.add(sky_streak_mesh())
     } else {
         meshes.add(Cuboid::new(1.0, 1.0, 1.0))
     };
     let thin_ring = (class == FighterClass::Archer).then(|| meshes.add(Torus::new(0.974, 1.0)));
+    let mage_seal = (class == FighterClass::Mage).then(|| meshes.add(mage_ritual_seal_mesh()));
     let sky_arrow = (class == FighterClass::Archer).then(|| meshes.add(sky_arrow_mesh()));
     let sky_emblem = (class == FighterClass::Archer).then(|| meshes.add(sky_bow_emblem()));
     let crescent = if class == FighterClass::Samurai {
@@ -2012,6 +2140,8 @@ fn setup_ultimate_visuals(
             crescent.as_ref().unwrap().clone()
         } else if class == FighterClass::Archer && i == 27 {
             sky_emblem.as_ref().unwrap().clone()
+        } else if class == FighterClass::Mage && i == 0 {
+            mage_seal.as_ref().unwrap().clone()
         } else if class == FighterClass::Archer && (10..27).contains(&i) {
             sky_arrow.as_ref().unwrap().clone()
         } else if class == FighterClass::Archer && (i == 1 || i >= 28) {
@@ -2181,9 +2311,13 @@ pub(super) fn update_ultimates(
                         0.9 + (age * 7.4).min(3.35)
                     };
                     tr.translation = center + Vec3::Y * (0.07 + *i as f32 * 0.08);
-                    tr.scale = ring(
-                        (r * radius_scale).min(impact_radius) * if *i == 0 { 1.0 } else { 0.8 },
-                    );
+                    // Outer boundary is the actual full-radius hit even
+                    // before/at contact; only the inner shockwave animates.
+                    tr.scale = ring(if *i == 0 {
+                        impact_radius
+                    } else {
+                        (r * radius_scale).min(impact_radius) * 0.8
+                    });
                 } else if *i > 2 && age >= 0.0 && age < 0.56 {
                     let n = (*i - 3) as f32;
                     let a = (n % 11.0) * 0.571;
@@ -2206,20 +2340,20 @@ pub(super) fn update_ultimates(
             FighterClass::Archer => unreachable!(),
             FighterClass::Mage => {
                 if *i < 2 {
-                    let r = if t < 1.34 {
-                        impact_radius * if *i == 0 { 1.0 } else { 0.52 }
-                    } else {
-                        ((0.7 + ((t - 1.34) * 8.0).min(3.5)) * radius_scale).min(impact_radius)
-                    };
+                    let r = mage_ritual_radius(*i, t, impact_radius, radius_scale);
                     tr.translation = center
                         + Vec3::Y
-                            * (if *i == 0 {
+                            * if *i == 0 {
                                 0.07
-                            } else {
+                            } else if t < 1.34 {
                                 1.5 + 0.35 * (t * 4.0).cos()
-                            });
+                            } else {
+                                // Same orbit becomes a low shock ripple on actual
+                                // final pulse, inside the still-present seal.
+                                0.12 + 0.23 * (1.0 - ((t - 1.34) / 0.28).clamp(0.0, 1.0))
+                            };
                     tr.scale = ring(r);
-                    if *i == 1 {
+                    if *i == 1 && t < 1.34 {
                         tr.rotation =
                             Quat::from_rotation_z(t * 1.8) * Quat::from_rotation_y(t * 3.2);
                     }
@@ -2248,9 +2382,9 @@ pub(super) fn update_ultimates(
                     }
                     let a = n * 0.571 + t * 1.6;
                     let r = if t < 1.34 {
-                        1.9 * (1.0 - phase * 0.55)
+                        (1.9 * (1.0 - phase * 0.55)).min((impact_radius - 0.45).max(0.1))
                     } else {
-                        0.5 + ((t - 1.34) * 6.0).min(3.2)
+                        (0.5 + ((t - 1.34) * 6.0).min(3.2)).min((impact_radius - 0.73).max(0.1))
                     };
                     let dir = Vec3::new(a.cos(), 0.0, a.sin());
                     tr.translation = center
@@ -2262,7 +2396,7 @@ pub(super) fn update_ultimates(
                                 0.2 + phase * 0.5
                             });
                     tr.rotation = Quat::from_rotation_arc(Vec3::Z, dir);
-                    tr.scale = Vec3::new(0.12, 0.12, if t < 1.34 { 0.9 } else { 1.45 });
+                    tr.scale = Vec3::new(0.16, 0.16, if t < 1.34 { 0.9 } else { 1.45 });
                 }
             }
         }
@@ -2558,6 +2692,36 @@ mod idle_change_tests {
                 let b = Vec3::from_array(tri[1]);
                 let c = Vec3::from_array(tri[2]);
                 assert!((b - a).cross(c - a).y > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn mage_starfall_seal_and_fragments_are_bounded_and_keep_actual_outer_radius() {
+        use bevy::render::mesh::VertexAttributeValues;
+        for (mesh, count, seal) in [
+            (mage_ritual_seal_mesh(), (64 * 2 + 24 * 2 + 8 * 8) * 3, true),
+            (mage_star_fragment_mesh(), 16 * 3, false),
+        ] {
+            let Some(VertexAttributeValues::Float32x3(verts)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            assert_eq!(verts.len(), count);
+            for p in verts {
+                assert!(p.iter().all(|v| v.is_finite() && v.abs() <= 1.00001));
+                if seal {
+                    assert_eq!(p[1], 0.0);
+                    assert!(p[0].hypot(p[2]) <= 1.00001);
+                }
+            }
+        }
+        for r in [1.55, 2.8, 3.7] {
+            for t in [0.0, 0.78, 1.33, 1.34, 1.57, 1.88] {
+                assert_eq!(mage_ritual_radius(0, t, r, r / 2.8), r);
+                let inner = mage_ritual_radius(1, t, r, r / 2.8);
+                assert!(inner <= r && inner > 0.0);
             }
         }
     }

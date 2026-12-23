@@ -335,7 +335,8 @@ pub struct ArrowFlight {
 }
 /// Immutable geometry selected by the real production action at release.
 /// Legacy standard 1/3-arrow patterns omit the field. A Mirror E retains
-/// its five-angle pattern even after the leading contact spends its charge.
+/// its five-angle pattern after spending its charge; a linked talent X keeps
+/// its three-angle backstep release even after returning to ordinary actions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
@@ -346,10 +347,16 @@ enum WavePattern {
     Standard,
     WideVolley,
     BackstepNormal,
+    BackstepVolley,
 }
 impl WavePattern {
-    fn from_action(action: Action, shot: Shot) -> Self {
+    fn from_action(action: Action, shot: Shot, player: &Duel) -> Self {
         match (action.arrow_fan, shot) {
+            (5, Shot::Volley)
+                if player.gear != Gear::Mirror && action.linked && player.talents.has(3) =>
+            {
+                Self::BackstepVolley
+            }
             (5, Shot::Volley) => Self::WideVolley,
             (3, Shot::Normal) => Self::BackstepNormal,
             _ => Self::Standard,
@@ -363,13 +370,13 @@ impl WavePattern {
         let mut action = Action::new(Move::Shoot(shot));
         action.arrow_fan = match self {
             Self::Standard => 0,
-            Self::WideVolley => 5,
+            Self::WideVolley | Self::BackstepVolley => 5,
             Self::BackstepNormal => 3,
         };
         action.projectile_angles(shot)
     }
     #[cfg(any(target_arch = "wasm32", test))]
-    fn supported(self, shot: Shot, expected: &Duel) -> bool {
+    fn supported(self, shot: Shot, linked: bool, expected: &Duel) -> bool {
         match self {
             Self::Standard => true,
             Self::WideVolley => {
@@ -377,9 +384,25 @@ impl WavePattern {
                     && shot == Shot::Volley
                     && expected.gear == Gear::Mirror
             }
-            // Talent fans are deliberately not admitted yet: their actual
-            // backstep/link provenance requires a separate trusted profile.
-            Self::BackstepNormal => false,
+            // The production Action sets arrow_fan=3 only when X commits
+            // from Backstep with talent 2. At release this immutable type
+            // is captured along with linked; never infer it from siblings.
+            Self::BackstepNormal => {
+                expected.class == FighterClass::Archer
+                    && shot == Shot::Normal
+                    && linked
+                    && expected.talents.has(2)
+            }
+            // Mirror and BackstepVolley are deliberately distinct trusted
+            // configurations even though the production angles are equal.
+            // A combined Mirror+talent build is not yet a curated profile.
+            Self::BackstepVolley => {
+                expected.class == FighterClass::Archer
+                    && shot == Shot::Volley
+                    && linked
+                    && expected.gear != Gear::Mirror
+                    && expected.talents.has(3)
+            }
         }
     }
 }
@@ -554,6 +577,8 @@ enum CuratedGroupBuild {
     EclipseSamurai,
     EclipseArcher,
     MirrorArcher,
+    BackstepArcher,
+    BackstepVolleyArcher,
     ArcherElemental(Rune),
 }
 
@@ -574,6 +599,20 @@ impl CuratedGroupBuild {
                 Gear::Fang,
                 Cards::default(),
                 "0",
+                Rune::None,
+            ),
+            Self::BackstepVolleyArcher => (
+                FighterClass::Archer,
+                Gear::Standard,
+                Cards::from_query("echo"),
+                "2",
+                Rune::None,
+            ),
+            Self::BackstepArcher => (
+                FighterClass::Archer,
+                Gear::Standard,
+                Cards::from_query("focus"),
+                "2",
                 Rune::None,
             ),
             Self::MirrorArcher => (
@@ -638,7 +677,11 @@ impl CuratedGroupBuild {
                     _ => BossRelic::None,
                 },
                 rune,
-                talents: Talents::default(),
+                talents: match self {
+                    Self::BackstepArcher => Talents::from_query("4"),
+                    Self::BackstepVolleyArcher => Talents::from_query("12"),
+                    _ => Talents::default(),
+                },
                 forge_weapon: forge.into(),
                 forge_armor: "0".into(),
                 start_hp: start_hp.map(|hp| hp.to_string()).unwrap_or_default(),
@@ -1375,7 +1418,7 @@ impl GroupTraining {
         }
         self.next_wave += 1;
         let id = self.next_wave;
-        let pattern = WavePattern::from_action(action, shot);
+        let pattern = WavePattern::from_action(action, shot, &self.player);
         self.flights.push(ArrowWave {
             id,
             origin: nock,
@@ -2031,8 +2074,12 @@ impl GroupTraining {
         match a.pose {
             Move::Shoot(shot) if a.arrow_fan == 5 && shot == Shot::Volley => {
                 a.archery
-                    && WavePattern::WideVolley.supported(shot, expected)
-                    && (a.volley_waves > 0 || self.player.relic_ready)
+                    && (WavePattern::BackstepVolley.supported(shot, a.linked, expected)
+                        || WavePattern::WideVolley.supported(shot, a.linked, expected)
+                            && (a.volley_waves > 0 || self.player.relic_ready))
+            }
+            Move::Shoot(shot) if a.arrow_fan == 3 && shot == Shot::Normal => {
+                a.archery && WavePattern::BackstepNormal.supported(shot, a.linked, expected)
             }
             _ => false,
         }
@@ -2058,7 +2105,7 @@ impl GroupTraining {
                 || !unit_valid(w.direction)
                 || self.player.class == FighterClass::Mage && w.shot == Shot::Volley
                 || w.followup && w.shot != Shot::Volley
-                || !w.pattern.supported(w.shot, expected)
+                || !w.pattern.supported(w.shot, w.linked, expected)
             {
                 return false;
             }
@@ -2091,9 +2138,9 @@ impl GroupTraining {
             }
             // A whole wave is consumed on first hit; a surviving wave can
             // only lose a sibling at the arena boundary. Reject deleted
-            // in-arena WideVolley siblings. Allow existing float geometry
+            // in-arena nonstandard fan siblings. Allow existing float geometry
             // tolerance near the boundary (incremental travel arithmetic).
-            if w.pattern == WavePattern::WideVolley {
+            if w.pattern != WavePattern::Standard {
                 for (i, &angle) in angles.iter().enumerate() {
                     if w.arrows.iter().any(|a| usize::from(a.index) == i) {
                         continue;
@@ -3794,6 +3841,399 @@ mod tests {
             hits.iter().map(|(_, _, d)| *d).collect::<Vec<_>>(),
             vec![27, 11, 11]
         );
+    }
+
+    // Actual C -> buffered X using the real movement/action/release engine.
+    // Near the padded boundary one side arrow exits before contact; the
+    // immutable three-angle release must survive with two genuine siblings.
+    fn backstep_partial_wave() -> GroupTraining {
+        let build = CuratedGroupBuild::BackstepArcher;
+        let mut g = GroupTraining::curated(build, Some(71)).unwrap();
+        let x = ARENA_HALF_WIDTH - 0.15;
+        let mut p = [x, 1.0];
+        g.player.player_location = p;
+        let place = |g: &mut GroupTraining| {
+            g.enemies[0].position = [x, -2.7];
+            g.enemies[1].position = [x - 1.15, -2.7];
+        };
+        place(&mut g);
+        g.grace = HANDOFF_GRACE;
+        g.player.heavy_left = 6.;
+        let mut requested = false;
+        let mut released = false;
+        let mut linked = false;
+        for i in 0..50 {
+            place(&mut g);
+            if g.active.is_none() {
+                g.grace = HANDOFF_GRACE;
+            }
+            let light = !requested
+                && g.player.player.pose == Move::Backstep
+                && g.player.player.elapsed >= 0.20;
+            if light {
+                requested = true;
+            }
+            assert!(g.begin_input(
+                Keys {
+                    parry: i == 0,
+                    light,
+                    ..Default::default()
+                },
+                FORWARD
+            ));
+            if g.player.player.pose == Move::Shoot(Shot::Normal) {
+                assert!(g.player.player.linked);
+                assert_eq!(g.player.player.arrow_fan, 3);
+                linked = true;
+            }
+            p = g.controller_position([0., 0.], DT);
+            let f = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            if f.release.is_some() {
+                assert_eq!(f.release, Some((1, Shot::Normal)));
+                assert!(linked && requested);
+                assert_eq!(g.flights[0].pattern, WavePattern::BackstepNormal);
+                assert_eq!(g.flights[0].arrows.len(), 3);
+                assert!(g.flights[0].linked);
+                assert!(p[1] > 2.5, "actual backstep moved the root");
+                released = true;
+            }
+            assert!(f.impacts.is_empty());
+            if let Some(w) = g.flights.first() {
+                if w.arrows.len() < 3 {
+                    assert!(released && w.arrows.len() == 2);
+                    assert!(g.validates_curated_snapshot(build, Some(71)));
+                    return g;
+                }
+            }
+        }
+        panic!("real backstep talent X did not produce partial fan");
+    }
+
+    #[test]
+    fn backstep_talent_actual_three_arrow_release_one_contact_and_shared_focus_once() {
+        let build = CuratedGroupBuild::BackstepArcher;
+        let mut g = backstep_partial_wave();
+        assert_eq!(g.player.archer_focus_hits, 0);
+        let time = g.player.combat_time;
+        let left = g.player.heavy_left;
+        let p = g.player.player_location;
+        let mut hits = Vec::new();
+        for _ in 0..24 {
+            let f = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            hits.extend(f.impacts);
+        }
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].2, 11);
+        let victim = hits[0].1;
+        let other = 1 - victim;
+        assert_eq!(g.enemies[victim].hp, g.enemies[victim].kind.max_hp() - 11);
+        assert_eq!(g.enemies[other].hp, g.enemies[other].kind.max_hp());
+        assert_eq!(g.player.archer_focus_hits, 1);
+        assert!((left - g.player.heavy_left - (g.player.combat_time - time) - 0.65).abs() < 0.001);
+        assert!(g.flights.is_empty());
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+        // Talent-equipped ordinary X (not linked from C) still releases one.
+        let mut plain = GroupTraining::curated(build, Some(71)).unwrap();
+        plain.player.player_location = P;
+        plain.enemies[0].position = [0., -5.0];
+        plain.enemies[1].position = [4., -6.0];
+        plain.grace = HANDOFF_GRACE;
+        let mut emitted = false;
+        for i in 0..30 {
+            let f = ranged_frame(
+                &mut plain,
+                Keys {
+                    light: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if f.release.is_some() {
+                assert_eq!(plain.flights[0].pattern, WavePattern::Standard);
+                assert_eq!(plain.flights[0].arrows.len(), 1);
+                emitted = true;
+                break;
+            }
+        }
+        assert!(emitted);
+        assert!(plain.validates_curated_snapshot(build, Some(71)));
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn backstep_fan_partial_restore_requires_link_talent_and_exact_surviving_geometry() {
+        let build = CuratedGroupBuild::BackstepArcher;
+        let mut g = backstep_partial_wave();
+        let raw = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&raw).unwrap();
+        assert!(restored.validates_curated_snapshot(build, Some(71)));
+        assert_eq!(restored.player.player.arrow_fan, 3);
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.player.player.linked = false;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        assert!(!restored.validates_curated_snapshot(CuratedGroupBuild::EclipseArcher, Some(71)));
+        for pattern in [WavePattern::Standard, WavePattern::WideVolley] {
+            let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+            bad.flights[0].pattern = pattern;
+            assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        }
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].linked = false;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].shot = Shot::Pierce;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].arrows[0].index = 3;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].arrows.retain(|a| a.index != 1);
+        assert_eq!(bad.flights[0].arrows.len(), 1);
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let p = g.player.player_location;
+        let mut hits = Vec::new();
+        for _ in 0..24 {
+            let a = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            let b = restored.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            assert_eq!(a.impacts, b.impacts);
+            hits.extend(b.impacts);
+            assert_eq!(
+                serde_json::to_string(&g).unwrap(),
+                serde_json::to_string(&restored).unwrap()
+            );
+            assert!(restored.validates_curated_snapshot(build, Some(71)));
+        }
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].2, 11);
+        assert_eq!(restored.player.archer_focus_hits, 1);
+    }
+
+    fn talent_volley_partial_wave() -> GroupTraining {
+        let build = CuratedGroupBuild::BackstepVolleyArcher;
+        let mut g = GroupTraining::curated(build, Some(71)).unwrap();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -3.];
+        g.enemies[1].position = [4., -4.];
+        g.grace = HANDOFF_GRACE;
+        // Real X -> Q input link and actual swept arrow impact on A. The
+        // mark is earned by the linked contact, never injected into a target.
+        let mut requested = false;
+        let mut linked = false;
+        let mut marked = false;
+        for i in 0..50 {
+            let dash = !requested
+                && g.player.player.pose == Move::Shoot(Shot::Normal)
+                && g.player.player.elapsed >= 0.10;
+            if dash {
+                requested = true;
+            }
+            assert!(g.begin_input(
+                Keys {
+                    light: i == 0,
+                    dash,
+                    ..Default::default()
+                },
+                FORWARD
+            ));
+            if g.player.player.pose == Move::Shoot(Shot::Pierce) {
+                assert!(g.player.player.linked);
+                linked = true;
+            }
+            let f = g.resolve_after_move_with_socket(DT, P, Some((P, 1.2)));
+            if g.enemies[0].marks.archer_left > 0. {
+                assert!(requested && linked);
+                assert!(f.impacts.iter().any(|(_, i, _)| *i == 0));
+                marked = true;
+                break;
+            }
+        }
+        assert!(marked);
+        assert_eq!(g.enemies[1].marks.archer_left, 0.);
+        assert!(g.player.dash_left > 0.);
+        // Retreat to controlled fixture geometry for the actual C -> E. A
+        // stays marked far out of the volley; B is the unmarked real target.
+        let x = ARENA_HALF_WIDTH - 0.15;
+        let mut p = [x, 1.0];
+        let place = |g: &mut GroupTraining| {
+            g.enemies[0].position = [-5.5, -4.];
+            g.enemies[1].position = [x, -2.7];
+        };
+        for _ in 0..20 {
+            if g.player.player.free() {
+                break;
+            }
+            place(&mut g);
+            g.step(DT, Keys::default(), p, FORWARD);
+        }
+        g.player.player_location = p;
+        place(&mut g);
+        g.grace = HANDOFF_GRACE;
+        let a_hp = g.enemies[0].hp;
+        let mut requested = false;
+        let mut released = false;
+        let mut linked = false;
+        for i in 0..60 {
+            place(&mut g);
+            if g.active.is_none() {
+                g.grace = HANDOFF_GRACE;
+            }
+            let heavy = !requested
+                && g.player.player.pose == Move::Backstep
+                && g.player.player.elapsed >= 0.20;
+            if heavy {
+                requested = true;
+            }
+            assert!(g.begin_input(
+                Keys {
+                    parry: i == 0,
+                    heavy,
+                    ..Default::default()
+                },
+                FORWARD
+            ));
+            if g.player.player.pose == Move::Shoot(Shot::Volley) {
+                assert!(g.player.player.linked);
+                assert_eq!(g.player.player.arrow_fan, 5);
+                linked = true;
+            }
+            p = g.controller_position([0., 0.], DT);
+            let f = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            if f.release.is_some() {
+                assert_eq!(f.release.unwrap().1, Shot::Volley);
+                assert!(linked && requested);
+                assert_eq!(
+                    g.flights.last().unwrap().pattern,
+                    WavePattern::BackstepVolley
+                );
+                assert_eq!(g.flights.last().unwrap().arrows.len(), 5);
+                assert!(g.flights.last().unwrap().linked);
+                assert!(p[1] > 2.5, "actual backstep moved before E");
+                released = true;
+            }
+            assert!(f.impacts.is_empty());
+            if let Some(w) = g.flights.first() {
+                if w.arrows.len() < 5 {
+                    assert!(released && w.arrows.len() > 0);
+                    assert_eq!(g.enemies[0].hp, a_hp);
+                    assert!(g.enemies[0].marks.archer_left > 0.);
+                    assert!(g.validates_curated_snapshot(build, Some(71)));
+                    return g;
+                }
+            }
+        }
+        panic!("real backstep talent E did not produce partial fan");
+    }
+
+    #[test]
+    fn backstep_talent_actual_e_five_arrows_leading_target_mark_not_transferred() {
+        let build = CuratedGroupBuild::BackstepVolleyArcher;
+        let mut g = talent_volley_partial_wave();
+        let p = g.player.player_location;
+        let time = g.player.combat_time;
+        let left = g.player.dash_left;
+        let a_hp = g.enemies[0].hp;
+        let mut hits = Vec::new();
+        for _ in 0..45 {
+            let f = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            hits.extend(f.impacts);
+            if hits.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(
+            hits.iter().map(|(_, i, d)| (*i, *d)).collect::<Vec<_>>(),
+            vec![(1, 15), (1, 11), (1, 11)]
+        );
+        assert_eq!(g.enemies[0].hp, a_hp);
+        assert!(g.enemies[0].marks.archer_left > 0.);
+        assert_eq!(g.enemies[1].marks.archer_left, 0.);
+        assert!((left - g.player.dash_left - (g.player.combat_time - time) - 1.5).abs() < 0.001);
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+        // Equipped talent alone never widens unlinked E.
+        let mut plain = GroupTraining::curated(build, Some(71)).unwrap();
+        plain.player.player_location = P;
+        plain.enemies[0].position = [0., -5.];
+        plain.enemies[1].position = [4., -6.];
+        plain.grace = HANDOFF_GRACE;
+        let mut release = false;
+        for i in 0..30 {
+            let f = ranged_frame(
+                &mut plain,
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if f.release.is_some() {
+                assert_eq!(plain.flights[0].pattern, WavePattern::Standard);
+                assert_eq!(plain.flights[0].arrows.len(), 3);
+                release = true;
+                break;
+            }
+        }
+        assert!(release);
+        assert!(plain.validates_curated_snapshot(build, Some(71)));
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn backstep_volley_partial_restore_distinct_from_mirror_and_requires_talent_link() {
+        let build = CuratedGroupBuild::BackstepVolleyArcher;
+        let mut g = talent_volley_partial_wave();
+        let raw = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&raw).unwrap();
+        assert!(restored.validates_curated_snapshot(build, Some(71)));
+        assert!(!restored.validates_curated_snapshot(CuratedGroupBuild::BackstepArcher, Some(71)));
+        assert!(!restored.validates_curated_snapshot(CuratedGroupBuild::MirrorArcher, Some(71)));
+        for pattern in [
+            WavePattern::Standard,
+            WavePattern::WideVolley,
+            WavePattern::BackstepNormal,
+        ] {
+            let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+            bad.flights[0].pattern = pattern;
+            assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        }
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].linked = false;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].shot = Shot::Normal;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].arrows[0].index = 5;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        let n = bad.flights[0].arrows.len();
+        bad.flights[0].arrows.retain(|a| a.index != 2);
+        assert_eq!(bad.flights[0].arrows.len(), n - 1);
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        assert_eq!(restored.player.player.arrow_fan, 5);
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.player.player.linked = false;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let p = g.player.player_location;
+        let mut hits = Vec::new();
+        for _ in 0..45 {
+            let a = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            let b = restored.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            assert_eq!(a.impacts, b.impacts);
+            hits.extend(b.impacts);
+            assert_eq!(
+                serde_json::to_string(&g).unwrap(),
+                serde_json::to_string(&restored).unwrap()
+            );
+            assert!(restored.validates_curated_snapshot(build, Some(71)));
+            if hits.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(
+            hits.iter().map(|(_, i, d)| (*i, *d)).collect::<Vec<_>>(),
+            vec![(1, 15), (1, 11), (1, 11)]
+        );
+        assert!(restored.enemies[0].marks.archer_left > 0.);
     }
 
     #[test]

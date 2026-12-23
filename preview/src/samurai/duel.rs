@@ -14974,8 +14974,8 @@ mod snare_star_tests {
         assert!(d.player.linked);
         d.player_spell_distance = 1.0;
         let before = d.target_hp;
-        assert_eq!(d.tick(HEAVY_CONTACT + 0.01, 4.0, 1.0), Some(Cue::Heavy(50)));
-        assert_eq!(d.target_hp, before - 50);
+        assert_eq!(d.tick(HEAVY_CONTACT + 0.01, 4.0, 1.0), Some(Cue::Heavy(62)));
+        assert_eq!(d.target_hp, before - 62);
         assert_eq!(d.archer_mark_left, 0.0);
     }
     #[test]

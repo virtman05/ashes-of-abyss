@@ -3,7 +3,8 @@ const src=fs.readFileSync(path.join(__dirname,"../web-run/index.html"),"utf8").m
 const origin="https://test.invalid";
 const V1="ashes-harness-run-v1",V2="ashes-harness-run-v2",V3="ashes-harness-run-v3";
 const json=x=>JSON.parse(JSON.stringify(x));
-function setup(initial=[],protocol="https:"){
+function setup(initial=null,protocol="https:"){
+ if(initial===null)initial=[["ashes-harness-run-v4",JSON.stringify({campaign:2,routeVersion:1})]];
  const storage=new Map(initial), mounted={}, listeners={}, selectors={};
  function el(){
   return {
@@ -52,7 +53,7 @@ const visit=(ids,current)=>current==="rot-king"?(assert.equal(ids.length,6),[ids
 const routes=visit([],"start");
 assert(routes.length>=6);
 assert.equal(new Set(routes.map(r=>r.join(","))).size,routes.length);
-assert.deepEqual(new Set(routes.flat()),new Set(Object.keys(stops).filter(id=>stops[id].region!==2)));
+assert.deepEqual(new Set(routes.flat()),new Set(Object.keys(graph).filter(id=>id!=="start")));
 for(const r of routes)r.forEach((id,i)=>assert(layers[i].includes(id),id+" in wrong layer"));
 assert.match(fresh.el["#view"].html,/доступные переходы/);
 assert.match(fresh.el["#view"].html,/#eac085/);
@@ -280,7 +281,7 @@ ready(ng);assert.equal(state(ng).visit.started,false,"wrong NG handshake ignored
 ready(ng,{ng:1});assert.equal(state(ng).visit.started,true);
 win(ng,90);assert.equal(state(ng).gold,0,"wrong cycle win ignored");
 win(ng,90,{ng:1});assert.equal(state(ng).gold,30);call(ng,"map");call(ng,"enter","road-market");call(ng,"leaveShop");call(ng,"enter","marsh-ambush");ready(ng,{ng:1,stalker:true});win(ng,80,{ng:1,stalker:true});assert(state(ng).inventory.includes("fang"));
-call(ng,"map");call(ng,"enter","final-cache");call(ng,"collectChest");call(ng,"map");
+call(ng,"map");call(ng,"enter","wood-market");call(ng,"leaveShop");call(ng,"map");
 call(ng,"enter","ruin-elite");ready(ng,{ng:1,elite:true});
 send(ng,{type:"ashes-samurai-loss",ng:1,stalker:false,elite:true,boss:false});assert.equal(state(ng).outcome,"lost");
 call(ng,"reset");assert.equal(state(ng).cycle,1);assert.equal(state(ng).best,0);assert.deepEqual(state(ng).inventory,["amber","seal"]);assert.equal(state(ng).gold,0);
@@ -417,7 +418,7 @@ console.log("PASS: fourth playable class, mage-versus-mage handshake, weapon and
 const graph2=json(fresh.value("paths2")),layers2=json(fresh.value("layers2"));
 const visit2=(ids,current)=>current==="ashen-queen"?(assert.equal(ids.length,5),[ids]):graph2[current].flatMap(next=>visit2([...ids,next],next));
 const routes2=visit2([],"start");assert.equal(routes2.length,24);
-assert.deepEqual(new Set(routes2.flat()),new Set(Object.keys(stops).filter(id=>stops[id].region===2)));
+assert.deepEqual(new Set(routes2.flat()),new Set(Object.keys(graph2).filter(id=>id!=="start")));
 for(const r of routes2)r.forEach((id,i)=>assert(layers2[i].includes(id),id+" in wrong layer"));
 assert.equal(routes.length*routes2.length,576);
 console.log("PASS: 576 two-chapter routes, first boss opens chapter 2, second boss required for NG+, old one-chapter wins preserved.");
@@ -611,3 +612,68 @@ call(maxSmith,"smith");call(maxSmith,"upgrade","weapon");
 assert.equal(maxSmith.value('rankOf(run,"weapon")'),3);assert.equal(state(maxSmith).dust,80);
 assert.equal(state(maxSmith).gold,500);
 console.log("PASS: rarity sorting, safe salvage, shop recipe costs and cap, actual weapon/armor query, save/NG+, training/combat lock, duplicate loot conversion");
+// New saves have three visible lanes per chapter, old route identifiers preserved
+// on legacy saves until explicit new campaign/NG+ transition.
+const modernRun=setup([]);
+assert.equal(state(modernRun).routeVersion,2);
+assert.deepEqual(visibleChoices(modernRun),["north-gate","ash-grove","forest-track"]);
+assert.match(modernRun.el["#view"].html,/Три дороги/);
+assert.match(modernRun.el["#view"].html,/До 4 мини-боссов/);
+const modernStops=json(modernRun.value("stops"));
+let modernCount=1;
+for(const [gn,ln,boss] of [["modernPaths","modernLayers","rot-king"],["modernPaths2","modernLayers2","ashen-queen"]]){
+ const graph=json(modernRun.value(gn)),ls=json(modernRun.value(ln));
+ const traverse=(route,id)=>id===boss?[route]:graph[id].flatMap(next=>traverse([...route,next],next));
+ const routes=traverse([],"start");modernCount*=routes.length;
+ assert.equal(ls[0].length,3); assert(ls.slice(0,-1).every(row=>row.length===3));
+ assert(routes.every(route=>route.length===ls.length));
+ assert.deepEqual(new Set(routes.flat()),new Set(Object.keys(graph).filter(id=>id!=="start")));
+ const risk=ls.map(row=>row[0]);
+ assert(routes.some(route=>JSON.stringify(route)===JSON.stringify(risk)));
+ const minis=risk.filter(id=>modernStops[id].mini);
+ assert.equal(minis.length,4);
+ assert.equal(new Set(minis.map(id=>modernStops[id].mini)).size,4);
+ assert.equal(new Set(minis.map(id=>modernStops[id].kind)).size,4);
+ assert.equal(Math.max(...routes.map(route=>route.filter(id=>modernStops[id].mini).length)),4);
+ const supply=ls.map(row=>row[1]??row[0]),discovery=ls.map(row=>row[2]??row[0]);
+ assert(supply.filter(id=>modernStops[id].kind==="shop").length>=2);
+ assert(discovery.filter(id=>["chest","event"].includes(modernStops[id].kind)).length>=2);
+ assert(supply.filter(id=>modernStops[id].mini).length<4);
+ assert(discovery.filter(id=>modernStops[id].mini).length<4);
+}
+const commitCombat=(ctx,id)=>{
+ call(ctx,"enter",id);const s=modernStops[id],attrs={stalker:s.kind==="stalker",elite:s.kind==="elite"||s.kind==="boss",boss:s.kind==="boss",shield:s.kind==="shield",mage:s.kind==="mage",chapter2:s.region===2,queen:!!s.queen,mini:!!s.mini};
+ assert(active(ctx),"missing arena for "+id);
+ ready(ctx,attrs);assert.equal(state(ctx).visit.started,true);
+ win(ctx,state(ctx).visit.hp,attrs);if(!state(ctx).outcome)call(ctx,"returned");assert.equal(state(ctx).path.at(-1),id);
+};
+for(const id of ["north-gate","risk-ash-duelist","marsh-ambush","risk-iron-guardian","ruin-elite","rot-king","glass-archive","citadel-risk-gate","citadel-risk-duel","citadel-risk-hunt","ashen-queen"])commitCombat(modernRun,id);
+assert.deepEqual(state(modernRun).inventory.filter(id=>modernRun.value("gearList["+JSON.stringify(id)+"].relic")).sort(),["bastion","execution","mirror","oath"]);
+assert.equal(state(modernRun).outcome,"won");assert.deepEqual(state(modernRun).bossLoot,["crown","eclipse"]);
+assert.equal(state(reload(modernRun)).path.length,11);
+call(modernRun,"advanceCycle");assert.equal(state(modernRun).routeVersion,2);
+assert.equal(state(modernRun).cycle,1);
+const oldVisit=setup([[initialV4,JSON.stringify({campaign:2,path:["north-gate"],inventory:["seal"],visit:{id:"road-market",healed:true,bought:true}})]]);
+assert.equal(state(oldVisit).routeVersion,1);assert.equal(oldVisit.value("screen"),"shop");assert.equal(state(oldVisit).visit.bought,true);
+call(oldVisit,"leaveShop");assert.equal(state(oldVisit).path.at(-1),"road-market");assert.match(oldVisit.el["#view"].html,/Сохранён старый маршрут/);
+call(oldVisit,"startModern");assert.equal(state(oldVisit).routeVersion,2);assert.equal(state(oldVisit).path.length,0);
+const shopModern=setup([[initialV4,JSON.stringify({campaign:2,routeVersion:2,path:["north-gate","risk-ash-duelist","marsh-ambush","risk-iron-guardian","ruin-elite","rot-king","citadel-supply-entry"],gold:100,dust:10,inventory:["seal","amber"]})]]);
+open(shopModern,"citadel-smith");assert.equal(shopModern.value("screen"),"shop");
+call(shopModern,"smith");assert.equal(shopModern.value("screen"),"smith");call(shopModern,"upgrade","weapon");
+assert.equal(state(shopModern).visit.id,"citadel-smith");assert.equal(shopModern.value('rankOf(run,"weapon")'),1);
+call(shopModern,"returned");assert.equal(shopModern.value("screen"),"shop");
+call(shopModern,"leaveShop");assert.equal(state(shopModern).path.at(-1),"citadel-smith");
+assert.equal(state(reload(shopModern)).routeVersion,2);
+console.log("PASS: "+modernCount+" connected three-road combinations, 4 distinct mini-bosses per chapter, full 11 combat risk route, loot/NG+, supply and discovery, legacy visit preservation, in-route smith");
+const legacyEmpty=setup([[initialV4,JSON.stringify({campaign:2,fighter:"archer",inventory:["seal","amber"],equipped:"amber",gold:30})]]);
+assert.equal(state(legacyEmpty).routeVersion,2);
+assert.deepEqual(state(legacyEmpty).inventory,["seal","amber"]);
+assert.equal(state(legacyEmpty).equipped,"amber");
+assert.equal(state(legacyEmpty).fighter,"archer");
+const legacySecond=setup([[initialV4,JSON.stringify({campaign:2,path:["north-gate","amber-cache","marsh-ambush","final-cache","ruin-elite","rot-king","glass-archive"],visit:{id:"black-market",healed:true,bought:true},gold:50})]]);
+assert.equal(state(legacySecond).routeVersion,1);assert.equal(state(legacySecond).visit.id,"black-market");
+assert.equal(state(legacySecond).visit.bought,true);assert.equal(legacySecond.value("screen"),"shop");
+const modernSecond=setup([[initialV4,JSON.stringify({campaign:2,routeVersion:2,path:["north-gate","risk-ash-duelist","marsh-ambush","risk-iron-guardian","ruin-elite","rot-king","glass-archive"],visit:{id:"citadel-smith",healed:true,bought:true},gold:50})]]);
+assert.equal(state(modernSecond).routeVersion,2);assert.equal(state(modernSecond).visit.id,"citadel-smith");
+assert.equal(state(modernSecond).visit.bought,true);assert.equal(modernSecond.value("screen"),"shop");
+console.log("PASS: empty old save upgraded without item/class loss, modern and legacy second-chapter active shop sessions retained");

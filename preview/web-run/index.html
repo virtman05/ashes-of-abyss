@@ -150,6 +150,12 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 [data-rarity="2"] .loot-tier{color:#7ed5ff;background:#183847}[data-rarity="3"] .loot-tier{color:#d5a5ff;background:#382644}[data-rarity="4"] .loot-tier{color:#f4c778;background:#463518}
 [data-rarity="2"]{border-left:3px solid #65b8e3}[data-rarity="3"]{border-left:3px solid #b27ada}[data-rarity="4"]{border-left:3px solid #e6b568}
 .smith-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}.smith-grid button{white-space:normal}
+.road-guide{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45rem;margin:.5rem 0}
+.road-guide div{border:1px solid #625744;border-radius:8px;padding:.55rem;background:#202722;min-width:0}
+.road-guide strong{display:block;color:#e8a493;font-size:.81rem}.road-guide div:nth-child(2) strong{color:#9fced5}.road-guide div:nth-child(3) strong{color:#ddc087}
+.road-guide small{display:block;font-size:.72rem;color:#cfc8b6;line-height:1.35;margin-top:.25rem}
+@media(max-width:520px){.road-guide{grid-template-columns:1fr}.road-guide div{padding:.35rem .5rem;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:.45rem;align-items:center}.road-guide small{margin:0}}
+@media(min-width:1100px){.cards:has(>[data-node]:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}.cards:has(>[data-node]:nth-child(3))>.route{min-width:0;overflow-wrap:anywhere}}
 </style></head>
 <body><main id="app">
 <div class="chapter">Пепел Бездны · Alpha 0.61.1 · Проклятый лес</div>
@@ -380,13 +386,61 @@ const stops={
  "rest-cache":{name:"Тайник в крипте",kind:"chest",reward:"scout",lane:2,region:2},
  "ashen-queen":{name:"Королева пепла",kind:"boss",lane:1,region:2,queen:true},
 };
+// The previous graph is retained for existing in-progress saves. A fresh campaign
+// uses three explicit lanes, with lateral choices where the next risk changes.
+Object.assign(stops,{
+ "risk-ash-duelist":{name:"Пожиратель пепла · грозовая роща",kind:"mage",reward:"ash",lane:0,mini:"execution"},
+ "risk-iron-guardian":{name:"Железный бастион · железная тропа",kind:"shield",reward:"amber",lane:0,mini:"bastion"},
+ "supply-watch":{name:"Дозор стражей · подножие руин",kind:"guard",reward:"seal",lane:1},
+ "discovery-rest":{name:"Тайник странника",kind:"chest",reward:"ash",lane:2},
+ "citadel-risk-gate":{name:"Железный бастион · медные врата",kind:"shield",reward:"amber",lane:0,region:2,mini:"bastion"},
+ "citadel-risk-duel":{name:"Костяной палач · кузня проклятых",kind:"guard",reward:"seal",lane:0,region:2,mini:"execution"},
+ "citadel-risk-hunt":{name:"Серый охотник · зал эха",kind:"stalker",reward:"fang",lane:0,region:2,mini:"mirror"},
+ "citadel-supply-entry":{name:"Дозор цитадели",kind:"guard",reward:"seal",lane:1,region:2},
+ "citadel-discovery-entry":{name:"Пепельная галерея",kind:"mage",reward:"ash",lane:2,region:2},
+ "citadel-smith":{name:"Торговый двор кузнеца",kind:"shop",stock:["amber","scout"],lane:1,region:2},
+ "citadel-supply-fight":{name:"Страж чёрного рынка",kind:"guard",reward:"seal",lane:1,region:2},
+ "citadel-supply-rest":{name:"Лавка перед троном",kind:"shop",stock:["seal","amber"],lane:1,region:2},
+});
+const modernLayers=[
+ ["north-gate","ash-grove","forest-track"],
+ ["risk-ash-duelist","road-market","scout-cache"],
+ ["marsh-ambush","shield-watch","old-bridge"],
+ ["risk-iron-guardian","wood-market","ash-altar"],
+ ["ruin-elite","supply-watch","discovery-rest"],
+ ["rot-king"]
+];
+const modernLayers2=[
+ ["glass-archive","citadel-supply-entry","citadel-discovery-entry"],
+ ["citadel-risk-gate","citadel-smith","reliquary"],
+ ["citadel-risk-duel","citadel-supply-fight","glass-duel"],
+ ["citadel-risk-hunt","citadel-supply-rest","blood-altar"],
+ ["ashen-queen"]
+];
+// Three lanes stay open; movement only forwards, at most one neighboring lane.
+// Dedicated red column guarantees 4 mini-bosses, but a player can leave it.
+function threeRoadGraph(ls){
+ const graph={start:ls[0]};
+ for(let floor=0;floor<ls.length;floor++){
+  ls[floor].forEach((id,lane)=>{const next=ls[floor+1]||[];graph[id]=next.length===3?next.filter((_,i)=>Math.abs(i-lane)<=1):next;});
+ }
+ return graph;
+}
+const modernPaths=threeRoadGraph(modernLayers),modernPaths2=threeRoadGraph(modernLayers2);
+const modern=r=>r.routeVersion===2;
+const mapGraph=(r,second=chapter2(r))=>modern(r)?(second?modernPaths2:modernPaths):(second?paths2:paths);
+const mapLayers=(r,second=chapter2(r))=>modern(r)?(second?modernLayers2:modernLayers):(second?layers2:layers);
+const roadNames=["Путь испытаний","Путь снабжения","Путь находок"];
+const roadColors=["#e8a493","#9fced5","#ddc087"];
+const roadMuted=["#896257","#547578","#927e50"];
+const roadKind=(r,id)=>{const layer=mapLayers(r).find(a=>a.includes(id));return modern(r)&&layer?.length===3?roadNames[layer.indexOf(id)]:"";};
 const layers=[paths.start,["amber-cache","road-market","scout-cache"],["marsh-ambush","shield-watch","old-bridge"],["wood-market","ash-altar","final-cache"],["ruin-elite"],["rot-king"]];
 const isCombat=s=>["guard","stalker","shield","mage","elite","boss"].includes(s?.kind);
 const isOwn=(o,k)=>typeof k==="string"&&Object.hasOwn(o,k);
 const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
 const layers2=[paths2.start,["reliquary","black-market"],["obsidian-warden","glass-duel"],["blood-altar","rest-cache"],["ashen-queen"]];
 const chapter2=r=>r.campaign===2&&r.path.includes("rot-king");
-const nextChoices=r=>chapter2(r)?paths2[r.path.at(-1)==="rot-king"?"start":r.path.at(-1)]:paths[r.path.at(-1)||"start"];
+const nextChoices=r=>mapGraph(r)[chapter2(r)&&r.path.at(-1)==="rot-king"?"start":r.path.at(-1)||"start"]||[];
 const MAX_NG=4;
 const cycleName=n=>n===0?"NG":"NG+"+n;
 const normalizeClass=id=>["samurai","barbarian","archer","mage"].includes(id)?id:"samurai";
@@ -478,7 +532,7 @@ function renderTalents(refocus=-1){
  if(refocus>=0){heading.focus();}
 }
 const classUltimate={samurai:["Лунный разлом","Три последовательных рассечения перед собой · 18/18/25 HP · цель может уйти."],barbarian:["Раскол земли","Тяжёлый удар и расходящаяся ударная волна · 56 HP в радиусе 3,85 м."],archer:["Небесный ливень","Четыре залпа сверху по отмеченной зоне · 40/40/40/65 HP · пробивает стойку босса."],mage:["Падение звезды","Притяжение света и падение звезды в отмеченную зону · 12/47 HP."]};
-const emptyRun=()=>({ultimateRest:false,campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0,dust:0,forge:{weapon:{},armor:{}}});
+const emptyRun=()=>({routeVersion:2,ultimateRest:false,campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0,dust:0,forge:{weapon:{},armor:{}}});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:r.fighter==="mage"?-15:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
@@ -506,6 +560,7 @@ function newCycle(cycle,best,inherited,fighter=normalizeClass(inherited?.fighter
 function normalize(raw){
  const r=emptyRun();
  if(!raw||typeof raw!=="object")return r;
+ r.routeVersion=raw.routeVersion===2||raw.routeVersion===undefined&&!raw.path?.length&&!raw.visit&&!raw.outcome?2:1;
  r.campaign=raw.campaign===2||raw.campaign===undefined&&!raw.visit&&!raw.outcome&&(!raw.path||!raw.path.length)?2:1;
  r.fighter=normalizeClass(raw.fighter);r.weapon=defaultWeapon(r.fighter);r.ultimateRest=raw.ultimateRest===true;
  r.best=int(raw.best,-1,MAX_NG,-1);
@@ -616,14 +671,15 @@ const mapIcons={
  boss:'<path d="M2 4 5 8 8 2 11 8 14 4 13 13H3Z M4 15h8 M8 9v2"/>'
 };
 function mapGlyph(kind){return mapIcons[kind]||mapIcons.guard;}
-const point=(id,ls=chapter2(run)?layers2:layers)=>{
+const point=(id,ls=mapLayers(run))=>{
  if(id==="start")return [26,76];
  const col=ls.findIndex(layer=>layer.includes(id))+1;
- return [26+col*72,33+stops[id].lane*43];
+ const row=modern(run)?(ls[col-1].length===1?1:ls[col-1].indexOf(id)):stops[id].lane;
+ return [26+col*72,33+row*43];
 };
 function trail(){
- const second=chapter2(run), graph=second?paths2:paths, ls=second?layers2:layers;
- const done=["start",...run.path.slice(second?6:0)], reachable=new Set(run.outcome?[]:nextChoices(run));
+ const second=chapter2(run), graph=mapGraph(run), ls=mapLayers(run);
+ const done=["start",...run.path.slice(second?run.path.indexOf("rot-king")+1:0)], reachable=new Set(run.outcome?[]:nextChoices(run));
  const routeEdge=(from,to)=>{
   const a=done.indexOf(from);
   return a>=0&&done[a+1]===to;
@@ -633,13 +689,16 @@ function trail(){
   const [x,y]=point(from);
   for(const to of targets){
    const [u,v]=point(to), visited=routeEdge(from,to), now=from===done.at(-1)&&reachable.has(to);
-   svg+='<path d="M'+x+' '+y+' L'+u+' '+v+'" stroke="'+(visited?"#9cc18d":now?"#eac085":"#46524a")+'" stroke-width="'+(visited||now?3:1.5)+'" '+(visited||now?"":'stroke-dasharray="4 4"')+' />';
+   const road=modern(run)&&from!=="start"&&y===v&&ls.some(layer=>layer.length===3&&layer.includes(to))?Math.round((v-33)/43):-1;
+   svg+='<path d="M'+x+' '+y+' L'+u+' '+v+'" stroke="'+(visited?"#9cc18d":now?"#eac085":road>=0?roadMuted[road]:"#46524a")+'" stroke-width="'+(visited||now?3:1.5)+'" '+(visited||now?"":'stroke-dasharray="4 4"')+' />';
   }
  }
  for(const id of Object.keys(graph)){
   const [x,y]=point(id), visited=done.includes(id), now=reachable.has(id);
-  svg+='<g><title>'+(stops[id]?.name||"Старт")+'</title><circle cx="'+x+'" cy="'+y+'" r="13" fill="'+(visited?"#395542":now?"#6b5334":"#222b28")+'" stroke="'+(visited?"#a5cf91":now?"#f3c389":"#697368")+'"/><g transform="translate('+(x-8)+' '+(y-8)+')" fill="none" stroke="'+(id!=="start"&&stops[id].mini?"#f7ca78":"#f3e5c7")+'" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">'+(id==="start"?'<circle cx="8" cy="8" r="3" fill="#f3e5c7"/>':mapGlyph(stops[id].mini?"mini":stops[id].kind))+'</g></g>';
+  const road=modern(run)&&ls.some(layer=>layer.length===3&&layer.includes(id))?Math.round((y-33)/43):-1;
+  svg+='<g><title>'+(stops[id]?.name||"Старт")+'</title><circle cx="'+x+'" cy="'+y+'" r="13" fill="'+(visited?"#395542":now?"#6b5334":"#222b28")+'" stroke="'+(visited?"#a5cf91":now?"#f3c389":road>=0?roadMuted[road]:"#697368")+'"/><g transform="translate('+(x-8)+' '+(y-8)+')" fill="none" stroke="'+(id!=="start"&&stops[id].mini?"#f7ca78":"#f3e5c7")+'" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">'+(id==="start"?'<circle cx="8" cy="8" r="3" fill="#f3e5c7"/>':mapGlyph(stops[id].mini?"mini":stops[id].kind))+'</g></g>';
  }
+ if(modern(run)){for(const [row,color] of roadColors.entries())svg+='<circle cx="10" cy="'+(33+row*43)+'" r="4" fill="'+color+'" />';}
  for(let i=1;i<=ls.length;i++)svg+='<text x="'+(26+i*72)+'" y="136" text-anchor="middle" fill="#c6bdab">'+i+'</text>';
  return svg+'</svg>';
 }
@@ -651,7 +710,7 @@ function difficulty(id){
  const region=s.region===2;
  const enemyHp=(s.queen?14800:({guard:96,stalker:78,shield:112,mage:82,elite:144,boss:14400})[s.kind])+(region&&s.kind!=="boss"?(s.mini?300:8):0)+({guard:12,stalker:12,shield:14,mage:12,elite:16,boss:1200})[s.kind]*run.cycle+(s.mini?7100+600*run.cycle:0);
  const tougher=run.cycle>0||region?" · "+enemyHp+" HP, +"+(run.cycle*2+(region?2:0))+" урона":"";
- if(s.mini)return "Мини-босс · "+enemyHp+" HP · ориентир 5+ мин · 3 фазы · реликвия: "+gearList[s.mini].name+(s.kind==="elite"?" · перевязка до 25 HP":"");
+ if(s.mini)return "Мини-босс · "+enemyHp+" HP · ориентир 5+ мин · 3 фазы · реликвия: "+gearList[s.mini].name+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":"");
  if(s.kind==="elite")return "Элитный бой"+tougher+" · после победы перевязка до 25 HP";
  if(s.kind==="boss")return (s.queen?"Финальный босс · кольца и двойные печати":"Босс главы · тяжёлые замахи и связки")+" · "+enemyHp+" HP · ориентир 10+ мин · 3 фазы"+(run.cycle||region?" · +"+(run.cycle*2+(region?2:0))+" урона":"")+" · реликвия: "+bossRelics[s.queen?"eclipse":"crown"].name;
  return (s.kind==="stalker"?"Преследователь":s.kind==="shield"?"Щитоносец":s.kind==="mage"?"Пепельный маг":"Страж")+tougher+" · 30 монет";
@@ -660,13 +719,15 @@ function map(){
  if(run.visit){if(screen!=="combat"||!frame)resumeVisit();return;}
  if(run.outcome){finish();return;}
  const choices=nextChoices(run).map(id=>{
-  const b=action(stops[id].name,()=>enter(id),{detail:difficulty(id)});b.dataset.kind=stops[id].mini?"mini":stops[id].kind;b.dataset.node=id;b.setAttribute("aria-label",stops[id].name+" · "+difficulty(id));return b;
+  const road=roadKind(run,id),detail=(road?road+" · ":"")+difficulty(id);
+  const b=action(stops[id].name,()=>enter(id),{detail});b.dataset.kind=stops[id].mini?"mini":stops[id].kind;b.dataset.node=id;b.setAttribute("aria-label",stops[id].name+" · "+detail);return b;
  });
  const second=chapter2(run);
- page("map","Карта забега",'<div class="next-phase">Глава '+(second?"02":"01")+' · '+cycleName(run.cycle)+' · Этап '+(run.path.length-(second?6:0)+1)+' из '+(second?5:6)+'</div><h2>'+(second?"Цитадель пепла":"Проклятый лес")+'</h2>'+trail()+
- '<div class="map-key">'+[["guard","Бой"],["chest","Тайник"],["shop","Торговец"],["event","Событие"],["mini","Мини-босс"],["boss","Босс главы"]].map(([k,label])=>'<span><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">'+mapGlyph(k)+'</svg>'+label+'</span>').join("")+'</div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
+ page("map","Карта забега",'<div class="next-phase">Глава '+(second?"02":"01")+' · '+cycleName(run.cycle)+' · Этап '+(run.path.length-(second?run.path.indexOf("rot-king")+1:0)+1)+' из '+(second?5:6)+'</div><h2>'+(second?"Цитадель пепла":"Проклятый лес")+'</h2>'+trail()+(modern(run)?'<div class="road-guide" aria-label="Три дороги"><div><strong>● Путь испытаний</strong><small>До 4 мини-боссов перед боссом главы · 4 эпические награды</small></div><div><strong>● Путь снабжения</strong><small>Магазины, кузнец и меньше опасных боёв</small></div><div><strong>● Путь находок</strong><small>Сундуки и события · ресурсы без боя</small></div></div>':'<p class="dim">Сохранён старый маршрут. Три новые дороги откроются с новым забегом или NG+.</p>')+
+ '<div class="map-key">' +[["guard","Бой"],["chest","Тайник"],["shop","Торговец"],["event","Событие"],["mini","Мини-босс"],["boss","Босс главы"]].map(([k,label])=>'<span><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">'+mapGlyph(k)+'</svg>'+label+'</span>').join("")+'</div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
  renderCardOffer();
  const aux=document.createElement("div");aux.className="row";aux.style.marginTop=".8rem";
+ if(!modern(run))aux.append(action("Начать новый забег на трёх дорогах…",startModern,{detail:"Сбросит текущий прогресс до стартового набора этого NG+"}));
  aux.append(action("Кузнец · "+run.dust+" оскол.",smith,{detail:"Разбор, ковка и усиление",disabled:!run.path.some(id=>isCombat(stops[id]))}),action("Учебная поляна Эйрин",()=>training()),action("Испытание: Король гнили",()=>training("king")),action("Испытание: Королева пепла",()=>training("queen")));view.append(aux);
  const lab=document.createElement("details"),labTitle=document.createElement("summary"),labGrid=document.createElement("div");
  labTitle.textContent="Испытания мини-боссов (без наград)";labGrid.className="row";
@@ -687,6 +748,11 @@ function finish(){
  page("finish",heading,trail()+"<p>"+text+"</p>"+(won?"<p class='loot'>Реликвия: "+(chapter2(run)?"Сердце затмения":"Корона гнили")+". Можно надеть перед NG+.</p>":"")+echoes,buttons);
  if(won&&!wide.matches){loadout.open=true;mobileOpen=true;}
  if(abandonBack){notice(abandonBack);abandonBack=null;}
+}
+function startModern(){
+ if(modern(run)||screen!=="map"||run.visit||run.outcome)return;
+ if(typeof window.confirm==="function"&&!window.confirm("Начать новый забег на трёх дорогах? Будут потеряны предметы и прогресс, заработанные в этом забеге. Стартовый набор этого NG+ сохранится."))return;
+ run=newCycle(run.cycle,run.best,run.inherited,run.fighter);save();map();focus();
 }
 function reset(){
  if(!run.outcome)return;
@@ -808,9 +874,11 @@ function shop(){
  }
  const med=document.createElement("div");med.className="gear-item";gearInfo(med,"Перевязка","Восстанавливает до 35 HP.");
  med.append(action(visit.healed?"Лечение использовано":"Лечиться за 15",heal,{disabled:visit.healed||run.gold<15||run.wounds===0}));offers.append(med);
- view.append(offers,action("Дальше по выбранной тропе",leaveShop,{primary:true}));
+ view.append(offers);
+ if(run.visit.id==="citadel-smith")view.append(action("Открыть кузницу",smith,{detail:"Ковка и усиление без выхода из выбранного узла"}));
+ view.append(action("Дальше по выбранной тропе",leaveShop,{primary:true}));
 }
-function canSmith(){return !run.visit&&!run.outcome&&run.path.some(id=>isCombat(stops[id]))&&["map","smith"].includes(screen);}
+function canSmith(){return !run.outcome&&run.path.some(id=>isCombat(stops[id]))&&(!run.visit&&["map","smith"].includes(screen)||run.visit?.id==="citadel-smith"&&["shop","smith"].includes(screen));}
 function salvage(id){
  if(!canEquip()||!owns(id)||id===run.equipped||!isOwn(gearList,id))return;
  run.inventory=run.inventory.filter(x=>x!==id);run.dust=Math.min(999,run.dust+artifactMeta[id].dust);save();
@@ -856,7 +924,7 @@ function smith(){
   card.append(action(id===run.equipped?"Надет · защищён":"Разобрать · +"+artifactMeta[id].dust+" оскол.",()=>confirmSalvage(id),{disabled:id===run.equipped}));salvageList.append(card);
  }
  if(!run.inventory.length){const empty=document.createElement("p");empty.textContent="Нет артефактов для разбора.";salvageList.append(empty);}
- view.append(upgrades,craftHeading,crafts,breakHeading,salvageList,action("Вернуться на карту",returned,{primary:true}));
+ view.append(upgrades,craftHeading,crafts,breakHeading,salvageList,action(run.visit?.id==="citadel-smith"?"Вернуться к торговому двору":"Вернуться на карту",returned,{primary:true}));
 }
 function reward(name,duplicate="",fresh=true){
  page("reward","Награда",'<p class="loot"></p><p class="dim"></p>',[action("Вернуться на карту",returned,{primary:true})]);

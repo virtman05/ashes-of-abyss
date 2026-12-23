@@ -417,6 +417,11 @@ pub const ROT_RADIUS: f32 = 1.45;
 pub const ROT_DURATION: f32 = 5.2;
 pub const ROT_PULSE: f32 = 0.65;
 pub const KING_CORE_WINDOW: f32 = 2.45;
+const QUEEN_ALIGNMENT_WINDOW: f32 = 2.45;
+#[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
+fn queen_alignment_inactive(state: &u8) -> bool {
+    *state == 0
+}
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
@@ -1306,6 +1311,14 @@ pub struct Duel {
         serde(default)
     )]
     pub king_core: bool,
+    // Prefix of the three exact geometric contacts, armed only at actual
+    // phase-III Rain entry. 1/3/7/15 = 0/1/2/3 successful positions;
+    // 16 = the earned recovery. Old checkpoints omit the optional field.
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "queen_alignment_inactive")
+    )]
+    queen_alignment: u8,
     pub meteor_impacts: u8,
     meteor_landed: u8,
     shield_pattern: u8,
@@ -1418,6 +1431,7 @@ impl Default for Duel {
             rot_pools: [RotPool::default(); 3],
             rot_pulse_left: 0.0,
             king_core: false,
+            queen_alignment: 0,
             meteor_impacts: 0,
             meteor_landed: 0,
             shield_pattern: 0,
@@ -1720,6 +1734,72 @@ impl Duel {
         } else {
             1.0
         }
+    }
+
+    fn valid_queen_alignment(&self) -> bool {
+        if self.queen_alignment == 0 {
+            return true;
+        }
+        // The first scheduled phase-III action is Rain: only its actual
+        // next sequence slot can own alignment. A phase-transition Open
+        // (slot 0) or ordinary seal/ring/area recovery cannot claim it.
+        if !self.queen
+            || !self.boss
+            || self.boss_phase != 3
+            || self.won
+            || self.lost
+            || self.elite_pattern != 1
+        {
+            return false;
+        }
+        match self.queen_alignment {
+            16 => {
+                self.target.pose == Move::Open
+                    && !self.target.contact_done
+                    && (self.meteor_landed == 0
+                        || self.meteor_landed == 7
+                            && self.meteor_centers.iter().all(Option::is_some))
+            }
+            state @ (1 | 3 | 7 | 15) => {
+                let landed = state >> 1;
+                self.target.pose == Move::MeteorRain
+                    && self.meteor_landed == landed
+                    && self.meteor_centers[0].is_some()
+                    && METEOR_WARN.iter().enumerate().all(|(i, &warn)| {
+                        landed & (1 << i) == 0
+                            || (self.meteor_centers[i].is_some()
+                                && self.target.elapsed >= warn + METEOR_FALL)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    pub fn queen_alignment_remaining(&self) -> Option<f32> {
+        (self.queen
+            && self.boss_phase == 3
+            && self.target.pose == Move::Open
+            && self.queen_alignment == 16
+            && !self.won
+            && !self.lost)
+            .then(|| (QUEEN_ALIGNMENT_WINDOW - self.target.elapsed).max(0.0))
+    }
+
+    /// The displayed step is the next actual impact, not a cosmetic timer.
+    /// The prefix is zero after a missed position, including iframe-only
+    /// avoidance; basic safe movement remains a valid defense.
+    pub fn queen_alignment_step(&self) -> Option<(u8, bool)> {
+        (self.queen
+            && self.boss_phase == 3
+            && self.target.pose == Move::MeteorRain
+            && !self.won
+            && !self.lost)
+            .then(|| {
+                (
+                    self.meteor_landed.count_ones() as u8,
+                    self.queen_alignment != 0,
+                )
+            })
     }
 
     pub fn ground_hazard(&self) -> GroundHazard {
@@ -2799,6 +2879,7 @@ impl Duel {
             && self.target_missed
             && self.melee_boss()
             && !self.king_core
+            && self.queen_alignment != 16
             && !self.bastion_stuck)
             .then(|| (self.target_action_duration() - self.target.elapsed).max(0.0))
     }
@@ -2911,6 +2992,9 @@ impl Duel {
         if self.target.pose == Move::Open {
             if self.king_core {
                 return KING_CORE_WINDOW;
+            }
+            if self.queen_alignment_remaining().is_some() {
+                return QUEEN_ALIGNMENT_WINDOW;
             }
             if self.bastion_stuck {
                 return 2.8;
@@ -3950,6 +4034,7 @@ impl Duel {
             self.knight_read = KnightRead::default();
             self.won = true;
             self.king_core = false;
+            self.queen_alignment = 0;
             self.rot_pools = [RotPool::default(); 3];
             self.rot_pulse_left = 0.0;
             self.target = Action::new(Move::Down);
@@ -3984,6 +4069,7 @@ impl Duel {
             self.bastion_anchor = None;
             self.bastion_stuck = false;
             self.king_core = false;
+            self.queen_alignment = 0;
             self.rot_pools = [RotPool::default(); 3];
             self.rot_pulse_left = 0.0;
             self.target_missed = false;
@@ -4009,6 +4095,28 @@ impl Duel {
     fn clear_meteors(&mut self) {
         self.meteor_centers = [None; 3];
         self.meteor_landed = 0;
+        if self.queen_alignment != 16 || self.target.pose != Move::Open {
+            self.queen_alignment = 0;
+        }
+    }
+
+    fn queen_alignment_contact(&mut self, index: usize, delta: [f32; 2]) {
+        if !self.queen || self.boss_phase != 3 || self.queen_alignment == 0 {
+            return;
+        }
+        let [x, z] = delta;
+        let radius_sq = x * x + z * z;
+        let correct = if index == 1 {
+            radius_sq > ORBIT_CORE_RADIUS.powi(2)
+        } else {
+            radius_sq < ORBIT_INNER.powi(2)
+        };
+        let expected = [1, 3, 7][index];
+        self.queen_alignment = if correct && self.queen_alignment == expected {
+            expected * 2 + 1
+        } else {
+            0
+        };
     }
 
     fn meteor_rain(&mut self) -> Option<Cue> {
@@ -4040,6 +4148,10 @@ impl Duel {
             }
             let dx = self.player_location[0] - center[0];
             let dz = self.player_location[1] - center[1];
+            // Only geometric safe positions earn the optional alignment.
+            // A successful dodge inside a damaging region still avoids damage
+            // under the original rules but does not advance this sequence.
+            self.queen_alignment_contact(index, [dx, dz]);
             if !self.ground_hazard().contains(index, [dx, dz]) {
                 outcome.get_or_insert(Cue::CastMiss);
                 continue;
@@ -4952,6 +5064,15 @@ impl Duel {
                 {
                     outcome.get_or_insert(Cue::CleaveWarning);
                     Move::Cleave
+                } else if self.queen
+                    && self.boss_phase == 3
+                    && state == Move::MeteorRain
+                    && self.queen_alignment == 15
+                    && self.meteor_landed == 7
+                {
+                    self.queen_alignment = 16;
+                    outcome.get_or_insert(Cue::EliteOpen);
+                    Move::Open
                 } else if self.is_king() && self.boss_phase == 3 && state == Move::MeteorRain {
                     self.king_core = true;
                     outcome.get_or_insert(Cue::EliteOpen);
@@ -5022,6 +5143,7 @@ impl Duel {
                 };
                 if state == Move::Open {
                     self.king_core = false;
+                    self.queen_alignment = 0;
                     self.bastion_stuck = false;
                 }
                 // Carry the actual avoided-contact flag through this recovery
@@ -5108,6 +5230,9 @@ impl Duel {
                     if pose == Move::MeteorRain {
                         self.clear_meteors();
                         self.meteor_centers[0] = Some(self.player_location);
+                        if self.queen && self.boss_phase == 3 {
+                            self.queen_alignment = 1;
+                        }
                     }
                     outcome.get_or_insert(cue);
                 }
@@ -5186,6 +5311,15 @@ impl Duel {
             || self.lost
         {
             self.posture.bone_weakpoint = 0;
+        }
+        if self.won
+            || self.lost
+            || self.boss_phase != phase_before
+            || !matches!(self.target.pose, Move::Open | Move::MeteorRain)
+            || (self.target.pose == Move::Open && self.queen_alignment != 16)
+            || (self.target.pose == Move::MeteorRain && self.queen_alignment == 16)
+        {
+            self.queen_alignment = 0;
         }
         if self.player.pose != Move::Heavy {
             self.rage_surge = false;
@@ -10059,6 +10193,7 @@ impl Duel {
             || self.boss_last_skill > 2
             || !(-1.001..=1.001).contains(&self.target_bearing)
             || self.meteor_landed > 7
+            || !self.valid_queen_alignment()
             || self.ultimate_landed >= (1 << self.class.ultimate_times().len())
         {
             return false;
@@ -12036,5 +12171,242 @@ mod knight_roll_read_tests {
         );
         r.knight_read.pending = true;
         assert!(!r.validates_checkpoint(&base));
+    }
+}
+
+#[cfg(test)]
+mod queen_alignment_tests {
+    use super::*;
+    fn base(class: FighterClass) -> Duel {
+        Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_chapter2(true, true)
+            .with_class(class)
+    }
+    fn begin(class: FighterClass, phase: u8) -> (Duel, Duel) {
+        let trusted = base(class);
+        let mut d = trusted.clone();
+        while d.boss_phase < phase {
+            d.damage_target(255);
+        }
+        // Fixture ends the transition Open; actual enemy decision and all
+        // subsequent warnings/contacts use the production tick.
+        d.target = Action::new(Move::Idle);
+        d.target_wait = 0.0;
+        d.player_location = [0.0, 2.0];
+        d.target_location = [0.0, 0.0];
+        d.tick(0.01, 2.0, 1.0);
+        assert_eq!(d.target.pose, Move::MeteorRain);
+        (trusted, d)
+    }
+    fn run(d: &mut Duel, outer_first: bool, until: u8) {
+        let speed = if d.class == FighterClass::Archer {
+            5.3f32
+        } else {
+            4.65f32
+        };
+        let dt = 0.01f32;
+        for _ in 0..400 {
+            if d.target.pose != Move::MeteorRain || d.meteor_landed & until == until {
+                break;
+            }
+            // Same maximum world-space movement as the scene. The first
+            // center and second core are already locked at x=0, z=2. Wait
+            // for the third lock, then step out (>1.5) and return (<0.85).
+            let goal = if outer_first && d.meteor_landed == 0 {
+                2.65
+            } else if d.meteor_landed & 2 != 0 {
+                d.meteor_centers[2].unwrap()[0]
+            } else if d.meteor_centers[2].is_some() {
+                1.80
+            } else {
+                0.0
+            };
+            d.player_location[0] += (goal - d.player_location[0]).clamp(-speed * dt, speed * dt);
+            d.tick(dt, (d.player_location[0].powi(2) + 4.0).sqrt(), 1.0);
+        }
+    }
+    fn finish(d: &mut Duel) {
+        for _ in 0..100 {
+            if d.target.pose != Move::MeteorRain {
+                break;
+            }
+            d.tick(0.01, 2.0, 1.0);
+        }
+        assert_eq!(d.target.pose, Move::Open);
+    }
+    #[test]
+    fn all_four_classes_can_walk_the_real_center_out_center_sequence() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let (base, mut d) = begin(class, 3);
+            let hp = d.player_hp;
+            assert_eq!(d.queen_alignment_step(), Some((0, true)));
+            run(&mut d, false, 1);
+            assert_eq!(d.queen_alignment_step(), Some((1, true)));
+            assert_eq!(d.queen_alignment, 3);
+            assert!(d.validates_checkpoint(&base));
+            run(&mut d, false, 3);
+            assert_eq!(d.queen_alignment_step(), Some((2, true)));
+            assert_eq!(d.queen_alignment, 7);
+            assert!(d.validates_checkpoint(&base));
+            run(&mut d, false, 7);
+            assert_eq!(d.queen_alignment, 15);
+            assert_eq!(d.player_hp, hp);
+            assert!(d.validates_checkpoint(&base));
+            finish(&mut d);
+            assert_eq!(d.queen_alignment, 16);
+            assert_eq!(d.target_action_duration(), QUEEN_ALIGNMENT_WINDOW);
+            assert_eq!(
+                d.boss_open_percent(),
+                base.boss_open_percent(),
+                "no damage buff"
+            );
+            assert!(d.validates_checkpoint(&base));
+            d.tick(1.0, 2.0, 1.0);
+            assert_eq!(d.target.pose, Move::Open);
+            assert!(d.queen_alignment_remaining().unwrap() > 1.4);
+            d.tick(1.50, 2.0, 1.0);
+            assert_eq!(d.queen_alignment, 0);
+            assert_eq!(d.queen_alignment_remaining(), None);
+        }
+    }
+    #[test]
+    fn outer_ring_and_iframe_are_safe_but_do_not_earn_alignment() {
+        let (_, mut outside) = begin(FighterClass::Archer, 3);
+        let hp = outside.player_hp;
+        run(&mut outside, true, 1);
+        assert_eq!(outside.player_hp, hp);
+        assert_eq!(outside.queen_alignment, 0);
+        assert_eq!(outside.queen_alignment_step(), Some((1, false)));
+        // At first ring impact exactly inside its damaging annulus, with
+        // genuine dodge active; original iframe saves HP, no alignment.
+        let (_, mut dodge) = begin(FighterClass::Archer, 3);
+        for _ in 0..100 {
+            dodge.tick(0.01, 2.0, 1.0);
+            if dodge.target.elapsed >= 0.95 {
+                break;
+            }
+        }
+        dodge.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        dodge.player_location = [1.2, 2.0];
+        while dodge.meteor_landed == 0 {
+            dodge.tick(0.01, 2.0, 1.0);
+        }
+        assert_eq!(dodge.player_hp, hp);
+        assert_eq!(dodge.queen_alignment, 0);
+        assert_eq!(dodge.cue, Cue::DodgeAvoided);
+        // No later correct position can rearm a failed first contact.
+        run(&mut dodge, false, 7);
+        finish(&mut dodge);
+        assert_eq!(dodge.queen_alignment_remaining(), None);
+    }
+    #[test]
+    fn phase_two_queen_and_king_do_not_receive_alignment() {
+        let (_, mut q) = begin(FighterClass::Samurai, 2);
+        run(&mut q, false, 7);
+        finish(&mut q);
+        assert_eq!(q.queen_alignment, 0);
+        assert_eq!(q.queen_alignment_remaining(), None);
+        let mut k = Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_practice_phase("3");
+        k.target_wait = 0.0;
+        k.tick(0.01, 2.0, 1.0);
+        assert_eq!(k.queen_alignment, 0);
+        assert_eq!(k.queen_alignment_step(), None);
+    }
+    #[test]
+    fn earned_recovery_accepts_real_late_melee_contact_and_clears_on_terminal() {
+        let (_, mut d) = begin(FighterClass::Samurai, 3);
+        run(&mut d, false, 7);
+        finish(&mut d);
+        d.tick(1.0, 1.4, 1.0);
+        let hp = d.target_hp;
+        d.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        d.tick(LIGHT_CONTACT + 0.01, 1.4, 1.0);
+        assert!(d.target_hp < hp);
+        assert_eq!(d.target.pose, Move::Open);
+        // Terminal victory clears earned alignment immediately.
+        while !d.won {
+            d.damage_target(255);
+        }
+        assert_eq!(d.queen_alignment, 0);
+        assert_eq!(d.queen_alignment_remaining(), None);
+        // A genuine failed first-position damage can terminate combat.
+        let (_, mut lost) = begin(FighterClass::Mage, 3);
+        lost.player_hp = 1;
+        lost.player_location = [1.2, 2.0];
+        while !lost.lost {
+            lost.tick(0.01, 2.0, 1.0);
+        }
+        assert_eq!(lost.queen_alignment, 0);
+        lost.restart();
+        assert_eq!(lost.queen_alignment, 0);
+        let mut transition = base(FighterClass::Mage);
+        while transition.boss_phase < 3 {
+            transition.damage_target(255);
+        }
+        assert_eq!(transition.target.pose, Move::Open);
+        assert_eq!(transition.queen_alignment, 0);
+        assert_eq!(transition.queen_alignment_remaining(), None);
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn serde_exact_resume_legacy_fail_closed_and_invalid_states() {
+        let (base, mut d) = begin(FighterClass::Archer, 3);
+        run(&mut d, false, 1);
+        let saved = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        assert_eq!(saved["queen_alignment"], 3);
+        let mut restored: Duel = serde_json::from_value(saved.clone()).unwrap();
+        assert!(restored.validates_checkpoint(&base));
+        for invalid in [2, 7, 15, 16, 255] {
+            let mut raw = saved.clone();
+            raw["queen_alignment"] = serde_json::json!(invalid);
+            let candidate: Duel = serde_json::from_value(raw).unwrap();
+            assert!(!candidate.validates_checkpoint(&base));
+        }
+        let mut old = saved.clone();
+        old.as_object_mut().unwrap().remove("queen_alignment");
+        let mut legacy: Duel = serde_json::from_value(old).unwrap();
+        assert!(legacy.validates_checkpoint(&base));
+        run(&mut d, false, 7);
+        run(&mut restored, false, 7);
+        run(&mut legacy, false, 7);
+        finish(&mut d);
+        finish(&mut restored);
+        finish(&mut legacy);
+        assert_eq!(d.queen_alignment, 16);
+        assert_eq!(legacy.queen_alignment, 0);
+        assert_eq!(
+            serde_json::to_value(d.checkpoint_copy()).unwrap(),
+            serde_json::to_value(restored.checkpoint_copy()).unwrap()
+        );
+        let open = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        let mut again: Duel = serde_json::from_value(open.clone()).unwrap();
+        assert!(again.validates_checkpoint(&base));
+        again.tick(0.5, 2.0, 1.0);
+        assert!(again.queen_alignment_remaining().unwrap() > 1.9);
+        let mut invalid = open;
+        invalid["target"]["pose"] = serde_json::json!("Idle");
+        assert!(!serde_json::from_value::<Duel>(invalid)
+            .unwrap()
+            .validates_checkpoint(&base));
+        assert!(serde_json::to_value(base)
+            .unwrap()
+            .get("queen_alignment")
+            .is_none());
     }
 }

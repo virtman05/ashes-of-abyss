@@ -1943,7 +1943,7 @@ pub(super) fn update_view(
         text = "Охотник предугадал повтор · уклонись вбок".to_owned();
     }
     if duel.knight_reading_attack() && ongoing == Cue::CleaveWarning {
-        text = "Рыцарь подстроился под ранние кувырки · дождись удара".to_owned();
+        text = "Рыцарь читает кувырки · дождись удара".to_owned();
     }
     if let Some(tactic) = duel.ash_eater_tactic(ongoing) {
         text = tactic.to_owned();
@@ -2139,6 +2139,23 @@ pub(super) fn update_view(
             }
             _ => {}
         }
+    }
+    if let Some((step, aligned)) = duel.queen_alignment_step() {
+        let instruction = match step {
+            0 => "1/3 · центр кольца",
+            1 => "2/3 · выйди из ядра",
+            2 => "3/3 · вернись в центр",
+            _ => "Три импульса прошли",
+        };
+        text = if aligned {
+            format!("Созвездие · {instruction}")
+        } else {
+            format!("Обычный выход · {instruction}")
+        };
+    }
+    if let Some(remaining) = duel.queen_alignment_remaining() {
+        text = format!("Созвездие собрано · контратака {:.1} с", remaining);
+        color = GOLD;
     }
     if !arena.model_ready.iter().all(|&ready| ready) {
         if !arena.model_problem {

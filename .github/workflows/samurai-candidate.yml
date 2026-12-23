@@ -1,4 +1,4 @@
-name: Alpha 0.63-dev - Combat checkpoint candidate
+name: Alpha 0.63-dev - Combat and inventory quality candidate
 
 on:
   push:
@@ -77,7 +77,7 @@ jobs:
           printf '%s\n' '@echo off' 'cd /d "%~dp0"' 'start "" http://127.0.0.1:8132/' 'py -m http.server 8132 --bind 127.0.0.1' > dist/Start-Map.cmd
       - uses: actions/upload-artifact@v4
         with:
-          name: Ashes-Alpha-063-dev-Checkpoint
+          name: Ashes-Alpha-063-dev-Combat-Inventory
           path: dist/
           include-hidden-files: true
           if-no-files-found: error

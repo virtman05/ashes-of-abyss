@@ -1,0 +1,1479 @@
+//! Deterministic diagnostic, not Bevy/native rendering or browser acceptance.
+//! Build with `rustc --edition 2021 -O tests/combat-matrix.rs -o /tmp/ashes-combat-matrix`.
+//! Imports the actual game rules unchanged. See combat-matrix.md for model limitations.
+#![allow(dead_code)]
+mod duel {
+    // Include unchanged production code; these child-module diagnostics only read
+    // private action flags, and never write combat state or replace damage rules.
+    include!("../src/samurai/duel.rs");
+    impl Duel {
+        pub fn diagnostic_melee_attempt(&self, dt: f32) -> Option<&'static str> {
+            if self.ranged_hit.is_some() || self.player.contact_done {
+                return None;
+            }
+            let (source, contact) = match self.player.pose {
+                Move::Light(_) => ("X", LIGHT_CONTACT),
+                Move::Dash => ("Q", 0.235),
+                Move::Heavy => ("E", HEAVY_CONTACT),
+                _ => return None,
+            };
+            (self.player.elapsed + dt >= contact).then_some(source)
+        }
+    }
+}
+use duel::*;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Add, Mul, Neg, Sub};
+
+const DT: f32 = 1.0 / 60.0;
+const MAX_SECONDS: u32 = 900;
+const PLAYER_START: V = V(0., 3.8);
+const TARGET_START: V = V(0., -0.5);
+
+#[derive(Clone, Copy, Debug, Default)]
+struct V(f32, f32);
+impl V {
+    fn arr(self) -> [f32; 2] {
+        [self.0, self.1]
+    }
+    fn len(self) -> f32 {
+        self.0.hypot(self.1)
+    }
+    fn dot(self, b: Self) -> f32 {
+        self.0 * b.0 + self.1 * b.1
+    }
+    fn unit(self) -> Self {
+        let l = self.len();
+        if l > 1e-6 {
+            self * (1. / l)
+        } else {
+            Self(0., 0.)
+        }
+    }
+    fn limit(self, m: f32) -> Self {
+        if self.len() > m {
+            self.unit() * m
+        } else {
+            self
+        }
+    }
+    fn inside(self) -> Self {
+        let [x, z] = clamp_arena(self.0, self.1);
+        Self(x, z)
+    }
+    fn dist(self, b: Self) -> f32 {
+        (self - b).len()
+    }
+    fn perp(self) -> Self {
+        Self(self.1, -self.0)
+    }
+    fn rotate(self, a: f32) -> Self {
+        let (s, c) = a.sin_cos();
+        Self(self.0 * c + self.1 * s, self.1 * c - self.0 * s)
+    }
+    fn zero(self) -> bool {
+        self.len() < 1e-6
+    }
+}
+impl Add for V {
+    type Output = V;
+    fn add(self, b: V) -> V {
+        V(self.0 + b.0, self.1 + b.1)
+    }
+}
+impl Sub for V {
+    type Output = V;
+    fn sub(self, b: V) -> V {
+        V(self.0 - b.0, self.1 - b.1)
+    }
+}
+impl Mul<f32> for V {
+    type Output = V;
+    fn mul(self, b: f32) -> V {
+        V(self.0 * b, self.1 * b)
+    }
+}
+impl Neg for V {
+    type Output = V;
+    fn neg(self) -> V {
+        V(-self.0, -self.1)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Encounter {
+    Bastion,
+    King,
+}
+#[derive(Clone, Copy, Debug)]
+enum Tier {
+    Starter,
+    Synergy,
+    Forged,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tactic {
+    Basic,
+    Rotation,
+}
+#[derive(Clone, Copy, Debug)]
+enum Controller {
+    Initial,
+    Revised,
+}
+#[derive(Clone, Copy, Debug)]
+struct Build {
+    gear: Gear,
+    weapon: Weapon,
+    armor: Armor,
+    kit: Kit,
+    technique: Technique,
+    talents: u16,
+    rune: Rune,
+    cards: &'static str,
+    fw: &'static str,
+    fa: &'static str,
+}
+fn build(c: FighterClass, t: Tier) -> Build {
+    use FighterClass::*;
+    let (base, alt, tech, mask) = match c {
+        Samurai => (Weapon::Katana, Weapon::Storm, Technique::FollowThrough, 12),
+        Barbarian => (Weapon::Axe, Weapon::Maul, Technique::Berserk, 12),
+        Archer => (Weapon::Recurve, Weapon::Longbow, Technique::ArrowChain, 3),
+        Mage => (Weapon::RuneStaff, Weapon::Orb, Technique::AshCircle, 12),
+    };
+    let synergy = !matches!(t, Tier::Starter);
+    let forged = matches!(t, Tier::Forged);
+    Build {
+        gear: if synergy { Gear::Seal } else { Gear::Standard },
+        weapon: if synergy { alt } else { base },
+        armor: if synergy { Armor::Guard } else { Armor::Ronin },
+        kit: if synergy {
+            Kit {
+                head: SetPiece::Guard,
+                hands: SetPiece::Guard,
+                feet: SetPiece::Plain,
+            }
+        } else {
+            Kit::default()
+        },
+        technique: if synergy { tech } else { Technique::None },
+        talents: if synergy { mask } else { 0 },
+        rune: if synergy { Rune::Ember } else { Rune::None },
+        cards: if synergy { "aftershock" } else { "" },
+        fw: if forged { "1" } else { "0" },
+        fa: if forged { "1" } else { "0" },
+    }
+}
+impl Build {
+    fn create(self, c: FighterClass, e: Encounter) -> Duel {
+        Duel::equipped(false, self.gear)
+            .with_class(c)
+            .with_technique(self.technique)
+            .with_equipment(self.weapon, self.armor)
+            .with_kit(self.kit)
+            .with_cards(Cards::from_query(self.cards))
+            .with_rune(self.rune)
+            .with_talents(Talents::from_query(&self.talents.to_string()))
+            .with_forge(self.fw, self.fa)
+            .with_elite_guard(matches!(e, Encounter::King))
+            .with_boss(matches!(e, Encounter::King))
+            .with_shield(matches!(e, Encounter::Bastion))
+            .with_mini(matches!(e, Encounter::Bastion))
+            .with_cycle(0)
+            .with_start_hp("")
+            .with_ultimate_available(true)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Flight {
+    pos: V,
+    direction: V,
+    remaining: f32,
+    shot: Shot,
+    group: u32,
+    linked: bool,
+    followup: bool,
+    reflected: bool,
+    delay: f32,
+}
+#[derive(Default)]
+struct Counts {
+    damage: BTreeMap<&'static str, u32>,
+    damaging_contacts: BTreeMap<&'static str, u32>,
+    released: [u32; 3],
+    groups_hit: u32,
+    groups_missed: u32,
+    reflected: u32,
+    returns_hit: u32,
+    returns_missed: u32,
+    cue_miss: u32,
+    blocked: u32,
+    evade_cue: u32,
+    parry_cue: u32,
+    defensive_block: u32,
+    melee_attempts: u32,
+    melee_damaging: u32,
+    melee_no_damage: u32,
+    melee_miss_cues: u32,
+    melee_block_cues: u32,
+    q: u32,
+    e: u32,
+    f: u32,
+    ult_impacts: u32,
+    ult_misses: u32,
+    dodge: u32,
+    c: u32,
+    meteor_impacts: u32,
+    player_loss_net: u32,
+    player_heal_net: u32,
+    min_stamina: f32,
+    min_mana: f32,
+    stamina_spent_input: f32,
+    mana_spent_input: f32,
+    rage_spent_input: u32,
+    move_distance: f32,
+    enemy_move_distance: f32,
+    phase: [f32; 3],
+    frames: u32,
+    sample10: Option<(u32, u8)>,
+    sample20: Option<(u32, u8)>,
+    open_seconds: f32,
+    open_damage: u32,
+    guard_damage: u32,
+}
+impl Counts {
+    fn new() -> Self {
+        Self {
+            min_stamina: 100.,
+            min_mana: 100.,
+            ..Self::default()
+        }
+    }
+    fn damage(&mut self, source: &'static str, amt: u32) {
+        if amt > 0 {
+            *self.damage.entry(source).or_default() += amt;
+            *self.damaging_contacts.entry(source).or_default() += 1;
+        }
+    }
+    fn get(&self, source: &str) -> u32 {
+        *self.damage.get(source).unwrap_or(&0)
+    }
+}
+struct Arena {
+    d: Duel,
+    p: V,
+    enemy: V,
+    facing: V,
+    direction: V,
+    enemy_heading: V,
+    cast_center: V,
+    player_cast_center: V,
+    arrows: Vec<Flight>,
+    group: u32,
+    stats: Counts,
+    // Reaction controller makes only one defense request per enemy pose instance.
+    defense_for: Option<(Move, u32)>,
+    pose_instance: u32,
+    last_pose: Move,
+    tactic: Tactic,
+    controller: Controller,
+}
+fn shot_index(s: Shot) -> usize {
+    match s {
+        Shot::Normal => 0,
+        Shot::Pierce => 1,
+        Shot::Volley => 2,
+    }
+}
+fn shot_source(s: Shot) -> &'static str {
+    match s {
+        Shot::Normal => "X",
+        Shot::Pierce => "Q",
+        Shot::Volley => "E",
+    }
+}
+fn ready(action: Action, link: Link) -> bool {
+    action.free() || action.can_link(link)
+}
+impl Arena {
+    fn new(d: Duel, tactic: Tactic, controller: Controller) -> Self {
+        Self {
+            d,
+            p: PLAYER_START,
+            enemy: TARGET_START,
+            facing: V(0., -1.),
+            direction: V(0., -1.),
+            enemy_heading: V(0., 1.),
+            cast_center: PLAYER_START,
+            player_cast_center: TARGET_START,
+            arrows: vec![],
+            group: 0,
+            stats: Counts::new(),
+            defense_for: None,
+            pose_instance: 0,
+            last_pose: Move::Idle,
+            tactic,
+            controller,
+        }
+    }
+    // Same deterministic steering/defense policy for both attack tactics. It sees
+    // exact simulation position, phase, pose, and elapsed telegraph, not future damage.
+    // Melee approaches until in range. Ranged circles at 3.4m; Mage stops to aim.
+    fn controls_initial(&mut self) -> (V, Keys, bool) {
+        let d = &self.d;
+        let delta = self.enemy - self.p;
+        let dist = delta.len();
+        let toward = delta.unit();
+        let ranged = matches!(d.class, FighterClass::Archer | FighterClass::Mage);
+        let archer = d.class == FighterClass::Archer;
+        let mage = d.class == FighterClass::Mage;
+        let pose = d.target.pose;
+        if pose != self.last_pose {
+            self.pose_instance = self.pose_instance.wrapping_add(1);
+            self.last_pose = pose;
+        }
+        let tangent = toward.perp();
+        let safe_tangent = if (self.p + tangent * 1.6).inside().dist(self.p)
+            < (self.p - tangent * 1.6).inside().dist(self.p)
+        {
+            -tangent
+        } else {
+            tangent
+        };
+        let orbit = if ranged {
+            let radial = (dist - 3.4).clamp(-1.0, 1.0);
+            (safe_tangent * 0.85 + toward * radial).unit()
+        } else {
+            safe_tangent
+        };
+        let aim_stop = if ranged {
+            dist <= d.shot_range() - 0.7
+        } else {
+            dist <= 1.55
+        };
+        let mut walk = if archer {
+            orbit
+        } else if aim_stop {
+            V(0., 0.)
+        } else {
+            toward
+        };
+        // Step away during broad melee area and the anchored follow-up. For both
+        // tactics this is identical; contact remains decided by Duel::tick.
+        let direct = matches!(pose, Move::Windup | Move::Lunge | Move::CloseSlash(_));
+        let aoe = matches!(
+            pose,
+            Move::AreaWindup
+                | Move::Cleave
+                | Move::Nova
+                | Move::Cast
+                | Move::EchoCast
+                | Move::MeteorRain
+        );
+        let contact = match pose {
+            Move::Windup => Some(0.57),
+            Move::Lunge => Some(LUNGE_CONTACT),
+            Move::CloseSlash(1) => Some(CLOSE_CONTACT_1),
+            Move::CloseSlash(_) => Some(CLOSE_CONTACT_2),
+            Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
+            Move::Cleave => Some(CLEAVE_CONTACT),
+            Move::Nova => Some(NOVA_CONTACT),
+            Move::Cast => Some(CAST_CONTACT),
+            Move::EchoCast => Some(ECHO_CONTACT),
+            Move::MeteorRain => METEOR_WARN
+                .iter()
+                .map(|t| t + METEOR_FALL)
+                .find(|at| *at >= d.target.elapsed),
+            _ => None,
+        };
+        let remaining = contact
+            .map(|at| (at - d.target.elapsed) / d.enemy_action_rate())
+            .unwrap_or(f32::INFINITY);
+        if aoe && remaining > 0.0 && remaining < 0.7 {
+            walk = if matches!(pose, Move::Cleave) {
+                safe_tangent
+            } else if pose == Move::MeteorRain || d.bastion_anchor.is_some() {
+                orbit
+            } else {
+                -toward
+            };
+        }
+        if d.reflection_left > 0. && archer {
+            walk = orbit;
+        }
+        let mut keys = Keys {
+            light: if archer {
+                dist <= d.shot_range() - 0.2
+            } else if mage {
+                aim_stop && walk.zero()
+            } else {
+                aim_stop && walk.zero()
+            },
+            ..Keys::default()
+        };
+        // Dodge request is confined to the actual legal window and cooldown;
+        // same timing for both tactics. C is class-specific direct defense.
+        let new_defense = self.defense_for != Some((pose, self.pose_instance));
+        let danger = if pose == Move::Cleave {
+            dist <= CLEAVE_REACH + 0.4
+        } else if pose == Move::MeteorRain {
+            true
+        } else if aoe {
+            dist <= d.enemy_area_radius() + 0.7 || d.bastion_anchor.is_some()
+        } else {
+            dist <= 2.45 || pose == Move::Lunge && dist < 3.2
+        };
+        if new_defense && danger && remaining > 0.0 && remaining <= 0.23 {
+            if direct
+                && d.parry_left <= 0.0
+                && (d.player.free() || archer && matches!(d.player.pose, Move::Shoot(_)))
+            {
+                keys.parry = true;
+                keys.light = false;
+                walk = if archer { walk } else { V(0., 0.) };
+                self.defense_for = Some((pose, self.pose_instance));
+            } else if d.dodge_left <= 0.0 && d.stamina >= d.dodge_cost() && d.player.can_dodge() {
+                keys.dodge = true;
+                keys.light = false;
+                walk = if pose == Move::Cleave {
+                    safe_tangent
+                } else if aoe {
+                    -toward
+                } else {
+                    safe_tangent
+                };
+                self.defense_for = Some((pose, self.pose_instance));
+            }
+        }
+        // A telegraph gets priority over damage: don't start an uninterruptible
+        // action immediately before known contact. This applies to both tactics.
+        if !keys.parry && !keys.dodge && danger && remaining > 0. && remaining < 0.38 {
+            keys.light = false;
+        }
+        let mut ultimate = false;
+        let safe = !(danger && remaining > 0. && remaining < 0.60);
+        if self.tactic == Tactic::Rotation && safe && !keys.dodge && !keys.parry {
+            let open = d.boss_open();
+            let shield = pose == Move::Guard && d.shield;
+            let qready = d.dash_left <= 0.
+                && ready(d.player, Link::Q)
+                && (!mage || d.mana >= d.mana_cost_q());
+            let eready = d.heavy_left <= 0. && ready(d.player, Link::E) && (!mage || d.mana >= 42.);
+            // F is scarce and committed only in an opening; no other mode gets F.
+            if d.ultimate_available
+                && !d.ultimate_used
+                && !d.ultimate_requested
+                && open
+                && dist
+                    <= if ranged {
+                        6.5
+                    } else {
+                        d.class.ultimate_range() - 0.2
+                    }
+                && d.player.free()
+            {
+                ultimate = true;
+                walk = V(0., 0.);
+                keys.light = false;
+            } else if eready
+                && (open
+                    || shield && !archer
+                    || d.class == FighterClass::Barbarian && d.rage >= 60
+                    || d.class == FighterClass::Archer && d.archer_status().contains("Метка"))
+                && dist
+                    <= if archer {
+                        d.shot_range() - 0.5
+                    } else if mage {
+                        6.0
+                    } else {
+                        d.heavy_radius() - 0.15
+                    }
+            {
+                keys.heavy = true;
+                keys.light = false;
+                if !archer {
+                    walk = V(0., 0.);
+                }
+            } else if qready
+                && (dist <= if ranged { d.shot_range() - 0.5 } else { 3.4 })
+                && !(shield && !archer)
+            {
+                keys.dash = true;
+                keys.light = false;
+                if !archer {
+                    walk = V(0., 0.);
+                }
+            }
+        }
+        // Do not keep running into a shield when the ranged class must stop to aim.
+        if mage && (keys.light || keys.dash || keys.heavy || keys.parry) {
+            walk = V(0., 0.);
+        }
+        // Actual Bevy keyboard inputs are axis directions; the analog steering
+        // here represents a normalized stick rather than impossible velocity.
+        (walk.unit(), keys, ultimate)
+    }
+    // Current-position geometry with a small navigation margin. This is a
+    // deterministic input policy, NOT the damage rule; Duel still determines contact.
+    fn danger_at(&self, pos: V, pose: Move) -> bool {
+        let d = &self.d;
+        let v = pos - self.enemy;
+        let distance = v.len();
+        let bearing = self.enemy_heading.dot(v.unit());
+        let across = distance * (1. - bearing.clamp(-1., 1.).powi(2)).max(0.).sqrt();
+        match pose {
+            Move::Windup => distance <= 2.14,
+            Move::Lunge => distance <= 1.9 && bearing >= -0.1 && across <= 0.7,
+            Move::CloseSlash(_) => distance <= 1.9 && bearing >= 0.25,
+            Move::Cleave => {
+                bearing > 0.
+                    && distance * bearing <= CLEAVE_REACH + 0.12
+                    && across <= CLEAVE_HALF_WIDTH + 0.12
+            }
+            Move::AreaWindup => {
+                pos.dist(d.bastion_anchor.map(|[x, z]| V(x, z)).unwrap_or(self.enemy))
+                    <= d.enemy_area_radius() + 0.12
+            }
+            Move::Cast | Move::EchoCast => pos.dist(self.cast_center) <= CAST_RADIUS + 0.12,
+            Move::Nova => distance >= NOVA_INNER - 0.12 && distance <= NOVA_OUTER + 0.12,
+            Move::MeteorRain => d.meteor_centers.iter().enumerate().any(|(i, c)| {
+                c.is_some_and(|[x, z]| {
+                    d.target.elapsed <= METEOR_WARN[i] + METEOR_FALL + 0.02
+                        && d.ground_hazard().contains(i, (pos - V(x, z)).arr())
+                })
+            }),
+            _ => false,
+        }
+    }
+    fn escape(&self, pose: Move, step: f32) -> V {
+        let toward = (self.enemy - self.p).unit();
+        let side = toward.perp();
+        let away = -toward;
+        let options = [
+            away,
+            side,
+            -side,
+            (away + side).unit(),
+            (away - side).unit(),
+            toward,
+            (toward + side).unit(),
+            (toward - side).unit(),
+        ];
+        let mut best = away;
+        let mut best_score = f32::NEG_INFINITY;
+        for dir in options {
+            let end = (self.p + dir * step).inside();
+            let moved = end.dist(self.p);
+            let safe = !self.danger_at(end, pose);
+            let middle = (self.p + dir * step * 0.5).inside();
+            let middle_safe = !self.danger_at(middle, pose);
+            let dist = end.dist(self.enemy);
+            // Avoid walls, prefer usable movement and distance; geometry earns
+            // the large weight, never a hard-coded immunity or future outcome.
+            let score = if safe { 10. } else { 0. }
+                + if middle_safe { 2. } else { 0. }
+                + moved * 1.1
+                + dist * 0.25;
+            if score > best_score {
+                best_score = score;
+                best = dir;
+            }
+        }
+        best
+    }
+    fn controls_revised(&mut self) -> (V, Keys, bool) {
+        let d = &self.d;
+        let delta = self.enemy - self.p;
+        let dist = delta.len();
+        let toward = delta.unit();
+        let archer = d.class == FighterClass::Archer;
+        let mage = d.class == FighterClass::Mage;
+        let ranged = archer || mage;
+        let pose = d.target.pose;
+        if pose != self.last_pose {
+            self.pose_instance = self.pose_instance.wrapping_add(1);
+            self.last_pose = pose;
+        }
+        let side = toward.perp();
+        let tangent = if (self.p + side * 1.5).inside().dist(self.p)
+            > (self.p - side * 1.5).inside().dist(self.p)
+        {
+            side
+        } else {
+            -side
+        };
+        let direct = matches!(pose, Move::Windup | Move::Lunge | Move::CloseSlash(_));
+        let aoe = matches!(
+            pose,
+            Move::AreaWindup
+                | Move::Cleave
+                | Move::Nova
+                | Move::Cast
+                | Move::EchoCast
+                | Move::MeteorRain
+        );
+        let contact = match pose {
+            Move::Windup => Some(0.57),
+            Move::Lunge => Some(LUNGE_CONTACT),
+            Move::CloseSlash(1) => Some(CLOSE_CONTACT_1),
+            Move::CloseSlash(_) => Some(CLOSE_CONTACT_2),
+            Move::AreaWindup => Some(ENEMY_AREA_CONTACT),
+            Move::Cleave => Some(CLEAVE_CONTACT),
+            Move::Nova => Some(NOVA_CONTACT),
+            Move::Cast => Some(CAST_CONTACT),
+            Move::EchoCast => Some(ECHO_CONTACT),
+            Move::MeteorRain => METEOR_WARN
+                .iter()
+                .map(|t| t + METEOR_FALL)
+                .find(|at| *at >= d.target.elapsed),
+            _ => None,
+        };
+        let remaining = contact
+            .map(|at| (at - d.target.elapsed) / d.enemy_action_rate())
+            .unwrap_or(f32::INFINITY);
+        let warning = (direct || aoe) && remaining >= 0.0 && remaining.is_finite();
+        let front_guard =
+            d.shield && pose == Move::Guard && self.enemy_heading.dot(-toward) >= 0.25;
+        // Shared steering: melee approaches, sidesteps a frontal shield, and
+        // retreats from area warnings. Archer orbits; Mage creates space then
+        // stops to aim rather than firing a straight projectile while running.
+        let mut walk = if archer {
+            (tangent * 0.9 + toward * (dist - 3.8).clamp(-1., 1.)).unit()
+        } else if mage {
+            if dist < 3.2 {
+                -toward
+            } else if dist > 5.0 {
+                toward
+            } else {
+                V(0., 0.)
+            }
+        } else if front_guard && dist < 2.1 {
+            (tangent + toward * (dist - 1.6).clamp(-0.45, 0.45)).unit()
+        } else if dist > 1.52 {
+            toward
+        } else {
+            V(0., 0.)
+        };
+        let danger = self.danger_at(self.p, pose) || direct && pose == Move::Lunge && dist < 3.3;
+        let escape = if danger || aoe && warning {
+            self.escape(pose, 1.8)
+        } else {
+            walk
+        };
+        // Don't begin an attack with a visible threat pending. The exact
+        // elapsed time is known to the diagnostic controller, unlike a human.
+        let threat = warning
+            && (danger
+                || aoe && dist < d.enemy_area_radius() + 0.6
+                || pose == Move::Cleave && dist < CLEAVE_REACH + 0.3);
+        if threat {
+            walk = escape;
+        }
+        if archer && d.reflection_left > 0. {
+            walk = (tangent + toward * (dist - 3.8).clamp(-0.6, 0.6)).unit();
+        }
+        let able_to_attack = if archer {
+            dist <= d.shot_range() - 0.35
+        } else if mage {
+            dist <= d.shot_range() - 0.5 && walk.zero()
+        } else {
+            dist <= 1.65 && walk.zero()
+        };
+        let mut keys = Keys {
+            light: able_to_attack && !threat,
+            ..Keys::default()
+        };
+        let new_defense = self.defense_for != Some((pose, self.pose_instance));
+        if new_defense && danger && warning && remaining <= 0.23 {
+            // Press dodge for actual pending danger, not merely on cooldown.
+            // Retain melee parry / barbarian block / mage ward for direct close
+            // threats; backstep is immediately interruptible for archer.
+            let can_c = direct
+                && d.parry_left <= 0.
+                && (d.player.free() || archer && matches!(d.player.pose, Move::Shoot(_)));
+            if can_c && (archer || d.class == FighterClass::Samurai || d.dodge_left > 0.) {
+                keys.parry = true;
+                keys.light = false;
+                walk = V(0., 0.);
+                self.defense_for = Some((pose, self.pose_instance));
+            } else if d.dodge_left <= 0. && d.stamina >= d.dodge_cost() && d.player.can_dodge() {
+                keys.dodge = true;
+                keys.light = false;
+                walk = self.escape(pose, DODGE_DISTANCE);
+                self.defense_for = Some((pose, self.pose_instance));
+            }
+        }
+        // Enemy threat owns priority even if the current action cannot cancel.
+        let mut ultimate = false;
+        if !threat && !keys.parry && !keys.dodge && self.tactic == Tactic::Rotation {
+            let open = d.boss_open();
+            let qready = d.dash_left <= 0.
+                && ready(d.player, Link::Q)
+                && (!mage || d.mana >= d.mana_cost_q());
+            let eready = d.heavy_left <= 0. && ready(d.player, Link::E) && (!mage || d.mana >= 42.);
+            let marked = archer
+                && (d.archer_status().contains("Метка")
+                    || d.archer_status().contains("Контратака"));
+            if d.ultimate_available
+                && !d.ultimate_used
+                && !d.ultimate_requested
+                && open
+                && dist
+                    <= if ranged {
+                        6.5
+                    } else {
+                        d.class.ultimate_range() - 0.2
+                    }
+                && d.player.free()
+            {
+                ultimate = true;
+                walk = V(0., 0.);
+                keys.light = false;
+            } else if eready
+                && (open
+                    || front_guard && !archer
+                    || marked
+                    || d.class == FighterClass::Barbarian && d.rage >= 60)
+                && dist
+                    <= if archer {
+                        d.shot_range() - 0.45
+                    } else if mage {
+                        6.0
+                    } else {
+                        d.heavy_radius() - 0.15
+                    }
+            {
+                keys.heavy = true;
+                keys.light = false;
+                if !archer {
+                    walk = V(0., 0.);
+                }
+            } else if qready
+                && (!front_guard || archer)
+                && dist <= if ranged { d.shot_range() - 0.45 } else { 3.4 }
+            {
+                keys.dash = true;
+                keys.light = false;
+                if !archer {
+                    walk = V(0., 0.);
+                }
+            }
+        }
+        (walk.unit(), keys, ultimate)
+    }
+    fn controls(&mut self) -> (V, Keys, bool) {
+        match self.controller {
+            Controller::Initial => self.controls_initial(),
+            Controller::Revised => self.controls_revised(),
+        }
+    }
+    fn step(&mut self) {
+        if self.d.won || self.d.lost {
+            return;
+        }
+        let (walk, keys, ult) = self.controls();
+        let old_player = self.p;
+        let old_enemy = self.enemy;
+        let archer = self.d.class == FighterClass::Archer;
+        let mage = self.d.class == FighterClass::Mage;
+        let ranged = archer || mage;
+        let delta = self.enemy - self.p;
+        let enemy_dir = delta.unit();
+        let [dx, dz] = dodge_heading(walk.arr(), enemy_dir.arr(), self.facing.arr());
+        let dodge_dir = V(dx, dz);
+        // Transliteration of the production update_duel movement, without Bevy transforms.
+        if self.d.player.free() {
+            let d = if keys.dodge && self.d.dodge_left <= 0. {
+                dodge_dir
+            } else if keys.light || keys.parry || keys.dash || ranged && keys.heavy {
+                if archer && !enemy_dir.zero() {
+                    enemy_dir
+                } else if !walk.zero() {
+                    walk
+                } else if (ranged || delta.len() < 4.65) && !enemy_dir.zero() {
+                    enemy_dir
+                } else {
+                    self.facing
+                }
+            } else if !walk.zero() {
+                walk
+            } else {
+                self.facing
+            };
+            self.facing = d;
+            self.direction = d;
+            self.d.player.pose = if walk.zero() { Move::Idle } else { Move::Run };
+        }
+        if !self.d.player.free()
+            && keys.dodge
+            && self.d.dodge_left <= 0.
+            && self.d.player.can_dodge()
+            && self.d.stamina >= self.d.dodge_cost()
+        {
+            self.facing = dodge_dir;
+            self.direction = dodge_dir;
+        }
+        let previous = self.d.player.pose;
+        let (stam, mana, rage) = (self.d.stamina, self.d.mana, self.d.rage);
+        let (qcd, ecd, ccd) = (self.d.dash_left, self.d.heavy_left, self.d.parry_left);
+        if ult && !keys.dodge {
+            self.d.request_ultimate();
+        }
+        let ultimate_started = if self.d.ultimate_requested && !keys.dodge {
+            self.d
+                .activate_ultimate((self.p + (self.enemy - self.p).limit(7.5)).arr())
+        } else {
+            false
+        };
+        if ultimate_started {
+            self.stats.f += 1;
+            if !enemy_dir.zero() {
+                self.direction = enemy_dir;
+                self.facing = enemy_dir;
+            }
+        } else {
+            self.d.input(keys);
+        }
+        if self.d.dash_left > qcd + 0.01 {
+            self.stats.q += 1;
+        }
+        if self.d.heavy_left > ecd + 0.01 {
+            self.stats.e += 1;
+        }
+        if self.d.parry_left > ccd + 0.01 {
+            self.stats.c += 1;
+        }
+        if self.d.player.pose == Move::Dodge && previous != Move::Dodge {
+            self.stats.dodge += 1;
+        }
+        self.stats.stamina_spent_input += (stam - self.d.stamina).max(0.);
+        self.stats.mana_spent_input += (mana - self.d.mana).max(0.);
+        self.stats.rage_spent_input += u32::from(rage.saturating_sub(self.d.rage));
+        if self.d.player.linked && self.d.player.pose != previous {
+            let heading = if archer && !enemy_dir.zero() && self.d.player.pose != Move::Dodge {
+                enemy_dir
+            } else if !walk.zero() {
+                walk
+            } else if (ranged || delta.len() < 4.65) && !enemy_dir.zero() {
+                enemy_dir
+            } else {
+                self.facing
+            };
+            self.direction = heading;
+            self.facing = heading;
+        }
+        if mage && self.d.player.pose == Move::Heavy && previous != Move::Heavy {
+            self.player_cast_center = self.enemy;
+        }
+        let a = self.d.player;
+        if archer && matches!(a.pose, Move::Shoot(_) | Move::Backstep) && !enemy_dir.zero() {
+            self.facing = enemy_dir;
+            if a.pose != Move::Backstep || a.elapsed == 0. {
+                self.direction = enemy_dir;
+            }
+        }
+        let step = match a.pose {
+            Move::Idle | Move::Walk | Move::Run => walk * (if archer { 5.3 } else { 4.65 } * DT),
+            Move::Shoot(shot) if archer => {
+                walk * (match shot {
+                    Shot::Normal => 3.9,
+                    Shot::Pierce => 2.7,
+                    Shot::Volley => 3.2,
+                } * DT)
+            }
+            Move::Dodge if a.elapsed < DODGE_MOVEMENT => {
+                self.direction * (roll_distance(a.elapsed + DT) - roll_distance(a.elapsed))
+            }
+            Move::Backstep if a.elapsed < 0.32 => {
+                -self.direction * (2.1 / 0.32 * DT.min(0.32 - a.elapsed))
+            }
+            Move::Dash if a.elapsed < 0.24 => self.direction * (10.4 * DT),
+            Move::Light(_) if a.elapsed < 0.12 => self.direction * (1.35 * DT),
+            Move::Ultimate(FighterClass::Samurai) if a.elapsed < 0.30 => {
+                self.direction * (4.8 * DT.min(0.30 - a.elapsed))
+            }
+            _ => V(0., 0.),
+        };
+        let next = (self.p + step).inside();
+        if next.dist(self.enemy) >= 0.84 || next.dist(self.enemy) > delta.len() {
+            self.p = next;
+        }
+        let back = self.p - self.enemy;
+        let pursuit = back.unit();
+        let walk_dt = DT * self.d.frost_walk_scale();
+        if self.d.target.free() {
+            if !pursuit.zero() {
+                self.enemy_heading = pursuit;
+            }
+            let dist = back.len();
+            if self.d.mage {
+                if dist < 3.1 {
+                    self.enemy = (self.enemy - pursuit * (1.45 * walk_dt).min(3.1 - dist)).inside();
+                    self.d.target.pose = Move::Walk;
+                } else if dist > 5.2 {
+                    self.enemy = (self.enemy
+                        + pursuit * (pursuit_speed(dist, true) * walk_dt).min(dist - 5.2))
+                    .inside();
+                    self.d.target.pose = Move::Walk;
+                } else {
+                    self.d.target.pose = Move::Idle;
+                }
+            } else if dist > if self.d.queen { 1.95 } else { 1.53 } {
+                let approach = if self.d.queen { 1.95 } else { 1.53 };
+                let bonus = if (self.d.mini || self.d.boss) && ranged && dist > 3.2 {
+                    if self.d.shield && self.d.elite_phase() == 3 {
+                        2.4
+                    } else {
+                        1.8
+                    }
+                } else {
+                    0.
+                };
+                self.enemy = (self.enemy
+                    + pursuit
+                        * ((pursuit_speed(dist, false) + bonus) * walk_dt).min(dist - approach))
+                .inside();
+                self.d.target.pose = Move::Walk;
+            } else {
+                self.d.target.pose = Move::Idle;
+            }
+        }
+        if self.d.stalker || self.d.elite || self.d.mini {
+            let en = self.d.target;
+            let forward = self.enemy_heading;
+            if (matches!(en.pose, Move::CloseSlash(_)) && en.elapsed < 0.15
+                || en.pose == Move::Lunge && en.elapsed < LUNGE_BEGIN)
+                && !pursuit.zero()
+            {
+                self.enemy_heading = pursuit;
+            } else if en.pose == Move::Lunge && en.elapsed < LUNGE_CONTACT {
+                let advance =
+                    5.65 * (DT * self.d.enemy_action_rate()).min(LUNGE_CONTACT - en.elapsed);
+                let next = (self.enemy + forward * advance).inside();
+                if next.dist(self.p) >= 0.88 {
+                    self.enemy = next;
+                }
+            } else if en.pose == Move::Retreat && !pursuit.zero() {
+                self.enemy =
+                    (self.enemy + (-pursuit + pursuit.perp() * 0.62).unit() * (3.25 * DT)).inside();
+                self.enemy_heading = pursuit;
+            }
+        }
+        let delta = self.enemy - self.p;
+        let facing = self.facing.dot(delta.unit());
+        self.d.target_bearing = self.enemy_heading.dot(-delta.unit());
+        let mut returned_hit = false;
+        if ranged {
+            returned_hit = self.flights(mage);
+        }
+        let pre_pose = self.d.target.pose;
+        let was_open = self.d.boss_open();
+        let phase = self.d.elite_phase();
+        let hp = self.d.player_hp;
+        let ehp = self.d.target_hp;
+        let incoming = self.d.ranged_hit.map(|(s, _)| s);
+        self.d.hazard_distance = self.p.dist(self.cast_center);
+        self.d.player_location = self.p.arr();
+        self.d.target_location = self.enemy.arr();
+        self.d.player_spell_distance = self.enemy.dist(self.player_cast_center);
+        let melee_attempt = self.d.diagnostic_melee_attempt(DT);
+        let mut cue = self.d.tick(DT, delta.len(), facing);
+        let attack_cue = cue;
+        if returned_hit {
+            cue = self.d.reflected_impact().or(cue);
+        }
+        let ndmg = u32::from(ehp.saturating_sub(self.d.target_hp));
+        let periodic = u32::from(self.d.periodic_damage).min(ndmg);
+        self.stats.damage("rune-periodic", periodic);
+        let source = if self.d.ultimate_impacts != 0 && incoming.is_some() {
+            "coincident"
+        } else if self.d.ultimate_impacts != 0 {
+            "F"
+        } else if let Some(s) = incoming {
+            shot_source(s)
+        } else {
+            match a.pose {
+                Move::Light(_) => "X",
+                Move::Heavy => "E",
+                Move::Dash => "Q",
+                _ => "unassigned",
+            }
+        };
+        self.stats.damage(source, ndmg - periodic);
+        if was_open {
+            self.stats.open_seconds += DT;
+            self.stats.open_damage += ndmg;
+        }
+        if pre_pose == Move::Guard {
+            self.stats.guard_damage += ndmg;
+        }
+        if let Some(melee_source) = melee_attempt {
+            self.stats.melee_attempts += 1;
+            if source == melee_source && ndmg > periodic {
+                self.stats.melee_damaging += 1;
+            } else {
+                self.stats.melee_no_damage += 1;
+            }
+            if matches!(attack_cue, Some(Cue::Miss)) {
+                self.stats.melee_miss_cues += 1;
+            }
+            if matches!(attack_cue, Some(Cue::ShieldBlock)) {
+                self.stats.melee_block_cues += 1;
+            }
+        }
+        self.stats.ult_impacts += self.d.ultimate_impacts.count_ones();
+        if self.d.ultimate_impacts != 0 && ndmg == periodic {
+            self.stats.ult_misses += self.d.ultimate_impacts.count_ones();
+        }
+        self.stats.meteor_impacts += self.d.meteor_impacts.count_ones();
+        match cue {
+            Some(Cue::Miss) => self.stats.cue_miss += 1,
+            Some(Cue::ShieldBlock) => self.stats.blocked += 1,
+            Some(Cue::DodgeAvoided) => self.stats.evade_cue += 1,
+            Some(Cue::Parry) => self.stats.parry_cue += 1,
+            Some(Cue::Block(_)) => self.stats.defensive_block += 1,
+            _ => (),
+        }
+        self.stats.player_loss_net += u32::from(hp.saturating_sub(self.d.player_hp));
+        self.stats.player_heal_net += u32::from(self.d.player_hp.saturating_sub(hp));
+        if ranged && !self.d.won && !self.d.lost {
+            if let Some(s) = self.d.released_shot.take() {
+                self.release(s, a, old_enemy, mage);
+            }
+        }
+        if self.d.target.pose.is_cast() && pre_pose != self.d.target.pose {
+            self.cast_center = self.p;
+        }
+        self.stats.min_stamina = self.stats.min_stamina.min(self.d.stamina);
+        self.stats.min_mana = self.stats.min_mana.min(self.d.mana);
+        self.stats.move_distance += self.p.dist(old_player);
+        self.stats.enemy_move_distance += self.enemy.dist(old_enemy);
+        self.stats.phase[(phase - 1) as usize] += DT;
+        self.stats.frames += 1;
+        let sample = (
+            u32::from(self.d.enemy_hp_max() - self.d.target_hp),
+            self.d.player_hp,
+        );
+        if self.stats.frames == 600 {
+            self.stats.sample10 = Some(sample);
+        }
+        if self.stats.frames == 1200 {
+            self.stats.sample20 = Some(sample);
+        }
+        assert!(self.d.player_hp <= self.d.max_hp() && self.d.target_hp <= self.d.enemy_hp_max());
+        assert!(
+            self.d.stamina >= -0.01
+                && self.d.stamina <= 100.01
+                && self.d.mana >= -0.01
+                && self.d.mana <= 100.01
+        );
+    }
+    fn flights(&mut self, mage: bool) -> bool {
+        let mut hit_group = None;
+        let mut hit = None;
+        let mut hit_linked = false;
+        let mut hit_followup = false;
+        let mut reflection = None;
+        let enabled = self.d.reflects_arrow(Shot::Normal, 1.);
+        let tele = self.d.telekinetic_guard();
+        let mut expired = BTreeSet::new();
+        let mut returned_hit = false;
+        let enemy = self.enemy;
+        let forward = self.enemy_heading;
+        let player = self.p;
+        let mut count = 0;
+        let mut returned = 0;
+        let mut returned_missed = 0;
+        self.arrows.retain_mut(|a| {
+            if hit_group == Some(a.group) {
+                return false;
+            }
+            if a.delay > 0. {
+                a.delay = (a.delay - DT).max(0.);
+                return true;
+            }
+            let travel = ((if a.reflected {
+                11.
+            } else if mage {
+                13.
+            } else {
+                22.
+            }) * DT)
+                .min(a.remaining);
+            let next = a.pos + a.direction * travel;
+            if a.reflected {
+                if arrow_intersects(a.pos.arr(), next.arr(), player.arr(), 0.42) {
+                    returned_hit = true;
+                    returned += 1;
+                    return false;
+                }
+            } else if arrow_intersects(
+                a.pos.arr(),
+                next.arr(),
+                enemy.arr(),
+                if mage { 0.52 } else { 0.44 },
+            ) {
+                if hit_group.is_some() {
+                    return true;
+                }
+                count += 1;
+                hit_linked = a.linked;
+                hit_followup = a.followup;
+                let bearing = forward.dot(-a.direction);
+                if enabled && (tele || bearing >= 0.25) && a.shot != Shot::Pierce {
+                    let dir = (player - enemy).unit();
+                    if !dir.zero() {
+                        reflection = Some((enemy + dir * 0.48, dir, tele));
+                    }
+                }
+                if reflection.is_none() || !tele {
+                    hit = Some((a.shot, bearing));
+                }
+                hit_group = Some(a.group);
+                return false;
+            }
+            a.remaining -= travel;
+            if a.remaining <= 0. || !projectile_in_arena(next.0, next.1) {
+                if a.reflected {
+                    returned_missed += 1;
+                } else {
+                    expired.insert(a.group);
+                }
+                return false;
+            }
+            a.pos = next;
+            true
+        });
+        if let Some(group) = hit_group {
+            self.arrows.retain(|a| a.group != group);
+            expired.remove(&group);
+        }
+        let missed = expired
+            .iter()
+            .filter(|g| !self.arrows.iter().any(|a| a.group == **g))
+            .count();
+        self.stats.groups_hit += count;
+        self.stats.groups_missed += missed as u32;
+        self.stats.returns_hit += returned;
+        self.stats.returns_missed += returned_missed;
+        self.d.ranged_missed = hit.is_none() && missed > 0;
+        self.d.ranged_hit = hit;
+        self.d.ranged_linked = hit_linked;
+        self.d.ranged_followup = hit_followup;
+        if let Some((pos, dir, magic)) = reflection {
+            self.group = self.group.wrapping_add(1);
+            self.arrows.push(Flight {
+                pos,
+                direction: dir,
+                remaining: 9.,
+                shot: Shot::Normal,
+                group: self.group,
+                linked: false,
+                followup: false,
+                reflected: true,
+                delay: 0.32,
+            });
+            self.d.reflection_left = 1.4;
+            self.d.reflection_magic = magic;
+            self.stats.reflected += 1;
+        }
+        returned_hit
+    }
+    fn release(&mut self, s: Shot, action: Action, enemy_before: V, mage: bool) {
+        // Approximate the animated nock in the horizontal plane. The renderer's
+        // exact GLB joint position and vertical projection are not available here.
+        let pos = self.p + self.direction * 0.35;
+        let mut dir = if mage {
+            self.direction
+        } else {
+            let lead =
+                ((self.enemy - enemy_before) * (pos.dist(self.enemy) / 22. / DT)).limit(0.55);
+            (self.enemy + lead - pos).unit()
+        };
+        if dir.zero() {
+            dir = self.direction;
+        }
+        self.group = self.group.wrapping_add(1);
+        self.stats.released[shot_index(s)] += 1;
+        for &angle in action.projectile_angles(s) {
+            self.arrows.push(Flight {
+                pos,
+                direction: dir.rotate(angle),
+                remaining: self.d.shot_range(),
+                shot: s,
+                group: self.group,
+                linked: action.linked,
+                followup: !mage && s == Shot::Volley && action.volley_waves > 0,
+                reflected: false,
+                delay: 0.,
+            });
+        }
+    }
+}
+
+fn run(
+    c: FighterClass,
+    t: Tier,
+    e: Encounter,
+    policy: Tactic,
+    controller: Controller,
+    limit: u32,
+    report: bool,
+) -> (u32, u32, bool, bool, f32) {
+    let build = build(c, t);
+    let mut a = Arena::new(build.create(c, e), policy, controller);
+    let max_hp = a.d.max_hp();
+    let hp_enemy = a.d.enemy_hp_max();
+    // Fixed frame count prevents clock accumulation rounding from extending the deadline.
+    for _ in 0..limit * 60 {
+        if a.d.won || a.d.lost {
+            break;
+        }
+        a.step();
+    }
+    let s = &a.stats;
+    let d = &a.d;
+    let sum = s.damage.values().copied().sum::<u32>();
+    assert_eq!(sum, u32::from(hp_enemy - d.target_hp));
+    let pending_groups = a
+        .arrows
+        .iter()
+        .filter(|a| !a.reflected)
+        .map(|a| a.group)
+        .collect::<BTreeSet<_>>()
+        .len() as u32;
+    let pending_returns = a.arrows.iter().filter(|a| a.reflected).count() as u32;
+    assert_eq!(
+        s.released.iter().sum::<u32>(),
+        s.groups_hit + s.groups_missed + pending_groups,
+        "release accounting"
+    );
+    assert_eq!(
+        s.reflected,
+        s.returns_hit + s.returns_missed + pending_returns,
+        "reflection accounting"
+    );
+    let outcome = if d.won {
+        "win"
+    } else if d.lost {
+        "death"
+    } else {
+        "timeout"
+    };
+    if report {
+        let mut columns = vec![
+            format!("{c:?}"),
+            format!("{t:?}"),
+            format!("{e:?}"),
+            format!("{policy:?}"),
+            outcome.to_owned(),
+            format!("{:.3}", d.combat_time),
+        ];
+        let ints = [
+            u32::from(max_hp),
+            u32::from(d.player_hp),
+            u32::from(hp_enemy),
+            u32::from(d.target_hp),
+            sum,
+            s.get("X"),
+            s.get("Q"),
+            s.get("E"),
+            s.get("F"),
+            s.get("rune-periodic"),
+            s.get("coincident"),
+            s.get("unassigned"),
+            s.damaging_contacts.values().sum::<u32>(),
+            s.released[0],
+            s.released[1],
+            s.released[2],
+            s.groups_hit,
+            s.groups_missed,
+            s.reflected,
+            s.returns_hit,
+            s.returns_missed,
+            s.cue_miss,
+            s.blocked,
+            s.melee_attempts,
+            s.melee_damaging,
+            s.melee_no_damage,
+            s.melee_miss_cues,
+            s.melee_block_cues,
+            s.q,
+            s.e,
+            s.f,
+            s.ult_impacts,
+            s.ult_misses,
+            s.dodge,
+            s.c,
+            s.evade_cue,
+            s.parry_cue,
+            s.defensive_block,
+            s.meteor_impacts,
+            pending_groups,
+            pending_returns,
+            s.open_damage,
+            s.guard_damage,
+        ];
+        columns.extend(ints.iter().map(|n| n.to_string()));
+        let floats = [
+            s.min_stamina,
+            s.min_mana,
+            d.stamina,
+            d.mana,
+            f32::from(d.rage),
+            s.stamina_spent_input,
+            s.mana_spent_input,
+            s.rage_spent_input as f32,
+            s.move_distance,
+            s.enemy_move_distance,
+            s.phase[0],
+            s.phase[1],
+            s.phase[2],
+            s.open_seconds,
+        ];
+        columns.extend(floats.iter().map(|n| format!("{n:.3}")));
+        columns.extend([s.player_loss_net.to_string(), s.player_heal_net.to_string()]);
+        for sample in [s.sample10, s.sample20] {
+            if let Some((damage, hp)) = sample {
+                columns.extend([damage.to_string(), hp.to_string()]);
+            } else {
+                columns.extend([String::new(), String::new()]);
+            }
+        }
+        println!("{}", columns.join(","));
+    }
+    (sum, u32::from(d.player_hp), d.won, d.lost, d.combat_time)
+}
+fn main() {
+    let limit = std::env::args()
+        .nth(1)
+        .map(|s| s.parse::<u32>().expect("seconds"))
+        .unwrap_or(MAX_SECONDS);
+    assert!((1..=3600).contains(&limit));
+    let controller = match std::env::args().nth(2).as_deref() {
+        None | Some("revised") => Controller::Revised,
+        Some("initial") => Controller::Initial,
+        Some(_) => panic!("controller must be initial or revised"),
+    };
+    println!("class,tier,encounter,tactic,outcome,seconds,max_player_hp,player_hp,max_enemy_hp,enemy_hp,damage,X_damage,Q_damage,E_damage,F_damage,rune_periodic_damage,coincident_damage,unassigned_damage,damage_frames,X_releases,Q_releases,E_releases,projectile_groups_hit,projectile_groups_missed,reflections,returned_hits,returned_misses,miss_cues,shield_block_cues,melee_attempts,melee_damaging_attempts,melee_no_damage_attempts,melee_miss_cues,melee_block_cues,Q_casts,E_casts,F_casts,F_impacts,F_zero_damage_impacts,dodges,C_casts,evade_cues,parry_cues,defensive_block_cues,meteor_impacts,pending_projectile_groups,pending_reflections,open_damage,guard_damage,min_stamina,min_mana,final_stamina,final_mana,final_rage,stamina_spent_input,mana_spent_input,rage_spent_input,player_distance_m,enemy_distance_m,phase1_seconds,phase2_seconds,phase3_seconds,open_seconds,net_hp_lost,net_hp_healed,damage_10s,hp_10s,damage_20s,hp_20s");
+    for c in [
+        FighterClass::Samurai,
+        FighterClass::Barbarian,
+        FighterClass::Archer,
+        FighterClass::Mage,
+    ] {
+        for t in [Tier::Starter, Tier::Synergy, Tier::Forged] {
+            for e in [Encounter::Bastion, Encounter::King] {
+                for tactic in [Tactic::Basic, Tactic::Rotation] {
+                    run(c, t, e, tactic, controller, limit, true);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod harness_tests {
+    use super::*;
+    #[test]
+    fn no_forged_contact() {
+        let mut a = Arena::new(
+            build(FighterClass::Archer, Tier::Starter)
+                .create(FighterClass::Archer, Encounter::Bastion),
+            Tactic::Basic,
+            Controller::Revised,
+        );
+        // Arrange deterministic flight geometry in isolated harness units only,
+        // never change HP or positions during matrix runs.
+        a.arrows.push(Flight {
+            pos: V(2., 2.),
+            direction: V(0., 1.),
+            remaining: 0.01,
+            shot: Shot::Normal,
+            group: 1,
+            linked: false,
+            followup: false,
+            reflected: false,
+            delay: 0.,
+        });
+        assert!(!a.flights(false));
+        assert!(a.d.ranged_hit.is_none());
+        assert_eq!(a.stats.groups_missed, 1);
+        a.arrows.push(Flight {
+            pos: a.enemy + V(0., 0.5),
+            direction: V(0., -1.),
+            remaining: 1.,
+            shot: Shot::Normal,
+            group: 2,
+            linked: false,
+            followup: false,
+            reflected: false,
+            delay: 0.,
+        });
+        assert!(!a.flights(false));
+        assert!(a.d.ranged_hit.is_some());
+        assert_eq!(a.stats.groups_hit, 1);
+    }
+    #[test]
+    fn deterministic_no_revive() {
+        let a = run(
+            FighterClass::Archer,
+            Tier::Starter,
+            Encounter::Bastion,
+            Tactic::Basic,
+            Controller::Revised,
+            10,
+            false,
+        );
+        let b = run(
+            FighterClass::Archer,
+            Tier::Starter,
+            Encounter::Bastion,
+            Tactic::Basic,
+            Controller::Revised,
+            10,
+            false,
+        );
+        assert_eq!(a, b);
+    }
+    #[test]
+    fn death_is_terminal_without_restoration() {
+        let mut a = Arena::new(
+            build(FighterClass::Samurai, Tier::Starter)
+                .create(FighterClass::Samurai, Encounter::King),
+            Tactic::Basic,
+            Controller::Revised,
+        );
+        for _ in 0..3600 {
+            a.step();
+        }
+        assert!(a.d.lost && !a.d.won);
+        assert_eq!(a.d.player_hp, 0);
+        let before = (a.d.combat_time, a.d.target_hp, a.stats.frames);
+        for _ in 0..120 {
+            a.step();
+        }
+        assert_eq!(a.d.player_hp, 0);
+        assert_eq!((a.d.combat_time, a.d.target_hp, a.stats.frames), before);
+    }
+    #[test]
+    fn legal_loadouts() {
+        for c in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let b = build(c, Tier::Synergy);
+            let d = b.create(c, Encounter::Bastion);
+            assert_eq!(d.weapon, b.weapon);
+            assert_eq!(d.technique, b.technique);
+            assert_eq!(d.forge_weapon, 0);
+            let f = build(c, Tier::Forged).create(c, Encounter::Bastion);
+            assert_eq!(f.forge_weapon, 1);
+            assert_eq!(f.forge_armor, 1);
+        }
+    }
+}

@@ -93,8 +93,9 @@ async function getArena(page, out, node, expected) {
 }
 async function selectArcher(page) {
   await page.goto(url);
-  if (!await page.locator('#loadout').evaluate(el => el.open)) await page.locator('#loadout > summary').click();
+  await page.locator('#camp-equipment').click();
   await page.locator('#class-archer').click();
+  await page.locator('#camp-route').click();
   assert.equal((await state(page)).fighter, 'archer');
 }
 async function controls(frame) {

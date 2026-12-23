@@ -21,7 +21,7 @@ def floats(j,b,i):
 j,b=read(root/'samurai/combat-clips.glb')
 assert not j.get('meshes')
 path=paths(j)
-required={'CombatRoll','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley','BowStrafe','BowStrafePierce','BowStrafeVolley','UltimateMoon','UltimateQuake','UltimateRain','UltimateStar'}
+required={'CombatRoll','BladeRoll','AxeRoll','MageRoll','BladeGuard','AxeGuard','HeavyRecoil','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley','BowStrafe','BowStrafePierce','BowStrafeVolley','UltimateMoon','UltimateQuake','UltimateRain','UltimateStar'}
 assert {a['name'] for a in j['animations']}==required
 targets={path[c['target']['node']] for a in j['animations'] for c in a['channels']}
 for ref in ['samurai/samurai.glb','archer/eirin.glb']:
@@ -35,10 +35,11 @@ for a in j['animations']:
   assert len(v)==len(t)
   if len(v[0])==4:
    assert all(abs(sum(x*x for x in q)-1)<1e-4 for q in v)
-roll=next(a for a in j['animations'] if a['name']=='CombatRoll')
-pelvis=next(c for c in roll['channels'] if j['nodes'][c['target']['node']]['name']=='pelvis' and c['target']['path']=='rotation')
-q=floats(j,b,roll['samplers'][pelvis['sampler']]['output'])
-angles=[2*math.degrees(math.acos(min(1,abs(sum(x*y for x,y in zip(q[0],r)))))) for r in q]
-assert max(angles)>150
-assert angles[-1]<1
-print('PASS: 26 authored clips, matching rig paths for Samurai and Eirin, normalized curves, continuous complete roll.')
+for roll_name in ['CombatRoll','BladeRoll','AxeRoll','MageRoll']:
+ roll=next(a for a in j['animations'] if a['name']==roll_name)
+ pelvis=next(c for c in roll['channels'] if j['nodes'][c['target']['node']]['name']=='pelvis' and c['target']['path']=='rotation')
+ q=floats(j,b,roll['samplers'][pelvis['sampler']]['output'])
+ angles=[2*math.degrees(math.acos(min(1,abs(sum(x*y for x,y in zip(q[0],r)))))) for r in q]
+ assert max(angles)>150,roll_name
+ assert angles[-1]<1,roll_name
+print(f'PASS: {len(required)} authored clips, matching rig paths for Samurai and Eirin, normalized curves, continuous complete roll.')

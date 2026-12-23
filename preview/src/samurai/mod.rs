@@ -2,6 +2,7 @@
 mod checkpoint;
 mod duel;
 mod effects;
+mod floor_mesh;
 mod stage;
 mod visual;
 mod web;
@@ -39,6 +40,7 @@ impl Plugin for SamuraiPlugin {
                     visual::resolve_model,
                     visual::animate,
                     visual::emphasize_pose,
+                    visual::update_king_core,
                     stage::update_view,
                 )
                     .chain(),
@@ -67,6 +69,7 @@ const FLINCH_DURATION: f32 = 0.49;
 struct Flinch {
     elapsed: f32,
     away: Vec3,
+    intensity: f32,
 }
 
 #[derive(Resource)]
@@ -609,8 +612,9 @@ fn update_duel(
                             } else {
                                 0.0
                             })
-                            * walk_dt)
-                            .min(back.length() - approach),
+                            * walk_dt
+                            * arena.duel.king_stride_scale())
+                        .min(back.length() - approach),
             );
             arena.duel.target.pose = Move::Walk;
         } else {
@@ -1042,7 +1046,13 @@ fn update_duel(
         }
     }
     if hp[0] > u16::from(arena.duel.player_hp) && !matches!(cue, Some(Cue::Block(_))) {
-        web::duel_sound("hit-player");
+        web::duel_sound(
+            if hp[0].saturating_sub(u16::from(arena.duel.player_hp)) >= 20 {
+                "hit-player-heavy"
+            } else {
+                "hit-player"
+            },
+        );
         effects::burst(
             &mut commands,
             &effects,
@@ -1053,12 +1063,22 @@ fn update_duel(
     }
     if hp[1].saturating_sub(arena.duel.target_hp) > u16::from(arena.duel.periodic_damage) {
         let (power, magic) = effects::impact_class(action, arena.duel.class);
+        let armored = arena.duel.shield
+            || arena.duel.elite
+            || (arena.duel.boss && !arena.duel.queen)
+            || (arena.duel.mini && !arena.duel.stalker && !arena.duel.mage);
         web::duel_sound(if magic {
             "spell-impact"
-        } else if power {
-            "heavy-impact"
-        } else {
+        } else if power || hp[1].saturating_sub(arena.duel.target_hp) >= 24 {
+            if armored {
+                "heavy-impact"
+            } else {
+                "hit-flesh-heavy"
+            }
+        } else if armored {
             "hit-target"
+        } else {
+            "hit-flesh"
         });
         effects::burst(
             &mut commands,
@@ -1096,6 +1116,9 @@ fn update_duel(
         {
             arena.flinches[index] = Some(Flinch {
                 elapsed: 0.0,
+                intensity: (0.40
+                    + f32::from(hp[index].saturating_sub(hp_after[index]).min(40)) * 0.015)
+                    .min(1.0),
                 away: if index == 0 {
                     -away_from_player
                 } else {
@@ -1163,7 +1186,16 @@ fn update_duel(
             }
             Cue::ShieldRaise | Cue::CastWarning => web::duel_sound("warning"),
             Cue::EchoWarning => web::duel_sound("queen-echo"),
+            Cue::MeteorWarning if arena.duel.is_king() => {
+                web::duel_sound(if arena.duel.elite_phase() == 2 {
+                    "king-rot"
+                } else {
+                    "king-rifts"
+                })
+            }
             Cue::MeteorWarning => web::duel_sound("queen-nova"),
+            Cue::EliteOpen if arena.duel.king_core => web::duel_sound("king-core"),
+            Cue::AreaWindup if arena.duel.is_king() => web::duel_sound("king-root"),
             Cue::NovaWarning => web::duel_sound("queen-nova"),
             Cue::CleaveWarning => web::duel_sound("king-cleave"),
             Cue::CastInterrupted => web::duel_sound("parry"),

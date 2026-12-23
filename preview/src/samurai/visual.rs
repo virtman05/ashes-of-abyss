@@ -41,12 +41,18 @@ const NAMES: [&str; 14] = [
 ];
 
 const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
-const AUTHORED: [&str; 26] = [
+const AUTHORED: [&str; 32] = [
     "UltimateMoon",
     "UltimateQuake",
     "UltimateRain",
     "UltimateStar",
     "CombatRoll",
+    "BladeRoll",
+    "AxeRoll",
+    "MageRoll",
+    "BladeGuard",
+    "AxeGuard",
+    "HeavyRecoil",
     "CombatSlash1",
     "CombatSlash2",
     "CombatSlash3",
@@ -921,6 +927,7 @@ pub(super) fn animate(
         // skin displacement still shows any received hit (emphasize_pose).
         let knife_contact =
             guard_contact.is_some_and(|t| ((t - 0.19)..=(t + 0.09)).contains(&action.elapsed));
+        let king = actor.actor == Actor::Target && arena.duel.is_king();
         let stuck_bastion =
             actor.actor == Actor::Target && arena.duel.bastion_stuck && action.pose == Move::Open;
         let committed_boss = actor.actor == Actor::Target
@@ -930,6 +937,7 @@ pub(super) fn animate(
             !knife_contact
                 && !committed_boss
                 && !matches!(action.pose, Move::Dodge | Move::Backstep)
+                && (actor.actor == Actor::Target || action.pose == Move::Hit)
         });
         let pose = if flinch.is_some() {
             Move::Hit
@@ -949,14 +957,30 @@ pub(super) fn animate(
                 && !arena.duel.stalker
                 && !arena.duel.mage;
         let authored = match pose {
-            Move::Open if stuck_bastion => Some("AxeSlam"),
+            Move::Open if stuck_bastion || king && arena.duel.king_core => Some("AxeSlam"),
+            Move::AreaWindup if king => Some("AxeSlam"),
+            Move::Cleave if king => Some("AxeSlash3"),
+            Move::CloseSlash(1) if king => Some("AxeSlash1"),
+            Move::CloseSlash(2) if king => Some("AxeSlash2"),
             Move::Ultimate(class) => Some(match class {
                 super::duel::FighterClass::Samurai => "UltimateMoon",
                 super::duel::FighterClass::Barbarian => "UltimateQuake",
                 super::duel::FighterClass::Archer => "UltimateRain",
                 super::duel::FighterClass::Mage => "UltimateStar",
             }),
-            Move::Dodge => Some("CombatRoll"),
+            Move::Dodge => Some(match player_class {
+                Some(super::duel::FighterClass::Samurai) => "BladeRoll",
+                Some(super::duel::FighterClass::Barbarian) => "AxeRoll",
+                Some(super::duel::FighterClass::Mage) => "MageRoll",
+                _ => "CombatRoll",
+            }),
+            Move::Hit if flinch.is_some_and(|f| f.intensity >= 0.76) => Some("HeavyRecoil"),
+            Move::Parry if player_class == Some(super::duel::FighterClass::Samurai) => {
+                Some("BladeGuard")
+            }
+            Move::Parry if player_class == Some(super::duel::FighterClass::Barbarian) => {
+                Some("AxeGuard")
+            }
             Move::Light(1) if axe => Some("AxeSlash1"),
             Move::Light(2) if axe => Some("AxeSlash2"),
             Move::Light(_) if axe => Some("AxeSlash3"),
@@ -969,6 +993,7 @@ pub(super) fn animate(
             Move::Heavy | Move::Nova if mage => Some("MageArea"),
             Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => Some("CombatSweep"),
             Move::Cast | Move::EchoCast => Some("MagePower"),
+            Move::MeteorRain if king && arena.duel.elite_phase() == 3 => Some("UltimateQuake"),
             Move::MeteorRain => Some("MageArea"),
             Move::Shoot(super::duel::Shot::Normal) if mage => Some("MageQuick"),
             Move::Shoot(_) if mage => Some("MagePower"),
@@ -1015,8 +1040,13 @@ pub(super) fn animate(
                 .play(&mut animation, node, Duration::from_millis(blend_ms))
                 .set_weight(1.0);
             if looping {
-                next.repeat()
-                    .set_speed(if pose == Move::Run { 1.15 } else { 1.0 });
+                next.repeat().set_speed(if king && pose == Move::Walk {
+                    arena.duel.king_stride_scale()
+                } else if pose == Move::Run {
+                    1.15
+                } else {
+                    1.0
+                });
             } else {
                 next.set_repeat(RepeatAnimation::Never).set_speed(0.0);
             }
@@ -1053,6 +1083,17 @@ pub(super) fn animate(
                         (0.095, 0.37),
                         (0.24, 0.51),
                         (FLINCH_DURATION, 0.92),
+                    ],
+                )
+            } else if pose == Move::Dodge {
+                // All game rolls use the same timed invulnerability and full rotation.
+                sample(
+                    t,
+                    &[
+                        (0., 0.),
+                        (0.15, 0.19),
+                        (0.43, 0.72),
+                        (action.duration(), 0.999),
                     ],
                 )
             } else if matches!(pose, Move::Shoot(super::duel::Shot::Volley))
@@ -1094,6 +1135,9 @@ pub(super) fn animate(
                     Move::Cast => Some((super::duel::CAST_CONTACT, 0.671)),
                     Move::Cleave => Some((super::duel::CLEAVE_CONTACT, 0.596)),
                     Move::Nova => Some((super::duel::NOVA_CONTACT, 0.596)),
+                    Move::MeteorRain if king && arena.duel.elite_phase() == 3 => {
+                        Some((super::duel::METEOR_FALL, 0.581))
+                    }
                     Move::EchoCast => Some((super::duel::ECHO_CONTACT, 0.671)),
                     Move::Shoot(shot) if mage => Some((
                         action.shot_contact(shot),
@@ -1190,9 +1234,10 @@ pub(super) fn emphasize_pose(
         };
         let t = action.elapsed;
         let mut pose = Transform::IDENTITY;
-        if let Some(flinch) = arena.flinches[scene.actor.index()]
-            .filter(|_| !matches!(action.pose, Move::Dodge | Move::Backstep))
-        {
+        if let Some(flinch) = arena.flinches[scene.actor.index()].filter(|_| {
+            !matches!(action.pose, Move::Dodge | Move::Backstep)
+                && (scene.actor == Actor::Target || action.pose == Move::Hit)
+        }) {
             let recoil = sample(
                 flinch.elapsed,
                 &[
@@ -1201,7 +1246,12 @@ pub(super) fn emphasize_pose(
                     (0.24, 0.66),
                     (FLINCH_DURATION, 0.0),
                 ],
-            );
+            ) * flinch.intensity
+                * if scene.actor == Actor::Target && (arena.duel.mini || arena.duel.boss) {
+                    0.72
+                } else {
+                    1.0
+                };
             let local = roots
                 .get(scene.root)
                 .map_or(Vec3::NEG_Z, |owner| owner.rotation.inverse() * flinch.away);
@@ -1279,7 +1329,18 @@ pub(super) fn emphasize_pose(
             pose.rotation = Quat::from_rotation_z(0.75);
         }
         if scene.actor == Actor::Target && arena.duel.boss {
-            pose.scale = Vec3::splat(if arena.duel.queen { 1.10 } else { 1.23 });
+            pose.scale = if arena.duel.queen {
+                Vec3::splat(1.10)
+            } else {
+                Vec3::new(1.34, 1.23, 1.29)
+            };
+            if arena.duel.is_king() && arena.duel.king_core {
+                pose.translation.y -= 0.18;
+                pose.rotation *= Quat::from_rotation_x(0.24);
+            } else if arena.duel.is_king() && action.pose == Move::Walk {
+                let step = (arena.duel.combat_time * 7.0).sin();
+                pose.rotation *= Quat::from_rotation_z(step * 0.045);
+            }
         } else if scene.actor == Actor::Target && arena.duel.mini {
             let d = &arena.duel;
             pose.scale = if d.stalker {
@@ -1345,5 +1406,18 @@ pub(super) fn observe_roll(
                 *reported = true;
             }
         }
+    }
+}
+
+pub(super) fn update_king_core(
+    arena: Res<Arena>,
+    mut core: Query<&mut Visibility, With<boss_model::KingCoreVisual>>,
+) {
+    for mut visibility in &mut core {
+        *visibility = if arena.duel.king_core && !arena.duel.won && !arena.duel.lost {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 }

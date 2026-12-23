@@ -21,8 +21,9 @@ const frame=p=>p.frameLocator('iframe');
  try{
   await c.addInitScript(()=>{if(self!==top){window.__ashesTelemetry=true;window.samples=[];window.addEventListener('ashes-combat-telemetry',e=>window.samples.push(e.detail));}});
   await page.goto(url);
-  if(!await page.locator('#loadout').evaluate(el=>el.open))await page.locator('#loadout > summary').click();
+  await page.locator('#camp-equipment').click();
   await page.locator('#class-archer').click();
+  await page.locator('#camp-route').click();
   await page.locator('[data-node="north-gate"]').click();
   await until(page,async()=> (await state(page))?.visit?.started);
   await frame(page).locator('canvas').focus();

@@ -1,0 +1,33 @@
+# Combat and inventory quality candidate · 0.63-dev
+
+An intermediate integration, not the finished first chapter or an AAA claim.
+Primary owner acceptance: issue #1, comment 7974900311. No public deployment.
+
+- King: rooted charge, persistent non-staggering corruption and rift lanes,
+  exposed core; see KING.md for actual three-phase practice results and caveats.
+- Arena: original 16-variant deterministic weathered-stone atlas, batched
+  bevelled slab mesh at the unchanged gameplay plane. No extra collider or
+  procedural hazard. The forest floor remains as before.
+- Class presentation: 32 authored rig-compatible clips; distinct class rolls,
+  blade/axe defensive stances, heavy recoil, preserved Eirin draw cancel,
+  dense strafe legs, grounded backstep. Actual contact clocks unchanged.
+  Hit intensity is derived from real HP delta; committed boss poses retained.
+- Real HP damage drives armor/flesh/heavy hit audio. One non-shadowing
+  ultimate light, Eirin falling-arrow shadow marks, optional short camera shake
+  and hit flashes, with dangerous telegraphs retained. Reduced-motion starts
+  with both optional effects off; toggles stored locally.
+- Equipment: map/equipment/talents/smith screens, class-specific SVG try-on and
+  six slots, real compare and explicit equip/back, locked separate, item
+  icons/filter/sort and set counts. In independent Chromium checks on 1366×900,
+  360×800, 800×360, preview did not mutate the save; natural North Gate victory
+  yielded second bow and actual equip persisted through reload (no fake win).
+- Combat checkpoint (CHECKPOINT.md): CI 51220031492 exact-archive browser
+  passed wounded-state resume, timer, spent ultimate and explicit abandonment.
+- Diagnostic balance matrix uses actual Duel rules and planar collision port;
+  96 baseline cases reproduced. See tests/combat-matrix.md and data directory:
+  melee survival and upgraded archer minimum duration fail several scenarios.
+  This is not a browser or human completion proof. Follow-up tuning isolated.
+- Run tests/vertical-slice-browser.cjs for natural inventory-to-combat
+  evidence with optional actual browser screencast and WebAudio recording.
+  The evidence script does not claim a full campaign phase transition unless
+  actual telemetry shows it. tests/loadout-natural.cjs exercises earned gear.

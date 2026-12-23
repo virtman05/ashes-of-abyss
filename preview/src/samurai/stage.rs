@@ -165,16 +165,6 @@ pub(super) fn setup(
     ));
 
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    let stone = materials.add(if arena.duel.chapter2 {
-        Color::srgb(0.16, 0.13, 0.22)
-    } else {
-        Color::srgb(0.16, 0.17, 0.18)
-    });
-    let pale = materials.add(if arena.duel.chapter2 {
-        Color::srgb(0.19, 0.16, 0.25)
-    } else {
-        Color::srgb(0.185, 0.19, 0.20)
-    });
     let pillar = materials.add(if arena.duel.chapter2 {
         Color::srgb(0.23, 0.16, 0.36)
     } else {
@@ -280,19 +270,6 @@ pub(super) fn setup(
             Vec3::new(0., -0.22, FLOOR_CENTER_Z),
             Vec3::new(ROOM_WIDTH, 0.40, ROOM_LENGTH),
         );
-        for x in -5i32..=5 {
-            for z in -5i32..=5 {
-                block(
-                    if (x * 7 + z * 3).rem_euclid(5) < 2 {
-                        &pale
-                    } else {
-                        &stone
-                    },
-                    Vec3::new(x as f32 * 1.44, -0.055, z as f32 * 1.44 - 0.62),
-                    Vec3::new(1.405, 0.11, 1.405),
-                );
-            }
-        }
         for x in [-SIDE_WALL_X, SIDE_WALL_X] {
             block(
                 &dark,
@@ -408,6 +385,22 @@ pub(super) fn setup(
             );
         }
         drop(block);
+        let slab_material = materials.add(StandardMaterial {
+            base_color: if arena.duel.chapter2 {
+                Color::srgb(0.82, 0.76, 0.95)
+            } else {
+                Color::srgb(0.91, 0.87, 0.78)
+            },
+            base_color_texture: Some(assets.load("textures/arena/stone-slabs.jpg")),
+            perceptual_roughness: 0.96,
+            ..default()
+        });
+        commands.spawn((
+            Name::new("Batched weathered arena slabs"),
+            Mesh3d(meshes.add(super::floor_mesh::slab_mesh())),
+            MeshMaterial3d(slab_material),
+            Transform::IDENTITY,
+        ));
         let inlay = materials.add(StandardMaterial {
             base_color: Color::srgb(0.30, 0.25, 0.18),
             perceptual_roughness: 0.85,
@@ -986,11 +979,13 @@ pub(super) fn update_view(
             .map(|f| f.elapsed)
             .filter(|&t| t < 0.17)
             .reduce(f32::min);
-        let shake = impact.map_or(Vec3::ZERO, |t| {
-            let fade = 1.0 - t / 0.17;
-            let amplitude = if arena.mobile { 0.045 } else { 0.09 };
-            Vec3::new((t * 45.0).sin(), (t * 32.0).cos() * 0.35, 0.0) * amplitude * fade
-        });
+        let shake = impact
+            .filter(|_| web::duel_shake_enabled())
+            .map_or(Vec3::ZERO, |t| {
+                let fade = 1.0 - t / 0.17;
+                let amplitude = if arena.mobile { 0.045 } else { 0.09 };
+                Vec3::new((t * 45.0).sin(), (t * 32.0).cos() * 0.35, 0.0) * amplitude * fade
+            });
         // Preserve the arena's readable close view; only lift and pull the
         // camera a little wider when fighters separate. On portrait screens
         // prioritize the player's warning circles without showing tiny actors.
@@ -1024,7 +1019,22 @@ pub(super) fn update_view(
         cam.look_at(look, Vec3::Y);
     }
     if let Ok((mut tr, mut visible, material)) = feedback.get_single_mut() {
-        let flash = arena.flash.filter(|(_, _, timer)| *timer > 0.0);
+        let flash = arena.flash.filter(|(cue, _, timer)| {
+            *timer > 0.0
+                && (web::duel_flashes_enabled()
+                    || matches!(
+                        cue,
+                        Cue::AreaWindup
+                            | Cue::LungeWarning
+                            | Cue::Windup
+                            | Cue::CleaveWarning
+                            | Cue::NovaWarning
+                            | Cue::MeteorWarning
+                            | Cue::EchoWarning
+                            | Cue::CloseWarning(_)
+                            | Cue::CastWarning
+                    ))
+        });
         let danger = match duel.target.pose {
             Move::Windup => Some(0.57),
             Move::CloseSlash(1) => Some(super::duel::CLOSE_CONTACT_1),
@@ -1172,7 +1182,7 @@ pub(super) fn update_view(
     {
         warning
     } else if duel.target.pose == Move::Open {
-        if duel.mini {
+        if duel.mini || duel.boss {
             if duel.cue == Cue::ElitePhase {
                 Cue::ElitePhase
             } else {
@@ -1320,16 +1330,39 @@ pub(super) fn update_view(
     }
     if duel.boss {
         match ongoing {
-            Cue::Ready => text = "Король гнили · тронный зал".to_owned(),
+            Cue::Ready => {
+                text = match duel.elite_phase() {
+                    1 => "I · Корни трона",
+                    2 => "II · Чума земли",
+                    _ => "III · Сердце гнили",
+                }
+                .to_owned()
+            }
             Cue::Win => text = "Победа · Король гнили повержен".to_owned(),
             Cue::LungeWarning => text = "Король гнили готовит выпад".to_owned(),
-            Cue::MeteorWarning => text = "Разломы гнили · три полосы, уходи вбок".to_owned(),
+            Cue::MeteorWarning if duel.elite_phase() == 2 => {
+                text = "Чума: жёлтый → зелёный. Выйди!".to_owned()
+            }
+            Cue::MeteorWarning => text = "Разломы · 3 полосы · шагни поперёк".to_owned(),
             Cue::LungeMiss => text = "Король гнили промахнулся".to_owned(),
+            Cue::EliteOpen if duel.king_core => {
+                text = "Сердце открыто! 2,45 с · урон ×1,5".to_owned()
+            }
             Cue::EliteOpen => text = "Король открыт · ответь ударом".to_owned(),
             Cue::AreaBlast if duel.target.pose == Move::Cleave => {
                 text = "Тяжёлый клинок прошёл мимо".to_owned()
             }
-            Cue::ElitePhase => text = format!("Фаза {} · король меняет стойку", duel.elite_phase()),
+            Cue::ElitePhase => {
+                text = match duel.elite_phase() {
+                    2 => "Фаза II · Чума земли",
+                    3 => "Фаза III · Сердце гнили",
+                    _ => "Фаза I · Корни трона",
+                }
+                .to_owned()
+            }
+            Cue::AreaWindup if duel.elite_phase() == 1 => {
+                text = "Корни трона · удар по кругу. Выйди!".to_owned()
+            }
             Cue::CloseWarning(1) if duel.elite_phase() == 3 => {
                 text = "Ложная связка · следом тяжёлый замах".to_owned()
             }
@@ -1483,6 +1516,9 @@ pub(super) fn update_view(
     let enemy_hp_max = duel.enemy_hp_max();
     let phase = if duel.elite || duel.mini {
         match duel.elite_phase() {
+            3 if duel.is_king() => " · III Сердце",
+            2 if duel.is_king() => " · II Чума",
+            _ if duel.is_king() => " · I Корни",
             3 => " · III",
             2 => " · II",
             _ => " · I",

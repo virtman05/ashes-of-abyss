@@ -351,6 +351,21 @@ pub const NOVA_INNER: f32 = NOVA_OUTER * 0.35;
 pub const ECHO_CONTACT: f32 = 0.78;
 /// Three separately locked ground targets, each shown for a full 1.15s before impact.
 pub const METEOR_RADIUS: f32 = 1.25;
+/// King phase II: a warned patch lasts long enough to influence the next move.
+/// Damage pulses never interrupt locomotion, and overlapping patches do not stack.
+pub const ROT_RADIUS: f32 = 1.45;
+pub const ROT_DURATION: f32 = 5.2;
+pub const ROT_PULSE: f32 = 0.65;
+pub const KING_CORE_WINDOW: f32 = 2.45;
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+pub struct RotPool {
+    pub center: [f32; 2],
+    pub left: f32,
+}
 pub const RIFT_HALF_LENGTH: f32 = 5.2;
 pub const RIFT_HALF_WIDTH: f32 = 0.72;
 pub const ORBIT_INNER: f32 = 0.85;
@@ -366,6 +381,7 @@ pub fn rift_angle(index: usize) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroundHazard {
     Meteor,
+    Rot,
     Rift,
     Orbit,
 }
@@ -374,6 +390,7 @@ impl GroundHazard {
         let [x, z] = delta;
         match self {
             Self::Meteor => x * x + z * z <= METEOR_RADIUS.powi(2),
+            Self::Rot => x * x + z * z <= ROT_RADIUS.powi(2),
             Self::Orbit if index == 1 => x * x + z * z <= ORBIT_CORE_RADIUS.powi(2),
             Self::Orbit => (ORBIT_INNER.powi(2)..=ORBIT_OUTER.powi(2)).contains(&(x * x + z * z)),
             Self::Rift => {
@@ -957,6 +974,21 @@ pub struct Duel {
     pub ultimate_impacts: u8,
     ultimate_landed: u8,
     pub meteor_centers: [Option<[f32; 2]>; 3],
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default)
+    )]
+    pub rot_pools: [RotPool; 3],
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default)
+    )]
+    rot_pulse_left: f32,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default)
+    )]
+    pub king_core: bool,
     pub meteor_impacts: u8,
     meteor_landed: u8,
     shield_pattern: u8,
@@ -1062,6 +1094,9 @@ impl Default for Duel {
             ultimate_impacts: 0,
             ultimate_landed: 0,
             meteor_centers: [None; 3],
+            rot_pools: [RotPool::default(); 3],
+            rot_pulse_left: 0.0,
+            king_core: false,
             meteor_impacts: 0,
             meteor_landed: 0,
             shield_pattern: 0,
@@ -1252,10 +1287,28 @@ impl Duel {
         self
     }
 
+    pub fn is_king(&self) -> bool {
+        self.boss && !self.queen
+    }
+
+    pub fn king_stride_scale(&self) -> f32 {
+        if self.is_king() {
+            match self.boss_phase {
+                1 => 0.88,
+                2 => 0.94,
+                _ => 1.08,
+            }
+        } else {
+            1.0
+        }
+    }
+
     pub fn ground_hazard(&self) -> GroundHazard {
         if self.boss {
             if self.queen {
                 GroundHazard::Orbit
+            } else if self.boss_phase == 2 {
+                GroundHazard::Rot
             } else {
                 GroundHazard::Rift
             }
@@ -1948,7 +2001,11 @@ impl Duel {
             _ => 1.40,
         };
         match self.target.pose {
-            Move::AreaWindup if self.bastion_anchor.is_some() => 1.0,
+            Move::AreaWindup
+                if self.bastion_anchor.is_some() || self.is_king() && self.boss_phase == 1 =>
+            {
+                1.0
+            }
             Move::Windup | Move::AreaWindup | Move::Cleave | Move::Lunge | Move::CloseSlash(_) => {
                 rate
             }
@@ -1972,8 +2029,12 @@ impl Duel {
     }
 
     pub fn boss_open_percent(&self) -> u16 {
-        if self.class == FighterClass::Barbarian {
+        if self.is_king() && self.king_core {
+            150
+        } else if self.class == FighterClass::Barbarian {
             110
+        } else if self.is_king() {
+            115
         } else {
             125
         }
@@ -2630,6 +2691,9 @@ impl Duel {
         self.target_hp = self.target_hp.saturating_sub(u16::from(damage));
         if self.target_hp == 0 {
             self.won = true;
+            self.king_core = false;
+            self.rot_pools = [RotPool::default(); 3];
+            self.rot_pulse_left = 0.0;
             self.target = Action::new(Move::Down);
             return Some(Cue::Win);
         }
@@ -2658,6 +2722,9 @@ impl Duel {
             self.target_wait = 0.50;
             self.bastion_anchor = None;
             self.bastion_stuck = false;
+            self.king_core = false;
+            self.rot_pools = [RotPool::default(); 3];
+            self.rot_pulse_left = 0.0;
             self.target_missed = false;
             return Some(Cue::ElitePhase);
         }
@@ -2700,6 +2767,16 @@ impl Duel {
             self.meteor_landed |= bit;
             self.meteor_impacts |= bit;
             let center = self.meteor_centers[index].expect("meteor warning preceded impact");
+            if self.ground_hazard() == GroundHazard::Rot {
+                self.rot_pools[index] = RotPool {
+                    center,
+                    left: ROT_DURATION,
+                };
+                if self.rot_pulse_left <= 0.0 {
+                    self.rot_pulse_left = ROT_PULSE;
+                }
+                continue; // impact starts the warned pool; damage follows rhythmic contact
+            }
             let dx = self.player_location[0] - center[0];
             let dz = self.player_location[1] - center[1];
             if !self.ground_hazard().contains(index, [dx, dz]) {
@@ -2735,6 +2812,7 @@ impl Duel {
                 && (0.05..=0.40).contains(&self.player.elapsed);
             let (base, kind) = match self.ground_hazard() {
                 GroundHazard::Meteor => (13, DamageKind::Fire),
+                GroundHazard::Rot => unreachable!("pool contact uses independent clock"),
                 GroundHazard::Rift => (17, DamageKind::Physical),
                 GroundHazard::Orbit => (16, DamageKind::Magic),
             };
@@ -2767,6 +2845,51 @@ impl Duel {
             }
         }
         outcome
+    }
+
+    fn tick_rot_pools(&mut self, dt: f32) -> Option<Cue> {
+        if !self.is_king() || self.boss_phase != 2 || self.won || self.lost {
+            return None;
+        }
+        for pool in &mut self.rot_pools {
+            pool.left = (pool.left - dt).max(0.0);
+        }
+        if !self.rot_pools.iter().any(|pool| pool.left > 0.0) {
+            self.rot_pulse_left = 0.0;
+            return None;
+        }
+        self.rot_pulse_left = (self.rot_pulse_left - dt).max(0.0);
+        if self.rot_pulse_left > 0.0 {
+            return None;
+        }
+        self.rot_pulse_left = ROT_PULSE;
+        let inside = self.rot_pools.iter().any(|pool| {
+            pool.left > 0.0
+                && GroundHazard::Rot.contains(
+                    0,
+                    [
+                        self.player_location[0] - pool.center[0],
+                        self.player_location[1] - pool.center[1],
+                    ],
+                )
+        });
+        if !inside {
+            return None;
+        }
+        if self.player.pose == Move::Dodge
+            && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
+        {
+            return Some(Cue::DodgeAvoided);
+        }
+        let damage = self.absorb_relic(self.typed_damage(6 + self.cycle, DamageKind::Magic));
+        self.player_hp = self.player_hp.saturating_sub(damage);
+        self.lost = self.player_hp == 0;
+        if self.lost {
+            self.player = Action::new(Move::Down);
+            return Some(Cue::Loss);
+        }
+        // Do not stagger, reset the dodge or trap the player inside the patch.
+        Some(Cue::Hurt(damage))
     }
 
     pub fn tick(&mut self, dt: f32, distance: f32, facing: f32) -> Option<Cue> {
@@ -3365,6 +3488,9 @@ impl Duel {
         if let Some(ultimate) = self.ultimate_tick(distance, facing) {
             outcome = Some(ultimate);
         }
+        if let Some(rot) = self.tick_rot_pools(dt) {
+            outcome = Some(rot);
+        }
         if let Some(meteor) = self.meteor_rain() {
             outcome = Some(meteor);
         }
@@ -3378,7 +3504,9 @@ impl Duel {
                 self.queued_link = None;
                 self.player = Action::new(next);
             }
-            let target_duration = if self.bastion_stuck && self.target.pose == Move::Open {
+            let target_duration = if self.king_core && self.target.pose == Move::Open {
+                KING_CORE_WINDOW
+            } else if self.bastion_stuck && self.target.pose == Move::Open {
                 2.8
             } else {
                 self.target.duration()
@@ -3451,6 +3579,10 @@ impl Duel {
                 {
                     outcome.get_or_insert(Cue::CleaveWarning);
                     Move::Cleave
+                } else if self.is_king() && self.boss_phase == 3 && state == Move::MeteorRain {
+                    self.king_core = true;
+                    outcome.get_or_insert(Cue::EliteOpen);
+                    Move::Open
                 } else if (self.boss || self.mini)
                     && matches!(
                         state,
@@ -3507,6 +3639,7 @@ impl Duel {
                     Move::Idle
                 };
                 if state == Move::Open {
+                    self.king_core = false;
                     self.bastion_stuck = false;
                 }
                 self.target_missed = false;
@@ -6915,8 +7048,8 @@ mod new_boss_hazard_tests {
     }
     #[test]
     fn king_rifts_lock_independently_and_use_real_rectangular_hit_zones() {
-        let mut d = boss(false, "2");
-        assert_eq!(d.elite_phase(), 2);
+        let mut d = boss(false, "3");
+        assert_eq!(d.elite_phase(), 3);
         d.target_wait = 0.0;
         d.player_location = [1.0, 2.0];
         d.tick(0.01, 5.0, 1.0);
@@ -7304,6 +7437,7 @@ impl Duel {
             self.parry_left,
             self.target_wait,
             self.flow_left,
+            self.rot_pulse_left,
         ];
         if timers.iter().any(|&v| !(0.0..=20.0).contains(&v)) {
             return false;
@@ -7312,7 +7446,16 @@ impl Duel {
             (-ARENA_HALF_WIDTH - 0.01..=ARENA_HALF_WIDTH + 0.01).contains(&x)
                 && (ARENA_Z_MIN - 0.01..=ARENA_Z_MAX + 0.01).contains(&z)
         };
-        if !point(self.player_location)
+        if !(0.0..=ROT_PULSE).contains(&self.rot_pulse_left)
+            || self
+                .rot_pools
+                .iter()
+                .any(|pool| !(0.0..=ROT_DURATION).contains(&pool.left) || !point(pool.center))
+            || self.rot_pools.iter().any(|pool| pool.left > 0.0)
+                && (!self.is_king() || self.boss_phase != 2)
+            || self.king_core
+                && (!self.is_king() || self.boss_phase != 3 || self.target.pose != Move::Open)
+            || !point(self.player_location)
             || !point(self.target_location)
             || !point(self.backstep_origin)
             || !point(self.ultimate_center)
@@ -7367,6 +7510,8 @@ impl Duel {
             };
             let limit = if a.free() || matches!(a.pose, Move::Down) {
                 self.combat_time + 1.0
+            } else if !player && self.king_core && a.pose == Move::Open {
+                KING_CORE_WINDOW + 0.1
             } else if !player && self.bastion_stuck && a.pose == Move::Open {
                 2.9
             } else {
@@ -7525,5 +7670,120 @@ mod checkpoint_tests {
         assert_eq!(restored.target_hp, original.target_hp);
         restored.tick(0.02, 2., 1.);
         assert_eq!(restored.target_hp, original.target_hp);
+    }
+}
+
+#[cfg(test)]
+mod king_corruption_tests {
+    use super::*;
+    fn king(phase: &str) -> Duel {
+        Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_practice_phase(phase)
+    }
+    #[test]
+    fn king_roots_fix_warning_clock_and_respect_ground_exit() {
+        let mut d = king("1");
+        d.target = Action::new(Move::AreaWindup);
+        assert_eq!(d.enemy_action_rate(), 1.0);
+        d.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        d.tick(0.003, 2.60, 1.0);
+        assert_eq!(d.player_hp, 100);
+        d.tick(0.01, 2.70, 1.0);
+        assert_eq!(d.player_hp, 100);
+        let mut inside = king("1");
+        inside.target = Action::new(Move::AreaWindup);
+        inside.target.elapsed = ENEMY_AREA_CONTACT - 0.01;
+        inside.tick(0.02, 2.60, 1.0);
+        assert!(inside.player_hp < 100);
+    }
+    #[test]
+    fn pools_are_locked_nonstacking_nonstaggering_and_persist_into_recovery() {
+        let mut d = king("2");
+        d.target_wait = 0.0;
+        d.player_location = [1.0, 2.0];
+        d.tick(0.01, 5.0, 1.0);
+        d.tick(1.16, 5.0, 1.0);
+        assert_eq!(d.rot_pools[0].center, [1.0, 2.0]);
+        assert_eq!(d.rot_pools[0].left, ROT_DURATION);
+        assert_eq!(d.player_hp, 100); // full warning then a pulse gap
+        d.player_location = [3.0, 2.0];
+        d.tick(0.66, 5.0, 1.0);
+        assert_eq!(d.player_hp, 100); // exited exact pool
+        d.target = Action::new(Move::Open);
+        d.rot_pools[0] = RotPool {
+            center: [1.0, 2.0],
+            left: 3.0,
+        };
+        d.rot_pools[1] = d.rot_pools[0]; // overlap is one hazard, not double
+        d.rot_pulse_left = 0.01;
+        d.player_location = [1.0, 2.0];
+        d.player = Action::new(Move::Run);
+        d.tick(0.02, 5.0, 1.0);
+        assert_eq!(d.player_hp, 94);
+        assert_eq!(d.player.pose, Move::Run);
+        assert!(d.rot_pools[0].left > 0.0);
+        d.player = Action::new(Move::Dodge);
+        d.player.elapsed = 0.2;
+        d.rot_pulse_left = 0.01;
+        d.tick(0.02, 5.0, 1.0);
+        assert_eq!(d.player_hp, 94);
+        d.player_location = [4.0, 2.0];
+        d.tick(0.66, 5.0, 1.0);
+        assert_eq!(d.player_hp, 94);
+        assert!(GroundHazard::Rot.contains(0, [1.44, 0.0]));
+        assert!(!GroundHazard::Rot.contains(0, [1.46, 0.0]));
+    }
+    #[test]
+    fn rifts_end_in_long_exposed_core_not_generic_recovery() {
+        let mut d = king("3");
+        d.target = Action::new(Move::MeteorRain);
+        d.target.elapsed = METEOR_END - 0.01;
+        d.meteor_centers = [Some([0.0, 0.0]); 3];
+        d.meteor_landed = 7;
+        d.tick(0.02, 5.0, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+        assert!(d.king_core);
+        assert_eq!(d.armored_damage(20), 30);
+        d.tick(1.8, 5.0, 1.0);
+        assert!(d.king_core);
+        d.tick(KING_CORE_WINDOW - 1.8 + 0.02, 5.0, 1.0);
+        assert!(!d.king_core);
+        assert_ne!(d.armored_damage(20), 30);
+    }
+    #[test]
+    #[cfg(feature = "checkpoint-codec")]
+    fn pool_checkpoint_roundtrip_validates_geometry_and_remaining_pulse() {
+        let base = king("1");
+        let mut d = base.clone();
+        d.boss_phase = 2;
+        d.elite_phase_two = true;
+        d.target_hp = d.enemy_hp_max() * 2 / 3;
+        d.rot_pools[0] = RotPool {
+            center: [1.0, 2.0],
+            left: 4.2,
+        };
+        d.rot_pulse_left = 0.35;
+        let json = serde_json::to_string(&d.checkpoint_copy()).unwrap();
+        let mut restored: Duel = serde_json::from_str(&json).unwrap();
+        assert!(restored.validates_checkpoint(&base));
+        assert_eq!(restored.rot_pools[0].left, 4.2);
+        assert_eq!(restored.rot_pulse_left, 0.35);
+        restored.rot_pools[0].center = [999.0, 0.0];
+        assert!(!restored.validates_checkpoint(&base));
+    }
+    #[test]
+    fn finishing_core_clears_vulnerability_flag_before_terminal_checkpoint() {
+        let base = king("1");
+        let mut d = base.clone();
+        d.boss_phase = 3;
+        d.elite_phase_two = true;
+        d.target_hp = 1;
+        d.target = Action::new(Move::Open);
+        d.king_core = true;
+        assert_eq!(d.damage_target(1), Some(Cue::Win));
+        assert!(!d.king_core);
+        assert!(d.validates_checkpoint(&base));
     }
 }

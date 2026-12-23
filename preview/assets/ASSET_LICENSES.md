@@ -88,3 +88,6 @@
 ## Зоны Эльдрайна: Alpha 0.31.1, расширение
 
 Кладка двора, створки ворот, балки, полотнища, лагерные заграждения и инкрустация межевых камней построены процедурно в проекте (`src/ruins.rs`), без дополнительных сторонних моделей или текстур. Новые композиции башни, брода и лагеря используют уже атрибутированные модели Quaternius; скачанных моделей с новой лицензией нет.
+
+- `textures/arena/stone-slabs.jpg`: original procedural stone atlas authored
+  for Ashes of the Abyss by `tools/author_arena_floor.py`; no external image sources.

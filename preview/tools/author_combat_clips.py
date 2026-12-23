@@ -75,6 +75,22 @@ for t in np.linspace(0,1,31):
  k=(names['pelvis'],'translation');p[k]=p[k].copy();p[k][2]=np.clip(p[k][2],.18,.94)
  roll.append((float(t),p))
 clips['CombatRoll']=roll
+# Each class rolls with the same full-body contact clock, but weapon arms and
+# torso differ. The pelvis remains the original true somersault; no speed cheat.
+for name,shift,twist in [('BladeRoll',.035,.13),('AxeRoll',-.035,.27),('MageRoll',.06,-.25)]:
+ frames=[]
+ for t,p in roll:
+  v=copy.deepcopy(p);w=np.sin(np.pi*t)**2
+  arms=sample('Dodge',float(np.clip(t+shift*w,0,1)))
+  for k in paths:
+   node=nodes[k[0]]['name']
+   if k[1]=='rotation' and node.startswith(('upperarm','lowerarm','hand','clavicle')):
+    v[k]=blend(p,arms,w*.75)[k]
+   if k[1]=='rotation' and node in ('spine_01','spine_02','spine_03'):
+    v[k]=(R.from_quat(v[k])*R.from_rotvec([0,twist*w,.10*w])).as_quat()
+  frames.append((t,v))
+ clips[name]=frames
+
 clips['CombatSlash1']=retime('Light1',[(0,None),(.14,.02),(.26,.17),(.41,.48),(.56,.60),(.80,.86),(1,None)])
 clips['CombatSlash2']=retime('Light2',[(0,None),(.15,.03),(.27,.20),(.391,.61),(.56,.74),(.82,.93),(1,None)])
 clips['CombatSlash3']=retime('Light3',[(0,None),(.15,.0),(.347,.10),(.50,.20),(.65,.27),(.84,.80),(1,None)])
@@ -98,6 +114,16 @@ clips['MageQuick']=[(0,idle),(.23,blend(idle,charge,.45)),(.45,charge),(.563,fir
 clips['MagePower']=[(0,idle),(.18,blend(idle,charge,.65)),(.37,charge),(.55,charge),(.671,fire),(.80,fire),(1,idle)]
 clips['MageArea']=[(0,idle),(.20,charge),(.47,charge),(.596,plant),(.77,plant),(1,idle)]
 clips['MageWard']=[(0,idle),(.10,ward),(.78,ward),(1,idle)]
+# The blade presents an angled defence; the axe braces with a wider planted
+# stance instead of copying the sword parry.
+guard=sample('Parry',.19)
+brace=blend(guard,sample('HeavyCombo',.32),.48)
+clips['BladeGuard']=[(0,idle),(.10,sample('Parry',.08)),(.22,guard),(.56,guard),(.78,sample('Parry',.75)),(1,idle)]
+clips['AxeGuard']=[(0,idle),(.10,blend(idle,brace,.7)),(.25,brace),(.70,brace),(.88,blend(brace,idle,.5)),(1,idle)]
+# Readable heavier reaction, different from the generic light flinch.
+clips['HeavyRecoil']=[(0,idle),(.12,sample('HitReaction',.24)),(.40,sample('HitReaction',.60)),
+ (.66,blend(sample('HitReaction',.60),sample('Dodge',.10),.28)),(.82,sample('HitReaction',.86)),(1,idle)]
+
 # Archer uses the real bow IK for the hands; a planted stance changes the legs and torso.
 bow=sample('Parry',.20)
 # The normal shot now has visible loading, a separated release snap and recovery,

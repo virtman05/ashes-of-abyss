@@ -1,5 +1,5 @@
-//! Small CPU-authored ribbons and impact particles. No added lights, textures,
-//! or full-screen postprocessing; all contact effects follow actual game events.
+//! Small CPU-authored ribbons and impact particles. One bounded non-shadowing
+//! skill light and no full-screen postprocessing; effects follow real game events.
 use super::{
     duel::{
         Action, FighterClass, Move, Shot, CLEAVE_CONTACT, CLOSE_CONTACT_1, CLOSE_CONTACT_2,
@@ -120,7 +120,11 @@ pub(super) fn setup(
             &mut commands,
             &mut meshes,
             &mut materials,
-            arena.duel.ground_hazard(),
+            if arena.duel.is_king() {
+                super::duel::GroundHazard::Rift
+            } else {
+                arena.duel.ground_hazard()
+            },
         );
     }
     setup_ultimate_visuals(&mut commands, &mut meshes, &mut materials, arena.duel.class);
@@ -525,6 +529,59 @@ enum MeteorKind {
     OrbitOuter,
     OrbitInner,
     OrbitFall,
+    RotWarning,
+    RotWarningRim,
+    RotPool,
+    RotPoolRim,
+    CoreBeacon,
+    RootSpoke,
+}
+
+/// A low-cost, tapered branching root silhouette in the ground plane. The
+/// whole mesh grows outward during the actual rooted slam tell.
+fn rot_root_mesh() -> Mesh {
+    let mut verts = Vec::<[f32; 3]>::new();
+    let mut ribbon = |path: &[(f32, f32, f32)]| {
+        for pair in path.windows(2) {
+            let (ax, az, aw) = pair[0];
+            let (bx, bz, bw) = pair[1];
+            let n = Vec2::new(-(bz - az), bx - ax).normalize_or_zero();
+            let a = [ax + n.x * aw, 0.0, az + n.y * aw];
+            let b = [ax - n.x * aw, 0.0, az - n.y * aw];
+            let c = [bx + n.x * bw, 0.0, bz + n.y * bw];
+            let d = [bx - n.x * bw, 0.0, bz - n.y * bw];
+            verts.extend_from_slice(&[a, b, c, c, b, d]);
+        }
+    };
+    ribbon(&[
+        (0., 0., 0.055),
+        (-0.02, 0.25, 0.044),
+        (0.08, 0.45, 0.038),
+        (-0.07, 0.70, 0.022),
+        (0.11, 0.99, 0.003),
+    ]);
+    ribbon(&[
+        (-0.02, 0.25, 0.030),
+        (-0.24, 0.39, 0.021),
+        (-0.33, 0.64, 0.004),
+    ]);
+    ribbon(&[
+        (0.08, 0.45, 0.027),
+        (0.32, 0.59, 0.016),
+        (0.42, 0.74, 0.003),
+    ]);
+    ribbon(&[
+        (-0.07, 0.70, 0.015),
+        (-0.24, 0.84, 0.010),
+        (-0.24, 0.94, 0.002),
+    ]);
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; verts.len()]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, verts);
+    mesh
 }
 
 fn setup_meteor_visuals(
@@ -561,6 +618,73 @@ fn setup_meteor_visuals(
         let stripe = mat(materials, Color::srgba(1.0, 0.28, 0.04, 0.34), true);
         let edge = mat(materials, Color::srgb(1.0, 0.62, 0.12), false);
         let blast = mat(materials, Color::srgb(0.65, 0.94, 0.23), false);
+        if hazard == GroundHazard::Rift {
+            let rot_warning = mat(materials, Color::srgba(1.0, 0.63, 0.08, 0.24), true);
+            let rot_rim = mat(materials, Color::srgb(1.0, 0.74, 0.18), false);
+            let rot_pool = mat(materials, Color::srgba(0.33, 0.74, 0.07, 0.39), true);
+            let pool_rim = mat(materials, Color::srgb(0.64, 0.94, 0.19), false);
+            let branching_roots = meshes.add(rot_root_mesh());
+            let root_color = mat(materials, Color::srgb(0.60, 0.78, 0.16), false);
+            for index in 0..3 {
+                commands.spawn((
+                    Name::new("Rooted King branching ground roots"),
+                    MeteorVisual {
+                        index,
+                        kind: MeteorKind::RootSpoke,
+                    },
+                    Mesh3d(branching_roots.clone()),
+                    MeshMaterial3d(root_color.clone()),
+                    Transform::IDENTITY,
+                    Visibility::Hidden,
+                ));
+                for (kind, mesh, material, name) in [
+                    (
+                        MeteorKind::RotWarning,
+                        disk.clone(),
+                        rot_warning.clone(),
+                        "Corruption warning ground",
+                    ),
+                    (
+                        MeteorKind::RotWarningRim,
+                        ring.clone(),
+                        rot_rim.clone(),
+                        "Corruption warning edge",
+                    ),
+                    (
+                        MeteorKind::RotPool,
+                        disk.clone(),
+                        rot_pool.clone(),
+                        "Persistent corruption ground",
+                    ),
+                    (
+                        MeteorKind::RotPoolRim,
+                        ring.clone(),
+                        pool_rim.clone(),
+                        "Persistent corruption edge",
+                    ),
+                ] {
+                    commands.spawn((
+                        Name::new(name),
+                        MeteorVisual { index, kind },
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material),
+                        Transform::IDENTITY,
+                        Visibility::Hidden,
+                    ));
+                }
+            }
+            commands.spawn((
+                Name::new("Exposed King core beacon"),
+                MeteorVisual {
+                    index: 0,
+                    kind: MeteorKind::CoreBeacon,
+                },
+                Mesh3d(ring.clone()),
+                MeshMaterial3d(glow.clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+            ));
+        }
         let orbit_band = if hazard == GroundHazard::Orbit {
             let mut verts = Vec::new();
             for i in 0..48 {
@@ -718,6 +842,69 @@ pub(super) fn update_meteors(
     for (visual, mut transform, mut visibility) in &mut q {
         let d = &arena.duel;
         let t = d.target.elapsed;
+        let rot = super::duel::ROT_RADIUS;
+        if matches!(visual.kind, MeteorKind::RootSpoke) {
+            let active = d.is_king()
+                && d.elite_phase() == 1
+                && d.target.pose == Move::AreaWindup
+                && t <= ENEMY_AREA_CONTACT + 0.13
+                && !d.won
+                && !d.lost;
+            *visibility = if active {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            let radius = d.enemy_area_radius();
+            let extent = radius * (t / ENEMY_AREA_CONTACT).clamp(0.03, 1.0);
+            let angle = visual.index as f32 * std::f32::consts::TAU / 3.0;
+            transform.translation = Vec3::new(d.target_location[0], 0.08, d.target_location[1]);
+            transform.rotation = Quat::from_rotation_y(angle);
+            transform.scale = Vec3::new(extent, 1.0, extent);
+            continue;
+        }
+        if matches!(visual.kind, MeteorKind::CoreBeacon) {
+            *visibility = if d.king_core && !d.won && !d.lost {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            transform.translation = Vec3::new(d.target_location[0], 0.10, d.target_location[1]);
+            transform.scale = Vec3::new(1.15, 0.5, 1.15);
+            continue;
+        }
+        if matches!(visual.kind, MeteorKind::RotPool | MeteorKind::RotPoolRim) {
+            let pool = d.rot_pools[visual.index];
+            *visibility = if pool.left > 0.0 && !d.won && !d.lost {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            transform.translation = Vec3::new(
+                pool.center[0],
+                0.052 + visual.index as f32 * 0.004,
+                pool.center[1],
+            );
+            transform.scale = Vec3::new(rot, 1.0, rot);
+            continue;
+        }
+        let rot_warning = matches!(
+            visual.kind,
+            MeteorKind::RotWarning | MeteorKind::RotWarningRim
+        );
+        let rift = matches!(
+            visual.kind,
+            MeteorKind::RiftStrip
+                | MeteorKind::RiftLeft
+                | MeteorKind::RiftRight
+                | MeteorKind::RiftImpact
+        );
+        if rot_warning && d.ground_hazard() != super::duel::GroundHazard::Rot
+            || rift && d.ground_hazard() != super::duel::GroundHazard::Rift
+        {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
         let start = METEOR_WARN[visual.index];
         let contact = start + METEOR_FALL;
         let center = d.meteor_centers[visual.index];
@@ -737,6 +924,17 @@ pub(super) fn update_meteors(
         let y = 5.0 * (1.0 - p).powf(1.22) + 0.16;
         *visibility = Visibility::Inherited;
         match visual.kind {
+            MeteorKind::RotWarning | MeteorKind::RotWarningRim => {
+                transform.translation = Vec3::new(x, 0.07 + visual.index as f32 * 0.004, z);
+                transform.scale = Vec3::new(rot, 1.0, rot);
+                if landed {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            MeteorKind::RotPool
+            | MeteorKind::RotPoolRim
+            | MeteorKind::CoreBeacon
+            | MeteorKind::RootSpoke => unreachable!(),
             MeteorKind::RiftStrip
             | MeteorKind::RiftLeft
             | MeteorKind::RiftRight
@@ -852,6 +1050,8 @@ pub(super) fn update_meteors(
 /// in world space, not screen overlays; no added lights or simulation objects.
 #[derive(Component)]
 pub(super) struct UltimateVisual(usize);
+#[derive(Component)]
+pub(super) struct UltimateLight;
 // A swept crescent mesh, tapering to a real blade-like rim at both ends.
 fn moon_crescent() -> Mesh {
     let mut vertices = Vec::new();
@@ -925,14 +1125,37 @@ fn setup_ultimate_visuals(
             ..default()
         })
     };
+    commands.spawn((
+        UltimateLight,
+        PointLight {
+            color: main,
+            intensity: 0.0,
+            range: 5.0,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::IDENTITY,
+    ));
     let main = make(materials, main);
     let accent = make(materials, accent);
+    let shadow_mesh = (class == FighterClass::Archer).then(|| meshes.add(Circle::new(1.0)));
+    let shadow_material = (class == FighterClass::Archer).then(|| {
+        materials.add(StandardMaterial {
+            base_color: Color::srgba(0.015, 0.035, 0.022, 0.48),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        })
+    });
     for i in 0..if class == FighterClass::Archer {
-        32
+        48
     } else {
         24
     } {
-        let mesh = if i < 2 && crescent.is_some() {
+        let mesh = if i >= 32 {
+            shadow_mesh.as_ref().unwrap().clone()
+        } else if i < 2 && crescent.is_some() {
             crescent.as_ref().unwrap().clone()
         } else if i < 2 || (class == FighterClass::Archer && i >= 28) {
             ring.clone()
@@ -945,7 +1168,9 @@ fn setup_ultimate_visuals(
             Name::new("Class ultimate effect"),
             UltimateVisual(i),
             Mesh3d(mesh),
-            MeshMaterial3d(if i % 2 == 0 {
+            MeshMaterial3d(if i >= 32 {
+                shadow_material.as_ref().unwrap().clone()
+            } else if i % 2 == 0 {
                 main.clone()
             } else {
                 accent.clone()
@@ -958,8 +1183,15 @@ fn setup_ultimate_visuals(
 
 pub(super) fn update_ultimates(
     arena: Res<Arena>,
-    actors: Query<(&Actor, &Transform), Without<UltimateVisual>>,
-    mut q: Query<(&UltimateVisual, &mut Transform, &mut Visibility), (Without<Actor>,)>,
+    actors: Query<(&Actor, &Transform), (Without<UltimateVisual>, Without<UltimateLight>)>,
+    mut q: Query<
+        (&UltimateVisual, &mut Transform, &mut Visibility),
+        (Without<Actor>, Without<UltimateLight>),
+    >,
+    mut lighting: Query<
+        (&mut PointLight, &mut Transform),
+        (With<UltimateLight>, Without<Actor>, Without<UltimateVisual>),
+    >,
 ) {
     let d = &arena.duel;
     let active = matches!(d.player.pose, Move::Ultimate(_)) && !d.lost && !d.won;
@@ -989,6 +1221,21 @@ pub(super) fn update_ultimates(
         .rev()
         .find(|(at, _)| *at <= t)
         .map(|(at, _)| *at);
+    if let Ok((mut lamp, mut tr)) = lighting.get_single_mut() {
+        if active {
+            tr.translation = center + Vec3::Y * 2.0;
+            let pulse = last_hit.map_or(0.0, |at| (1.0 - (t - at) / 0.28).clamp(0.0, 1.0));
+            let base = if arena.mobile { 45000.0 } else { 80000.0 };
+            lamp.intensity = base * (0.6 + (t / duration).clamp(0.0, 1.0) * 0.4)
+                + if super::web::duel_flashes_enabled() {
+                    base * 0.8 * pulse
+                } else {
+                    0.0
+                };
+        } else {
+            lamp.intensity = 0.0;
+        }
+    }
     for (UltimateVisual(i), mut tr, mut vis) in &mut q {
         if class == FighterClass::Archer {
             *vis = if !d.lost
@@ -1249,6 +1496,27 @@ fn archer_spectacle(
         }
         Move::Ultimate(FighterClass::Archer) => {
             let times = FighterClass::Archer.ultimate_times();
+            // The dark moving dots double as a visual reminder that the arrows
+            // land inside the already marked gameplay disk, never outside it.
+            if i >= 32 {
+                let Some((at, _)) = times.iter().find(|(at, _)| *at >= t) else {
+                    return false;
+                };
+                let n = (i - 32) as f32;
+                let lead = if *at == times[0].0 { 0.53 } else { 0.29 };
+                let start = *at - lead + (n % 4.0) * 0.023;
+                if t < start {
+                    return false;
+                }
+                let p = ((t - start) / (*at - start)).clamp(0.0, 1.0);
+                let a = n * 2.39996;
+                let radial = Vec3::new(a.cos(), 0.0, a.sin());
+                let r = radius * (0.14 + 0.78 * ((n * 0.618).fract()));
+                tr.translation = target + radial * r * (0.75 + 0.25 * p) + Vec3::Y * 0.018;
+                tr.rotation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+                tr.scale = Vec3::new(0.07 + p * 0.18, 0.12 + p * 0.12, 1.0);
+                return true;
+            }
             let next = times.iter().find(|(at, _)| *at >= t);
             let previous = times.iter().rev().find(|(at, _)| *at <= t);
             let age = previous.map_or(-1.0, |(at, _)| t - *at);

@@ -749,3 +749,16 @@ console.log("PASS: phase practice is available for both boss arenas and cannot c
  assert.equal(state(stale).gold,0,"old lease cannot grant reward");
  console.log("PASS: checkpoint restores wounded HP and spent ultimate; terminal replay awards once, corrupt snapshots fail closed, stale lease cannot reward");
 }
+
+// Independent presentation state never mutates the canonical campaign save.
+const ui=setup();
+call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"equipment");
+call(ui,"chooseClass","archer");assert.equal(state(ui).weapon,"recurve");
+const beforePreview=state(ui);call(ui,"compareItem","longbow");
+assert.deepEqual(state(ui),beforePreview);assert.equal(ui.el["#compare-equip"].disabled,true);
+assert.deepEqual(json(ui.value('compareStats({...run,weapon:"longbow"}).slice(-4).map(x=>x[1])')),[9,12,48,14]);
+assert.deepEqual(json(ui.value('compareStats(run).slice(-4).map(x=>x[1])')),[7,9,43,14]);
+call(ui,"setCampPane","talents");assert.equal(ui.value("screen"),"map");
+call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(ui.el["#camp-nav"].hidden,true);
+call(ui,"setCampPane","equipment");assert.equal(ui.value("campPane"),"route");
+console.log("PASS: camp navigation isolated from campaign, preview never saves, Eirin static weapon numbers match Rust, locked confirmation, combat UI lock");

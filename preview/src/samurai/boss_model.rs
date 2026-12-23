@@ -164,6 +164,18 @@ impl Sculpt {
                 .with_scale(s)
                 .with_rotation(r),
         ));
+        if self.f == Form::RotKing && name == "Chest seal" {
+            c.spawn((
+                Name::new("Exposed rot heart on animated chest"),
+                KingCoreVisual,
+                Mesh3d(self.ring.clone()),
+                MeshMaterial3d(self.eyes.clone()),
+                Transform::from_translation(p + Vec3::Z * 0.045)
+                    .with_scale(Vec3::splat(0.39))
+                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                Visibility::Hidden,
+            ));
+        }
     }
     pub(super) fn mount(&self, commands: &mut Commands, joint: Entity, name: &str) {
         let f = self.f;
@@ -809,3 +821,6 @@ impl Sculpt {
         });
     }
 }
+
+#[derive(Component)]
+pub(in super::super) struct KingCoreVisual;

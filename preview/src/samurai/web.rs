@@ -181,6 +181,27 @@ function openAudio() {
         }).catch(() => {}).finally(() => { resume = undefined; });
     } catch { resume = undefined; }
 }
+const FX_PREF='ashes-duel-fx-v1';
+const prefersReduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches??false;
+let fx={shake:!prefersReduced,flashes:!prefersReduced};
+try{const saved=JSON.parse(localStorage.getItem(FX_PREF)||'null');
+ if(saved&&typeof saved.shake==='boolean'&&typeof saved.flashes==='boolean')fx=saved;}catch{}
+export function duel_shake_enabled(){return fx.shake;}
+export function duel_flashes_enabled(){return fx.flashes;}
+function installEffects(panel){
+ const box=document.createElement('details');box.id='ashes-effects';box.style.cssText='position:absolute;pointer-events:auto;top:calc(max(0px,env(safe-area-inset-top)) + 155px);left:max(12px,env(safe-area-inset-left));z-index:15;color:#f5e4ce;font:600 11px system-ui;max-width:180px';
+ const summary=document.createElement('summary');summary.textContent='Эффекты';summary.style.cssText='list-style:none;padding:7px 9px;border:1px solid #9c794b;border-radius:4px;background:#211916ed;cursor:pointer;min-height:26px;box-sizing:border-box';box.append(summary);
+ const content=document.createElement('div');content.style.cssText='padding:8px;background:#1a1715f2;border:1px solid #9c794b;border-radius:5px;margin-top:3px;box-shadow:0 3px 14px #0008';
+ for(const [key,name] of [['shake','Тряска камеры'],['flashes','Вспышки попаданий']]){
+  const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:6px;min-height:35px';
+  const input=document.createElement('input');input.type='checkbox';input.checked=fx[key];input.addEventListener('change',()=>{fx[key]=input.checked;try{localStorage.setItem(FX_PREF,JSON.stringify(fx))}catch{}});
+  label.append(input,document.createTextNode(name));content.append(label);
+ }
+ box.append(content);
+ // Keep menu interactions out of combat input handlers; warnings remain visible.
+ for(const type of ['pointerdown','pointerup','click','keydown'])box.addEventListener(type,e=>e.stopPropagation());
+ panel.append(box);
+}
 function installAudio(panel) {
     soundToggle = document.createElement('button');
     soundToggle.type = 'button'; soundToggle.id = 'ashes-duel-sound';
@@ -250,6 +271,10 @@ export function duel_sound(event) {
     lastSound.set(event,now);
     const t = now + 0.009;
     switch (event) {
+        case 'king-root': tone(t,.8,.17,92,42,'triangle'); grit(t+.10,.60,.13,220,85,1.5,.04); break;
+        case 'king-rot': tone(t,.8,.14,180,68,'triangle'); grit(t+.15,.65,.16,980,240,1.4,.08); break;
+        case 'king-rifts': tone(t,.7,.15,70,25,'triangle'); grit(t+.10,.60,.19,360,1200,1.5,.06); break;
+        case 'king-core': tone(t,.32,.11,220,330,'sine'); tone(t+.14,.45,.13,330,660,'triangle'); break;
         case 'king-cleave':
             tone(t,0.72,0.20,70,102,'triangle',0.10);grit(t+0.12,0.52,0.18,320,1230,1.8,0.16);break;
         case 'ultimate-sword': tone(t,.24,.14,220,990,'triangle'); tone(t+.18,.36,.15,660,220,'sawtooth'); break;
@@ -281,6 +306,9 @@ export function duel_sound(event) {
         case 'sweep':
             grit(t,0.41,0.49,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
         case 'hit-target': metal(t,false); tone(t,0.13,0.21,132,59,'triangle'); break;
+        case 'hit-flesh': grit(t,.12,.25,720,160,1.15,.008); tone(t,.10,.12,145,78,'triangle'); break;
+        case 'hit-flesh-heavy': grit(t,.24,.31,510,100,1.2,.006); tone(t,.21,.23,90,35,'triangle'); break;
+        case 'hit-player-heavy': grit(t,.25,.36,440,110,1.2,.007); tone(t,.24,.27,112,42,'triangle'); break;
         case 'heavy-impact': metal(t,true); grit(t,0.27,0.36,570,98,1.15,0.012); tone(t,0.28,0.30,98,41,'triangle',0.009); break;
         case 'spell-impact': tone(t,0.25,0.18,580,128,'sine',0.025); grit(t+0.02,0.14,0.22,2200,640,1.5,0.018); break;
         case 'hit-player': grit(t,0.18,0.32,720,240,1.2,0.012); tone(t,0.16,0.26,108,49,'triangle'); break;
@@ -338,6 +366,7 @@ export function duel_controls(gearId, gearLabel) {
     panel.append(ultimateButton);
     document.body.append(panel);
     installAudio(panel);
+    installEffects(panel);
     document.addEventListener('contextmenu', event => { if (event.target instanceof HTMLCanvasElement || panel.contains(event.target)) event.preventDefault(); });
     const style = document.createElement('style');
     style.textContent = `
@@ -593,6 +622,8 @@ extern "C" {
         defense: f32,
         mana: f32,
     );
+    pub fn duel_shake_enabled() -> bool;
+    pub fn duel_flashes_enabled() -> bool;
     pub fn duel_telemetry_enabled() -> bool;
     #[allow(clippy::too_many_arguments)]
     pub fn duel_telemetry(
@@ -673,6 +704,14 @@ pub fn duel_hud(_: f32, _: f32, _: f32, _: f32, _: u8, _: f32, _: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_controls(_: &str, _: &str) -> bool {
     false
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_shake_enabled() -> bool {
+    true
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_flashes_enabled() -> bool {
+    true
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_telemetry_enabled() -> bool {

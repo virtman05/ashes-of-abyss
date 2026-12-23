@@ -229,3 +229,17 @@ test restore after first Archer pulse yields identical subsequent hits and
 serialized full state, no replay; invalid pulse prefix/availability/config
 reject. 181 native/190 gated serde pass; no visible F input or renderer
 yet, no campaign/localStorage/reward.
+
+### Curated setup and explicit group-F milestone
+The isolated typed test whitelist uses the same configured Duel factory:
+Amber for every class; Execution/Focus/Echo/Aftershock + forge2 for the
+two melee classes; Archer Recurve + one non-None elemental rune.
+The validator compares a trusted expected Duel, including exact entry HP
+and immutable loadout fields, rather than deriving them from the snapshot.
+Native and codec tests cover one E transaction affecting both targets,
+single refund, exact midcast restoration, Archer marks and active volley
+wave, separate DOT, and immutable field tampering.
+No arbitrary build URL or campaign entry is enabled.
+The separate explicit top-level DEV training `&ultimate` uses existing
+group F pulse authority; the standard training mode remains F-disabled.
+See GROUP_F_SCENE_REPORT.md. Browser verification still required.

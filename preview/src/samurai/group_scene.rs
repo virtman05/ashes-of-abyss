@@ -34,27 +34,31 @@ export function requested() {
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
     !q.has('lease') && (!q.has('class') || ['samurai','barbarian','archer','mage'].includes(q.get('class')));
 }
+export function group_ultimate_requested(){
+  const q=new URLSearchParams(location.search);return requested()&&q.has("ultimate");
+}
 export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
   if(!panel)return;
-  panel.querySelector('#ashes-ultimate')?.remove();
+  if(!group_ultimate_requested())panel.querySelector('#ashes-ultimate')?.remove();
   panel.querySelector('.duel-version')?.remove();
   panel.querySelector('#ashes-duel-gear')?.remove();
   const sound=panel.querySelector('#ashes-duel-sound');
-  if(sound&&!panel.classList.contains('is-touch'))sound.style.top='95px';
+  if(sound&&!panel.classList.contains('is-touch')&&!group_ultimate_requested())sound.style.top='95px';
 }
-export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact) {
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed) {
   const statusEl=document.getElementById('ashes-duel-status');
   if(statusEl)statusEl.textContent=status;
   const panel=document.getElementById('ashes-duel-overlay');
   if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);}
   if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
-    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed
   }}));
 }
 "#)]
 extern "C" {
     pub fn requested() -> bool;
+    fn group_ultimate_requested() -> bool;
     fn group_controls_ready();
     fn group_status(
         status: &str,
@@ -99,6 +103,15 @@ extern "C" {
         spell_hit1: u16,
         spell_active: bool,
         spell_contact: bool,
+        ultimate_dev: bool,
+        ultimate_ready: bool,
+        ultimate_used: bool,
+        pulse_bits: u8,
+        pulse_hit0: u16,
+        pulse_hit1: u16,
+        ultimate_x: f32,
+        ultimate_z: f32,
+        ultimate_elapsed: f32,
     );
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -108,6 +121,10 @@ pub fn requested() -> bool {
             web::duel_class().as_str(),
             "" | "samurai" | "barbarian" | "archer" | "mage"
         )
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_ultimate_requested() -> bool {
+    requested() && std::env::args().any(|a| a == "--ultimate")
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_controls_ready() {}
@@ -156,6 +173,15 @@ fn group_status(
     _: u16,
     _: bool,
     _: bool,
+    _: bool,
+    _: bool,
+    _: bool,
+    _: u8,
+    _: u16,
+    _: u16,
+    _: f32,
+    _: f32,
+    _: f32,
 ) {
 }
 
@@ -176,6 +202,7 @@ impl Plugin for GroupScenePlugin {
                     update_visuals,
                     sync_arrows,
                     mage_fx,
+                    ultimate_fx,
                     update_hud,
                 )
                     .chain(),
@@ -199,11 +226,13 @@ struct GroupArena {
     release_position: Vec3,
     generation: u64,
     spell_flash: Option<([f32; 2], f32)>,
+    ultimate_dev: bool,
 }
 impl Default for GroupArena {
     fn default() -> Self {
+        let ultimate_dev = group_ultimate_requested();
         Self {
-            core: selected_core(FighterClass::from_query(&web::duel_class())),
+            core: selected_core(FighterClass::from_query(&web::duel_class()), ultimate_dev),
             started: false,
             ready: [false; 3],
             model_failed: false,
@@ -217,17 +246,29 @@ impl Default for GroupArena {
             release_position: Vec3::ZERO,
             generation: 0,
             spell_flash: None,
+            ultimate_dev,
         }
     }
 }
-fn selected_core(class: FighterClass) -> GroupTraining {
-    if class == FighterClass::Archer {
+fn selected_core(class: FighterClass, ultimate_dev: bool) -> GroupTraining {
+    let core = if class == FighterClass::Archer {
         GroupTraining::archer_core()
     } else if class == FighterClass::Mage {
         GroupTraining::mage_core()
     } else {
         GroupTraining::with_class(class).unwrap_or_default()
+    };
+    if ultimate_dev {
+        core.with_test_ultimate()
+    } else {
+        core
     }
+}
+#[derive(Component)]
+struct UltimateZone {
+    index: Option<usize>,
+    ttl: f32,
+    generation: u64,
 }
 #[derive(Component)]
 struct GroupMageGem;
@@ -329,6 +370,26 @@ fn guard_sector() -> Mesh {
     for i in 0..=32 {
         let a = -half + 2. * half * i as f32 / 32.;
         positions.push([a.sin() * radius, 0., a.cos() * radius]);
+        if i > 0 {
+            indices.extend([0, i as u32, (i + 1) as u32]);
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; positions.len()])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+fn ultimate_sector() -> Mesh {
+    let half = 0.18_f32.acos();
+    let mut positions = vec![[0., 0., 0.]];
+    let mut indices = Vec::new();
+    for i in 0..=48 {
+        let a = -half + 2. * half * i as f32 / 48.;
+        positions.push([a.sin(), 0., a.cos()]);
         if i > 0 {
             indices.extend([0, i as u32, (i + 1) as u32]);
         }
@@ -528,6 +589,49 @@ fn setup(
         Visibility::Hidden,
     ));
 
+    if arena.ultimate_dev {
+        let class = arena.core.player().class;
+        let mesh = meshes.add(if class == FighterClass::Samurai {
+            ultimate_sector()
+        } else {
+            Mesh::from(Cylinder::new(1., 0.012))
+        });
+        let tint = match class {
+            FighterClass::Samurai => Color::srgba(0.50, 0.83, 1., 0.57),
+            FighterClass::Barbarian => Color::srgba(1., 0.48, 0.17, 0.60),
+            FighterClass::Archer => Color::srgba(0.93, 0.81, 0.30, 0.52),
+            FighterClass::Mage => Color::srgba(0.72, 0.38, 1., 0.60),
+        };
+        let contact = world_material(&mut mats, tint, true);
+        let warning = world_material(&mut mats, Color::srgba(0.76, 0.84, 1., 0.16), true);
+        commands.spawn((
+            UltimateZone {
+                index: None,
+                ttl: 0.,
+                generation: 0,
+            },
+            Name::new("Actual ultimate threat preview"),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(warning),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+        ));
+        for i in 0..class.ultimate_times().len() {
+            commands.spawn((
+                UltimateZone {
+                    index: Some(i),
+                    ttl: 0.,
+                    generation: 0,
+                },
+                Name::new("Actual ultimate pulse contact area"),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(contact.clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+            ));
+        }
+    }
+
     commands.insert_resource(LoadRigs(
         assets.load("models/characters/samurai/samurai.glb"),
         assets.load("models/characters/samurai/combat-clips.glb"),
@@ -718,6 +822,19 @@ fn load_rigs(
             return;
         }
     }
+    if arena.ultimate_dev && arena.core.player().class != FighterClass::Archer {
+        let clip = match arena.core.player().class {
+            FighterClass::Samurai => "UltimateMoon",
+            FighterClass::Barbarian => "UltimateQuake",
+            _ => "UltimateStar",
+        };
+        let Some(h) = combat.named_animations.get(clip) else {
+            arena.model_failed = true;
+            commands.remove_resource::<LoadRigs>();
+            return;
+        };
+        names.push((clip, h.clone()));
+    }
     let (graph, nodes) = AnimationGraph::from_clips(names.iter().map(|(_, h)| h.clone()));
     let binding = Binding {
         graph: graphs.add(graph),
@@ -759,6 +876,14 @@ fn load_rigs(
             arena.model_failed = true;
             commands.remove_resource::<LoadRigs>();
             return;
+        }
+        if arena.ultimate_dev {
+            let Some(h) = combat.named_animations.get("UltimateRain") else {
+                arena.model_failed = true;
+                commands.remove_resource::<LoadRigs>();
+                return;
+            };
+            names.push(("UltimateRain", h.clone()));
         }
         let (graph, nodes) = AnimationGraph::from_clips(names.iter().map(|(_, h)| h.clone()));
         let binding = Binding {
@@ -1079,6 +1204,7 @@ fn drive(
         }
     }
     let walk = if stick != Vec3::ZERO { stick } else { walk }.normalize_or_zero();
+    let f = arena.ultimate_dev && (keyboard.just_pressed(KeyCode::KeyF) || has(1024));
     let keys = Keys {
         light: (if archer {
             keyboard.pressed(KeyCode::KeyX) || mouse.pressed(MouseButton::Left)
@@ -1093,7 +1219,7 @@ fn drive(
         dodge: keyboard.just_pressed(KeyCode::Space) || has(256),
     };
     if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
-        arena.core = selected_core(arena.core.player().class);
+        arena.core = selected_core(arena.core.player().class, arena.ultimate_dev);
         arena.generation = arena.generation.wrapping_add(1);
         arena.release_position = Vec3::ZERO;
         arena.strafing = false;
@@ -1112,8 +1238,13 @@ fn drive(
     if arena.model_failed || !arena.ready.iter().all(|v| *v) {
         return;
     }
-    arena.started |=
-        walk != Vec3::ZERO || keys.light || keys.dash || keys.heavy || keys.parry || keys.dodge;
+    arena.started |= walk != Vec3::ZERO
+        || keys.light
+        || keys.dash
+        || keys.heavy
+        || keys.parry
+        || keys.dodge
+        || f;
     if !arena.started || arena.core.won() || arena.core.lost() {
         arena.events = FrameEvents::default();
         if let Some(b) = bow.as_mut() {
@@ -1153,7 +1284,17 @@ fn drive(
         old_facing
     };
     arena.core.locomotion(walk != Vec3::ZERO);
-    arena.core.begin_input(keys, xy(aim));
+    let activated = f && !keys.dodge && arena.core.activate_test_ultimate();
+    if activated {
+        web::duel_sound(match arena.core.player().class {
+            FighterClass::Samurai => "ultimate-sword",
+            FighterClass::Barbarian => "ultimate-quake",
+            FighterClass::Archer => "ultimate-arrows",
+            FighterClass::Mage => "ultimate-star",
+        });
+    } else {
+        arena.core.begin_input(keys, xy(aim));
+    }
     let action = arena.core.player().player;
     let position = arena.core.controller_position(xy(walk), dt);
     let previous = [
@@ -1234,6 +1375,15 @@ fn drive(
             _ => {}
         }
     }
+    if events.ultimate_pulses != 0 {
+        web::duel_sound(match arena.core.player().class {
+            FighterClass::Samurai => "ultimate-sword-hit",
+            FighterClass::Barbarian => "ultimate-quake-hit",
+            FighterClass::Archer if events.ultimate_pulses & 8 != 0 => "arrow-rain-final",
+            FighterClass::Archer => "ultimate-arrows-hit",
+            FighterClass::Mage => "ultimate-star-hit",
+        });
+    }
     if events.warning.is_some() {
         web::duel_sound("warning");
     }
@@ -1243,11 +1393,13 @@ fn drive(
                 arena.flash[i] = 0.22;
             }
         }
-        web::duel_sound(if events.hits.iter().any(|d| *d >= 25) {
-            "heavy-impact"
-        } else {
-            "hit-target"
-        });
+        if events.ultimate_pulses == 0 {
+            web::duel_sound(if events.hits.iter().any(|d| *d >= 25) {
+                "heavy-impact"
+            } else {
+                "hit-target"
+            });
+        }
         arena.message = format!("Урон: Страж {} · Палач {}", events.hits[0], events.hits[1]);
         arena.message_left = 1.1;
     } else if events.player_contact.is_some() || events.missed_waves > 0 {
@@ -1376,6 +1528,16 @@ fn animate(
                     };
                     (name, false, phase)
                 }
+                Move::Ultimate(class) => (
+                    match class {
+                        FighterClass::Samurai => "UltimateMoon",
+                        FighterClass::Barbarian => "UltimateQuake",
+                        FighterClass::Archer => "UltimateRain",
+                        FighterClass::Mage => "UltimateStar",
+                    },
+                    false,
+                    a.elapsed / a.duration(),
+                ),
                 Move::Backstep if archer => ("CombatBackstep", false, a.elapsed / a.duration()),
                 Move::Dodge => (
                     if mage {
@@ -1708,6 +1870,66 @@ fn mage_fx(
     }
 }
 
+fn ultimate_fx(
+    arena: Res<GroupArena>,
+    time: Res<Time>,
+    mut q: Query<(&mut UltimateZone, &mut Transform, &mut Visibility)>,
+) {
+    if !arena.ultimate_dev {
+        return;
+    }
+    let player = arena.core.player();
+    let class = player.class;
+    let active =
+        matches!(player.player.pose, Move::Ultimate(_)) && !arena.core.lost() && !arena.core.won();
+    let pos = if matches!(class, FighterClass::Archer | FighterClass::Mage) {
+        player.ultimate_center
+    } else {
+        player.player_location
+    };
+    let yaw = heading_rotation(arena.core.facing());
+    for (mut zone, mut tr, mut vis) in &mut q {
+        if zone.generation != arena.generation {
+            zone.generation = arena.generation;
+            zone.ttl = 0.;
+        }
+        if let Some(i) = zone.index {
+            if arena.events.ultimate_pulses & (1 << i) != 0 {
+                zone.ttl = 0.32;
+                let radius = player.ultimate_radius(i);
+                tr.translation = pt(pos) + Vec3::Y * (0.092 + 0.002 * i as f32);
+                tr.rotation = yaw;
+                tr.scale = Vec3::new(radius, 1., radius);
+            } else {
+                zone.ttl = (zone.ttl - time.delta_secs().min(0.05)).max(0.);
+            }
+            *vis = if zone.ttl > 0. {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        } else {
+            let next = class
+                .ultimate_times()
+                .iter()
+                .enumerate()
+                .find(|(_, (at, _))| *at > player.player.elapsed)
+                .map(|(i, _)| i);
+            if active {
+                if let Some(i) = next {
+                    let radius = player.ultimate_radius(i);
+                    tr.translation = pt(pos) + Vec3::Y * 0.085;
+                    tr.rotation = yaw;
+                    tr.scale = Vec3::new(radius, 1., radius);
+                    *vis = Visibility::Inherited;
+                    continue;
+                }
+            }
+            *vis = Visibility::Hidden;
+        }
+    }
+}
+
 fn update_hud(
     arena: Res<GroupArena>,
     mut stats: Query<(&Stat, &mut Text), (Without<Message>, Without<NativeControls>)>,
@@ -1775,6 +1997,15 @@ fn update_hud(
     if let Ok(mut label) = controls.get_single_mut() {
         label.0=format!("WASD · X удар · Q {:.1}с · E {:.1}с · C {:.1}с · Space {:.1}с · Выносл. {:.0} · R заново",
         player.dash_left,player.heavy_left,player.parry_left,player.dodge_left,player.stamina);
+    }
+    if arena.ultimate_dev {
+        web::duel_ultimate_hud(if matches!(player.player.pose, Move::Ultimate(_)) {
+            3
+        } else if player.ultimate_used {
+            1
+        } else {
+            0
+        });
     }
     web::duel_hud(
         player.stamina / 100.,
@@ -1854,5 +2085,18 @@ fn update_hud(
         arena.events.spell_hits[1],
         arena.core.spell_center().is_some() || arena.events.spell_impact.is_some(),
         arena.events.spell_impact.is_some(),
+        arena.ultimate_dev,
+        player.ultimate_available,
+        player.ultimate_used,
+        arena.events.ultimate_pulses,
+        arena.events.ultimate_hits[0],
+        arena.events.ultimate_hits[1],
+        player.ultimate_center[0],
+        player.ultimate_center[1],
+        if matches!(player.player.pose, Move::Ultimate(_)) {
+            player.player.elapsed
+        } else {
+            0.
+        },
     );
 }

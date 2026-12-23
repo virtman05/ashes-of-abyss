@@ -262,6 +262,80 @@ pub struct GroupTraining {
     next_wave: u64,
     cast_center: Option<Point>,
 }
+/// Trusted development choices, not arbitrary campaign equipment. Keeping
+/// this list typed prevents an unvalidated Oath/boss relic/target stance,
+/// technique, class weapon, talent fan or NG stat from entering silently.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+enum CuratedGroupBuild {
+    Amber(FighterClass),
+    ExecutionFocusSamurai,
+    ExecutionFocusBarbarian,
+    ArcherElemental(Rune),
+}
+
+#[cfg(test)]
+impl CuratedGroupBuild {
+    fn player(self, start_hp: Option<u8>) -> Option<Duel> {
+        let (class, gear, cards, forge, rune) = match self {
+            Self::Amber(class) => (class, Gear::Amber, Cards::default(), "0", Rune::None),
+            Self::ExecutionFocusSamurai => (
+                FighterClass::Samurai,
+                Gear::Execution,
+                Cards::from_query("focus,echo,aftershock"),
+                "2",
+                Rune::None,
+            ),
+            Self::ExecutionFocusBarbarian => (
+                FighterClass::Barbarian,
+                Gear::Execution,
+                Cards::from_query("focus,echo,aftershock"),
+                "2",
+                Rune::None,
+            ),
+            Self::ArcherElemental(rune) if rune != Rune::None => (
+                FighterClass::Archer,
+                Gear::Standard,
+                Cards::default(),
+                "0",
+                rune,
+            ),
+            Self::ArcherElemental(_) => return None,
+        };
+        let weapon = match class {
+            FighterClass::Samurai => Weapon::Katana,
+            FighterClass::Barbarian => Weapon::Axe,
+            FighterClass::Archer => Weapon::Recurve,
+            FighterClass::Mage => Weapon::RuneStaff,
+        };
+        let player = Duel::configured(
+            PlayerLoadout {
+                class,
+                gear,
+                technique: Technique::None,
+                weapon,
+                armor: Armor::Ronin,
+                kit: Kit::default(),
+                cards,
+                boss_relic: BossRelic::None,
+                rune,
+                talents: Talents::default(),
+                forge_weapon: forge.into(),
+                forge_armor: "0".into(),
+                start_hp: start_hp.map(|hp| hp.to_string()).unwrap_or_default(),
+                ultimate_available: false,
+            },
+            EncounterConfig::default(),
+        );
+        // Public normal factory clamps arbitrary query values; this trusted
+        // typed group constructor instead rejects invalid entry HP.
+        if start_hp.is_some_and(|hp| hp == 0 || hp != player.start_hp) {
+            return None;
+        }
+        Some(player)
+    }
+}
+
 impl Default for GroupTraining {
     fn default() -> Self {
         Self::new()
@@ -270,6 +344,22 @@ impl Default for GroupTraining {
 impl GroupTraining {
     fn base_player() -> Duel {
         Duel::equipped(false, Gear::Standard).with_ultimate_available(false)
+    }
+
+    #[cfg(test)]
+    fn curated(build: CuratedGroupBuild, start_hp: Option<u8>) -> Option<Self> {
+        let mut player = build.player(start_hp)?;
+        let mut group = Self::new_class(player.class);
+        player.player_location = group.player.player_location;
+        group.player = player;
+        Some(group)
+    }
+
+    #[cfg(test)]
+    fn validates_curated_snapshot(&self, build: CuratedGroupBuild, start_hp: Option<u8>) -> bool {
+        build
+            .player(start_hp)
+            .is_some_and(|expected| self.validates_snapshot_against(&expected))
     }
 
     pub fn new() -> Self {
@@ -346,16 +436,16 @@ impl GroupTraining {
         self
     }
 
-    #[cfg(test)]
-    fn with_test_ultimate(mut self) -> Self {
+    #[cfg(any(test, feature = "group-core"))]
+    pub fn with_test_ultimate(mut self) -> Self {
         self.player.ultimate_available = true;
         self
     }
 
     /// Dev-only commitment using the existing one-charge player action.
-    /// No renderer or public training input may call this yet.
-    #[cfg(test)]
-    fn activate_test_ultimate(&mut self) -> bool {
+    /// Only the explicit gated DEV scene may call this; normal group has no charge.
+    #[cfg(any(test, feature = "group-core"))]
+    pub fn activate_test_ultimate(&mut self) -> bool {
         if self.won() || self.lost() {
             return false;
         }
@@ -1126,6 +1216,18 @@ impl GroupTraining {
 
     #[cfg(any(target_arch = "wasm32", test))]
     fn validates_snapshot_config(&self, rune: Rune, ultimate: bool) -> bool {
+        let expected = Self::base_player()
+            .with_class(self.player.class)
+            .with_rune(rune)
+            .with_ultimate_available(ultimate);
+        self.validates_snapshot_against(&expected)
+    }
+
+    /// Curated callers construct the expected player from trusted build and
+    /// entry health. The legacy standard-training class gate is unchanged.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_snapshot_against(&self, expected: &Duel) -> bool {
+        let rune = expected.rune;
         if self.version != VERSION
             || self.next_attacker >= 2
             || !(0.0..=HANDOFF_GRACE).contains(&self.grace)
@@ -1155,12 +1257,7 @@ impl GroupTraining {
                     && self.player.class == FighterClass::Mage
                     && self.player.player.pose == Move::Heavy)
             || !self.validates_flights()
-            || !self.player.validates_checkpoint(
-                &Self::base_player()
-                    .with_class(self.player.class)
-                    .with_rune(rune)
-                    .with_ultimate_available(ultimate),
-            )
+            || !self.player.validates_checkpoint(expected)
         {
             return false;
         }
@@ -1916,6 +2013,284 @@ mod tests {
         bad.player.ultimate_available = true;
         assert!(!bad.validates_snapshot_config(Rune::None, true));
         assert!(!good.validates_snapshot_config(Rune::None, false));
+    }
+
+    #[test]
+    fn curated_amber_uses_shared_factory_class_health_and_actual_dodge_cost() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let build = CuratedGroupBuild::Amber(class);
+            let full = GroupTraining::curated(build, None).unwrap();
+            let expected_hp = match class {
+                FighterClass::Samurai => 100,
+                FighterClass::Barbarian => 120,
+                FighterClass::Archer => 90,
+                FighterClass::Mage => 85,
+            };
+            assert_eq!(full.player.start_hp, expected_hp);
+            assert_eq!(full.player.player_hp, expected_hp);
+            let entry = Some(expected_hp - 11);
+            let mut g = GroupTraining::curated(build, entry).unwrap();
+            let mut normal = build.player(entry).unwrap();
+            assert_eq!(g.player.start_hp, expected_hp - 11);
+            assert_eq!(g.player.player_hp, expected_hp - 11);
+            assert!(g.validates_curated_snapshot(build, entry));
+            assert!(!g.validates_curated_snapshot(build, None));
+            assert!(!g.validates_full_training_snapshot());
+            assert!(GroupTraining::curated(build, Some(0)).is_none());
+            assert!(GroupTraining::curated(build, Some(expected_hp + 1)).is_none());
+            let keys = Keys {
+                dodge: true,
+                ..Default::default()
+            };
+            normal.input(keys);
+            assert!(g.begin_input(keys, FORWARD));
+            assert_eq!(g.player.stamina, 81.);
+            assert_eq!(g.player.stamina, normal.stamina);
+            assert_eq!(g.player.dodge_left, normal.dodge_left);
+            let p = g.controller_position([0., 0.], DT);
+            let frame = g.resolve_after_move(DT, p);
+            assert_eq!(frame.hits, [0, 0]);
+            normal.tick(DT, 5., 1.);
+            assert_eq!(g.player.stamina, normal.stamina);
+            assert_eq!(g.player.dodge_left, normal.dodge_left);
+            assert!(g.validates_curated_snapshot(build, entry));
+        }
+    }
+
+    fn curated_melee_fixture(build: CuratedGroupBuild) -> GroupTraining {
+        let mut g = GroupTraining::curated(build, Some(71)).unwrap();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -1.22];
+        g.enemies[1].position = [0., 1.35];
+        g.grace = HANDOFF_GRACE;
+        g
+    }
+
+    #[test]
+    fn curated_execution_forge_and_echo_affect_two_real_targets_once() {
+        for (build, normal_e) in [
+            (CuratedGroupBuild::ExecutionFocusSamurai, 15),
+            (CuratedGroupBuild::ExecutionFocusBarbarian, 18),
+        ] {
+            let mut g = curated_melee_fixture(build);
+            let mut normal = build.player(Some(71)).unwrap();
+            g.player.dash_left = 6.;
+            normal.dash_left = 6.;
+            normal.target_wait = 10.;
+            let keys = Keys {
+                heavy: true,
+                ..Default::default()
+            };
+            normal.input(keys);
+            let e = attack(&mut g, keys, FORWARD);
+            for _ in 0..(g.player.combat_time / DT).round() as usize {
+                normal.tick(DT, 1.3, 1.);
+            }
+            // Default class E, Echo -3, forge2 +4. One echo refund.
+            let expected = normal_e + 1;
+            assert_eq!(e.hits, [expected, expected]);
+            assert_eq!(normal.target_hp, MAX_TARGET_HP - expected);
+            assert_eq!(g.player.dash_left, normal.dash_left);
+            assert!((6. - g.player.dash_left - g.player.combat_time - 1.5).abs() < 0.001);
+            assert_eq!(g.player.stamina, normal.stamina);
+            assert_eq!(g.player.heavy_left, normal.heavy_left);
+            assert_eq!(g.player.relic_hits, 0);
+            assert_eq!(g.player.start_hp, 71);
+            assert!(g.validates_curated_snapshot(build, Some(71)));
+            assert!(!g.validates_full_training_snapshot());
+        }
+    }
+
+    #[test]
+    fn curated_archer_elemental_whitelist_uses_actual_factory_and_valid_runes() {
+        for rune in [Rune::Blood, Rune::Venom, Rune::Ember, Rune::Frost] {
+            let build = CuratedGroupBuild::ArcherElemental(rune);
+            let mut g = GroupTraining::curated(build, Some(73)).unwrap();
+            assert_eq!(g.player.class, FighterClass::Archer);
+            assert_eq!(g.player.weapon, Weapon::Recurve);
+            assert_eq!(g.player.rune, rune);
+            assert_eq!(g.player.start_hp, 73);
+            assert!(g.validates_curated_snapshot(build, Some(73)));
+            g.player.player_location = P;
+            g.enemies[0].position = [0., -3.];
+            g.enemies[1].position = [4., -4.];
+            assert_eq!(marked_shot(&mut g, Shot::Normal, P), (0, 9));
+            assert_eq!(g.enemies[1].rune, RuneTargetState::default());
+            assert!(g.validates_curated_snapshot(build, Some(73)));
+            if rune == Rune::Blood {
+                assert_eq!(g.enemies[0].rune.stacks, 1);
+            }
+            if rune == Rune::Venom {
+                assert_eq!(g.enemies[0].rune.ticks, 4);
+            }
+        }
+        assert!(
+            GroupTraining::curated(CuratedGroupBuild::ArcherElemental(Rune::None), None).is_none()
+        );
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn curated_two_target_e_restore_keeps_exact_same_cast_budget() {
+        let build = CuratedGroupBuild::ExecutionFocusSamurai;
+        let mut g = curated_melee_fixture(build);
+        g.player.dash_left = 6.;
+        let keys = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        g.step(DT, keys, P, FORWARD);
+        for _ in 0..4 {
+            let e = g.step(DT, Keys::default(), P, FORWARD);
+            assert_eq!(e.hits, [0, 0]);
+        }
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+        let mut restored: GroupTraining =
+            serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        let mut damage = [0u16; 2];
+        for _ in 0..20 {
+            let a = g.step(DT, Keys::default(), P, FORWARD);
+            let b = restored.step(DT, Keys::default(), P, FORWARD);
+            assert_eq!(a.hits, b.hits);
+            assert_eq!(
+                serde_json::to_value(&g).unwrap(),
+                serde_json::to_value(&restored).unwrap()
+            );
+            assert!(restored.validates_curated_snapshot(build, Some(71)));
+            for (i, d) in damage.iter_mut().enumerate() {
+                *d += b.hits[i];
+            }
+        }
+        assert_eq!(damage, [16, 16]);
+        assert!((6. - restored.player.dash_left - restored.player.combat_time - 1.5).abs() < 0.001);
+        assert_eq!(restored.player.start_hp, 71);
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn curated_expected_factory_identity_rejects_all_altered_immutable_fields() {
+        let build = CuratedGroupBuild::ExecutionFocusSamurai;
+        let g = curated_melee_fixture(build);
+        let snap = serde_json::to_string(&g).unwrap();
+        let restored: GroupTraining = serde_json::from_str(&snap).unwrap();
+        assert!(restored.validates_curated_snapshot(build, Some(71)));
+        assert!(!restored.validates_curated_snapshot(build, Some(72)));
+        assert!(!restored
+            .validates_curated_snapshot(CuratedGroupBuild::ExecutionFocusBarbarian, Some(71)));
+        assert!(!restored
+            .validates_curated_snapshot(CuratedGroupBuild::Amber(FighterClass::Samurai), Some(71)));
+        let v = serde_json::to_value(&g).unwrap();
+        for (field, replacement) in [
+            ("gear", serde_json::json!("Oath")),
+            ("class", serde_json::json!("Archer")),
+            ("technique", serde_json::json!("CrimsonMark")),
+            ("weapon", serde_json::json!("Storm")),
+            ("armor", serde_json::json!("Guard")),
+            (
+                "kit",
+                serde_json::json!({"head":"Guard","hands":"Plain","feet":"Plain"}),
+            ),
+            ("cards", serde_json::json!(0)),
+            ("boss_relic", serde_json::json!("Crown")),
+            ("rune", serde_json::json!("Frost")),
+            ("talents", serde_json::json!(3072)),
+            ("forge_weapon", serde_json::json!(3)),
+            ("forge_armor", serde_json::json!(1)),
+            ("start_hp", serde_json::json!(72)),
+            ("cycle", serde_json::json!(1)),
+            ("practice_phase", serde_json::json!(2)),
+            ("stalker", serde_json::json!(true)),
+            ("elite", serde_json::json!(true)),
+            ("boss", serde_json::json!(true)),
+            ("shield", serde_json::json!(true)),
+            ("mage", serde_json::json!(true)),
+            ("chapter2", serde_json::json!(true)),
+            ("queen", serde_json::json!(true)),
+            ("mini", serde_json::json!(true)),
+            ("ultimate_available", serde_json::json!(true)),
+        ] {
+            let mut bad = v.clone();
+            bad["player"][field] = replacement;
+            let bad: GroupTraining = serde_json::from_value(bad).unwrap();
+            assert!(
+                !bad.validates_curated_snapshot(build, Some(71)),
+                "accepted changed {}",
+                field
+            );
+        }
+        let mut bad = v.clone();
+        bad["player"]["player_hp"] = serde_json::json!(72);
+        assert!(!serde_json::from_value::<GroupTraining>(bad)
+            .unwrap()
+            .validates_curated_snapshot(build, Some(71)));
+        assert!(
+            GroupTraining::curated(CuratedGroupBuild::ArcherElemental(Rune::None), None).is_none()
+        );
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn curated_archer_actual_mark_ember_and_wave_restore_do_not_transfer_or_reset_loadout() {
+        let build = CuratedGroupBuild::ArcherElemental(Rune::Ember);
+        let mut g = GroupTraining::curated(build, Some(73)).unwrap();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -3.];
+        g.enemies[1].position = [4., -4.];
+        g.grace = HANDOFF_GRACE;
+        assert_eq!(marked_shot(&mut g, Shot::Normal, P), (0, 9));
+        assert_eq!(marked_shot(&mut g, Shot::Normal, P), (0, 9));
+        assert_eq!(marked_shot(&mut g, Shot::Pierce, P), (0, 57));
+        assert_eq!(g.enemies[0].marks.archer_left, 4.);
+        assert_eq!(g.enemies[0].rune.ticks, 3);
+        assert_eq!(g.enemies[1].marks.archer_left, 0.);
+        assert_eq!(g.enemies[1].rune, RuneTargetState::default());
+        let p = [4., -2.];
+        // Real linked E fixture: wait for actual release, then restore while
+        // the leading wave and both independent target effects are live.
+        g.player.player_location = p;
+        g.player.begin_action(Move::Shoot(Shot::Volley), true);
+        let mut released = false;
+        for _ in 0..35 {
+            let frame = g.resolve_after_move_with_release(DT, p, Some(p));
+            if frame.release.is_some() {
+                released = true;
+                break;
+            }
+        }
+        assert!(released && !g.flights.is_empty());
+        assert!(g.validates_curated_snapshot(build, Some(73)));
+        assert!(!g.validates_full_training_snapshot());
+        let mut restored: GroupTraining =
+            serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert!(restored.validates_curated_snapshot(build, Some(73)));
+        assert!(!restored
+            .validates_curated_snapshot(CuratedGroupBuild::ArcherElemental(Rune::Venom), Some(73)));
+        let mut impacts = Vec::new();
+        for _ in 0..20 {
+            let a = g.resolve_after_move_with_release(DT, p, Some(p));
+            let b = restored.resolve_after_move_with_release(DT, p, Some(p));
+            assert_eq!(a.impacts, b.impacts);
+            assert_eq!(a.periodic_hits, b.periodic_hits);
+            assert_eq!(a.hits, b.hits);
+            assert_eq!(
+                serde_json::to_value(&g).unwrap(),
+                serde_json::to_value(&restored).unwrap()
+            );
+            assert!(restored.validates_curated_snapshot(build, Some(73)));
+            impacts.extend(b.impacts);
+        }
+        assert_eq!(impacts.len(), 3);
+        assert!(impacts.iter().all(|(_, i, d)| *i == 1 && *d == 14));
+        assert_eq!(restored.enemies[1].marks.archer_left, 0.);
+        assert_eq!(restored.enemies[1].rune, RuneTargetState::default());
+        assert!(restored.enemies[0].marks.archer_left > 0.);
+        assert!(restored.enemies[0].rune.ticks < 3);
+        assert_eq!(restored.player.start_hp, 73);
     }
 
     #[test]

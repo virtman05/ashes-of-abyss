@@ -1191,6 +1191,49 @@ fn alternate_ranged_label(
     }
 }
 
+// These are actual completed contacts/geometry exits from Duel, not a
+// wall-clock countdown. A dodge inside a strip can save HP but cannot earn
+// the geometric exit. Eligibility can be lost without taking damage.
+fn king_rift_readout(landed: u8, exits: u8, eligible: bool) -> String {
+    if landed >= 3 {
+        return if eligible && exits >= 2 {
+            "Разломы пройдены · жди раскрытия сердца".to_owned()
+        } else {
+            "Разломы пройдены · сердце закрыто".to_owned()
+        };
+    }
+    let direction = match landed {
+        0 => "Вертикальная полоса",
+        1 => "Горизонтальная полоса",
+        _ => "Диагональная полоса",
+    };
+    if eligible {
+        format!(
+            "Разлом {}/3 · выходы {}/2\n{direction}: выйди без урона",
+            landed + 1,
+            exits.min(2)
+        )
+    } else {
+        format!(
+            "Разлом {}/3 · бонус сорван\n{direction}: выйди за край",
+            landed + 1
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn king_rift_hud_distinguishes_geometry_and_bonus_failure() {
+    assert!(king_rift_readout(0, 0, true).contains("1/3 · выходы 0/2"));
+    assert!(king_rift_readout(1, 0, true).contains("Горизонтальная"));
+    assert!(king_rift_readout(2, 1, true).contains("3/3 · выходы 1/2"));
+    assert!(king_rift_readout(2, 0, false).contains("бонус сорван"));
+    assert!(king_rift_readout(2, 0, false).contains("Диагональная"));
+    assert!(king_rift_readout(3, 3, false).contains("сердце закрыто"));
+    assert!(king_rift_readout(3, 1, true).contains("сердце закрыто"));
+    assert!(king_rift_readout(3, 2, true).contains("жди раскрытия"));
+}
+
 fn cue_text(cue: Cue) -> (String, Color) {
     match cue {
         Cue::Ready => ("Зал клинков".to_owned(), GOLD),
@@ -2139,8 +2182,9 @@ pub(super) fn update_view(
             }
             Cue::MeteorWarning => text = "Разломы · 3 полосы · шагни поперёк".to_owned(),
             Cue::LungeMiss => text = "Король гнили промахнулся".to_owned(),
-            Cue::EliteOpen if duel.king_core => {
-                text = "Сердце открыто! 2,45 с · урон ×1,5".to_owned()
+            Cue::EliteOpen if duel.king_core => text = "Сердце открыто · урон ×1,5".to_owned(),
+            Cue::EliteOpen if duel.elite_phase() == 3 => {
+                text = "Король открыт · без бонуса сердца".to_owned()
             }
             Cue::EliteOpen => text = "Король открыт · ответь ударом".to_owned(),
             Cue::AreaBlast if duel.target.pose == Move::Cleave => {
@@ -2340,6 +2384,24 @@ pub(super) fn update_view(
     if let Some(remaining) = duel.queen_alignment_remaining() {
         text = format!("Созвездие собрано · контратака {:.1} с", remaining);
         color = GOLD;
+    }
+    if !duel.won && !duel.lost {
+        if let Some((landed, exits, eligible)) = duel.king_rift_progress() {
+            text = king_rift_readout(landed, exits, eligible);
+            // Keep the hostile warning readable even if a player skill just
+            // fired. The existing actual ground stripes remain authoritative.
+            color = if landed >= 3 && eligible && exits >= 2 {
+                GOLD
+            } else {
+                Color::srgb(1.0, 0.62, 0.40)
+            };
+        } else if duel.king_core && duel.target.pose == Move::Open {
+            // The beacon is already rendered only from actual king_core.
+            // Report the remaining real window, never a fixed promise.
+            let left = (super::duel::KING_CORE_WINDOW - duel.target.elapsed).max(0.0);
+            text = format!("Сердце открыто! Урон ×1,5 · {:.1} с", left).replace('.', ",");
+            color = GOLD;
+        }
     }
     if !arena.model_ready.iter().all(|&ready| ready) {
         if !arena.model_problem {

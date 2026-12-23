@@ -536,6 +536,12 @@ pub const ROT_RADIUS: f32 = 1.45;
 pub const ROT_DURATION: f32 = 5.2;
 pub const ROT_PULSE: f32 = 0.65;
 pub const KING_CORE_WINDOW: f32 = 2.45;
+// bit 0 = actual III Rain armed, bits 1..3 = safe impacts, bits 4..6
+// = geometrical stripe exits among them. Zero is inactive/failed/legacy.
+#[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
+fn king_rift_path_inactive(path: &u8) -> bool {
+    *path == 0
+}
 const QUEEN_ALIGNMENT_WINDOW: f32 = 2.45;
 #[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
 fn queen_alignment_inactive(state: &u8) -> bool {
@@ -1512,6 +1518,11 @@ pub struct Duel {
         serde(default)
     )]
     pub king_core: bool,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "king_rift_path_inactive")
+    )]
+    king_rift_path: u8,
     // Prefix of the three exact geometric contacts, armed only at actual
     // phase-III Rain entry. 1/3/7/15 = 0/1/2/3 successful positions;
     // 16 = the earned recovery. Old checkpoints omit the optional field.
@@ -1633,6 +1644,7 @@ impl Default for Duel {
             rot_pools: [RotPool::default(); 3],
             rot_pulse_left: 0.0,
             king_core: false,
+            king_rift_path: 0,
             queen_alignment: 0,
             meteor_impacts: 0,
             meteor_landed: 0,
@@ -1935,6 +1947,79 @@ impl Duel {
             }
         } else {
             1.0
+        }
+    }
+
+    fn king_rift_safe_bits(&self) -> u8 {
+        (self.king_rift_path >> 1) & 7
+    }
+    fn king_rift_geometry_bits(&self) -> u8 {
+        (self.king_rift_path >> 4) & 7
+    }
+    fn king_rift_earned(&self) -> bool {
+        self.king_rift_path & 1 != 0
+            && self.king_rift_safe_bits() == 7
+            && self.king_rift_geometry_bits().count_ones() >= 2
+    }
+
+    /// The actual next warned stripe and how many geometric exits succeeded.
+    /// The final flag indicates the core is still achievable; survival by
+    /// any existing legal defense stays useful even if the core is lost.
+    pub fn king_rift_progress(&self) -> Option<(u8, u8, bool)> {
+        (self.is_king()
+            && self.boss_phase == 3
+            && self.target.pose == Move::MeteorRain
+            && !self.won
+            && !self.lost)
+            .then(|| {
+                let landed = self.meteor_landed.count_ones() as u8;
+                let geometric = self.king_rift_geometry_bits().count_ones() as u8;
+                (
+                    landed,
+                    geometric,
+                    self.king_rift_path & 1 != 0 && geometric + (3 - landed) >= 2,
+                )
+            })
+    }
+
+    fn valid_king_rift_path(&self) -> bool {
+        if self.king_rift_path == 0 {
+            // Historical checkpoints may already contain the old active
+            // core. Preserve that existing recovery, never award a new one
+            // from an unarmed legacy mid-rain packet.
+            return true;
+        }
+        let safe = self.king_rift_safe_bits();
+        let geometry = self.king_rift_geometry_bits();
+        if self.king_rift_path & 0x81 != 1
+            || geometry & !safe != 0
+            || !self.is_king()
+            || self.boss_phase != 3
+            || self.elite_pattern != 1
+            || self.won
+            || self.lost
+        {
+            return false;
+        }
+        if self.target.pose == Move::MeteorRain {
+            !self.king_core
+                && safe == self.meteor_landed
+                && matches!(safe, 0 | 1 | 3 | 7)
+                && self.meteor_centers[0].is_some()
+                && METEOR_WARN.iter().enumerate().all(|(i, &warn)| {
+                    safe & (1 << i) == 0
+                        || (self.meteor_centers[i].is_some()
+                            && self.target.elapsed >= warn + METEOR_FALL)
+                })
+        } else {
+            // The complete proof follows the one earned recovery, survives
+            // the next tick clearing old meteors, and is discarded on exit.
+            self.target.pose == Move::Open
+                && self.king_core
+                && self.king_rift_earned()
+                && !self.target.contact_done
+                && (self.meteor_landed == 0
+                    || self.meteor_landed == 7 && self.meteor_centers.iter().all(Option::is_some))
         }
     }
 
@@ -4518,6 +4603,7 @@ impl Duel {
             self.knight_read = KnightRead::default();
             self.won = true;
             self.king_core = false;
+            self.king_rift_path = 0;
             self.queen_alignment = 0;
             self.rot_pools = [RotPool::default(); 3];
             self.rot_pulse_left = 0.0;
@@ -4553,6 +4639,7 @@ impl Duel {
             self.bastion_anchor = None;
             self.bastion_stuck = false;
             self.king_core = false;
+            self.king_rift_path = 0;
             self.queen_alignment = 0;
             self.rot_pools = [RotPool::default(); 3];
             self.rot_pulse_left = 0.0;
@@ -4579,8 +4666,28 @@ impl Duel {
     fn clear_meteors(&mut self) {
         self.meteor_centers = [None; 3];
         self.meteor_landed = 0;
+        if !self.king_core || self.target.pose != Move::Open {
+            self.king_rift_path = 0;
+        }
         if self.queen_alignment != 16 || self.target.pose != Move::Open {
             self.queen_alignment = 0;
+        }
+    }
+
+    fn king_rift_contact(&mut self, index: usize, geometric: bool) {
+        if !self.is_king() || self.boss_phase != 3 || self.king_rift_path & 1 == 0 {
+            return;
+        }
+        let bit = 1 << index;
+        // The authoritative meteor_landed bit is set once before this call.
+        // Old, abandoned or out-of-sequence state cannot regain progress.
+        if self.king_rift_safe_bits() != self.meteor_landed & !bit {
+            self.king_rift_path = 0;
+            return;
+        }
+        self.king_rift_path |= bit << 1;
+        if geometric {
+            self.king_rift_path |= bit << 4;
         }
     }
 
@@ -4637,16 +4744,19 @@ impl Duel {
             // under the original rules but does not advance this sequence.
             self.queen_alignment_contact(index, [dx, dz]);
             if !self.ground_hazard().contains(index, [dx, dz]) {
+                self.king_rift_contact(index, true);
                 outcome.get_or_insert(Cue::CastMiss);
                 continue;
             }
             if self.player.pose == Move::Dodge
                 && (DODGE_IFRAME_START..=DODGE_IFRAME_END).contains(&self.player.elapsed)
             {
+                self.king_rift_contact(index, false);
                 self.apply_confirmed_evade();
                 outcome = Some(Cue::DodgeAvoided);
                 continue;
             }
+            self.king_rift_path = 0;
             // Meteors are area damage: sword parries and the barbarian's block
             // cannot deflect falling rocks. Mage ward and Bastion still mitigate.
             let ward = self.class == FighterClass::Mage
@@ -5568,7 +5678,12 @@ impl Duel {
                     self.queen_alignment = 16;
                     outcome.get_or_insert(Cue::EliteOpen);
                     Move::Open
-                } else if self.is_king() && self.boss_phase == 3 && state == Move::MeteorRain {
+                } else if self.is_king()
+                    && self.boss_phase == 3
+                    && state == Move::MeteorRain
+                    && self.king_rift_earned()
+                    && self.meteor_landed == 7
+                {
                     self.king_core = true;
                     outcome.get_or_insert(Cue::EliteOpen);
                     Move::Open
@@ -5638,6 +5753,7 @@ impl Duel {
                 };
                 if state == Move::Open {
                     self.king_core = false;
+                    self.king_rift_path = 0;
                     self.queen_alignment = 0;
                     self.bastion_stuck = false;
                 }
@@ -5727,6 +5843,8 @@ impl Duel {
                         self.meteor_centers[0] = Some(self.player_location);
                         if self.queen && self.boss_phase == 3 {
                             self.queen_alignment = 1;
+                        } else if self.is_king() && self.boss_phase == 3 {
+                            self.king_rift_path = 1;
                         }
                     }
                     outcome.get_or_insert(cue);
@@ -5815,6 +5933,14 @@ impl Duel {
             || (self.target.pose == Move::MeteorRain && self.queen_alignment == 16)
         {
             self.queen_alignment = 0;
+        }
+        if self.won || self.lost || self.boss_phase != phase_before {
+            self.king_core = false;
+            self.king_rift_path = 0;
+        } else if self.target.pose != Move::MeteorRain
+            && !(self.king_core && self.target.pose == Move::Open)
+        {
+            self.king_rift_path = 0;
         }
         if self.player.pose != Move::Heavy {
             self.rage_surge = false;
@@ -10691,6 +10817,7 @@ impl Duel {
             || !(-1.001..=1.001).contains(&self.target_bearing)
             || self.meteor_landed > 7
             || !self.valid_queen_alignment()
+            || !self.valid_king_rift_path()
             || self.ultimate_landed >= (1 << self.class.ultimate_times().len())
         {
             return false;
@@ -10759,7 +10886,13 @@ impl Duel {
             || self.rot_pools.iter().any(|pool| pool.left > 0.0)
                 && (!self.is_king() || self.boss_phase != 2)
             || self.king_core
-                && (!self.is_king() || self.boss_phase != 3 || self.target.pose != Move::Open)
+                && (!self.is_king()
+                    || self.boss_phase != 3
+                    || self.target.pose != Move::Open
+                    || self.elite_pattern != 1
+                    || self.won
+                    || self.lost
+                    || self.target.contact_done)
             || !point(self.player_location)
             || !point(self.target_location)
             || !point(self.backstep_origin)
@@ -11187,7 +11320,7 @@ mod king_corruption_tests {
         assert!(!GroundHazard::Rot.contains(0, [1.46, 0.0]));
     }
     #[test]
-    fn rifts_end_in_long_exposed_core_not_generic_recovery() {
+    fn unarmed_old_rifts_end_in_generic_recovery_without_new_core() {
         let mut d = king("3");
         d.target = Action::new(Move::MeteorRain);
         d.target.elapsed = METEOR_END - 0.01;
@@ -11195,13 +11328,11 @@ mod king_corruption_tests {
         d.meteor_landed = 7;
         d.tick(0.02, 5.0, 1.0);
         assert_eq!(d.target.pose, Move::Open);
-        assert!(d.king_core);
-        assert_eq!(d.armored_damage(20), 30);
-        d.tick(1.8, 5.0, 1.0);
-        assert!(d.king_core);
-        d.tick(KING_CORE_WINDOW - 1.8 + 0.02, 5.0, 1.0);
         assert!(!d.king_core);
         assert_ne!(d.armored_damage(20), 30);
+        assert_eq!(d.target_action_duration(), 0.93);
+        d.tick(0.95, 5.0, 1.0);
+        assert_ne!(d.target.pose, Move::Open);
     }
     #[test]
     #[cfg(feature = "checkpoint-codec")]
@@ -14373,5 +14504,224 @@ mod ranged_q_variant_tests {
             }
             assert_eq!(releases, count - 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod earned_king_rift_tests {
+    use super::*;
+    fn begin(class: FighterClass) -> (Duel, Duel) {
+        let base = Duel::new(false)
+            .with_class(class)
+            .with_elite_guard(true)
+            .with_boss(true);
+        let mut d = base.clone();
+        while d.boss_phase < 3 {
+            d.damage_target(255);
+        }
+        d.target = Action::new(Move::Idle);
+        d.target_wait = 0.0;
+        d.player_location = [0.0, 2.0];
+        d.tick(0.01, 5.0, 1.0);
+        assert_eq!(d.target.pose, Move::MeteorRain);
+        assert_eq!(d.king_rift_progress(), Some((0, 0, true)));
+        (base, d)
+    }
+    // Real locked rectangles and ordinary permitted movement speed. The
+    // scene moves in 3D, this native test advances the same planar positions.
+    fn walk(d: &mut Duel, until: u8, fail_first: bool) {
+        let dt = 0.01f32;
+        let speed = if d.class == FighterClass::Archer {
+            5.3f32
+        } else {
+            4.65f32
+        };
+        for _ in 0..400 {
+            if d.target.pose != Move::MeteorRain || d.meteor_landed & until == until {
+                break;
+            }
+            let mut goal = d.player_location;
+            if d.meteor_centers[1].is_some() && (!fail_first || d.meteor_landed & 1 != 0) {
+                goal[0] = 1.60;
+            }
+            if d.meteor_centers[2].is_some() {
+                goal[1] = 3.60;
+            }
+            let delta = [
+                goal[0] - d.player_location[0],
+                goal[1] - d.player_location[1],
+            ];
+            let length = delta[0].hypot(delta[1]);
+            if length > 0.0 {
+                let step = length.min(speed * dt) / length;
+                d.player_location = [
+                    d.player_location[0] + delta[0] * step,
+                    d.player_location[1] + delta[1] * step,
+                ];
+            }
+            d.tick(dt, 5.0, 1.0);
+        }
+    }
+    fn finish(d: &mut Duel) {
+        for _ in 0..100 {
+            if d.target.pose != Move::MeteorRain {
+                break;
+            }
+            d.tick(0.01, 5.0, 1.0);
+        }
+        assert_eq!(d.target.pose, Move::Open);
+    }
+    #[test]
+    fn actual_three_locked_stripe_exits_earn_core_for_all_four_classes() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let (base, mut d) = begin(class);
+            let hp = d.player_hp;
+            walk(&mut d, 1, false);
+            assert_eq!(d.king_rift_progress(), Some((1, 1, true)));
+            assert_eq!(d.player_hp, hp);
+            assert!(d.validates_checkpoint(&base));
+            walk(&mut d, 3, false);
+            assert_eq!(d.king_rift_progress(), Some((2, 2, true)));
+            assert_eq!(d.player_hp, hp);
+            walk(&mut d, 7, false);
+            assert_eq!(d.king_rift_progress(), Some((3, 3, true)));
+            assert_eq!(d.player_hp, hp);
+            finish(&mut d);
+            assert!(d.king_core);
+            assert_eq!(d.target_action_duration(), KING_CORE_WINDOW);
+            assert_eq!(d.boss_open_percent(), 150);
+            assert!(d.validates_checkpoint(&base));
+            assert_eq!(d.king_rift_progress(), None);
+            d.tick(1.0, 1.4, 1.0);
+            assert!(d.king_core);
+            assert!(d.validates_checkpoint(&base));
+            d.tick(1.50, 5.0, 1.0);
+            assert!(!d.king_core);
+            assert_eq!(d.king_rift_path, 0);
+        }
+    }
+    #[test]
+    fn one_actual_timed_iframe_and_two_geometric_exits_can_earn_but_no_false_credit() {
+        let (_, mut d) = begin(FighterClass::Samurai);
+        let hp = d.player_hp;
+        while d.target.elapsed < 0.95 {
+            d.tick(0.01, 5.0, 1.0);
+        }
+        d.input(Keys {
+            dodge: true,
+            ..Default::default()
+        });
+        assert_eq!(d.player.pose, Move::Dodge);
+        // Roll along the vertical stripe, not out of it. Actual immunity is
+        // timed; the existing eased movement propagates along the lane.
+        while d.meteor_landed != 7 {
+            if d.player.pose == Move::Dodge {
+                d.player_location[1] +=
+                    roll_distance(d.player.elapsed + 0.01) - roll_distance(d.player.elapsed);
+            }
+            d.tick(0.01, 5.0, 1.0);
+            if d.meteor_landed == 1 {
+                assert_eq!(d.king_rift_progress(), Some((1, 0, true)));
+            }
+        }
+        assert_eq!(d.player_hp, hp);
+        assert_eq!(d.king_rift_progress(), Some((3, 2, true)));
+        finish(&mut d);
+        assert!(d.king_core);
+        // Adversarial proof-mask fixture: two iframe-credit bits are not an
+        // earned core, independent of how a malformed packet arose.
+        let (_, mut invalid) = begin(FighterClass::Mage);
+        invalid.king_rift_path = 1 | (7 << 1) | (1 << 4);
+        assert!(!invalid.king_rift_earned());
+    }
+    #[test]
+    fn damage_fails_closed_even_after_later_safe_exits_and_clears_on_terminal() {
+        let (_, mut d) = begin(FighterClass::Archer);
+        let hp = d.player_hp;
+        walk(&mut d, 1, true);
+        assert_eq!(d.player_hp, hp - 17);
+        assert_eq!(d.king_rift_progress(), Some((1, 0, false)));
+        walk(&mut d, 7, true);
+        assert_eq!(d.king_rift_path, 0);
+        finish(&mut d);
+        assert!(!d.king_core);
+        assert_eq!(d.target_action_duration(), 0.93);
+        assert_ne!(d.boss_open_percent(), 150);
+        let (_, mut earned) = begin(FighterClass::Samurai);
+        walk(&mut earned, 7, false);
+        finish(&mut earned);
+        earned.tick(1.0, 1.4, 1.0);
+        let before = earned.target_hp;
+        earned.input(Keys {
+            light: true,
+            ..Default::default()
+        });
+        earned.tick(LIGHT_CONTACT + 0.01, 1.4, 1.0);
+        assert!(earned.target_hp < before && earned.king_core);
+        while !earned.won {
+            earned.damage_target(255);
+        }
+        assert!(!earned.king_core);
+        assert_eq!(earned.king_rift_path, 0);
+        earned.restart();
+        assert_eq!(earned.king_rift_path, 0);
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn exact_midrain_restore_no_replay_legacy_fail_closed_and_earned_open_compatibility() {
+        let (base, mut d) = begin(FighterClass::Archer);
+        walk(&mut d, 1, false);
+        let raw = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        assert_eq!(raw["king_rift_path"], 19);
+        let mut restored: Duel = serde_json::from_value(raw.clone()).unwrap();
+        assert!(restored.validates_checkpoint(&base));
+        for state in [0x80u8, 3 | 32, 1 | (7 << 1) | (7 << 4), 2] {
+            let mut bad = raw.clone();
+            bad["king_rift_path"] = serde_json::json!(state);
+            assert!(!serde_json::from_value::<Duel>(bad)
+                .unwrap()
+                .validates_checkpoint(&base));
+        }
+        let mut old = raw.clone();
+        old.as_object_mut().unwrap().remove("king_rift_path");
+        let mut legacy: Duel = serde_json::from_value(old).unwrap();
+        assert!(legacy.validates_checkpoint(&base));
+        walk(&mut d, 7, false);
+        walk(&mut restored, 7, false);
+        walk(&mut legacy, 7, false);
+        finish(&mut d);
+        finish(&mut restored);
+        finish(&mut legacy);
+        assert!(d.king_core);
+        assert!(!legacy.king_core);
+        assert_eq!(
+            serde_json::to_value(d.checkpoint_copy()).unwrap(),
+            serde_json::to_value(restored.checkpoint_copy()).unwrap()
+        );
+        let complete = serde_json::to_value(d.checkpoint_copy()).unwrap();
+        let mut open: Duel = serde_json::from_value(complete.clone()).unwrap();
+        assert!(open.validates_checkpoint(&base));
+        open.tick(0.5, 5.0, 1.0);
+        assert!(open.king_core && open.validates_checkpoint(&base));
+        let mut old_open = complete.clone();
+        old_open.as_object_mut().unwrap().remove("king_rift_path");
+        let mut historical: Duel = serde_json::from_value(old_open).unwrap();
+        assert!(historical.validates_checkpoint(&base));
+        historical.tick(2.5, 5.0, 1.0);
+        assert!(!historical.king_core);
+        let mut invalid = complete;
+        invalid["elite_pattern"] = serde_json::json!(0);
+        assert!(!serde_json::from_value::<Duel>(invalid)
+            .unwrap()
+            .validates_checkpoint(&base));
+        assert!(serde_json::to_value(base)
+            .unwrap()
+            .get("king_rift_path")
+            .is_none());
     }
 }

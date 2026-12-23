@@ -13,11 +13,25 @@ mod duel {
             }
             let (source, contact) = match self.player.pose {
                 Move::Light(_) => ("X", LIGHT_CONTACT),
-                Move::Dash => ("Q", 0.235),
+                Move::Dash => ("Q", self.player.q_contact()),
                 Move::Heavy => ("E", HEAVY_CONTACT),
                 _ => return None,
             };
             (self.player.elapsed + dt >= contact).then_some(source)
+        }
+        // Forecast using the real action constructor on a throwaway clone.
+        // This consumes no resources or timers in the actual simulated duel.
+        pub fn diagnostic_q_contact(&self) -> f32 {
+            let mut probe = self.clone();
+            probe.begin_action(
+                if matches!(probe.class, FighterClass::Mage | FighterClass::Archer) {
+                    Move::Shoot(Shot::Pierce)
+                } else {
+                    Move::Dash
+                },
+                false,
+            );
+            probe.player.q_contact()
         }
         pub fn diagnostic_rot_due(&self, dt: f32) -> bool {
             self.is_king()
@@ -119,6 +133,7 @@ impl Neg for V {
 enum Encounter {
     Bastion,
     King,
+    Queen,
     Hunter,
     Executioner,
     CoffinGuard,
@@ -130,6 +145,8 @@ enum Tier {
     Starter,
     Synergy,
     Forged,
+    Active,
+    ActiveAlt,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tactic {
@@ -149,6 +166,7 @@ struct Build {
     armor: Armor,
     kit: Kit,
     technique: Technique,
+    q_skill: QSkill,
     talents: u16,
     rune: Rune,
     cards: &'static str,
@@ -163,11 +181,32 @@ fn build(c: FighterClass, t: Tier) -> Build {
         Archer => (Weapon::Recurve, Weapon::Longbow, Technique::ArrowChain, 3),
         Mage => (Weapon::RuneStaff, Weapon::Orb, Technique::AshCircle, 12),
     };
-    let synergy = !matches!(t, Tier::Starter);
+    let active = matches!(t, Tier::Active | Tier::ActiveAlt);
+    let synergy = matches!(t, Tier::Synergy | Tier::Forged | Tier::ActiveAlt);
     let forged = matches!(t, Tier::Forged);
+    let (active_tech, q_skill) = if active {
+        match c {
+            Samurai => (Technique::LunarCleave, QSkill::MoonCrescent),
+            Barbarian => (Technique::ForwardFracture, QSkill::GroundSmash),
+            Archer => (Technique::ArrowChain, QSkill::MoonThread),
+            Mage => (Technique::VoidNova, QSkill::StarCharges),
+        }
+    } else {
+        (Technique::None, QSkill::Dash)
+    };
     Build {
         gear: if synergy { Gear::Seal } else { Gear::Standard },
-        weapon: if synergy { alt } else { base },
+        weapon: if active && c == Archer {
+            if synergy {
+                Weapon::ArcanePistol
+            } else {
+                Weapon::Crossbow
+            }
+        } else if synergy {
+            alt
+        } else {
+            base
+        },
         armor: if synergy { Armor::Guard } else { Armor::Ronin },
         kit: if synergy {
             Kit {
@@ -178,7 +217,14 @@ fn build(c: FighterClass, t: Tier) -> Build {
         } else {
             Kit::default()
         },
-        technique: if synergy { tech } else { Technique::None },
+        technique: if active {
+            active_tech
+        } else if synergy {
+            tech
+        } else {
+            Technique::None
+        },
+        q_skill,
         talents: if synergy { mask } else { 0 },
         rune: if synergy { Rune::Ember } else { Rune::None },
         cards: if synergy { "aftershock" } else { "" },
@@ -191,6 +237,7 @@ impl Build {
         Duel::equipped(matches!(e, Encounter::Hunter), self.gear)
             .with_class(c)
             .with_technique(self.technique)
+            .with_q_skill(self.q_skill)
             .with_equipment(self.weapon, self.armor)
             .with_kit(self.kit)
             .with_cards(Cards::from_query(self.cards))
@@ -199,13 +246,19 @@ impl Build {
             .with_forge(self.fw, self.fa)
             .with_elite_guard(matches!(
                 e,
-                Encounter::King | Encounter::CoffinGuard | Encounter::ObsidianKnight
+                Encounter::King
+                    | Encounter::Queen
+                    | Encounter::CoffinGuard
+                    | Encounter::ObsidianKnight
             ))
-            .with_boss(matches!(e, Encounter::King))
+            .with_boss(matches!(e, Encounter::King | Encounter::Queen))
             .with_shield(matches!(e, Encounter::Bastion))
             .with_mage(matches!(e, Encounter::AshEater))
-            .with_chapter2(matches!(e, Encounter::ObsidianKnight), false)
-            .with_mini(!matches!(e, Encounter::King))
+            .with_chapter2(
+                matches!(e, Encounter::ObsidianKnight | Encounter::Queen),
+                matches!(e, Encounter::Queen),
+            )
+            .with_mini(!matches!(e, Encounter::King | Encounter::Queen))
             .with_cycle(0)
             .with_start_hp("")
             .with_ultimate_available(true)
@@ -326,6 +379,24 @@ fn shot_source(s: Shot) -> &'static str {
         Shot::Normal => "X",
         Shot::Pierce => "Q",
         Shot::Volley => "E",
+    }
+}
+fn q_policy_range(d: &Duel, ranged: bool, margin: f32) -> f32 {
+    if ranged {
+        d.shot_range_for(Shot::Pierce) - margin
+    } else if d.q_skill == QSkill::Dash {
+        3.4
+    } else {
+        d.q_reach() - 0.15
+    }
+}
+fn e_policy_range(d: &Duel, archer: bool, mage: bool, margin: f32) -> f32 {
+    if archer {
+        d.shot_range_for(Shot::Volley) - margin
+    } else if mage && d.heavy_targets_area() {
+        6.0
+    } else {
+        d.heavy_radius() - 0.15
     }
 }
 fn ready(action: Action, link: Link) -> bool {
@@ -495,7 +566,9 @@ impl Arena {
             let qready = d.dash_left <= 0.
                 && ready(d.player, Link::Q)
                 && (!mage || d.mana >= d.mana_cost_q());
-            let eready = d.heavy_left <= 0. && ready(d.player, Link::E) && (!mage || d.mana >= 42.);
+            let eready = d.heavy_left <= 0.
+                && ready(d.player, Link::E)
+                && (!mage || d.mana >= d.mana_cost_e());
             // F is scarce and committed only in an opening; no other mode gets F.
             if d.ultimate_available
                 && !d.ultimate_used
@@ -517,24 +590,14 @@ impl Arena {
                     || shield && !archer
                     || d.class == FighterClass::Barbarian && d.rage >= 60
                     || d.class == FighterClass::Archer && d.archer_status().contains("Метка"))
-                && dist
-                    <= if archer {
-                        d.shot_range() - 0.5
-                    } else if mage {
-                        6.0
-                    } else {
-                        d.heavy_radius() - 0.15
-                    }
+                && dist <= e_policy_range(d, archer, mage, 0.5)
             {
                 keys.heavy = true;
                 keys.light = false;
                 if !archer {
                     walk = V(0., 0.);
                 }
-            } else if qready
-                && (dist <= if ranged { d.shot_range() - 0.5 } else { 3.4 })
-                && !(shield && !archer)
-            {
+            } else if qready && dist <= q_policy_range(d, ranged, 0.5) && !(shield && !archer) {
                 keys.dash = true;
                 keys.light = false;
                 if !archer {
@@ -873,21 +936,18 @@ impl Arena {
             let can_q = d.dash_left <= 0.0
                 && ready(d.player, Link::Q)
                 && (!mage || d.mana >= d.mana_cost_q());
-            let can_e =
-                d.heavy_left <= 0.0 && ready(d.player, Link::E) && (!mage || d.mana >= 42.0);
-            let qtime = if archer {
-                0.64 + dist / 22.0
-            } else {
-                0.64 + dist / 13.0
-            };
-            if ranged && can_q && remaining > qtime + 0.03 && dist < d.shot_range() - 0.35 {
+            let can_e = d.heavy_left <= 0.0
+                && ready(d.player, Link::E)
+                && (!mage || d.mana >= d.mana_cost_e());
+            let qtime = d.diagnostic_q_contact() + if archer { dist / 22.0 } else { dist / 13.0 };
+            if ranged && can_q && remaining > qtime + 0.03 && dist < q_policy_range(d, true, 0.35) {
                 keys.dash = true;
                 keys.light = false;
                 walk = V(0., 0.);
             } else if !archer
                 && can_e
                 && remaining > HEAVY_CONTACT + 0.05
-                && dist <= if mage { 6.0 } else { d.heavy_radius() - 0.15 }
+                && dist <= e_policy_range(d, archer, mage, 0.15)
             {
                 keys.heavy = true;
                 keys.light = false;
@@ -906,7 +966,9 @@ impl Arena {
             let qready = d.dash_left <= 0.
                 && ready(d.player, Link::Q)
                 && (!mage || d.mana >= d.mana_cost_q());
-            let eready = d.heavy_left <= 0. && ready(d.player, Link::E) && (!mage || d.mana >= 42.);
+            let eready = d.heavy_left <= 0.
+                && ready(d.player, Link::E)
+                && (!mage || d.mana >= d.mana_cost_e());
             let marked = archer
                 && (d.archer_status().contains("Метка")
                     || d.archer_status().contains("Контратака"));
@@ -931,14 +993,7 @@ impl Arena {
                     || front_guard && !archer
                     || marked
                     || d.class == FighterClass::Barbarian && d.rage >= 60)
-                && dist
-                    <= if archer {
-                        d.shot_range() - 0.45
-                    } else if mage {
-                        6.0
-                    } else {
-                        d.heavy_radius() - 0.15
-                    }
+                && dist <= e_policy_range(d, archer, mage, 0.45)
             {
                 keys.heavy = true;
                 keys.light = false;
@@ -947,8 +1002,8 @@ impl Arena {
                 }
             } else if qready
                 && (!front_guard || archer)
-                && (ranged || !self.pool_on_path(self.p, toward, 2.5))
-                && dist <= if ranged { d.shot_range() - 0.45 } else { 3.4 }
+                && (ranged || d.q_skill != QSkill::Dash || !self.pool_on_path(self.p, toward, 2.5))
+                && dist <= q_policy_range(d, ranged, 0.45)
             {
                 keys.dash = true;
                 keys.light = false;
@@ -1115,8 +1170,49 @@ impl Arena {
             self.direction = heading;
             self.facing = heading;
         }
-        if mage && self.d.player.pose == Move::Heavy && previous != Move::Heavy {
-            self.player_cast_center = self.enemy;
+        // Mirrors current production committed-heading logic: no turning
+        // a running skill; only neutral new directional casts acquire a
+        // nearby target, movement direction wins for the alternate sectors.
+        let just_started = self.d.player.pose != previous || self.d.player.elapsed == 0.0;
+        if !ranged
+            && just_started
+            && matches!(self.d.player.pose, Move::Light(_) | Move::Dash)
+            && delta.len() < 4.65
+            && !enemy_dir.zero()
+        {
+            self.direction = enemy_dir;
+            self.facing = enemy_dir;
+        }
+        if self.d.player.pose == Move::Heavy && previous != Move::Heavy {
+            if mage {
+                self.player_cast_center = if self.d.heavy_targets_area() {
+                    self.enemy
+                } else {
+                    self.p
+                };
+            }
+            if self.d.heavy_arc() > -1.0 {
+                let heading = if !walk.zero() {
+                    walk.unit()
+                } else if delta.len() <= self.d.heavy_radius() && !enemy_dir.zero() {
+                    enemy_dir
+                } else {
+                    self.facing
+                };
+                self.direction = heading;
+                self.facing = heading;
+            }
+        }
+        if self.d.player.pose == Move::Dash && just_started && !self.d.player.q_moves() {
+            let heading = if !walk.zero() {
+                walk.unit()
+            } else if delta.len() <= self.d.q_reach() && !enemy_dir.zero() {
+                enemy_dir
+            } else {
+                self.facing
+            };
+            self.direction = heading;
+            self.facing = heading;
         }
         let a = self.d.player;
         if archer && matches!(a.pose, Move::Shoot(_) | Move::Backstep) && !enemy_dir.zero() {
@@ -1140,7 +1236,7 @@ impl Arena {
             Move::Backstep if a.elapsed < 0.32 => {
                 -self.direction * (2.1 / 0.32 * DT.min(0.32 - a.elapsed))
             }
-            Move::Dash if a.elapsed < 0.24 => self.direction * (10.4 * DT),
+            Move::Dash if a.q_moves() && a.elapsed < 0.24 => self.direction * (10.4 * DT),
             Move::Light(_) if a.elapsed < 0.12 => self.direction * (1.35 * DT),
             Move::Ultimate(FighterClass::Samurai) if a.elapsed < 0.30 => {
                 self.direction * (4.8 * DT.min(0.30 - a.elapsed))
@@ -1174,8 +1270,8 @@ impl Arena {
                 } else {
                     self.d.target.pose = Move::Idle;
                 }
-            } else if dist > if self.d.queen { 1.95 } else { 1.53 } {
-                let approach = if self.d.queen { 1.95 } else { 1.53 };
+            } else if dist > if self.d.queen && ranged { 1.95 } else { 1.53 } {
+                let approach = if self.d.queen && ranged { 1.95 } else { 1.53 };
                 let bonus = if (self.d.mini || self.d.boss) && ranged && dist > 3.2 {
                     if self.d.shield && self.d.elite_phase() == 3 {
                         2.4
@@ -1494,11 +1590,11 @@ impl Arena {
             self.arrows.push(Flight {
                 pos,
                 direction: dir.rotate(angle),
-                remaining: self.d.shot_range(),
+                remaining: self.d.shot_range_for(s),
                 shot: s,
                 group: self.group,
                 linked: action.linked,
-                followup: !mage && s == Shot::Volley && action.volley_waves > 0,
+                followup: action.shot_followup(s),
                 reflected: false,
                 delay: 0.,
             });
@@ -1670,7 +1766,22 @@ fn main() {
     } else {
         &[Tactic::Basic, Tactic::Rotation]
     };
-    let encounters: &[Encounter] = if minis {
+    let variants = scope.as_deref() == Some("variants");
+    let bosses = scope.as_deref() == Some("bosses");
+    let encounters: &[Encounter] = if variants {
+        &[
+            Encounter::Hunter,
+            Encounter::Executioner,
+            Encounter::CoffinGuard,
+            Encounter::ObsidianKnight,
+            Encounter::AshEater,
+            Encounter::Bastion,
+            Encounter::King,
+            Encounter::Queen,
+        ]
+    } else if bosses {
+        &[Encounter::Bastion, Encounter::King, Encounter::Queen]
+    } else if minis {
         &[
             Encounter::Hunter,
             Encounter::Executioner,
@@ -1689,7 +1800,12 @@ fn main() {
         FighterClass::Archer,
         FighterClass::Mage,
     ] {
-        for t in [Tier::Starter, Tier::Synergy, Tier::Forged] {
+        let tiers: &[Tier] = if variants {
+            &[Tier::Active, Tier::ActiveAlt]
+        } else {
+            &[Tier::Starter, Tier::Synergy, Tier::Forged]
+        };
+        for &t in tiers {
             for &e in encounters {
                 for &tactic in tactics {
                     run(c, t, e, tactic, controller, limit, true);

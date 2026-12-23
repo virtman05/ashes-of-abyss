@@ -449,3 +449,42 @@ NG2 fixtures, previous38 byte-identical. Node228 +230 codec pass. Root
 fixed integration compile class HP accessor to use trusted descriptor,
 then warm checks repeated. Browser proof pending; no real NG+ campaign,
 no arbitrary class build/ranking/campaign route.
+
+Native-only next boss relic synergy: actual accepted leading contact
+captures `boss_hit_bonus` once after target-local Oath/forge, before rune,
+critical/armor; apply shared result across actual victims, never blocked,
+missed or follow-up arrows. Test-only CrownSamurai/EclipseSamurai/Archer,
+strict timers/skill and wrong profile reject. Actual Crown Sweeper evade,
+missed X preserves, landed A30 consumes +2 Q/E refund once, B20 no bonus;
+real shield block preserves. Actual Eclipse Q31 then same Q31 before10s
+(no refresh), E hits both29/29 (+14 same capture); miss preserves,
+expiry yields E15/15. Real Archer Q43 → E different victim28/14/14,
+followups base only/timer decays. Genuine earned snapshots resume actual
+contact/full state byte-equal. 212 native/234 codec, prior58 full/wounded/
+NG2 fixtures byte-identical. Normal Duel unchanged. Still no campaign,
+arbitrary gear, boss-like counter, full F armor/reflection/talent fan.
+
+Real exact2ef72fec gated NG2 artifact17627404850 SHA256
+461d2c2ebc8007d7953728f4caae32d4fceea05dd7e6e0da1ceb40c7709ce70b:
+actual V6 cycle2, sentinel0/96, core/rendered HUD max120/136 and HP90/120/136,
+locked class/profile. Real Sweeper Hurt18 at1.8804992 = base14+4, player72.
+Real reload rotates lease and restores exact time/72/120/136 frozen1.2s.
+Continue real X t2.5342989 player72/target111/136, actual abandon reward0,
+checkpoint removed, reload terminal stable and main save bytes unchanged,
+no errors, exit0. Browser closed. Fixed DEV scaling proof, not actual
+NG+ completion or release. Raw log sha
+bf6962df30f139324ff2225dc825bef6c6d962f827d52f9eb68f0a86ab76a25d.
+
+Native-only Mirror Archer wide-wave checkpoint: immutable WavePattern
+from actual release Action, angles delegated to Duel projectile_angles,
+legacy standard omitted field. WideVolley only trusted Archer Mirror with
+Volley; real pre-release charge/fan5, explicit pattern/index/direction
+validation including naturally lost side siblings, no deleted interior
+sibling, forged pattern/shot/index/heading/profile refused. BackstepNormal
+recognized but explicitly refused until real talent provenance. Actual
+precise Sweeper evade arms Mirror; real E fan5 near arena edge naturally
+loses side siblings before impact, partial wave restore identical actual
+later wide followup after charge spent. Three real waves one body27,11,11,
+other remains112, leading spends charge/Echo refund1.5 once, no extra
+sibling contacts. 213 native/236 codec, prior58 V4/V5/V6 fixtures bytes
+unchanged. No public gear, no campaign query, no normal Duel change.

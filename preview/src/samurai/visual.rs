@@ -371,6 +371,7 @@ fn scene_ready(
     scene_spawner: Res<SceneSpawner>,
     mut players: Query<&mut AnimationPlayer>,
     names: Query<&Name>,
+    rig_joints: Query<(), kit_geometry::RigJointFilter>,
     materials_on_mesh: Query<&MeshMaterial3d<StandardMaterial>>,
     local_transforms: Query<&Transform>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -403,8 +404,10 @@ fn scene_ready(
     let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
         if let Some(kit) = &kit_visuals {
-            if let Ok(name) = names.get(entity) {
-                kit.mount(&mut commands, entity, name.as_str());
+            if rig_joints.contains(entity) {
+                if let Ok(name) = names.get(entity) {
+                    kit.mount(&mut commands, entity, name.as_str());
+                }
             }
         }
         if let Some(sculpt) = &sculpt {

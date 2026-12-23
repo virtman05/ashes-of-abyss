@@ -8,6 +8,11 @@ use bevy::{
 
 use super::super::duel::{Kit, SetPiece};
 
+// glTF loader assigns AnimationTarget to actual animated nodes and creates
+// separate named Mesh3d primitive children (both can be named "Head").
+// Only mount equipment onto the animation target, never a render primitive.
+pub(super) type RigJointFilter = (With<bevy::animation::AnimationTarget>, Without<Mesh3d>);
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
     Head,
@@ -320,6 +325,30 @@ fn crown_mesh(piece: SetPiece, hood: bool) -> Mesh {
 mod tests {
     use super::*;
     use bevy::render::mesh::VertexAttributeValues;
+
+    #[test]
+    fn actual_animation_joint_filter_excludes_duplicate_head_mesh_names() {
+        use bevy::animation::{AnimationTarget, AnimationTargetId};
+        let mut world = World::new();
+        let player = world.spawn_empty().id();
+        let target = |name: &str| AnimationTarget {
+            id: AnimationTargetId::from_name(&Name::new(name.to_owned())),
+            player,
+        };
+        let head = world.spawn((Name::new("Head"), target("Head"))).id();
+        world.spawn((Name::new("Head"), Mesh3d(Handle::default())));
+        world.spawn((Name::new("Head"), target("Head"), Mesh3d(Handle::default())));
+        world.spawn(Name::new("Head"));
+        let calf = world.spawn((Name::new("calf_l"), target("calf_l"))).id();
+        let mut query = world.query_filtered::<(Entity, &Name), RigJointFilter>();
+        let eligible = query
+            .iter(&world)
+            .filter_map(|(entity, name)| Slot::socket(name.as_str()).map(|slot| (entity, slot)))
+            .collect::<Vec<_>>();
+        assert_eq!(eligible.len(), 2);
+        assert!(eligible.contains(&(head, Slot::Head)));
+        assert!(eligible.contains(&(calf, Slot::Feet)));
+    }
 
     #[test]
     fn only_audited_joints_match() {

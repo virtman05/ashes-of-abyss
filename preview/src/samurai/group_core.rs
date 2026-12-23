@@ -333,6 +333,57 @@ pub struct ArrowFlight {
     pub heading: Point,
     pub remaining: f32,
 }
+/// Immutable geometry selected by the real production action at release.
+/// Legacy standard 1/3-arrow patterns omit the field. A Mirror E retains
+/// its five-angle pattern even after the leading contact spends its charge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+enum WavePattern {
+    #[default]
+    Standard,
+    WideVolley,
+    BackstepNormal,
+}
+impl WavePattern {
+    fn from_action(action: Action, shot: Shot) -> Self {
+        match (action.arrow_fan, shot) {
+            (5, Shot::Volley) => Self::WideVolley,
+            (3, Shot::Normal) => Self::BackstepNormal,
+            _ => Self::Standard,
+        }
+    }
+    #[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
+    fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+    fn angles(self, shot: Shot) -> &'static [f32] {
+        let mut action = Action::new(Move::Shoot(shot));
+        action.arrow_fan = match self {
+            Self::Standard => 0,
+            Self::WideVolley => 5,
+            Self::BackstepNormal => 3,
+        };
+        action.projectile_angles(shot)
+    }
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn supported(self, shot: Shot, expected: &Duel) -> bool {
+        match self {
+            Self::Standard => true,
+            Self::WideVolley => {
+                expected.class == FighterClass::Archer
+                    && shot == Shot::Volley
+                    && expected.gear == Gear::Mirror
+            }
+            // Talent fans are deliberately not admitted yet: their actual
+            // backstep/link provenance requires a separate trusted profile.
+            Self::BackstepNormal => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(
     any(target_arch = "wasm32", feature = "checkpoint-codec"),
@@ -346,6 +397,11 @@ pub struct ArrowWave {
     pub shot: Shot,
     pub linked: bool,
     pub followup: bool,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "WavePattern::is_standard")
+    )]
+    pattern: WavePattern,
     pub arrows: Vec<ArrowFlight>,
 }
 
@@ -494,6 +550,10 @@ enum CuratedGroupBuild {
     ExecutionFocusBarbarian,
     CrimsonSamurai,
     OathSamurai,
+    CrownSamurai,
+    EclipseSamurai,
+    EclipseArcher,
+    MirrorArcher,
     ArcherElemental(Rune),
 }
 
@@ -507,6 +567,27 @@ impl CuratedGroupBuild {
                 Gear::Execution,
                 Cards::from_query("focus,echo,aftershock"),
                 "2",
+                Rune::None,
+            ),
+            Self::CrownSamurai | Self::EclipseSamurai => (
+                FighterClass::Samurai,
+                Gear::Fang,
+                Cards::default(),
+                "0",
+                Rune::None,
+            ),
+            Self::MirrorArcher => (
+                FighterClass::Archer,
+                Gear::Mirror,
+                Cards::from_query("echo"),
+                "2",
+                Rune::None,
+            ),
+            Self::EclipseArcher => (
+                FighterClass::Archer,
+                Gear::Standard,
+                Cards::default(),
+                "0",
                 Rune::None,
             ),
             Self::OathSamurai => (
@@ -551,7 +632,11 @@ impl CuratedGroupBuild {
                 armor: Armor::Ronin,
                 kit: Kit::default(),
                 cards,
-                boss_relic: BossRelic::None,
+                boss_relic: match self {
+                    Self::CrownSamurai => BossRelic::Crown,
+                    Self::EclipseSamurai | Self::EclipseArcher => BossRelic::Eclipse,
+                    _ => BossRelic::None,
+                },
                 rune,
                 talents: Talents::default(),
                 forge_weapon: forge.into(),
@@ -967,8 +1052,9 @@ impl GroupTraining {
         }
 
         // Standard enemies have no armor. Oath is resolved per actual
-        // confirmed melee victim. Boss relic and counter damage require their own target
-        // transaction before any nonstandard campaign loadout can be allowed.
+        // confirmed melee victim. Boss relic bonus is shared per confirmed cast;
+        // actual boss-like attacker and counter damage still require their own
+        // transaction before such a nonstandard campaign loadout is allowed.
         // A single call consumes the real ContactDone bit. X and Q choose one
         // qualified opponent; E checks all actual positions independently.
         // Never iterate whole player input/timers/on-contact state per target.
@@ -1037,6 +1123,10 @@ impl GroupTraining {
             }
             let mut melee_hits = [0u16; 2];
             if accepted.iter().any(|&hit| hit) {
+                // Consume shared Crown/Eclipse at most once, then apply its
+                // single result to every confirmed victim, after their local
+                // pure forge/Oath base and before rune/critical/armor.
+                let relic_bonus = self.player.boss_hit_bonus(contact.cue);
                 let critical = self.player.take_critical_multiplier(contact.cue);
                 for (i, &hit) in accepted.iter().enumerate() {
                     if hit {
@@ -1049,10 +1139,13 @@ impl GroupTraining {
                         };
                         // Forge is a pure leading damage modifier; each eligible victim
                         // gets its own base, but critical and all resources are shared.
-                        forged.damage = self.player.oath_contact_damage(
-                            self.player.forged_leading_damage(base),
-                            self.enemies[i].oath_open(),
-                        );
+                        forged.damage = self
+                            .player
+                            .oath_contact_damage(
+                                self.player.forged_leading_damage(base),
+                                self.enemies[i].oath_open(),
+                            )
+                            .saturating_add(relic_bonus);
                         let mut resolved = self.with_enemy_rune(i, forged);
                         resolved.damage = Duel::scale_critical_damage(resolved.damage, critical);
                         resolved.damage = self.player.armored_contact_damage_for(
@@ -1240,6 +1333,7 @@ impl GroupTraining {
         }
         self.next_wave += 1;
         let id = self.next_wave;
+        let pattern = WavePattern::from_action(action, shot);
         self.flights.push(ArrowWave {
             id,
             origin: nock,
@@ -1248,8 +1342,9 @@ impl GroupTraining {
             shot,
             linked: action.linked,
             followup: shot == Shot::Volley && action.volley_waves > 1,
-            arrows: action
-                .projectile_angles(shot)
+            pattern,
+            arrows: pattern
+                .angles(shot)
                 .iter()
                 .enumerate()
                 .map(|(index, &angle)| ArrowFlight {
@@ -1302,7 +1397,10 @@ impl GroupTraining {
                     continue;
                 }
                 if !wave.followup {
-                    contact.damage = self.player.forged_leading_damage(contact.damage);
+                    contact.damage = self
+                        .player
+                        .forged_leading_damage(contact.damage)
+                        .saturating_add(self.player.boss_hit_bonus(contact.cue));
                     contact = self.with_enemy_rune(i, contact);
                     contact.damage =
                         contact
@@ -1764,7 +1862,9 @@ impl GroupTraining {
                     && !self.lost()
                     && self.player.class == FighterClass::Mage
                     && self.player.player.pose == Move::Heavy)
-            || !self.validates_flights()
+            || !self.validates_flights(expected)
+            || !self.validates_action_pattern(expected)
+            || !self.validates_boss_relic_state(expected.boss_relic)
             || !self.player.validates_checkpoint(expected)
         {
             return false;
@@ -1833,6 +1933,19 @@ impl GroupTraining {
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_boss_relic_state(&self, relic: BossRelic) -> bool {
+        let left = self.player.boss_relic_left;
+        let skill = self.player.boss_last_skill;
+        match relic {
+            BossRelic::None => left == 0. && skill == 0,
+            BossRelic::Crown => (0.0..=5.0).contains(&left) && skill == 0,
+            BossRelic::Eclipse => {
+                (0.0..=10.0).contains(&left) && skill <= 2 && (left == 0. || skill != 0)
+            }
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
     fn validates_ultimate_state(&self) -> bool {
         let landed = self.player.ultimate_landed;
         if self.player.ultimate_requested
@@ -1864,12 +1977,32 @@ impl GroupTraining {
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
-    fn validates_flights(&self) -> bool {
+    fn validates_action_pattern(&self, expected: &Duel) -> bool {
+        let a = self.player.player;
+        if a.arrow_fan == 0 {
+            return !(expected.gear == Gear::Mirror
+                && expected.class == FighterClass::Archer
+                && a.pose == Move::Shoot(Shot::Volley)
+                && a.volley_waves == 0
+                && self.player.relic_ready);
+        }
+        match a.pose {
+            Move::Shoot(shot) if a.arrow_fan == 5 && shot == Shot::Volley => {
+                a.archery
+                    && WavePattern::WideVolley.supported(shot, expected)
+                    && (a.volley_waves > 0 || self.player.relic_ready)
+            }
+            _ => false,
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_flights(&self, expected: &Duel) -> bool {
         if !matches!(self.player.class, FighterClass::Archer | FighterClass::Mage) {
             return self.flights.is_empty() && self.next_wave == 0;
         }
-        // Standard training only: no talent/gear fans, 1 or 3 siblings.
-        // Bound both allocation and IDs before a future caller accepts a save.
+        // Validate the immutable release geometry against trusted loadout,
+        // never infer the pattern from the number of surviving siblings.
         if self.flights.len() > MAX_FLIGHTS || self.next_wave > 2_000_000 {
             return false;
         }
@@ -1883,15 +2016,12 @@ impl GroupTraining {
                 || !unit_valid(w.direction)
                 || self.player.class == FighterClass::Mage && w.shot == Shot::Volley
                 || w.followup && w.shot != Shot::Volley
+                || !w.pattern.supported(w.shot, expected)
             {
                 return false;
             }
             previous = w.id;
-            let angles: &[f32] = if w.shot == Shot::Volley {
-                &[-0.28, 0., 0.28]
-            } else {
-                &[0.]
-            };
+            let angles = w.pattern.angles(w.shot);
             if w.arrows.is_empty() || w.arrows.len() > angles.len() {
                 return false;
             }
@@ -1916,6 +2046,28 @@ impl GroupTraining {
                     return false;
                 }
                 last_index = Some(a.index);
+            }
+            // A whole wave is consumed on first hit; a surviving wave can
+            // only lose a sibling at the arena boundary. Reject deleted
+            // in-arena WideVolley siblings. Allow existing float geometry
+            // tolerance near the boundary (incremental travel arithmetic).
+            if w.pattern == WavePattern::WideVolley {
+                for (i, &angle) in angles.iter().enumerate() {
+                    if w.arrows.iter().any(|a| usize::from(a.index) == i) {
+                        continue;
+                    }
+                    let p = add(
+                        w.origin,
+                        mul(rotate_heading(w.direction, angle), range - remaining),
+                    );
+                    const EPS: f32 = 0.003;
+                    if p[0].abs() < ARENA_HALF_WIDTH + ARENA_EDGE_PAD - EPS
+                        && p[1] > ARENA_Z_MIN - ARENA_EDGE_PAD + EPS
+                        && p[1] < ARENA_Z_MAX + ARENA_EDGE_PAD - EPS
+                    {
+                        return false;
+                    }
+                }
             }
         }
         true
@@ -2940,6 +3092,505 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&g).unwrap(),
             serde_json::to_string(&restored).unwrap()
+        );
+    }
+
+    fn relic_evade_fixture(armored: bool) -> GroupTraining {
+        let build = CuratedGroupBuild::CrownSamurai;
+        let mut g = if armored {
+            armored_melee_fixture(build)
+        } else {
+            curated_melee_fixture(build)
+        };
+        g.active = Some(1);
+        g.next_attacker = 0;
+        g.grace = 0.;
+        g.enemies[1].enter(EnemyPose::Windup);
+        g.enemies[1].heading = [0., -1.];
+        g.enemies[1].elapsed = g.enemies[1].kind.warning() - 0.20;
+        let mut incoming = None;
+        for i in 0..6 {
+            let f = g.step(
+                DT,
+                Keys {
+                    dodge: i == 0,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            if let Some(c) = f.incoming {
+                incoming = Some(c.cue);
+                break;
+            }
+        }
+        assert_eq!(incoming, Some(Cue::DodgeAvoided));
+        assert_eq!(g.player.boss_relic_left, 5.);
+        assert_eq!(g.player.player_hp, 71);
+        g
+    }
+
+    // Keep deterministic fixture geometry while the actual action/cooldown
+    // clock advances. No state/cast/mark/cooldown injection during the wait.
+    fn relic_wait(g: &mut GroupTraining, ready: impl Fn(&GroupTraining) -> bool, far: bool) {
+        for _ in 0..260 {
+            if ready(g) {
+                return;
+            }
+            g.enemies[0].position = if far { [0., -5.5] } else { [0., -1.22] };
+            g.enemies[1].position = if far { [0., 5.5] } else { [0., 1.35] };
+            if g.active.is_none() {
+                g.grace = HANDOFF_GRACE;
+            }
+            idle(g, 1);
+        }
+        panic!("real relic timer/action did not reach expected state");
+    }
+
+    #[test]
+    fn crown_real_group_evade_arms_once_missed_and_blocked_x_do_not_consume() {
+        let build = CuratedGroupBuild::CrownSamurai;
+        let mut g = relic_evade_fixture(false);
+        relic_wait(&mut g, |v| v.player.player.free(), false);
+        g.enemies[0].position = [0., -5.5];
+        g.enemies[1].position = [0., 5.5];
+        let miss = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(miss.hits, [0, 0]);
+        assert!(g.player.boss_relic_left > 0.);
+        relic_wait(&mut g, |v| v.player.player.free(), true);
+        g.enemies[0].position = [0., -1.22];
+        g.enemies[1].position = [0., 1.35];
+        g.player.dash_left = 6.;
+        g.player.heavy_left = 7.;
+        let time = g.player.combat_time;
+        let x = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(x.hits, [30, 0]);
+        assert_eq!(g.player.boss_relic_left, 0.);
+        let elapsed = g.player.combat_time - time;
+        assert!((6. - g.player.dash_left - elapsed - 2.).abs() < 0.001);
+        assert!((7. - g.player.heavy_left - elapsed - 2.).abs() < 0.001);
+        relic_wait(&mut g, |v| v.player.player.free(), false);
+        let x = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            [0., 1.],
+        );
+        assert_eq!(x.hits, [0, 20]);
+        assert_eq!(g.player.boss_relic_left, 0.);
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+        let mut blocked = relic_evade_fixture(true);
+        relic_wait(&mut blocked, |v| v.player.player.free(), false);
+        let x = attack(
+            &mut blocked,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(x.shield_blocks, [1, 0]);
+        assert_eq!(x.hits, [0, 0]);
+        assert!(blocked.player.boss_relic_left > 0.);
+        assert!(blocked.validates_armored_snapshot(build, Some(71)));
+    }
+
+    fn eclipse_q_fixture() -> GroupTraining {
+        let mut g = curated_melee_fixture(CuratedGroupBuild::EclipseSamurai);
+        assert_eq!(
+            attack(
+                &mut g,
+                Keys {
+                    dash: true,
+                    ..Default::default()
+                },
+                FORWARD
+            )
+            .hits,
+            [31, 0]
+        );
+        assert_eq!(g.player.boss_last_skill, 1);
+        assert_eq!(g.player.boss_relic_left, 10.);
+        g
+    }
+
+    #[test]
+    fn eclipse_real_q_e_two_targets_share_bonus_and_same_skill_never_refreshes() {
+        let build = CuratedGroupBuild::EclipseSamurai;
+        let mut g = eclipse_q_fixture();
+        relic_wait(
+            &mut g,
+            |v| v.player.player.free() && v.player.dash_left <= 0.,
+            true,
+        );
+        let left = g.player.boss_relic_left;
+        assert!(left > 0.);
+        g.enemies[0].position = [0., -1.22];
+        g.enemies[1].position = [0., 1.35];
+        assert_eq!(
+            attack(
+                &mut g,
+                Keys {
+                    dash: true,
+                    ..Default::default()
+                },
+                FORWARD
+            )
+            .hits,
+            [31, 0]
+        );
+        assert!(g.player.boss_relic_left < left);
+        assert_eq!(g.player.boss_last_skill, 1);
+        relic_wait(&mut g, |v| v.player.player.free(), false);
+        assert_eq!(
+            attack(
+                &mut g,
+                Keys {
+                    heavy: true,
+                    ..Default::default()
+                },
+                FORWARD
+            )
+            .hits,
+            [29, 29]
+        );
+        assert_eq!(g.player.boss_last_skill, 2);
+        assert_eq!(g.player.boss_relic_left, 10.);
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+        let next = g.step(DT, Keys::default(), P, FORWARD);
+        assert_eq!(next.hits, [0, 0]);
+        assert!(g.player.boss_relic_left < 10.);
+        let mut g = eclipse_q_fixture();
+        relic_wait(&mut g, |v| v.player.player.free(), true);
+        let miss = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(miss.hits, [0, 0]);
+        assert_eq!(g.player.boss_last_skill, 1);
+        assert!(g.player.boss_relic_left < 10.);
+        relic_wait(
+            &mut g,
+            |v| {
+                v.player.player.free()
+                    && v.player.heavy_left <= 0.
+                    && v.player.boss_relic_left == 0.
+            },
+            true,
+        );
+        g.enemies[0].position = [0., -1.22];
+        g.enemies[1].position = [0., 1.35];
+        assert_eq!(
+            attack(
+                &mut g,
+                Keys {
+                    heavy: true,
+                    ..Default::default()
+                },
+                FORWARD
+            )
+            .hits,
+            [15, 15]
+        );
+        assert_eq!(g.player.boss_last_skill, 2);
+        assert_eq!(g.player.boss_relic_left, 10.);
+    }
+
+    #[test]
+    fn eclipse_actual_archer_leading_volley_then_followups_have_no_extra_bonus() {
+        let build = CuratedGroupBuild::EclipseArcher;
+        let mut g = GroupTraining::curated(build, Some(71)).unwrap();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -5.0];
+        g.enemies[1].position = [4., -6.0];
+        g.grace = HANDOFF_GRACE;
+        let mut q = Vec::new();
+        for i in 0..30 {
+            q.extend(
+                ranged_frame(
+                    &mut g,
+                    Keys {
+                        dash: i == 0,
+                        ..Default::default()
+                    },
+                    Some(P),
+                )
+                .impacts,
+            );
+        }
+        assert_eq!(q.len(), 1);
+        assert_eq!((q[0].1, q[0].2), (0, 43));
+        assert_eq!(g.player.boss_last_skill, 1);
+        assert!(g.player.boss_relic_left > 0.);
+        relic_wait(&mut g, |v| v.player.player.free(), true);
+        g.enemies[0].position = [4., -6.];
+        g.enemies[1].position = [0., -5.];
+        g.grace = HANDOFF_GRACE;
+        let mut hits = Vec::new();
+        for i in 0..45 {
+            let before = g.player.boss_relic_left;
+            let f = ranged_frame(
+                &mut g,
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            if !f.impacts.is_empty() {
+                if hits.is_empty() {
+                    assert_eq!(g.player.boss_relic_left, 10.);
+                } else {
+                    assert!(g.player.boss_relic_left < before);
+                }
+                hits.extend(f.impacts);
+            }
+        }
+        assert_eq!(
+            hits.iter().map(|(_, i, d)| (*i, *d)).collect::<Vec<_>>(),
+            vec![(1, 28), (1, 14), (1, 14)]
+        );
+        assert_eq!(g.player.boss_last_skill, 2);
+        assert!(g.player.boss_relic_left < 10.);
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn boss_relic_actual_earned_windows_roundtrip_trusted_only() {
+        for (build, g) in [
+            (CuratedGroupBuild::CrownSamurai, relic_evade_fixture(false)),
+            (CuratedGroupBuild::EclipseSamurai, eclipse_q_fixture()),
+        ] {
+            let raw = serde_json::to_string(&g).unwrap();
+            let mut restored: GroupTraining = serde_json::from_str(&raw).unwrap();
+            assert!(restored.validates_curated_snapshot(build, Some(71)));
+            let wrong = if matches!(build, CuratedGroupBuild::CrownSamurai) {
+                CuratedGroupBuild::EclipseSamurai
+            } else {
+                CuratedGroupBuild::CrownSamurai
+            };
+            assert!(!restored.validates_curated_snapshot(wrong, Some(71)));
+            let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+            bad.player.boss_relic_left = 11.;
+            assert!(!bad.validates_curated_snapshot(build, Some(71)));
+            let mut real = g;
+            for v in [&mut real, &mut restored] {
+                relic_wait(v, |v| v.player.player.free(), false);
+            }
+            let keys = if matches!(build, CuratedGroupBuild::CrownSamurai) {
+                Keys {
+                    light: true,
+                    ..Default::default()
+                }
+            } else {
+                Keys {
+                    heavy: true,
+                    ..Default::default()
+                }
+            };
+            let a = attack(&mut real, keys, FORWARD);
+            let b = attack(&mut restored, keys, FORWARD);
+            assert_eq!(a.hits, b.hits);
+            assert!(a.hits.iter().any(|&v| v > 0));
+            assert_eq!(
+                serde_json::to_string(&real).unwrap(),
+                serde_json::to_string(&restored).unwrap()
+            );
+            assert!(restored.validates_curated_snapshot(build, Some(71)));
+        }
+    }
+
+    // Actual charged Mirror E, with a muzzle near the arena boundary. Side
+    // siblings leave the padded arena before the central ray can reach a foe;
+    // this is a genuine partially surviving wave, not a fabricated snapshot.
+    fn mirror_partial_wave() -> GroupTraining {
+        let build = CuratedGroupBuild::MirrorArcher;
+        let mut g = GroupTraining::curated(build, Some(71)).unwrap();
+        g.player.player_location = P;
+        g.enemies[0].position = [0., -1.22];
+        g.enemies[1].position = [0., 1.35];
+        g.active = Some(1);
+        g.next_attacker = 0;
+        g.grace = 0.;
+        g.enemies[1].heading = [0., -1.];
+        g.enemies[1].enter(EnemyPose::Windup);
+        g.enemies[1].elapsed = g.enemies[1].kind.warning() - 0.20;
+        let mut incoming = None;
+        for i in 0..6 {
+            let f = g.step(
+                DT,
+                Keys {
+                    dodge: i == 0,
+                    ..Default::default()
+                },
+                P,
+                FORWARD,
+            );
+            if let Some(c) = f.incoming {
+                incoming = Some(c.cue);
+                break;
+            }
+        }
+        assert_eq!(incoming, Some(Cue::DodgeAvoided));
+        assert!(g.player.relic_ready);
+        let p = [ARENA_HALF_WIDTH - 0.15, 3.8];
+        let place = |g: &mut GroupTraining| {
+            g.enemies[0].position = [p[0], -2.0];
+            g.enemies[1].position = [2.5, -4.0];
+        };
+        for _ in 0..20 {
+            if g.player.player.free() {
+                break;
+            }
+            place(&mut g);
+            g.step(DT, Keys::default(), p, FORWARD);
+        }
+        g.player.player_location = p;
+        place(&mut g);
+        g.player.dash_left = 6.;
+        let mut released = false;
+        for i in 0..45 {
+            place(&mut g);
+            g.begin_input(
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                FORWARD,
+            );
+            let f = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            if f.release.is_some() {
+                assert_eq!(f.release, Some((1, Shot::Volley)));
+                assert_eq!(g.flights[0].pattern, WavePattern::WideVolley);
+                assert_eq!(g.flights[0].arrows.len(), 5);
+                released = true;
+            }
+            assert!(f.impacts.is_empty());
+            if let Some(w) = g.flights.first() {
+                if w.arrows.len() < 5 {
+                    assert!(released && w.arrows.len() > 0);
+                    assert!(g.player.relic_ready);
+                    assert!(g.validates_curated_snapshot(build, Some(71)));
+                    return g;
+                }
+            }
+        }
+        panic!("never obtained actual partial five-arrow wave");
+    }
+
+    #[test]
+    fn mirror_actual_partial_wide_wave_preserves_angle_indices_and_spends_one_leading_proc() {
+        let build = CuratedGroupBuild::MirrorArcher;
+        let mut g = mirror_partial_wave();
+        let w = &g.flights[0];
+        assert_eq!(w.pattern, WavePattern::WideVolley);
+        assert!(w.arrows.len() < 5);
+        let p = g.player.player_location;
+        let time = g.player.combat_time;
+        let left = g.player.dash_left;
+        let mut hits = Vec::new();
+        for _ in 0..45 {
+            let f = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            hits.extend(f.impacts);
+            if hits.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(
+            hits.iter().map(|(_, i, d)| (*i, *d)).collect::<Vec<_>>(),
+            vec![(0, 27), (0, 11), (0, 11)]
+        );
+        assert!(!g.player.relic_ready);
+        assert!((left - g.player.dash_left - (g.player.combat_time - time) - 1.5).abs() < 0.001);
+        assert_eq!(g.enemies[0].hp, 96 - 49);
+        assert_eq!(g.enemies[1].hp, 112);
+        assert!(g.validates_curated_snapshot(build, Some(71)));
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn mirror_wide_partial_and_spent_charge_followup_checkpoint_restore_exactly() {
+        let build = CuratedGroupBuild::MirrorArcher;
+        let mut g = mirror_partial_wave();
+        let raw = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&raw).unwrap();
+        assert!(restored.validates_curated_snapshot(build, Some(71)));
+        assert!(!restored.validates_curated_snapshot(CuratedGroupBuild::EclipseArcher, Some(71)));
+        for pattern in [WavePattern::Standard, WavePattern::BackstepNormal] {
+            let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+            bad.flights[0].pattern = pattern;
+            assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        }
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        let count = bad.flights[0].arrows.len();
+        bad.flights[0].arrows.retain(|a| a.index != 2);
+        assert_eq!(bad.flights[0].arrows.len(), count - 1);
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].arrows[0].index = 5;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].arrows[0].heading = [1., 0.];
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let mut bad: GroupTraining = serde_json::from_str(&raw).unwrap();
+        bad.flights[0].shot = Shot::Normal;
+        assert!(!bad.validates_curated_snapshot(build, Some(71)));
+        let p = g.player.player_location;
+        let mut spent_followup = false;
+        let mut hits = Vec::new();
+        for _ in 0..45 {
+            let a = g.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            let b = restored.resolve_after_move_with_socket(DT, p, Some((p, 1.2)));
+            assert_eq!(a.impacts, b.impacts);
+            assert_eq!(
+                serde_json::to_string(&g).unwrap(),
+                serde_json::to_string(&restored).unwrap()
+            );
+            assert!(restored.validates_curated_snapshot(build, Some(71)));
+            hits.extend(b.impacts);
+            if !spent_followup
+                && !restored.player.relic_ready
+                && restored
+                    .flights
+                    .iter()
+                    .any(|w| w.followup && w.pattern == WavePattern::WideVolley)
+            {
+                // The original charge is already spent; later wide waves
+                // must still restore their immutable release geometry.
+                let again = serde_json::to_string(&restored).unwrap();
+                restored = serde_json::from_str(&again).unwrap();
+                assert!(restored.validates_curated_snapshot(build, Some(71)));
+                spent_followup = true;
+            }
+            if hits.len() == 3 {
+                break;
+            }
+        }
+        assert!(spent_followup);
+        assert_eq!(
+            hits.iter().map(|(_, _, d)| *d).collect::<Vec<_>>(),
+            vec![27, 11, 11]
         );
     }
 
@@ -4497,6 +5148,7 @@ mod tests {
             shot: Shot::Volley,
             linked: false,
             followup: false,
+            pattern: WavePattern::Standard,
             arrows: vec![a, a, a],
         });
         let mut e = FrameEvents::default();

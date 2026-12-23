@@ -217,15 +217,39 @@ try{const saved=JSON.parse(localStorage.getItem(FX_PREF)||'null');
  if(saved&&typeof saved.shake==='boolean'&&typeof saved.flashes==='boolean')fx=saved;}catch{}
 export function duel_shake_enabled(){return fx.shake;}
 export function duel_flashes_enabled(){return fx.flashes;}
+const FRAME_PREF='ashes-duel-frame-readout-v1';
+const frameQuery=new URLSearchParams(location.search);
+const frameSupported=!(self===top&&frameQuery.has('group-training')&&!frameQuery.has('run')&&!frameQuery.has('visit')&&!frameQuery.has('lease')&&(!frameQuery.has('class')||frameQuery.get('class')==='samurai'));
+let frameEnabled=false,frameReadout,frameElapsed=0,frameCount=0;
+try{frameEnabled=frameSupported&&localStorage.getItem(FRAME_PREF)==='on'}catch{}
+function resetFrameReadout(){
+ frameElapsed=0;frameCount=0;
+ if(frameReadout){frameReadout.hidden=!frameEnabled;frameReadout.textContent='Измерение…';}
+}
+export function duel_frame_timing(seconds){
+ // Actual uncapped elapsed time between Bevy updates, not simulation dt or browser RAF.
+ if(!frameEnabled||!frameReadout||document.hidden||!Number.isFinite(seconds)||seconds<=0)return;
+ frameElapsed+=seconds;frameCount++;
+ if(frameElapsed<1)return;
+ const fps=frameCount/frameElapsed,ms=frameElapsed*1000/frameCount;
+ frameReadout.textContent=`${fps<10?fps.toFixed(1):Math.round(fps)} FPS · ${ms<1000?Math.round(ms)+'мс':(ms/1000).toFixed(1)+'с'}`;
+ frameElapsed=0;frameCount=0;
+}
+document.addEventListener('visibilitychange',resetFrameReadout);
 function installEffects(panel){
  const box=document.createElement('details');box.id='ashes-effects';box.style.cssText='position:absolute;pointer-events:auto;z-index:15;color:#f5e4ce;font:600 11px system-ui';
- const summary=document.createElement('summary');summary.textContent='Эффекты';summary.style.cssText='list-style:none;padding:7px 9px;border:1px solid #9c794b;border-radius:4px;background:#211916ed;cursor:pointer;min-height:44px;box-sizing:border-box;display:flex;align-items:center;justify-content:center';box.append(summary);
+ const summary=document.createElement('summary');summary.textContent='Эффекты';summary.setAttribute('aria-label','Эффекты');summary.style.cssText='list-style:none;padding:7px 9px;border:1px solid #9c794b;border-radius:4px;background:#211916ed;cursor:pointer;min-height:44px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex-direction:column;height:44px';box.append(summary);
+ frameReadout=document.createElement('span');frameReadout.style.cssText='font-size:9px;white-space:nowrap;line-height:1.2;color:#dbcbab;max-width:100%;overflow:hidden;text-overflow:ellipsis';frameReadout.title='Частота обновления игры и средний интервал кадра; не измерение частоты дисплея';summary.append(frameReadout);resetFrameReadout();
  const content=document.createElement('div');content.style.cssText='padding:8px;background:#1a1715f2;border:1px solid #9c794b;border-radius:5px;margin-top:3px;box-shadow:0 3px 14px #0008';
  for(const [key,name] of [['shake','Тряска камеры'],['flashes','Вспышки попаданий']]){
   const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer';
   const input=document.createElement('input');input.type='checkbox';input.style.cssText='width:18px;height:18px;flex:none;accent-color:#e4b96e';input.checked=fx[key];input.addEventListener('change',()=>{fx[key]=input.checked;try{localStorage.setItem(FX_PREF,JSON.stringify(fx))}catch{}});
   label.append(input,document.createTextNode(name));content.append(label);
  }
+ const fpsLabel=document.createElement('label');fpsLabel.style.cssText='display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer';
+ const fpsInput=document.createElement('input');fpsInput.type='checkbox';fpsInput.style.cssText='width:18px;height:18px;flex:none;accent-color:#e4b96e';fpsInput.checked=frameEnabled;fpsInput.disabled=!frameSupported;
+ fpsInput.addEventListener('change',()=>{frameEnabled=fpsInput.checked;resetFrameReadout();try{localStorage.setItem(FRAME_PREF,frameEnabled?'on':'off')}catch{}});
+ fpsLabel.append(fpsInput,document.createTextNode(frameSupported?'FPS / время кадра':'FPS недоступен в групповой тренировке'));content.append(fpsLabel);
  box.append(content);
  // Keep menu interactions out of combat input handlers; warnings remain visible.
  for(const type of ['pointerdown','pointerup','click','keydown'])box.addEventListener(type,e=>e.stopPropagation());
@@ -755,6 +779,7 @@ extern "C" {
     );
     pub fn duel_shake_enabled() -> bool;
     pub fn duel_flashes_enabled() -> bool;
+    pub fn duel_frame_timing(seconds: f32);
     pub fn duel_telemetry_enabled() -> bool;
     #[allow(clippy::too_many_arguments)]
     pub fn duel_telemetry(
@@ -844,6 +869,8 @@ pub fn duel_shake_enabled() -> bool {
 pub fn duel_flashes_enabled() -> bool {
     true
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub fn duel_frame_timing(_: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn duel_telemetry_enabled() -> bool {
     false

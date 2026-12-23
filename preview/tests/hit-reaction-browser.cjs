@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {chromium}=require('playwright');
 const url=process.env.HIT_URL||'http://127.0.0.1:8000/preview/';
-const chosen=(process.env.HIT_CLASSES||'samurai,barbarian,archer,mage').split(',');
+const chosen=(process.env.HIT_CLASSES??'samurai,barbarian,archer,mage').split(',').filter(Boolean);
 const out=process.env.HIT_SCREENSHOTS;
 const last=p=>p.evaluate(()=>window.hitSamples.at(-1));
 async function wait(p,fn,ms=120000){const end=Date.now()+ms;while(Date.now()<end){const s=await last(p);if(s&&fn(s))return s;await p.waitForTimeout(70);}throw Error('timed out '+JSON.stringify(await last(p)));}
@@ -32,6 +32,22 @@ async function wait(p,fn,ms=120000){const end=Date.now()+ms;while(Date.now()<end
    const recovered=await wait(p,s=>s.t>first.t&&['Idle','Walk','Run'].includes(s.playerPose));
    assert(recovered.playerHp>0,'should recover from real hit');
    console.log(name,JSON.stringify({damage:approach.playerHp-first.playerHp,t:first.t,pose:first.playerPose,recovery:recovered.t,clip:expected||logs.find(m=>/Playing authored clip (HitReaction|Hit|HeavyRecoil) \(player\)/.test(m))}));
+  }
+  if(process.env.HIT_ENEMY==='1'){
+   // An ordinary guard approached from projectile range is not committed to
+   // an attack yet. Verify a genuine interruptible enemy, rather than expecting
+   // a boss or a committed windup to be stunned on every damage point.
+   logs.length=0;await p.goto(new URL('arena/index.html?quality=low&samurai&class=archer',url).href);
+   await p.locator('canvas').focus();
+   await p.keyboard.down('KeyD');
+   try{await wait(p,s=>s.t>0);}finally{await p.keyboard.up('KeyD');}
+   const ready=await wait(p,s=>['Idle','Walk','Run'].includes(s.playerPose));
+   await p.keyboard.down('KeyX');
+   let damaged;
+   try{damaged=await wait(p,s=>s.t>=ready.t&&s.enemyHp<ready.enemyHp&&s.enemyPose==='Hit');}finally{await p.keyboard.up('KeyX');}
+   await wait(p,s=>s.t>damaged.t&&logs.some(m=>/Playing authored clip (HitReaction|Hit|HeavyRecoil) \(enemy\)/.test(m)));
+   if(out)await p.screenshot({path:out+'/enemy-hit.png'});
+   console.log('enemy actual damage',ready.enemyHp-damaged.enemyHp,'pose',damaged.enemyPose,logs.filter(m=>m.includes('(enemy)')));
   }
   assert.deepEqual(errors,[]);
   console.log('PASS actual received damage, hit animation and recovery for '+chosen.join(','));

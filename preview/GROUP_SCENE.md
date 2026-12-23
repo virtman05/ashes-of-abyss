@@ -96,3 +96,20 @@ while multiple software browser runs were active; no binary or runtime
 success claimed. Candidate workflow includes an explicitly requested
 `[group-test]` job for a separate, non-LTO development artifact. The
 normal candidate job remains feature-off; neither job deploys Pages.
+
+Exact gated CI 64d3b32, run 51227981777, separate artifact 17620000111,
+SHA-256 a59ee0d4120cc5c15d33ec07640147573930bbcbb961e0d4de4903520489e2d1:
+real Chromium showed all three actual rigs (HP 100/96/112), X hit only
+Guard for 16, Q hit only Guard for 31 and one shared cooldown, E hit both
+independently for 15 each. Both enemies caused genuine damage to the
+same player (18/14). No injected HP or state. This is separate training,
+not an exposed campaign encounter, and no Pages deployment.
+The complete normal smoke exited PASS, including restart and unchanged
+campaign storage. Full two-enemy ordinary victory is an additional
+optional runtime test, not yet claimed. 
+Optional actual win replay on the same exact gated artifact also passed:
+first Sweeper died at game t=9.8318 with Guard 50 HP and player 100 HP,
+without victory; both enemies reached zero at t=13.3192, player 100,
+status "Победа над обоими · без наград · R заново", both Down, no save
+mutation or HTTP errors. Ordinary two low-HP opponents and an automated
+real-input controller; not campaign balance.

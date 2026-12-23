@@ -1346,11 +1346,12 @@ pub(super) fn update_view(
             Cue::LungeWarning if duel.shield => {
                 "Щитоносец готовит рывок · вбок или точный C".to_owned()
             }
-            Cue::LungeMiss if duel.shield => {
+            Cue::LungeMiss if duel.shield && duel.bastion_anchor.is_some() => {
                 "Щитоносец промахнулся · готовься к повторному удару".to_owned()
             }
+            Cue::LungeMiss if duel.shield => "Щитоносец промахнулся · контратакуй".to_owned(),
             Cue::AreaWindup if duel.shield && duel.bastion_anchor.is_some() => {
-                "Повторный удар по прежней позиции · выйди из круга".to_owned()
+                "Удар по отмеченной позиции · выйди из круга".to_owned()
             }
             Cue::AreaWindup if duel.shield => "Удар щитом · покинь опасную зону".to_owned(),
             _ => text,

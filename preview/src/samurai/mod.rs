@@ -34,7 +34,7 @@ impl Plugin for SamuraiPlugin {
                 PostUpdate,
                 effects::weapon_ribbons.after(TransformSystem::TransformPropagate),
             )
-            .add_systems(Update, effects::update_particles)
+            .add_systems(Update, (effects::update_particles, report_frame_timing))
             .add_systems(
                 Update,
                 (
@@ -50,6 +50,11 @@ impl Plugin for SamuraiPlugin {
                     .chain(),
             );
     }
+}
+
+// Read real update intervals even before the first combat input. Never use capped simulation delta.
+fn report_frame_timing(time: Res<Time<bevy::time::Real>>) {
+    web::duel_frame_timing(time.delta_secs());
 }
 
 const PLAYER_START: Vec3 = Vec3::new(0.0, 0.0, 3.8);

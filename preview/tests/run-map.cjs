@@ -880,3 +880,10 @@ console.log("PASS: 32 seeds span all cache bonuses and rare merchant variants; p
  }
 }
 console.log("PASS: eight distinct read-only build plans, valid class/slot/technique and talent prerequisites, complete kit normalization, no gear/point/save mutation");
+{
+ const t=setup();
+ const names=json(t.value('Object.keys(artifactMeta).sort()'));
+ assert.deepEqual(json(t.value('Object.keys(artifactGlyphs).sort()')),names);
+ assert.equal(t.value('new Set(Object.values(artifactGlyphs)).size'),names.length);
+ console.log("PASS: each ordinary, rare, epic and legendary artifact has its own icon");
+}

@@ -708,7 +708,23 @@ impl Arena {
         } else {
             V(0., 0.)
         };
-        let danger = self.danger_at(self.p, pose) || direct && pose == Move::Lunge && dist < 3.3;
+        let meteor_index = if pose == Move::MeteorRain {
+            METEOR_WARN
+                .iter()
+                .position(|at| *at + METEOR_FALL >= d.target.elapsed)
+        } else {
+            None
+        };
+        let event_key = self
+            .pose_instance
+            .wrapping_mul(4)
+            .wrapping_add(meteor_index.map(|i| i as u32 + 1).unwrap_or(0));
+        let danger = if let Some(i) = meteor_index {
+            d.meteor_centers[i]
+                .is_some_and(|[x, z]| d.ground_hazard().contains(i, (self.p - V(x, z)).arr()))
+        } else {
+            self.danger_at(self.p, pose) || direct && pose == Move::Lunge && dist < 3.3
+        };
         let pool_danger = self.pool_contains(self.p);
         let escape = if danger || aoe && warning {
             self.escape(pose, 1.8)
@@ -718,6 +734,7 @@ impl Arena {
         // Don't begin an attack with a visible threat pending. The exact
         // elapsed time is known to the diagnostic controller, unlike a human.
         let threat = pool_danger
+            || mage && pose == Move::MeteorRain
             || warning
                 && (danger
                     || aoe && dist < d.enemy_area_radius() + 0.6
@@ -766,7 +783,7 @@ impl Arena {
             light: able_to_attack && !threat && !reflecting && return_flight.is_none(),
             ..Keys::default()
         };
-        let new_defense = self.defense_for != Some((pose, self.pose_instance));
+        let new_defense = self.defense_for != Some((pose, event_key));
         if new_defense && danger && warning && remaining <= 0.23 {
             // Press dodge for actual pending danger, not merely on cooldown.
             // Retain melee parry / barbarian block / mage ward for direct close
@@ -777,7 +794,7 @@ impl Arena {
             let can_c_pose = d.player.free() || archer && matches!(d.player.pose, Move::Shoot(_));
             #[cfg(balance_cancel)]
             let can_c_pose = d.player.free() || d.can_cancel_parry();
-            let can_c = direct && d.parry_left <= 0. && can_c_pose;
+            let can_c = (direct || mage && aoe) && d.parry_left <= 0. && can_c_pose;
             if can_c
                 && (!mage || d.mana >= 20.)
                 && (archer || d.class == FighterClass::Samurai || d.dodge_left > 0.)
@@ -790,7 +807,7 @@ impl Arena {
                 keys.dodge = true;
                 keys.light = false;
                 walk = self.escape(pose, DODGE_DISTANCE);
-                self.defense_for = Some((pose, self.pose_instance));
+                self.defense_for = Some((pose, event_key));
             }
         }
         // Corruption can persist into otherwise safe openings. Do not repeatedly
@@ -982,7 +999,21 @@ impl Arena {
         }
         if self.d.parry_left > ccd + 0.01 {
             self.stats.c += 1;
-            self.defense_for = Some((self.d.target.pose, self.pose_instance));
+            let event_key = if matches!(self.controller, Controller::Revised) {
+                let i = if self.d.target.pose == Move::MeteorRain {
+                    METEOR_WARN
+                        .iter()
+                        .position(|at| *at + METEOR_FALL >= self.d.target.elapsed)
+                } else {
+                    None
+                };
+                self.pose_instance
+                    .wrapping_mul(4)
+                    .wrapping_add(i.map(|i| i as u32 + 1).unwrap_or(0))
+            } else {
+                self.pose_instance
+            };
+            self.defense_for = Some((self.d.target.pose, event_key));
         }
         if self.d.player.pose == Move::Dodge && previous != Move::Dodge {
             self.stats.dodge += 1;

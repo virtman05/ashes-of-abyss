@@ -181,6 +181,10 @@ button.primary:hover{color:#130e0b;background:#f2d394}
 #gear-actions{grid-column:2;grid-row:2;align-self:start}
 .gear-icon{display:inline-grid;place-items:center;vertical-align:middle;width:31px;height:31px;margin-right:.45rem;color:var(--gold);border:1px solid #735438;border-radius:4px;background:#1f1915;float:left}
 .gear-icon svg{width:24px;height:24px;margin:0}
+[data-rarity="2"] .gear-icon{border-color:#65b8e3;color:#7ed5ff}
+[data-rarity="3"] .gear-icon{border-color:#b27ada;color:#d5a5ff}
+[data-rarity="4"] .gear-icon{border-color:#e6b568;color:#f4c778}
+
 #rarity-filter{min-height:44px;background:#211b17;color:var(--ink);border:1px solid #725b44;border-radius:6px;padding:.3rem;max-width:100%}
 @media(max-width:1050px){.equipment-layout>section:last-child{display:flex;flex-direction:column}.gear-tools{order:0}#equipment,#talisman-choices{order:1}#gear-comparison{order:2}#gear-actions{order:3}}
 .class-choices{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -525,7 +529,7 @@ function selectSlot(kind){
  renderLoadout();slotButtons[kind].focus();if(!wide.matches)document.querySelector("#equipment-choice-title").scrollIntoView?.({block:"start"});
 }
 let mobileOpen=false;
-wide.addEventListener("change",()=>{loadout.open=true;});
+wide.addEventListener("change",()=>{loadout.open=true;const exit=document.querySelector("#training-exit");if(exit)exit.textContent=wide.matches?"Вернуться на карту":"На карту";});
 loadout.addEventListener("toggle",()=>{if(!wide.matches)mobileOpen=loadout.open;});
 loadout.open=true;
 const v1="ashes-harness-run-v1",v2="ashes-harness-run-v2",v3="ashes-harness-run-v3",v4="ashes-harness-run-v4";
@@ -608,6 +612,25 @@ const artifactMeta={
  mirror:{level:3,rarity:"Эпический",dust:5},bastion:{level:3,rarity:"Эпический",dust:5},oath:{level:3,rarity:"Эпический",dust:5},
  crown:{level:4,rarity:"Легендарный"},eclipse:{level:4,rarity:"Легендарный"}
 };
+// Original item silhouettes: distinguish relics by shape as well as color.
+const artifactGlyphs={
+ seal:"M12 2l8 5v10l-8 5-8-5V7Z M12 7v10 M7 12h10",
+ fang:"M6 3 Q19 2 19 9 Q17 17 7 22 L10 12 Q6 11 6 3Z M10 12l5-3",
+ amber:"M4 8l5-5 8 1 4 9-7 8-8-4Z M9 3l2 9 10 1 M11 12l3 9 M4 8l7 4",
+ scout:"M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z M15 6l-2 7-6 5 2-7Z",
+ ash:"M12 2c1 6 8 9 8 14a8 8 0 0 1-16 0c0-4 3-7 5-8 0 3 2 4 3 4 2-3 1-6 0-10Z M12 16l2 4",
+ execution:"M3 21L17 4 M14 3l7 2-3 8-7-3Z M4 4h1 M4 8h1 M4 12h1",
+ mirror:"M4 5l8-3 8 4 1 12-9 4-9-5Z M6 16l10-10 M9 19l9-9 M6 12l4-4",
+ bastion:"M12 2l9 4v7c-1 5-5 8-9 10-4-2-8-5-9-10V6Z M12 7v10 M7 12h10",
+ oath:"M4 7l4-4 5 5-5 5Z M11 11l5-5 5 5-5 5Z M8 13l-2 2 5 5 5-5",
+ crown:"M2 5l6 5 4-7 4 7 6-5-3 15H5Z M7 16h10 M12 6v3",
+ eclipse:"M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z M15 4a8 8 0 0 0 0 16 M12 2v3 M12 19v3"
+};
+function artifactIcon(id){
+ const icon=document.createElement("span");icon.className="gear-icon";icon.setAttribute("aria-hidden","true");
+ icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+artifactGlyphs[id]+'"/></svg>';
+ return icon;
+}
 const artifactSort=(a,b)=>artifactMeta[b].level-artifactMeta[a].level||gearList[a].name.localeCompare(gearList[b].name,"ru");
 const rankCost=[{dust:3,gold:20},{dust:5,gold:35},{dust:8,gold:50}];
 const rankOf=(r,kind,id=r[kind])=>r.forge?.[kind]?.[id]||0;
@@ -615,7 +638,7 @@ const forgeSnapshot=raw=>Object.fromEntries(["weapon","armor"].map(kind=>[kind,O
 function artifactInfo(card,id,g){
  const meta=artifactMeta[id];card.dataset.rarity=String(meta.level);
  const badge=document.createElement("span");badge.className="loot-tier";badge.textContent="Ур. "+meta.level+" · "+meta.rarity;
- card.append(badge);gearInfo(card,g.name,g.effect);
+ card.append(artifactIcon(id),badge);gearInfo(card,g.name,g.effect);
 }
 const paths={
  start:["north-gate","forest-track","ash-grove"],
@@ -804,8 +827,8 @@ const buildPlans={
  barbarian:[
   {name:"Каменный бастион",role:"Блок · ярость · тяжёлый раскол",kit:{weapon:"axe",armor:"guard",head:"guard",hands:"guard",feet:"guard",equipped:"bastion",rune:"blood",technique:"berserk"},starter:"seal",talents:[0,1],boss:"crown",cards:["shell","breath"],
    strength:"Ярость стража даёт 40 ярости за успешный блок вместо 25. Кровь камня позволяет усилить E за 45 ярости в течение 3 с после блока; обычное попадание добавляет 15 ярости. Сердце бастиона после попавшего E даёт одноразовый щит.",
-   weakness:"Даже успешный блок пропускает часть урона; красные зоны требуют ухода. Сразу после одного блока с нулевой яростью ещё не хватает до 45.",
-   rotation:["C в обычный прямой удар → X: 40 +15 ярости при попадании.","E в течение 3 с после блока: усиленный раскол за 45 ярости при изученном таланте.","Три обычных попадания активируют кровь. Береги щит от E для следующего удара, а не для стояния в зоне."]},
+   weakness:"Даже успешный блок пропускает часть урона; красные зоны требуют ухода. Сразу после одного блока с нулевой яростью ещё не хватает до 45. Против босса даже без талантов точная защита заряжает следующий Q/E (+25 до брони, пробитие стойки, 4 с).",
+   rotation:["C в обычный прямой удар → X: 40 +15 ярости при попадании.","E в течение 3 с после блока: усиленный раскол за 45 ярости при изученном таланте.","Три обычных попадания активируют кровь. Береги щит от E для следующего удара, а не для стояния в зоне; заряд ответного раскола расходуется только при попадании Q/E."]},
   {name:"Громовой раскол",role:"Уворот · накопление ярости · площадь",kit:{weapon:"maul",armor:"wind",head:"wind",hands:"wind",feet:"wind",equipped:"mirror",rune:"ember",technique:"wind-step"},starter:"amber",talents:[4,5,2,3],boss:"eclipse",cards:["breath","echo"],
    strength:"Точный кувырок с Боевой яростью даёт 25 ярости; Зеркало заряжает E на +12 урона и +0,8 м. Усиленный E расширяется ещё на 0,8 м с Землетрясением; после него Пробой бастиона открывает Q против щита.",
    weakness:"Молот имеет больший радиус, но меньший базовый урон E (16 против 18). Без 60 ярости усиленного раскола нет; нужен рискованный своевременный уворот.",
@@ -825,11 +848,11 @@ const buildPlans={
   {name:"Барьер резонанса",role:"Мана · ответ из защиты",kit:{weapon:"staff",armor:"guard",head:"guard",hands:"wind",feet:"wind",equipped:"bastion",rune:"ember",technique:"resonance"},starter:"seal",talents:[0,1],boss:"crown",cards:["aftershock","edge"],
    strength:"Печать щита после успешного барьера снижает стоимость Q с 30 до 10 маны на 3 с; Резонанс возвращает 10 за попадание Q. Посох имеет дальность 8 м и Q 34. Попавшее E с Сердцем бастиона создаёт щит на один удар.",
    weakness:"Сам барьер тратит 20 маны и пропускает часть урона. Без точного ответа Q стоит 30, E — 42; посох даёт меньшую область E, чем сфера.",
-   rotation:["C в прямой удар → Q в трёхсекундном окне: попадание возвращает затраченные 10 маны.","Попади E, пока действует горение Q: сорвёшь остаток пламени и создашь одноразовый щит.","X — бесплатная Искра между заклинаниями; не трать последние ресурсы вне дистанции."]},
+   rotation:["C в прямой удар → Q в трёхсекундном окне: попадание возвращает затраченные 10 маны.","Попади E, пока действует горение Q: сорвёшь остаток пламени и создашь одноразовый щит.","X — бесплатная Искра между заклинаниями; не трать последние ресурсы вне дистанции. Во время трёх разломов Короля не начинай каст, двигайся и используй окно открытого сердца."]},
   {name:"Пепельная буря",role:"Контроль зоны · уворот · цикл Q/E",kit:{weapon:"orb",armor:"wind",head:"wind",hands:"wind",feet:"wind",equipped:"ash",rune:"frost",technique:"ash-circle"},starter:"scout",talents:[2,3,4,5],boss:"eclipse",cards:["echo","focus"],
    strength:"Сфера даёт базовый радиус E 4 м; попадание Q расширяет его до 4,8 м на 4 с. Попавшее расширенное E возвращает 20 маны и Круг пепла снимает 2 с с Q. Точный кувырок с Искрой в пустоте возвращает ещё 18 маны.",
    weakness:"Сфера уменьшает дальность до 7 м и Q до 29 вместо 34. Печать пепла ускоряет E до 6,5 с, но удлиняет Q; без попаданий и ресурса связка не работает.",
-   rotation:["Q по цели → E в четырёхсекундном окне расширения: верни 20 маны, если оба попадания успешны.","Охлаждение E замедляет ходьбу; X по открытому врагу разбивает лёд. Замахи не замедляются.","Точный кувырок возвращает ману; подготовь следующий готовый навык на выходе из переката."]}
+   rotation:["Q по цели → E в четырёхсекундном окне расширения: верни 20 маны, если оба попадания успешны.","Охлаждение E замедляет ходьбу; X по открытому врагу разбивает лёд. Замахи не замедляются.","Точный кувырок возвращает ману; подготовь следующий готовый навык на выходе из переката. При серии разломов Короля сначала пережди все три полосы в движении, затем атакуй открытое сердце."]}
  ]
 };
 const buildSlotNames={weapon:"Оружие",armor:"Броня",head:"Головной убор",hands:"Наручи",feet:"Сапоги",equipped:"Талисман",rune:"Руна",technique:"Техника"};
@@ -1539,6 +1562,7 @@ function reward(name,duplicate="",fresh=true,lootId=null,secondaryLootId=null){
  page("reward","Награда",resultMarkup(icon,"reward"),[action("Вернуться на карту",returned,{primary:true})]);
  view.querySelector(".result-kicker").textContent=(combatReward?"Победа":completed?.kind==="chest"?"Тайник открыт":"Событие завершено")+(completed?" · "+completed.name:"");
  view.querySelector(".loot").textContent=name;
+ if(actualLoot.length)view.querySelector(".result-emblem path")?.setAttribute("d",artifactGlyphs[actualLoot[0]]);
  const unlocked=run.path.length===1?" Открыт "+(run.fighter==="mage"?"Сфера пепла":run.fighter==="archer"?"Янтарный лук":run.fighter==="barbarian"?"Боевой молот":"Клинок шквала")+".":run.path.length===2?" Открыты доспехи и головные уборы комплектов.":run.path.length===3?" Открыты сапоги комплектов.":"";
  view.querySelector(".dim").textContent=(storageBlocked?"Хранилище недоступно: прогресс пока только в этой вкладке. ":fresh?"Полученное сохранено. ":"")+duplicate+unlocked+(run.pendingCard?" Выбери карту здесь или на карте до следующего узла.":"");
  actualLoot.forEach((id,index)=>resultItem(id,index>0));
@@ -1588,7 +1612,7 @@ function training(boss){
  const name=mini?mini.name:boss==="queen"?"Королева пепла":boss==="king"?"Король гнили":"Учебная поляна Эйрин";
  const phaseName=boss?" · Фаза "+["","I","II","III"][practicePhase]:"";
  page("training",name+phaseName,boss?"<p>Тренировочный бой с текущей экипировкой и полным здоровьем. Без наград, ранений и изменений забега. Можно повторять.</p>":"<p>Попрактикуйся в стрельбе. Тренировка не даёт монет, талисманов или шагов маршрута.</p>");
- const exit=action("Вернуться на карту",returned);exit.id="training-exit";view.append(exit);arenaFullscreenControl();
+ const exit=action(wide.matches?"Вернуться на карту":"На карту",returned);exit.id="training-exit";exit.setAttribute("aria-label","Вернуться на карту");view.append(exit);arenaFullscreenControl();
  focus();
  if(location.protocol==="file:"){notice("Для 3D-тренировки нужен локальный HTTP-сервер.");return;}
  frame=document.createElement("iframe");frame.title="Тренировка: "+name;frame.allow="fullscreen; autoplay";const trainingFrame=frame;trainingFrame.addEventListener("load",()=>{if(frame===trainingFrame&&screen==="training"&&document.activeElement===title)trainingFrame.contentWindow?.focus();});frame.src="arena/index.html?quality=low"+(mini?"&samurai&mini"+(["stalker","elite","mage","shield"].includes(mini.kind)?"&"+mini.kind:"")+(mini.region===2?"&chapter2":"")+(practicePhase>1?"&phase="+practicePhase:"")+loadoutQuery():boss?"&samurai&elite&boss"+(boss==="queen"?"&chapter2&queen":"")+(practicePhase>1?"&phase="+practicePhase:"")+loadoutQuery():"");view.append(frame);mobileFullscreen();
@@ -1723,7 +1747,7 @@ function gearCard(card,id,name,effect,active,locked=false){
  const title=document.createElement("strong"),desc=document.createElement("span"),tag=document.createElement("small"),icon=document.createElement("span");
  const shapes={bow:'M4 3 Q19 12 4 21 M4 3 L4 21 M2 12H20 M16 9l4 3-4 3',staff:'M7 21L15 5 M12 2l4 1 4 4-5 4-4-4Z',axe:'M5 22L15 3 M13 5Q17 2 21 5L19 12L12 9',blade:'M4 20L19 3 21 2 20 6 8 20 M4 14l6 6',head:'M3 16v-6a9 9 0 0 1 18 0v6H3 M7 16v4 M17 16v4',armor:'M4 4l5 2h6l5-2 2 7-5 3v8H7v-8l-5-3Z',hands:'M6 3H18L20 21H4Z M5 10H19 M5 16H19',feet:'M6 3H15v11l6 3v4H3v-6l3-3Z',talisman:'M4 2Q12 15 20 2 M12 11l5 5-5 6-5-6Z'};
  const type=selectedSlot==="weapon"?({archer:"bow",mage:"staff",barbarian:"axe"})[run.fighter]||"blade":selectedSlot;
- icon.className="gear-icon";icon.setAttribute("aria-hidden","true");icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+shapes[type]+'"/></svg>';
+ icon.className="gear-icon";icon.setAttribute("aria-hidden","true");icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+(artifactGlyphs[id]||shapes[type])+'"/></svg>';
  b.append(icon);
  title.textContent=name;desc.className="gear-desc";desc.textContent=effect;tag.className="gear-state";b.dataset.state=active?"✓ Надето":locked?"🔒 Закрыто":"Доступно";tag.textContent=comparison===id?"Сравнение выбрано · "+b.dataset.state:b.dataset.state;b.append(title,desc,tag);
  card.addEventListener("click",event=>{if(!b.contains(event.target))compareItem(id);});card.dataset.locked=String(locked);card.dataset.selected=String(active);card.append(b);return b;

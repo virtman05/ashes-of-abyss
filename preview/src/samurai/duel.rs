@@ -1507,6 +1507,32 @@ impl Duel {
         (if self.elite_phase_two { LATE } else { EARLY })[self.elite_pattern % 3]
     }
 
+    /// Never stall Bastion's pattern on an out-of-range melee windup while
+    /// a ranged fighter is firing. A fallback is a real, visible attack;
+    /// neither its contact reach nor damage is extended.
+    fn bastion_pressure(
+        &self,
+        preferred: (Move, Cue, f32),
+        distance: f32,
+    ) -> Option<(Move, Cue, bool)> {
+        if distance <= preferred.2 {
+            return Some((preferred.0, preferred.1, false));
+        }
+        if !(self.mini
+            && self.shield
+            && matches!(self.class, FighterClass::Archer | FighterClass::Mage))
+        {
+            return None;
+        }
+        if distance <= 4.2 {
+            Some((Move::Lunge, Cue::LungeWarning, false))
+        } else if distance <= 7.0 {
+            Some((Move::AreaWindup, Cue::AreaWindup, true))
+        } else {
+            None
+        }
+    }
+
     pub fn with_class(mut self, class: FighterClass) -> Self {
         self.class = class;
         self.player_hp = self.max_hp();
@@ -3805,12 +3831,12 @@ impl Duel {
                 self.target = Action::new(next);
             }
             if self.target.free() && self.mini && self.target_wait <= 0.0 {
-                let (pose, cue, reach) = self.mini_next();
-                if distance <= reach {
+                if let Some((pose, cue, anchor)) = self.bastion_pressure(self.mini_next(), distance)
+                {
                     self.elite_pattern = (self.elite_pattern + 1) % 3;
                     self.target_missed = false;
                     self.target = Action::new(pose);
-                    if self.shield && pose == Move::Lunge && self.boss_phase >= 2 {
+                    if self.shield && ((pose == Move::Lunge && self.boss_phase >= 2) || anchor) {
                         self.bastion_anchor = Some(self.player_location);
                     }
                     if pose == Move::MeteorRain {
@@ -7108,6 +7134,48 @@ mod endurance_balance_tests {
             d.armored_contact_damage(100, Cue::Arrow(Shot::Normal, 100)),
             125
         );
+    }
+
+    #[test]
+    fn bastion_out_of_range_windup_selects_real_telegraphed_pressure() {
+        let mut d = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_shield(true)
+            .with_mini(true);
+        d.elite_pattern = 1;
+        assert_eq!(d.mini_next().0, Move::Windup);
+        assert_eq!(
+            d.bastion_pressure(d.mini_next(), 3.0),
+            Some((Move::Lunge, Cue::LungeWarning, false))
+        );
+        assert_eq!(
+            d.bastion_pressure(d.mini_next(), 6.0),
+            Some((Move::AreaWindup, Cue::AreaWindup, true))
+        );
+        assert_eq!(
+            d.bastion_pressure(d.mini_next(), 1.4),
+            Some((Move::Windup, Cue::Windup, false))
+        );
+        d.target_wait = 0.0;
+        d.player_location = [3.0, 0.0];
+        let hp = d.player_hp;
+        assert_eq!(d.tick(0.01, 3.0, 1.0), Some(Cue::LungeWarning));
+        assert_eq!(d.target.pose, Move::Lunge);
+        assert_eq!(d.elite_pattern, 2);
+        assert_eq!(d.player_hp, hp);
+        let mut far = Duel::new(false)
+            .with_class(FighterClass::Archer)
+            .with_shield(true)
+            .with_mini(true);
+        far.elite_pattern = 1;
+        far.target_wait = 0.0;
+        far.player_location = [6.0, 0.0];
+        assert_eq!(far.tick(0.01, 6.0, 1.0), Some(Cue::AreaWindup));
+        assert_eq!(far.bastion_anchor, Some([6.0, 0.0]));
+        far.player_location = [3.9, 0.0];
+        let hp = far.player_hp;
+        far.tick(ENEMY_AREA_CONTACT, 2.1, 1.0);
+        assert_eq!(far.player_hp, hp, "leaving locked mark keeps player safe");
     }
 
     #[test]

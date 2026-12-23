@@ -99,13 +99,14 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
    await p.keyboard.up('KeyX');
    const directions=['KeyD','KeyW','KeyA','KeyS'];let activeDir=null;
    try{
-    const last={},end=Date.now()+240000;
+    const last={};let end=Date.now()+240000,extended=false;
     while(Date.now()<end){
      const run=await state(p);if(run.outcome||!run.visit)break;
      const s=await samples(p),lastSample=s.at(-1),q=s.some(x=>x.released==='Pierce'),e=s.some(x=>x.released==='Volley'),f=s.some(x=>x.ultimateBits!==0);
      if(lastSample?.playerHp===0)break;
      if(q&&e&&f)break;
      if(!lastSample){await p.waitForTimeout(100);continue;}
+     if(!extended&&lastSample.playerPose==="Ultimate(Archer)"){end=Math.max(end,Date.now()+60000);extended=true;}
      const t=lastSample.t, distance=Math.hypot(lastSample.ex-lastSample.px,lastSample.ez-lastSample.pz);
      const desired=directions[Math.floor(Math.max(0,t-dodge.t)/1.5)%4];
      const free=['Idle','Walk','Run'].includes(lastSample.playerPose);

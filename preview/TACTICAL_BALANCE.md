@@ -58,3 +58,28 @@ consumed the counter immediately with over two seconds remaining.
 No missing assets/JS errors, actual practice only. Reproduce with
 tests/tactical-browser.cjs. This verifies the new mechanics, not a full
 long fight or physical device FPS.
+
+## Threat-aware controller follow-up — no gameplay change
+
+The final diagnostic policy recognizes three independent hazard contacts within one MeteorRain pose, rather than mistakenly spending only one defense decision across the entire pattern. Ward can legally mitigate an area strike if dodge is unavailable; Mage now stops casting during visible multi-rift rain and uses the exposed core after. This is a strategy comparison, not a balance buff or hidden immunity.
+
+With identical game source: {'win': 41, 'death': 6, 'timeout': 1} → {'win': 46, 'death': 1, 'timeout': 1} over 48 revised cases. All 24 rotation cases win, 0 under target 300/600s, all 22/22 same-build paired wins favor the rotation. Mage starter/synergy/forged King now win at 1020/898/792s and preserve entry HP. Earlier defeats are retained above; this does not prove a real human completion. Raw tactical-threat-aware.csv; 96 runs across two controls reproduced byte-identically.
+
+## Real-browser finding and narrow AI fix
+The long real-input practice on exact 64d3b32 found a serious range stall:
+after the first Guard→Q/open, at ~3m Eirin continued releasing X/Q/E,
+but Bastion walked for >25 game seconds while its next fixed Windup
+could never reach. HP stayed 90, enemy lost HP. The outdated run is being
+ended as actionable failure, not claimed as a successful difficult
+fight. 
+Fix: only Bastion versus ranged classes, if its preferred pattern entry
+is outside reach, selects an existing telegraphed lunge within 4.2m or
+a real locked ground mark within 7m. Sequence advances, movement/contact
+geometry, damage, HP, cooldown and warning times unchanged. Leaving
+the locked mark avoids damage. Broad all-boss pressure/pursuit variant
+was rejected because it broke balance regressions and Archer King wins.
+The targeted fix passes 151 native tests and 96 paired deterministic
+scenarios (two policies, each byte-identical). All 24 revised rotation
+wins still ≥300/600s, 46/48 revised wins. Strong Eirin Bastion 377–406s;
+starter 472s, Mage 308–410s; King and melee results unchanged.
+Raw tactical-bastion-pressure.csv. Real exact-patched browser rerun pending.

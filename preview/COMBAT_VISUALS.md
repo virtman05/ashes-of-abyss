@@ -131,3 +131,31 @@ simultaneous joystick+held X released a shot, rolled while held, and
 activated F; controls remained disjoint and at least 44px. This is
 Chromium emulation and JS integration, not yet the latest compiled
 candidate or physical phone.
+Exact 667dbd actual normal practice received 24 HP damage for all four
+classes independently; each entered Hit, played HeavyRecoil and recovered
+while alive. Direct enemy reaction smoke pending. On exact compiled
+64d3b32, mobile DPR3 portrait controls also passed; landscape verification
+in progress. Parent wrapper's compact exit fix passed isolated fullscreen
+and overlap checks, staged for next commit (not in 64d3b32).
+Exact compiled 64d3b32 normal CI artifact 17618574736 (digest
+a657b657cba726e1bf8e2b2b162a25849226c84c4879542084a916fd94e1d9e0):
+actual Chromium Mage portrait 360×800 DPR3, Eirin landscape 800×360
+DPR3 and DPR1 passed; backing dimensions match CSS, controls disjoint,
+simultaneous movement+held X, real shot release, dodge and F activation.
+No missing assets/page errors. Physical phone not tested. Parent
+compact exit patch remains staged and isolated fullscreen fixture passed.
+
+Latest 64d3b32 exact normal artifact actual recorded natural win, earned
+longbow, reflection, dodge, Q release and all three E volley releases;
+F actually entered Ultimate(Archer) at t11.44 but wall-time cutoff
+happened before its first impact with player 78 HP, phase I. Not a full
+F impact/campaign victory. Real WebAudio stream capture yielded nonzero
+peak −11.5 dB in battle, −14.5 dB in first encounter; one earlier partial
+stream ended on arena navigation, retained only observed samples. No
+missing assets/JS errors. Exact practice F impact proof remains above.
+
+Eleven unique original artifact silhouette glyphs now accompany rarity
+labels, including ordinary, epic and boss relics, both inventory and
+loot. All IDs have unique glyphs; no change to item stats or economy.
+Optional FPS / frame-time readout uses actual uncapped Bevy update
+intervals (off by default, stored locally, no network). 

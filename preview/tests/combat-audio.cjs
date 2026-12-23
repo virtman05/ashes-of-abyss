@@ -64,9 +64,9 @@ function fixture({mobile=false,denied=false,initialOff=false}={}){
  }
  const win=new Events(),doc=new Events(),parent=win;doc.hidden=false;doc.createElement=()=>new Element();
  win.AudioContext=Context;win.matchMedia=q=>({matches:mobile&&q.includes('pointer')});
- win.location={origin:'http://test.invalid'};
+ win.location={origin:'http://test.invalid',search:''};
  const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v))};
- const sandbox={window:win,parent,document:doc,location:win.location,navigator:{userActivation:{isActive:false}},performance:{now:()=>wall},localStorage,console};
+ const sandbox={window:win,self:win,top:win,parent,URLSearchParams,document:doc,location:win.location,navigator:{userActivation:{isActive:false}},performance:{now:()=>wall},localStorage,console};
  vm.createContext(sandbox);vm.runInContext(program,sandbox);
  const api=sandbox.api,panel=new Element();api.installAudio(panel);
  const current=()=>contexts.at(-1),advance=(s)=>{wall+=s*1000;current()?.advance(s);};

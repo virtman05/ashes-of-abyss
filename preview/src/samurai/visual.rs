@@ -3,7 +3,7 @@ mod boss_model;
 #[path = "kit_geometry.rs"]
 mod kit_geometry;
 #[cfg(feature = "group-core")]
-pub(super) use kit_geometry::RigJointFilter;
+pub(super) use kit_geometry::{RigJointFilter, VisualKit};
 #[path = "run_gait.rs"]
 mod run_gait;
 
@@ -23,8 +23,8 @@ use bevy::{
 
 use super::{
     duel::{
-        Armor, Gear, Move, SetPiece, Weapon, CLOSE_CONTACT_1, CLOSE_CONTACT_2, ENEMY_AREA_CONTACT,
-        HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT,
+        Armor, Gear, Kit, Move, SetPiece, Weapon, CLOSE_CONTACT_1, CLOSE_CONTACT_2,
+        ENEMY_AREA_CONTACT, HEAVY_CONTACT, LIGHT_CONTACT, LUNGE_CONTACT,
     },
     Actor, Arena, FLINCH_DURATION,
 };
@@ -300,6 +300,45 @@ pub(super) fn resolve_model(
         commands.entity(root).add_child(child);
     }
     commands.remove_resource::<SamuraiModel>();
+}
+
+/// Shared selected armor-piece material lookup; the group deliberately
+/// admits only Ronin torso until full torso parity, but uses the same slot tint.
+pub(super) fn equipment_piece_for_node(armor: Armor, kit: Kit, name: &str) -> SetPiece {
+    if name.starts_with("SamuraiArmor_Head") || name.starts_with("Ranger_Hood") {
+        kit.head
+    } else if name.starts_with("Ranger_Bracers") || name.starts_with("SamuraiArmor_lowerarm") {
+        kit.hands
+    } else if name.starts_with("Ranger_Feet") {
+        kit.feet
+    } else if armor == Armor::Wind
+        && (name.starts_with("SamuraiArmor_spine")
+            || name.starts_with("SamuraiArmor_upperarm")
+            || name.starts_with("Ranger_Body")
+            || name.starts_with("Ranger_Pauldron"))
+    {
+        SetPiece::Wind
+    } else {
+        SetPiece::Plain
+    }
+}
+pub(super) fn equipment_piece_tint(piece: SetPiece, base: Color) -> Color {
+    let color = base.to_linear();
+    match piece {
+        SetPiece::Guard => Color::linear_rgba(
+            color.red * 0.25 + 0.035,
+            color.green * 0.45 + 0.10,
+            color.blue * 0.65 + 0.17,
+            color.alpha,
+        ),
+        SetPiece::Wind => Color::linear_rgba(
+            color.red * 0.32 + 0.035,
+            color.green * 0.78 + 0.12,
+            color.blue * 0.38 + 0.045,
+            color.alpha,
+        ),
+        SetPiece::Plain => base,
+    }
 }
 
 /// Exact authored normal Longbow appearance, also used by the gated group
@@ -906,44 +945,11 @@ fn scene_ready(
 
         if data.actor == Actor::Player {
             let name = names.get(entity).map(|name| name.as_str()).unwrap_or("");
-            let piece = if name.starts_with("SamuraiArmor_Head") || name.starts_with("Ranger_Hood")
-            {
-                arena.duel.kit.head
-            } else if name.starts_with("Ranger_Bracers")
-                || name.starts_with("SamuraiArmor_lowerarm")
-            {
-                arena.duel.kit.hands
-            } else if name.starts_with("Ranger_Feet") {
-                arena.duel.kit.feet
-            } else if arena.duel.armor == Armor::Wind
-                && (name.starts_with("SamuraiArmor_spine")
-                    || name.starts_with("SamuraiArmor_upperarm")
-                    || name.starts_with("Ranger_Body")
-                    || name.starts_with("Ranger_Pauldron"))
-            {
-                SetPiece::Wind
-            } else {
-                SetPiece::Plain
-            };
+            let piece = equipment_piece_for_node(arena.duel.armor, arena.duel.kit, name);
             if piece != SetPiece::Plain {
                 if let Ok(mesh) = materials_on_mesh.get(entity) {
                     if let Some(mut tint) = materials.get(&mesh.0).cloned() {
-                        let color = tint.base_color.to_linear();
-                        tint.base_color = match piece {
-                            SetPiece::Guard => Color::linear_rgba(
-                                color.red * 0.25 + 0.035,
-                                color.green * 0.45 + 0.10,
-                                color.blue * 0.65 + 0.17,
-                                color.alpha,
-                            ),
-                            SetPiece::Wind => Color::linear_rgba(
-                                color.red * 0.32 + 0.035,
-                                color.green * 0.78 + 0.12,
-                                color.blue * 0.38 + 0.045,
-                                color.alpha,
-                            ),
-                            _ => tint.base_color,
-                        };
+                        tint.base_color = equipment_piece_tint(piece, tint.base_color);
                         commands
                             .entity(entity)
                             .insert(MeshMaterial3d(materials.add(tint)));

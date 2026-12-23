@@ -938,3 +938,50 @@ Continue/abandon; новая только generated DEV overlay z8/status и 44p
 Continue, скрывается после старта; abandon z5 в штатном верхнем слоте,
 ошибка видна в overlay. Канонический normal CSS не меняется. Структурный
 CSS test + VM ready/hide/failed-save PASS, реальный browser hit-test нужен.
+Король реальный долгий бой: непрерывно из 14400 HP, III phase t935.86597
+(4798 HP), Эйрин69→84 штатная +15 перевязка. t939.7597 показано
+«Сердце открыто! 2,45 с · урон ×1,5», настоящий F t939.8097 и четыре
+импульса t940.5595/940.9290/941.2465/941.5520 40+40+40+65=185.
+t955.262 HP74 после настоящего CloseSlash10; t960.147 HP74/boss4281,
+phase III, 10119 нанесено/31 получено, 1063 контакта/333 переката.
+К t969.116 ещё Cleave32 HP42, boss4153. Никаких state/time/HP edits.
+При cap120min wall не гарантируем победу; все три фазы действительны.
+Скриншот t960.png, логи a64-king-long-smoke/king-run, отдельный отчёт
+после terminal/cap. Это прямая практика, не ручная кампания.
+Exact7024aa68 gated CI51261023229 обе сборки SUCCESS; first true canonical
+V3 north-gate full battle PASS EXIT0. Настоящий Archer выбран UI,
+без class query; Eirin GLB, реальный Q flight t.63590008 с 1 стрелой;
+полный V7 physical packet deep-equal после Rust rebind, old lease key
+removed, restored t.63590008 HP90/96/112 flight1, freeze1.2s, Continue.
+Реальный F spent; one-down actual observed, parent path[] gold0
+inventory[] same visit, no payout. Genuine both-down living Archer at
+t2.3858988285 HP90. Canonical exactly gold30, inventory Seal, path
+north-gate, wounds0, pendingCard north-gate, F cooldown true, visit
+cleared, cp removed; reload exact same record no duplicate; main/legacy
+bytes unchanged, no errors. Script/log /tmp/a64-v3-route-gated-exact,
+SHA log 8bae08ef20d70d6be6cbdfa4a843b21fbd6381efae8f923f7e9fb89d6a6c2e23.
+Это первый реальный групповой узел карты, но отдельная gated V3 с одним
+поддерживаемым узлом, не публичная карта и не весь chapter.
+Exact7024 normal final regression: actual mobile Mage F t.096→1.0734,
+enemy96→61, «Идёт» 25.58×10.69 within 50.39×64 target, no overlaps,
+no errors/save. Fresh actual map mobile360:6 slots, real Archer choice,
+empty talisman disabled, locked Longbow disabled/nonmutating preview,
+no horiz overflow(360/360), Back/Equip164.22×48.375 bottom791/800,
+normal package no DEV page. /tmp/a64-v3-route-normal-evidence.
+Future gated V3 after real north-gate only canonical reachable road-market
+available (risk-ash-duelist combat disabled, scout-cache illegal from lane0).
+Same shop UI/stock/prices25/15/heal35 and leave, detached save-first for
+all steps, failed quota leaves state unchanged; VM synthetic terminal
+→ real canonical shop logic tests one buy, one heal, refusal, reload,
+leave, main untouched. No actual market browser yet; next after shop
+all combat disabled, no full chapter claim.
+V3 generalized реальные визуальные helpers: actual weapon Longbow (не
+query), Eirin/Samurai Guard/Wind для головы/наручей/поножей, Ronin torso
+и остальные class-default weapon. Ровно head1/hands2/feet2 с проверкой
+ distinct left/right socket mask и анимированных joints, plain0; статус
+готовности только после фактического spawn. Общий нормальный VisualKit
+mount возвращает факт; tint behavior unchanged. Native actual mixed-kit
+Longbow NG2 Q48 + in-flight exact restore; 265 codec, старые58 bytes.
+Исключены другие альтернативные оружия/torso и Mage/Barb nonplain kit,
+без скрытой подмены. Реальный equipped V3 browser ещё нужен, первые
+fresh маршруты не дают разблокированных kit сами собой.

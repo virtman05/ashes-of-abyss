@@ -11,8 +11,8 @@ use super::{
             ConfiguredGroupEntry, EnemyKind, EnemyPose, FrameEvents, GroupTraining,
             ScaledGroupEntry, ShieldStance, StandardGroupEntry,
         },
-        Cue, FighterClass, Keys, Move, Shot, Weapon, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN,
-        HEAVY_CONTACT, LIGHT_CONTACT,
+        Cue, FighterClass, Keys, Move, SetPiece, Shot, Weapon, ARENA_HALF_WIDTH, ARENA_Z_MAX,
+        ARENA_Z_MIN, HEAVY_CONTACT, LIGHT_CONTACT,
     },
     floor_mesh, web,
 };
@@ -1762,6 +1762,38 @@ fn rig_ready(
         _ => None,
     };
     let mut count = 0;
+    let player_kit = arena.core.player().kit;
+    let kit_visuals = (data.id == 0).then(|| {
+        super::visual::VisualKit::new(
+            player_kit,
+            arena.core.player().class == FighterClass::Archer,
+            &mut meshes,
+            &mut mats,
+        )
+    });
+    let mut kit_mounts = [0usize; 3];
+    let mut kit_socket_bits = 0u8;
+    let expected_socket_bits = u8::from(player_kit.head != SetPiece::Plain)
+        | (if player_kit.hands != SetPiece::Plain {
+            0b00110
+        } else {
+            0
+        })
+        | (if player_kit.feet != SetPiece::Plain {
+            0b11000
+        } else {
+            0
+        });
+    let expected_mounts = [
+        usize::from(player_kit.head != SetPiece::Plain),
+        2 * usize::from(player_kit.hands != SetPiece::Plain),
+        2 * usize::from(player_kit.feet != SetPiece::Plain),
+    ];
+    // Typed actual weapon, not the top-level fixed Longbow query. Same
+    // real Eirin node and nock logic for generalized V3 equipment.
+    let longbow_visual = data.id == 0
+        && arena.core.player().class == FighterClass::Archer
+        && arena.core.player().weapon == Weapon::Longbow;
     let mut longbow_nodes = 0;
     let mut longbow_limbs = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {
@@ -1816,7 +1848,7 @@ fn rig_ready(
             }
             arena.shield_socket_ready = true;
         }
-        if data.id == 0 && arena.longbow_dev {
+        if longbow_visual {
             let player = arena.core.player();
             let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
             if let Some(scale) =
@@ -2007,6 +2039,36 @@ fn rig_ready(
                 );
             }
         }
+        if let Some(kit) = &kit_visuals {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            if rig_joints.contains(entity) && kit.mount(&mut commands, entity, name) {
+                let (slot, bit) = match name {
+                    "Head" => (0, 0b00001),
+                    "lowerarm_l" => (1, 0b00010),
+                    "lowerarm_r" => (1, 0b00100),
+                    "calf_l" => (2, 0b01000),
+                    "calf_r" => (2, 0b10000),
+                    _ => unreachable!("VisualKit only mounts known sockets"),
+                };
+                kit_mounts[slot] += 1;
+                kit_socket_bits |= bit;
+            }
+            // Same material lookup/tint as normal duel, on original skinned
+            // shell. Mounts above are actual additional geometry, not tint-only.
+            let p = arena.core.player();
+            let piece = super::visual::equipment_piece_for_node(p.armor, p.kit, name);
+            if piece != SetPiece::Plain {
+                if let Ok(mesh) = mesh_materials.get(entity) {
+                    if let Some(mut tint) = mats.get(&mesh.0).cloned() {
+                        tint.base_color =
+                            super::visual::equipment_piece_tint(piece, tint.base_color);
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(mats.add(tint)));
+                    }
+                }
+            }
+        }
         let Ok(mut anim) = players.get_mut(entity) else {
             continue;
         };
@@ -2026,7 +2088,7 @@ fn rig_ready(
         ));
         count += 1;
     }
-    if data.id == 0 && arena.longbow_dev {
+    if longbow_visual {
         arena.longbow_geometry_ready = longbow_nodes == 1
             && longbow_limbs > 0
             && arena.core.player().weapon == Weapon::Longbow;
@@ -2034,9 +2096,17 @@ fn rig_ready(
             info!("Group Longbow geometry mounted on real Eirin node ({longbow_limbs} limbs); shared bow socket retained");
         }
     }
+    if data.id == 0 {
+        info!(
+            "Group selected kit sockets actual {:?}/{:05b} expected {:?}/{:05b}",
+            kit_mounts, kit_socket_bits, expected_mounts, expected_socket_bits
+        );
+    }
     if count == 0
         || (data.id == 1 && arena.armored_dev && !arena.shield_socket_ready)
-        || (data.id == 0 && arena.longbow_dev && !arena.longbow_geometry_ready)
+        || (longbow_visual && !arena.longbow_geometry_ready)
+        || (data.id == 0
+            && (kit_mounts != expected_mounts || kit_socket_bits != expected_socket_bits))
     {
         arena.model_failed = true;
         return;
@@ -2991,7 +3061,9 @@ fn update_hud(
     for (id, mut label) in &mut stats {
         let i = id.0 as usize;
         let name = match i {
-            0 if arena.longbow_dev => "Лучница · Длинный лук",
+            0 if player.class == FighterClass::Archer && player.weapon == Weapon::Longbow => {
+                "Лучница · Длинный лук"
+            }
             0 => player.class.name(),
             1 if arena.armored_dev => "Бастион",
             1 => "Страж",

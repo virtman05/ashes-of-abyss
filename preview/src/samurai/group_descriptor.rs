@@ -222,10 +222,11 @@ impl FrozenGroupBridge {
         let entry = descriptor.physical(visit, v3)?;
         Some(Self { descriptor, entry })
     }
-    /// Existing generic group renderer supports base rig/weapon only. The
-    /// separate fixed Longbow proof is NOT yet general equipment admission.
-    /// No implicit downgrade. Enable each additional verified visual profile
-    /// only after actual shared weapon/socket/kit wiring and browser proof.
+    /// V3 gated renderer uses shared real Eirin Longbow node/nock plus the
+    /// actual shared Samurai/Eirin head/forearm/shin kit geometry. Ronin torso
+    /// only; other alternate weapons and Mage/Barbarian nonplain kit remain
+    /// unavailable, never silently rendered as base. Exact group browser
+    /// acceptance for new equipped combinations remains a separate gate.
     pub(crate) fn visual_supported(&self) -> bool {
         let p = &self.entry.expected;
         let weapon = match p.class {
@@ -234,7 +235,10 @@ impl FrozenGroupBridge {
             FighterClass::Archer => Weapon::Recurve,
             FighterClass::Mage => Weapon::RuneStaff,
         };
-        p.weapon == weapon && p.armor == Armor::Ronin && p.kit == Kit::default()
+        (p.weapon == weapon || p.class == FighterClass::Archer && p.weapon == Weapon::Longbow)
+            && p.armor == Armor::Ronin
+            && (p.kit == Kit::default()
+                || matches!(p.class, FighterClass::Archer | FighterClass::Samurai))
     }
     pub(crate) fn matches_descriptor(&self, raw: &str) -> bool {
         serde_json::from_str::<FrozenDescriptor>(raw).ok().as_ref() == Some(&self.descriptor)
@@ -538,6 +542,66 @@ mod tests {
         a["loadout"]["cards"] = json!(["focus", "echo"]);
         let ba = FrozenGroupBridge::parse_route_v3(&a.to_string(), VISIT).unwrap();
         assert!(ba.validate_json(&packet, VISIT, LEASE).is_none());
+    }
+    #[test]
+    fn v3_actual_longbow_and_selected_kit_contact_roundtrip() {
+        let mut d = descriptor("archer", "longbow", 90);
+        d["routeVersion"] = json!(3);
+        d["path"] = json!([]);
+        d["node"] = json!("north-gate");
+        d["cycle"] = json!(2);
+        d["loadout"]["kit"] = json!({"head":"guard","hands":"wind","feet":"guard"});
+        let bridge = FrozenGroupBridge::parse_route_v3(&d.to_string(), VISIT).unwrap();
+        assert!(bridge.visual_supported());
+        let mut g = bridge.fresh();
+        assert_eq!(g.player.weapon, Weapon::Longbow);
+        assert_eq!(g.player.shot_range(), 9.);
+        assert_eq!(
+            g.player.kit,
+            Kit {
+                head: SetPiece::Guard,
+                hands: SetPiece::Wind,
+                feet: SetPiece::Guard
+            }
+        );
+        let mut actual = 0;
+        for i in 0..60 {
+            let p = g.player.player_location;
+            let aim = unit(sub(g.enemies[0].position, p));
+            g.begin_input(
+                Keys {
+                    dash: i == 0,
+                    ..Default::default()
+                },
+                aim,
+            );
+            let e = g.resolve_after_move_with_socket(0.05, p, Some((p, 1.25)));
+            if !g.flights().is_empty() {
+                let raw = bridge.encode(&g, VISIT, LEASE).unwrap();
+                let (restored, summary) = bridge.decode(&raw, VISIT, LEASE).unwrap();
+                assert_eq!(summary.enemies[0].hp, 120);
+                assert_eq!(restored.player.weapon, Weapon::Longbow);
+                assert_eq!(bridge.encode(&restored, VISIT, LEASE).unwrap(), raw);
+                g = restored;
+            }
+            if e.hits.iter().any(|&v| v > 0) {
+                actual = e.hits[0];
+                break;
+            }
+        }
+        assert_eq!(actual, 48);
+        let mut samurai = descriptor("samurai", "katana", 100);
+        samurai["loadout"]["kit"] = d["loadout"]["kit"].clone();
+        assert!(parse(&samurai).unwrap().visual_supported());
+        for (f, w) in [("mage", "staff"), ("barbarian", "axe")] {
+            let mut x = descriptor(f, w, if f == "mage" { 85 } else { 120 });
+            x["loadout"]["kit"] = d["loadout"]["kit"].clone();
+            assert!(!parse(&x).unwrap().visual_supported());
+        }
+        d["loadout"]["armor"] = json!("guard");
+        assert!(!FrozenGroupBridge::parse_route_v3(&d.to_string(), VISIT)
+            .unwrap()
+            .visual_supported());
     }
     #[test]
     fn strict_descriptor_rejects_malformed_unknown_and_coerced_fields() {

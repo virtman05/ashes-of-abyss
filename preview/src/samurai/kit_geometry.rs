@@ -38,14 +38,14 @@ struct Accessory {
     piece: SetPiece,
 }
 
-pub(super) struct VisualKit {
+pub(in crate::samurai) struct VisualKit {
     head: Option<Accessory>,
     hands: Option<Accessory>,
     feet: Option<Accessory>,
 }
 
 impl VisualKit {
-    pub(super) fn new(
+    pub(in crate::samurai) fn new(
         kit: Kit,
         head_is_hood: bool,
         meshes: &mut Assets<Mesh>,
@@ -98,16 +98,23 @@ impl VisualKit {
         }
     }
 
-    pub(super) fn mount(&self, commands: &mut Commands, joint: Entity, name: &str) {
+    /// True only when a real selected accessory was spawned on this joint.
+    /// The group renderer uses this to verify every expected paired socket.
+    pub(in crate::samurai) fn mount(
+        &self,
+        commands: &mut Commands,
+        joint: Entity,
+        name: &str,
+    ) -> bool {
         let Some(slot) = Slot::socket(name) else {
-            return;
+            return false;
         };
         let Some(part) = (match slot {
             Slot::Head => &self.head,
             Slot::Hands => &self.hands,
             Slot::Feet => &self.feet,
         }) else {
-            return;
+            return false;
         };
         commands.entity(joint).with_children(|c| {
             c.spawn((
@@ -121,6 +128,7 @@ impl VisualKit {
             "Equipped geometry: {:?} {:?} on animated {name}",
             part.piece, slot
         );
+        true
     }
 }
 

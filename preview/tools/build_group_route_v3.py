@@ -92,20 +92,30 @@ main.arena #group-v3-abandon{position:absolute;z-index:5;right:calc(max(0px,env(
     s=replace_once(s,'let practicePhase=1,devReadOnly=false,devBasis=null;','let practicePhase=1,devReadOnly=false,devBasis=null;')
     s=replace_once(s,'if(devReadOnly||!normalize(candidate))return false;','if(!devLocked||devReadOnly||!normalize(candidate))return false;')
     s=block(s,'try{\n const raw=localStorage.getItem(v4);devBasis=raw;','const owns=id=>','// Live bootstrap below acquires exclusive parent Web Lock before any write.')
-    s=replace_once(s,'const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id);','const available=id=>devLocked&&!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id)&&run.weapon===defaultWeapon(run.fighter)&&run.armor==="ronin"&&[run.head,run.hands,run.feet].every(x=>x==="plain");')
+    s=replace_once(s,'const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id);','const available=id=>devLocked&&!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&(devMarketNode(run,id)||!!groupRouteNode(run,id)&&supportedVisual({loadout:{fighter:run.fighter,weapon:run.weapon,armor:run.armor,kit:{head:run.head,hands:run.hands,feet:run.feet}}}));')
     s=replace_once(s,'page("map","Карта забега · V3 DEV (без запуска)",','page("map","Карта забега · V3 DEV",')
-    s=s.replace('Guard + Sweeper · подготовка без запуска','Guard + Sweeper · настоящий DEV бой').replace('Два противника · DEV, запуск выключен','Два противника · DEV').replace('Подготовь точный комплект и здоровье; реальный V7 вход ещё не подключён.','Точный комплект и здоровье сохраняются; отдельный DEV забег. Другие узлы пока отключены.')
+    s=s.replace('Guard + Sweeper · подготовка без запуска','Guard + Sweeper · настоящий DEV бой').replace('Два противника · DEV, запуск выключен','Два противника · DEV').replace('Подготовь точный комплект и здоровье; реальный V7 вход ещё не подключён.','Точный комплект и здоровье сохраняются; после победы доступен торговец. Остальные бои пока отключены.')
     s=block(s,'function enter(id){','function clearVisit(draft=run){','''function enter(id){
  if(!available(id))return;
+ if(devMarketNode(run,id)){
+  const draft=JSON.parse(JSON.stringify(run));draft.pendingCard=null;draft.visit={id,healed:false,bought:false};
+  if(!save(draft)){notice("Вход к торговцу не сохранён.");return;}
+  run=draft;resumeVisit();focus();return;
+ }
  const draft=enterDevGroup(run,id,combatToken(),devAuthority);
  if(!draft||!supportedVisual(draft.visit.groupEntry)){notice("Точный комплект пока не поддерживается V3.");return;}
  const leased=freshV3Lease(draft,combatToken(),devAuthority);
  if(!leased||!save(leased.next)){notice("Вход V3 не сохранён. Бой не начат.");return;}
  run=leased.next;v3Mount('fresh');focus();
 }
-function resumeVisit(){v3Resume();}
+function resumeVisit(){if(devMarketNode(run,run.visit?.id)){shop();return;}v3Resume();}
 ''')
-    s=replace_once(s,'const canEquip=()=>!devReadOnly&&!run.visit&&!loadout.hidden&&!run.outcome&&','const canEquip=()=>devLocked&&!devReadOnly&&!run.visit&&!loadout.hidden&&!run.outcome&&')
+    s=replace_once(s,'const canEquip=()=>!devReadOnly&&!run.visit&&!loadout.hidden&&!run.outcome&&','const canEquip=()=>devLocked&&!devReadOnly&&(!run.visit||devMarketNode(run,run.visit.id))&&!loadout.hidden&&!run.outcome&&')
+    # Reachable noncombat continuation reuses canonical merchant UI, prices,
+    # stock and accounting. Save detached state before the visible receipt.
+    s=replace_once(s,'clearVisit();save();returned();','const draft=JSON.parse(JSON.stringify(run));clearVisit(draft);if(!save(draft)){notice("Выход от торговца не сохранён.");return;}run=draft;returned();')
+    s=replace_once(s,'run.gold-=25;grant(id);visit.bought=true;save();shop();campCue("reward","Куплено: "+gearList[id].name);notice("Куплено: "+gearList[id].name);','const draft=JSON.parse(JSON.stringify(run));draft.gold-=25;grant(id,draft);draft.visit.bought=true;if(!save(draft)){notice("Покупка не сохранена.");return;}run=draft;shop();campCue("reward","Куплено: "+gearList[id].name);notice("Куплено: "+gearList[id].name);')
+    s=replace_once(s,'const before=hp(run);run.gold-=15;run.wounds=Math.max(0,run.wounds-35);visit.healed=true;save();shop();','const before=hp(run),draft=JSON.parse(JSON.stringify(run));draft.gold-=15;draft.wounds=Math.max(0,draft.wounds-35);draft.visit.healed=true;if(!save(draft)){notice("Лечение не сохранено.");return;}run=draft;shop();')
     s=block(s,'// V7 codec/transport/settlement bridge intentionally absent. No rewards.','</script></body></html>',adapter)
     return s
 

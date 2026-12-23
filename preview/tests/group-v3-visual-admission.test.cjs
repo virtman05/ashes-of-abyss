@@ -1,0 +1,13 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const s=fs.readFileSync(path.join(__dirname,'../web-run/group-route-v3-live-adapter.js'),'utf8');
+const code=s.slice(s.indexOf('const supportedVisual='),s.indexOf('function currentV3'));
+const c=vm.createContext({defaultWeapon:f=>({samurai:'katana',barbarian:'axe',archer:'recurve',mage:'staff'})[f]});
+vm.runInContext(code+'\nglobalThis.test=supportedVisual;',c);
+const kit={head:'guard',hands:'wind',feet:'guard'};
+const entry=(fighter,weapon,armor='ronin',pieces=kit)=>({loadout:{fighter,weapon,armor,kit:pieces}});
+assert(c.test(entry('archer','longbow')));assert(c.test(entry('archer','recurve')));assert(c.test(entry('samurai','katana')));
+assert(!c.test(entry('samurai','storm')));assert(!c.test(entry('archer','longbow','guard')));assert(!c.test(entry('mage','staff')));assert(!c.test(entry('barbarian','axe')));assert(!c.test(entry('mage','orb')));assert(!c.test(entry('rogue',undefined)));
+assert(!c.test(entry('archer','longbow','ronin',{...kit,head:'fake'})));
+for(const [f,w] of [['mage','staff'],['barbarian','axe'],['samurai','katana'],['archer','recurve']])assert(c.test(entry(f,w,'ronin',{head:'plain',hands:'plain',feet:'plain'})));
+console.log('PASS actual V3 parent visual admission whitelist: Longbow + Samurai/Eirin kit, unsupported torso/weapon/class kit fail closed');

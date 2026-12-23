@@ -44,6 +44,7 @@ jobs:
           node preview/tests/group-parent-validator.test.cjs
           node preview/tests/group-dev-harness.test.cjs
           node preview/tests/group-typed-controls.test.cjs
+          node preview/tests/group-v3-visual-admission.test.cjs
           node preview/tests/group-entry.test.cjs
           node preview/tests/group-route-v3.test.cjs
           python3 preview/tools/build_group_route_v3.py preview/web-run/index.html preview/web-run/group-route-v3-dev.generated.html

@@ -2,7 +2,14 @@
 // Holds an exclusive Web Lock for this page's entire writable lifetime because
 // canonical camp controls save synchronously. A second tab remains read-only.
 let devLocked=false,v3SceneReady=false,v3Ready=false,v3Accepted=false,v3Mode=null;
-const supportedVisual=entry=>entry?.loadout?.weapon===defaultWeapon(entry.loadout.fighter)&&entry.loadout.armor==='ronin'&&['head','hands','feet'].every(k=>entry.loadout.kit[k]==='plain');
+// First gated group has one reachable canonical noncombat continuation.
+const devMarketNode=(r,id)=>r?.routeVersion===3&&r.path.length===1&&r.path[0]==='north-gate'&&id==='road-market'&&stops[id]?.kind==='shop'&&nextChoices(r).includes(id);
+const supportedVisual=entry=>{
+ const l=entry?.loadout;if(!l||!['samurai','barbarian','archer','mage'].includes(l.fighter)||l.armor!=='ronin'||!l.kit)return false;
+ const weapon=l.weapon===defaultWeapon(l.fighter)||l.fighter==='archer'&&l.weapon==='longbow';
+ const kit=['head','hands','feet'].every(k=>l.kit[k]==='plain')||['archer','samurai'].includes(l.fighter)&&['head','hands','feet'].every(k=>['plain','guard','wind'].includes(l.kit[k]));
+ return weapon&&kit;
+};
 function currentV3(){try{return devLocked&&!devReadOnly&&localStorage.getItem(v4)===devBasis&&run.visit?.groupEntry?run.visit:null;}catch{return null;}}
 const canonicalEqual=(a,b)=>a===b||!!a&&!!b&&typeof a==='object'&&typeof b==='object'&&Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&canonicalEqual(a[k],b[k]));
 function v3Notice(message,show=false){

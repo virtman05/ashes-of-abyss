@@ -391,8 +391,14 @@ fn scene_ready(
             info!("Distinct enemy sculpture: {:?}", form);
             boss_model::Sculpt::new(form, &mut meshes, &mut materials, &assets)
         });
-    let kit_visuals = (data.actor == Actor::Player)
-        .then(|| kit_geometry::VisualKit::new(arena.duel.kit, &mut meshes, &mut materials));
+    let kit_visuals = (data.actor == Actor::Player).then(|| {
+        kit_geometry::VisualKit::new(
+            arena.duel.kit,
+            arena.duel.class == super::duel::FighterClass::Archer,
+            &mut meshes,
+            &mut materials,
+        )
+    });
     let mut storm_parts = 0;
     let mut guard_parts = 0;
     for entity in scene_spawner.iter_instance_entities(trigger.event().instance_id) {

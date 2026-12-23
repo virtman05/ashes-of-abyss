@@ -20,3 +20,14 @@ emblem, genuine Pierce release at.8014, true hit19 by1.0514 HP7196→7177,
 player90. Exit0, no page/asset errors, browser/server closed. Raw proof
 `sky-F-charge.png`, `sky-F-pulse.png`, `sky-Q-charge.png`, F/Q telemetry,
 input/capture brackets and logs from exact artifact.
+
+Exact fc12e5f normal CI51250664581 artifact17628483113 sha256
+c2d7954e853e78ee69e07b7972c43c6257074ced662a1342d00f8e4c9cc49771:
+actual F charge screenshot t0.2401→0.9978, HP90, enemy7196→7156 first
+real damage40. Lowered emblem is visibly lower with curved gold bow
+and arrowhead below the warning; a small upper portion/string still
+shares HUD area in this scene. Warning remains readable, hero/target
+visible. Exit0, no errors; not a full combat run. No further speculative
+position change before a mobile/human review, as descending too far
+would overlap the enemy's head. Previous exact734d actual pulse/F and
+separate Q proof stand.

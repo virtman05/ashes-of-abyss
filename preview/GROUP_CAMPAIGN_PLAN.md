@@ -423,3 +423,29 @@ and impossible recovery rejected. 207 native/226 codec, all38 old fixture
 bytes unchanged. Oath ranged/F, boss relics and Barbarian counter cannot
 be silently enabled for ordinary groups; require actual attacker/target
 semantics and validation, next milestones. No campaign or query exposure.
+
+Native-only actual ordinary pair cycle scaling: independent trusted
+GroupCycle (0..4), real Guard/Sweeper HP +12 and incoming damage +2 per
+cycle before normal player's armor/ward/block; sentinel remains cycle0
+HP96, no hidden strength. Nonzero explicit V6 + cycle field, old V4/V5
+cycle0 bytes unchanged, strict typed class/startHP/cycle, scaled max caps,
+forged/wrong/missing cycle/version/HP/sentinel rejected; no armored NG
+profile. Actual both enemy contacts 18+2c/14+2c, real E15/15 against
+scaled bodies, actual timed Barbarian block scales before35%, no false
+boss counter. 209 native/229 codec and all38 old fixture bytes unchanged.
+Next gate must use actual scaled max in renderer and trusted V6 parent;
+chapter/elite/speed/NG+ campaign logic are not enabled.
+
+Gated fixed NG+2 full-health preset: explicit `ng2` derived cycle2,
+real actual enemy caps120/136 and full class HP, no arbitrary cycle/HP.
+Class/profile token/lease/Ready/Start/restore/terminal bound; Full/Wounded
+cycle0 old shape unchanged. Only fixed typed ScaledGroupEntry::ng2_full
+exposed to child, Rust checks descriptor's entry HP against JS derived
+HP; V6 validator exact trusted cycle2/full class HP/scaled caps/sentinel0.
+Readout/health bars/telemetry actual scaled max; no hidden sentinel stat.
+Actual native all four initial→incoming18→one-dead→win total256 damage,
+remaining Samurai82/Barb102/Archer72/Mage67, actual idle loss; 20 new
+NG2 fixtures, previous38 byte-identical. Node228 +230 codec pass. Root
+fixed integration compile class HP accessor to use trusted descriptor,
+then warm checks repeated. Browser proof pending; no real NG+ campaign,
+no arbitrary class build/ranking/campaign route.

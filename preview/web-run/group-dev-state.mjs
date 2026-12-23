@@ -6,12 +6,12 @@ export const validToken=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s);
 const hpByClass=Object.freeze({samurai:100,barbarian:120,archer:90,mage:85});
 export const profileOf=x=>x?.entryProfile===undefined?'full':x.entryProfile;
 export function descriptorFor(fighter,entryProfile='full'){
-  return typeof fighter==='string'&&Object.hasOwn(hpByClass,fighter)&&['full','wounded'].includes(entryProfile)?
-    {kind:'group-v4-ordinary',fighter,entryHp:hpByClass[fighter]-(entryProfile==='wounded'?19:0),cycle:0,ultimateAvailable:false,entryProfile}:null;
+  return typeof fighter==='string'&&Object.hasOwn(hpByClass,fighter)&&['full','wounded','ng2'].includes(entryProfile)?
+    {kind:entryProfile==='ng2'?'group-v6-ng2':'group-v4-ordinary',fighter,entryHp:hpByClass[fighter]-(entryProfile==='wounded'?19:0),cycle:entryProfile==='ng2'?2:0,ultimateAvailable:false,entryProfile}:null;
 }
 export function createEncounter(token,lease,fighter='archer',entryProfile='full'){
   if(!validToken(token)||!validToken(lease)||!descriptorFor(fighter,entryProfile))return null;
-  return {version:1,status:'active',fighter,token,lease,started:false,reward:0,...(entryProfile==='wounded'?{entryProfile}: {})};
+  return {version:1,status:'active',fighter,token,lease,started:false,reward:0,...(entryProfile!=='full'?{entryProfile}: {})};
 }
 export function validRecord(r){
   return r?.version===1&&!!descriptorFor(r.fighter,profileOf(r))&&validToken(r.token)&&validToken(r.lease)&&typeof r.started==='boolean'&&
@@ -32,9 +32,9 @@ export function readyRecord(r,raw){
   const summary=readSummary(raw,r);
   if(!summary)return null;
   if(!r.started){
-    const s=JSON.parse(JSON.parse(raw).state);
-    if(summary.outcome!=='in-progress'||summary.playerHp!==descriptorFor(r.fighter,profileOf(r)).entryHp||s.player.combat_time!==0||
-       s.enemies[0].hp!==96||s.enemies[1].hp!==112||s.flights.length!==0)return null;
+    const s=JSON.parse(JSON.parse(raw).state),d=descriptorFor(r.fighter,profileOf(r));
+    if(summary.outcome!=='in-progress'||summary.playerHp!==d.entryHp||s.player.combat_time!==0||
+       s.enemies[0].hp!==96+12*d.cycle||s.enemies[1].hp!==112+12*d.cycle||s.flights.length!==0)return null;
   }
   return {...r,started:true};
 }

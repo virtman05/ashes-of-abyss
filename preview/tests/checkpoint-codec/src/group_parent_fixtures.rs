@@ -3,7 +3,7 @@
 // validator. Otherwise runs the same native contact assertions without I/O.
 use crate::duel::{
     clamp_arena,
-    group_core::{EnemyPose, GroupTraining, StandardGroupEntry},
+    group_core::{EnemyPose, GroupTraining, ScaledGroupEntry, StandardGroupEntry},
     FighterClass, Keys,
 };
 use std::path::PathBuf;
@@ -331,6 +331,15 @@ fn parent_fixtures_from_full_health_group_contacts() {
 
 #[test]
 fn parent_wounded_fixtures_from_real_contacts() {
+    fixed_entry_fixtures(false);
+}
+
+#[test]
+fn parent_ng2_fixtures_from_real_contacts() {
+    fixed_entry_fixtures(true);
+}
+
+fn fixed_entry_fixtures(ng2: bool) {
     let dir = std::env::var_os("GROUP_PARENT_FIXTURE_DIR").map(PathBuf::from);
     for (class, max) in [
         (FighterClass::Samurai, 100),
@@ -338,16 +347,18 @@ fn parent_wounded_fixtures_from_real_contacts() {
         (FighterClass::Archer, 90),
         (FighterClass::Mage, 85),
     ] {
-        let entry_hp = max - 19;
-        let entry = StandardGroupEntry::new(class, entry_hp).unwrap();
+        let entry_hp = if ng2 { max } else { max - 19 };
+        let prefix = if ng2 { "ng2" } else { "wounded" };
+        let entry = if ng2 {
+            ScaledGroupEntry::ng2_full(class).unwrap()
+        } else {
+            ScaledGroupEntry::from_standard(StandardGroupEntry::new(class, entry_hp).unwrap())
+        };
         let full = StandardGroupEntry::new(class, max).unwrap();
-        let dump_wounded = |name: &str, g: &GroupTraining| {
-            let raw = g.encode_standard_entry_checkpoint(entry).unwrap();
-            let restore = GroupTraining::decode_standard_entry_checkpoint(&raw, entry).unwrap();
-            assert_eq!(
-                restore.encode_standard_entry_checkpoint(entry).unwrap(),
-                raw
-            );
+        let dump_profile = |name: &str, g: &GroupTraining| {
+            let raw = g.encode_scaled_checkpoint(entry).unwrap();
+            let restore = GroupTraining::decode_scaled_checkpoint(&raw, entry).unwrap();
+            assert_eq!(restore.encode_scaled_checkpoint(entry).unwrap(), raw);
             assert!(GroupTraining::decode_standard_entry_checkpoint(&raw, full).is_none());
             assert!(GroupTraining::decode_dev_checkpoint(&raw, class, false).is_none());
             assert_eq!(
@@ -357,11 +368,19 @@ fn parent_wounded_fixtures_from_real_contacts() {
             assert!(restore.player().player_hp <= entry_hp);
             if let Some(dir) = &dir {
                 std::fs::create_dir_all(dir).unwrap();
-                std::fs::write(dir.join(format!("wounded-{name}-{class:?}.json")), raw).unwrap();
+                std::fs::write(dir.join(format!("{prefix}-{name}-{class:?}.json")), raw).unwrap();
             }
         };
-        let mut g = GroupTraining::from_standard_entry(entry).unwrap();
-        dump_wounded("initial", &g);
+        let mut g = GroupTraining::from_scaled_entry(entry).unwrap();
+        assert_eq!(
+            [g.enemy_max_hp(0), g.enemy_max_hp(1)],
+            if ng2 { [120, 136] } else { [96, 112] }
+        );
+        assert_eq!(
+            g.enemies().map(|e| e.hp),
+            [g.enemy_max_hp(0), g.enemy_max_hp(1)]
+        );
+        dump_profile("initial", &g);
         // Wait for the first actual incoming enemy contact; no direct health
         // changes. Then play the same real fight from that damaged state.
         for _ in 0..6000 {
@@ -372,8 +391,9 @@ fn parent_wounded_fixtures_from_real_contacts() {
             }
         }
         let hurt_hp = g.player().player_hp;
+        assert_eq!(entry_hp - hurt_hp, if ng2 { 18 } else { 14 });
         assert!(hurt_hp > 0 && hurt_hp < entry_hp);
-        dump_wounded("incoming", &g);
+        dump_profile("incoming", &g);
         let ranged = matches!(class, FighterClass::Archer | FighterClass::Mage);
         let mut one = false;
         let mut total = 0u32;
@@ -435,19 +455,19 @@ fn parent_wounded_fixtures_from_real_contacts() {
             let ev = g.resolve_after_move_with_socket(0.05, p, Some((p, 1.2)));
             total += ev.hits.iter().map(|x| *x as u32).sum::<u32>();
             if !one && g.enemies().iter().filter(|e| !e.alive()).count() == 1 {
-                dump_wounded("one-dead", &g);
+                dump_profile("one-dead", &g);
                 one = true;
             }
             if g.won() || g.lost() {
                 break;
             }
         }
-        eprintln!("wounded {class:?}: entry {entry_hp}, incoming {hurt_hp}, terminal {}, enemies {:?}, damage {total}",g.player().player_hp,g.enemies().map(|e|e.hp));
-        assert!(one && g.won(), "actual wounded {class:?} group win");
-        assert_eq!(total, 208);
+        eprintln!("{prefix} {class:?}: entry {entry_hp}, incoming {hurt_hp}, terminal {}, enemies {:?}, damage {total}",g.player().player_hp,g.enemies().map(|e|e.hp));
+        assert!(one && g.won(), "actual {prefix} {class:?} group win");
+        assert_eq!(total, if ng2 { 256 } else { 208 });
         assert!(g.player().player_hp <= hurt_hp);
-        dump_wounded("win", &g);
-        let mut g = GroupTraining::from_standard_entry(entry).unwrap();
+        dump_profile("win", &g);
+        let mut g = GroupTraining::from_scaled_entry(entry).unwrap();
         for _ in 0..6000 {
             let p = g.player().player_location;
             g.step(0.05, Keys::default(), p, [0., -1.]);
@@ -456,6 +476,6 @@ fn parent_wounded_fixtures_from_real_contacts() {
             }
         }
         assert!(g.lost() && g.enemies().iter().all(|e| e.alive()));
-        dump_wounded("loss", &g);
+        dump_profile("loss", &g);
     }
 }

@@ -75,12 +75,12 @@ assert.equal(parseGroupPacket('broken',av,archer),null);n++;
 assert.equal(parseGroupPacket(JSON.stringify({token,state:'x'.repeat(65537)}),av,archer),null);n++;
 assert.equal(parseGroupPacket(packet(won),av,{kind:'duel-v1'}),null);n++;
 
-// Explicit wounded preset only: actual Rust fixtures and exact entry cap.
+// Explicit wounded and fixed NG+2 presets: actual Rust fixtures and exact caps.
 // Never infer preset from snapshot HP; armored V5 remains full-only.
-for(const [fighter,Class,max] of [['samurai','Samurai',100],['barbarian','Barbarian',120],['archer','Archer',90],['mage','Mage',85]]){
- const hp=max-19, e={...expected(fighter,hp),entryProfile:'wounded'},v=visit(hp);
- const init=load('wounded-initial-'+Class),incoming=load('wounded-incoming-'+Class),one=load('wounded-one-dead-'+Class),won=load('wounded-win-'+Class),lost=load('wounded-loss-'+Class);
- const pack=s=>JSON.stringify({token,state:JSON.stringify(s),entryProfile:'wounded'});
+for(const profile of ['wounded','ng2'])for(const [fighter,Class,max] of [['samurai','Samurai',100],['barbarian','Barbarian',120],['archer','Archer',90],['mage','Mage',85]]){
+ const hp=profile==='wounded'?max-19:max, e={...expected(fighter,hp),entryProfile:profile,...(profile==='ng2'?{kind:'group-v6-ng2',cycle:2}:{})},v=visit(hp);
+ const init=load(profile+'-initial-'+Class),incoming=load(profile+'-incoming-'+Class),one=load(profile+'-one-dead-'+Class),won=load(profile+'-win-'+Class),lost=load(profile+'-loss-'+Class);
+ const pack=s=>JSON.stringify({token,state:JSON.stringify(s),entryProfile:profile});
  for(const [s,outcome] of [[init,'in-progress'],[incoming,'in-progress'],[one,'in-progress'],[won,'win'],[lost,'loss']]){
    const summary=checkpointSummary(s,v,e);
    assert.equal(summary?.outcome,outcome);assert.deepEqual(parseGroupPacket(pack(s),v,e),summary);n++;
@@ -92,7 +92,16 @@ for(const [fighter,Class,max] of [['samurai','Samurai',100],['barbarian','Barbar
  assert.equal(parseGroupPacket(packet(incoming),v,e),null);n++;
  assert.equal(parseGroupPacket(pack(load('initial-'+Class)),v,e),null);n++;
  bad(incoming,e,v,s=>s.player.player_hp=hp+1,'wounded over-entry HP');
- bad(incoming,e,v,s=>s.player.start_hp=max,'wounded forged full entry');
+ bad(incoming,e,v,s=>s.player.start_hp=hp-1,'forged entry HP');
+ if(profile==='ng2'){
+   bad(incoming,e,v,s=>s.cycle=1,'forged group cycle');
+   bad(incoming,e,v,s=>delete s.cycle,'missing cycle');
+   bad(incoming,e,v,s=>s.version=4,'forged group version');
+   bad(incoming,e,v,s=>s.player.cycle=2,'sentinel cycle');
+   bad(incoming,e,v,s=>s.enemies[0].hp=121,'scaled enemy HP cap');
+   bad(incoming,e,v,s=>s.player.forge_weapon=1,'forged gear');
+   assert.equal(checkpointSummary(init,v,{...e,cycle:3}),null);n++;
+ }
 }
 assert.equal(checkpointSummary(armored,visit(81),{...armor,entryHp:81,entryProfile:'wounded'}),null);n++;
 
@@ -115,4 +124,4 @@ for(const s of variants)for(const v of [av,visit(90,{ultimateBlocked:true}),visi
  if(original)assert.equal(next.outcome,original.duel.won?'win':original.duel.lost?'loss':'in-progress');
  n++;
 }
-console.log('PASS',n,'test-only parent summary/packet assertions; genuine Rust full/wounded win/one-dead/loss/open fixtures; legacy V1 parity; no production wiring');
+console.log('PASS',n,'test-only parent summary/packet assertions; genuine Rust full/wounded/NG+2 win/one-dead/loss/open fixtures; legacy V1 parity; no production wiring');

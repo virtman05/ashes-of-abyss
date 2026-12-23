@@ -9,6 +9,7 @@ use super::*;
 
 const VERSION: u8 = 4;
 const ARMORED_VERSION: u8 = 5;
+const CYCLE_VERSION: u8 = 6;
 const SHIELD_GUARD_TIME: f32 = 1.60;
 const SHIELD_OPEN_TIME: f32 = 0.60;
 const PARRY_RECOVERY: f32 = 1.15;
@@ -367,6 +368,32 @@ fn entry_distance(from: Point, to: Point, center: Point, radius: f32) -> Option<
     let cross_sq = (dot(d, d) - along * along).max(0.);
     Some((along - (radius * radius - cross_sq).max(0.).sqrt()).max(0.))
 }
+/// Independent group scaling, never stored in the inert Duel target. Ordinary
+/// encounters use the normal NG increments (+12 HP, +2 damage per cycle) on
+/// each actual enemy body. Chapter, elite, boss phase and speed are unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    any(target_arch = "wasm32", feature = "checkpoint-codec"),
+    derive(serde::Serialize, serde::Deserialize),
+    serde(transparent)
+)]
+struct GroupCycle(u8);
+impl GroupCycle {
+    #[cfg(test)]
+    fn new(cycle: u8) -> Option<Self> {
+        (cycle <= MAX_NG).then_some(Self(cycle))
+    }
+    fn is_zero(&self) -> bool {
+        self.0 == 0
+    }
+    fn max_hp(self, kind: EnemyKind) -> u16 {
+        kind.max_hp() + 12 * u16::from(self.0)
+    }
+    fn damage(self, kind: EnemyKind) -> u8 {
+        kind.base_damage() + 2 * self.0
+    }
+}
+
 /// Training-only, pure simulation. The Duel subobject is the existing player
 /// engine adapter, never ticked as an autonomous duel. Its legacy target
 /// remains an inert compatibility sentinel (not one of these two enemies).
@@ -379,6 +406,11 @@ fn entry_distance(from: Point, to: Point, center: Point, radius: f32) -> Option<
 )]
 pub struct GroupTraining {
     version: u8,
+    #[cfg_attr(
+        any(target_arch = "wasm32", feature = "checkpoint-codec"),
+        serde(default, skip_serializing_if = "GroupCycle::is_zero")
+    )]
+    cycle: GroupCycle,
     player: Duel,
     facing: Point,
     enemies: [Enemy; 2],
@@ -414,6 +446,40 @@ impl StandardGroupEntry {
         // Unlike the normal query adapter, a trusted entry is never quietly
         // clamped or healed. Reject an incompatible persisted HP.
         (self.start_hp > 0 && player.start_hp == self.start_hp).then_some(player)
+    }
+}
+
+/// Trusted ordinary pair for fixed DEV entries. A nonzero cycle can only
+/// be constructed via the fixed full-health NG+2 profile outside native tests.
+/// No arbitrary loadout, armored cycle, F or campaign admission.
+#[derive(Clone, Copy)]
+pub struct ScaledGroupEntry {
+    entry: StandardGroupEntry,
+    cycle: GroupCycle,
+}
+impl ScaledGroupEntry {
+    pub fn from_standard(entry: StandardGroupEntry) -> Self {
+        Self {
+            entry,
+            cycle: GroupCycle::default(),
+        }
+    }
+    pub fn entry_hp(self) -> u8 {
+        self.entry.start_hp
+    }
+    pub fn ng2_full(class: FighterClass) -> Option<Self> {
+        let max = GroupTraining::base_player().with_class(class).max_hp();
+        Some(Self {
+            entry: StandardGroupEntry::new(class, max)?,
+            cycle: GroupCycle(2),
+        })
+    }
+    #[cfg(test)]
+    fn new(class: FighterClass, start_hp: u8, cycle: u8) -> Option<Self> {
+        Some(Self {
+            entry: StandardGroupEntry::new(class, start_hp)?,
+            cycle: GroupCycle::new(cycle)?,
+        })
     }
 }
 
@@ -570,6 +636,18 @@ impl GroupTraining {
         Some(group)
     }
 
+    pub fn from_scaled_entry(entry: ScaledGroupEntry) -> Option<Self> {
+        let mut group = Self::from_standard_entry(entry.entry)?;
+        group.cycle = entry.cycle;
+        if !group.cycle.is_zero() {
+            group.version = CYCLE_VERSION;
+        }
+        for enemy in &mut group.enemies {
+            enemy.hp = group.cycle.max_hp(enemy.kind);
+        }
+        Some(group)
+    }
+
     pub fn new() -> Self {
         Self::with_class(FighterClass::Samurai).unwrap()
     }
@@ -596,6 +674,7 @@ impl GroupTraining {
         player.player_location = [0.0, 3.8];
         Self {
             version: VERSION,
+            cycle: GroupCycle::default(),
             player,
             facing: [0., -1.],
             enemies: [
@@ -690,6 +769,9 @@ impl GroupTraining {
         (self.player.class == FighterClass::Mage && self.player.player.pose == Move::Heavy)
             .then_some(self.cast_center)
             .flatten()
+    }
+    pub fn enemy_max_hp(&self, index: usize) -> u16 {
+        self.cycle.max_hp(self.enemies[index].kind)
     }
     pub fn enemies(&self) -> &[Enemy; 2] {
         &self.enemies
@@ -1435,8 +1517,9 @@ impl GroupTraining {
                 && (0.05..=0.40).contains(&self.player.player.elapsed)
                 && dot(self.facing, unit(sub(origin, p))) > 0.05
             {
-                let direct = kind
-                    .base_damage()
+                let direct = self
+                    .cycle
+                    .damage(kind)
                     .saturating_sub(self.player.direct_reduction())
                     .max(1);
                 self.player.resolve_confirmed_barbarian_block(direct, false)
@@ -1450,7 +1533,7 @@ impl GroupTraining {
                 self.player.apply_confirmed_samurai_parry(false);
                 Cue::Parry
             } else {
-                let damage = kind.base_damage();
+                let damage = self.cycle.damage(kind);
                 let damage = if kind.is_thrust() {
                     damage.saturating_sub(self.player.direct_reduction()).max(1)
                 } else {
@@ -1513,9 +1596,19 @@ impl GroupTraining {
 
     #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
     fn encode_profile(&self, expected: &Duel, kinds: [EnemyKind; 2]) -> Option<String> {
+        self.encode_profile_cycle(expected, kinds, GroupCycle::default())
+    }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    fn encode_profile_cycle(
+        &self,
+        expected: &Duel,
+        kinds: [EnemyKind; 2],
+        cycle: GroupCycle,
+    ) -> Option<String> {
         let mut copy = self.clone();
         copy.player = copy.player.checkpoint_copy();
-        if !copy.validates_snapshot_against_kinds(expected, kinds) {
+        if !copy.validates_snapshot_cycle(expected, kinds, cycle) {
             return None;
         }
         let raw = serde_json::to_string(&copy).ok()?;
@@ -1524,11 +1617,21 @@ impl GroupTraining {
 
     #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
     fn decode_profile(raw: &str, expected: &Duel, kinds: [EnemyKind; 2]) -> Option<Self> {
+        Self::decode_profile_cycle(raw, expected, kinds, GroupCycle::default())
+    }
+
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    fn decode_profile_cycle(
+        raw: &str,
+        expected: &Duel,
+        kinds: [EnemyKind; 2],
+        cycle: GroupCycle,
+    ) -> Option<Self> {
         if raw.len() > 65536 {
             return None;
         }
         let mut group: Self = serde_json::from_str(raw).ok()?;
-        if !group.validates_snapshot_against_kinds(expected, kinds) {
+        if !group.validates_snapshot_cycle(expected, kinds, cycle) {
             return None;
         }
         group.player = group.player.checkpoint_copy();
@@ -1566,6 +1669,24 @@ impl GroupTraining {
         )
     }
 
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn encode_scaled_checkpoint(&self, entry: ScaledGroupEntry) -> Option<String> {
+        self.encode_profile_cycle(
+            &entry.entry.player()?,
+            [EnemyKind::Guard, EnemyKind::Sweeper],
+            entry.cycle,
+        )
+    }
+    #[cfg(any(target_arch = "wasm32", all(test, feature = "checkpoint-codec")))]
+    pub fn decode_scaled_checkpoint(raw: &str, entry: ScaledGroupEntry) -> Option<Self> {
+        Self::decode_profile_cycle(
+            raw,
+            &entry.entry.player()?,
+            [EnemyKind::Guard, EnemyKind::Sweeper],
+            entry.cycle,
+        )
+    }
+
     /// Expected rune belongs to trusted configuration, not the snapshot.
     /// The public training gate only ever accepts standard Rune::None.
     #[cfg(any(target_arch = "wasm32", test))]
@@ -1591,8 +1712,26 @@ impl GroupTraining {
 
     #[cfg(any(target_arch = "wasm32", test))]
     fn validates_snapshot_against_kinds(&self, expected: &Duel, kinds: [EnemyKind; 2]) -> bool {
+        self.validates_snapshot_cycle(expected, kinds, GroupCycle::default())
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_snapshot_cycle(
+        &self,
+        expected: &Duel,
+        kinds: [EnemyKind; 2],
+        cycle: GroupCycle,
+    ) -> bool {
+        if cycle.0 > MAX_NG
+            || self.cycle != cycle
+            || (!cycle.is_zero() && kinds != [EnemyKind::Guard, EnemyKind::Sweeper])
+        {
+            return false;
+        }
         let rune = expected.rune;
-        let version = if kinds.contains(&EnemyKind::ShieldBearer) {
+        let version = if !cycle.is_zero() {
+            CYCLE_VERSION
+        } else if kinds.contains(&EnemyKind::ShieldBearer) {
             ARMORED_VERSION
         } else {
             VERSION
@@ -1655,7 +1794,7 @@ impl GroupTraining {
             };
             if e.kind != kind
                 || !valid_stance
-                || e.hp > kind.max_hp()
+                || e.hp > cycle.max_hp(kind)
                 || !point_valid(e.position)
                 || !unit_valid(e.heading)
                 || (e.hp == 0) != (e.pose == EnemyPose::Down)
@@ -3024,6 +3163,192 @@ mod tests {
         assert!(restored.enemies[0].marks.archer_left > 0.);
         assert!(restored.enemies[0].rune.ticks < 3);
         assert_eq!(restored.player.start_hp, 73);
+    }
+
+    #[test]
+    fn actual_scaled_group_bodies_receive_ng_hp_and_damage_not_the_sentinel() {
+        let class = FighterClass::Samurai;
+        assert!(ScaledGroupEntry::new(class, 81, MAX_NG + 1).is_none());
+        assert!(ScaledGroupEntry::new(class, 0, 1).is_none());
+        assert!(ScaledGroupEntry::new(class, 101, 1).is_none());
+        for cycle in 0..=MAX_NG {
+            let entry = ScaledGroupEntry::new(class, 81, cycle).unwrap();
+            let mut g = GroupTraining::from_scaled_entry(entry).unwrap();
+            let expected = entry.entry.player().unwrap();
+            let kinds = [EnemyKind::Guard, EnemyKind::Sweeper];
+            let max0 = Duel::new(false).with_cycle(cycle).enemy_hp_max();
+            assert_eq!(max0, 96 + 12 * u16::from(cycle));
+            assert_eq!(g.enemies.map(|e| e.hp), [max0, max0 + 16]);
+            assert_eq!(g.player.target_hp, MAX_TARGET_HP);
+            assert_eq!(g.player.cycle, 0);
+            assert_eq!(g.player.player_hp, 81);
+            assert_eq!(g.version, if cycle == 0 { VERSION } else { CYCLE_VERSION });
+            assert!(g.validates_snapshot_cycle(&expected, kinds, entry.cycle));
+            if cycle > 0 {
+                assert!(!g.validates_snapshot_against_kinds(&expected, kinds));
+            }
+            // Actual incoming contact from both independently ticking enemies.
+            // No target HP/timer or player damage injected.
+            let p = g.player.player_location;
+            let mut first = [None, None];
+            for _ in 0..600 {
+                let hp = g.player.player_hp;
+                let f = g.step(DT, Keys::default(), p, FORWARD);
+                if let Some(incoming) = f.incoming {
+                    if let Cue::Hurt(d) = incoming.cue {
+                        assert_eq!(hp - g.player.player_hp, d);
+                        first[incoming.index] = Some(d);
+                    }
+                }
+                if first.iter().all(Option::is_some) {
+                    break;
+                }
+            }
+            assert_eq!(first, [Some(18 + 2 * cycle), Some(14 + 2 * cycle)]);
+            assert!(g.player.player_hp > 0);
+            assert!(g.validates_snapshot_cycle(&expected, kinds, entry.cycle));
+            // Actual E uses the same class attack, but both scaled enemies
+            // retain the increased HP; only their progression is affected.
+            let mut g = GroupTraining::from_scaled_entry(entry).unwrap();
+            g.player.player_location = P;
+            g.enemies[0].position = [0., -1.22];
+            g.enemies[1].position = [0., 1.35];
+            g.grace = HANDOFF_GRACE;
+            assert_eq!(
+                attack(
+                    &mut g,
+                    Keys {
+                        heavy: true,
+                        ..Default::default()
+                    },
+                    FORWARD
+                )
+                .hits,
+                [15, 15]
+            );
+            assert_eq!(g.enemies.map(|e| e.hp), [max0 - 15, max0 + 16 - 15]);
+            assert_eq!(g.player.target_hp, MAX_TARGET_HP);
+            assert_eq!(g.player.cycle, 0);
+            assert!(g.validates_snapshot_cycle(&expected, kinds, entry.cycle));
+        }
+    }
+
+    #[test]
+    fn actual_scaled_group_direct_block_scales_before_mitigation() {
+        for cycle in 0..=MAX_NG {
+            let entry = ScaledGroupEntry::new(FighterClass::Barbarian, 101, cycle).unwrap();
+            let mut g = GroupTraining::from_scaled_entry(entry).unwrap();
+            // Real timed input against a committed Guard contact.
+            g.player.player_location = P;
+            g.enemies[0].position = [0., -1.22];
+            g.enemies[1].position = [0., 1.35];
+            g.active = Some(0);
+            g.next_attacker = 1;
+            g.grace = 0.;
+            g.enemies[0].heading = [0., 1.];
+            g.enemies[0].enter(EnemyPose::Windup);
+            g.enemies[0].elapsed = g.enemies[0].kind.warning() - 0.20;
+            let mut incoming = None;
+            for i in 0..6 {
+                let f = g.step(
+                    DT,
+                    Keys {
+                        parry: i == 0,
+                        ..Default::default()
+                    },
+                    P,
+                    FORWARD,
+                );
+                if let Some(c) = f.incoming {
+                    incoming = Some(c.cue);
+                    break;
+                }
+            }
+            let expected = ((18 + 2 * u16::from(cycle)) * 35 / 100) as u8;
+            assert_eq!(incoming, Some(Cue::Block(expected)));
+            assert_eq!(g.player.player_hp, 101 - expected);
+            assert_eq!(g.player.riposte_left, 0.);
+        }
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn scaled_cycle_checkpoint_v6_requires_exact_trusted_descriptor_and_no_sentinel_scaling() {
+        let class = FighterClass::Samurai;
+        let zero = ScaledGroupEntry::new(class, 81, 0).unwrap();
+        let old = GroupTraining::from_standard_entry(zero.entry).unwrap();
+        assert_eq!(
+            GroupTraining::from_scaled_entry(zero)
+                .unwrap()
+                .encode_scaled_checkpoint(zero),
+            old.encode_standard_entry_checkpoint(zero.entry)
+        );
+        for cycle in 1..=MAX_NG {
+            let entry = ScaledGroupEntry::new(class, 81, cycle).unwrap();
+            let mut g = GroupTraining::from_scaled_entry(entry).unwrap();
+            g.player.player_location = P;
+            g.enemies[0].position = [0., -1.22];
+            g.enemies[1].position = [0., 1.35];
+            g.grace = HANDOFF_GRACE;
+            assert_eq!(
+                attack(
+                    &mut g,
+                    Keys {
+                        heavy: true,
+                        ..Default::default()
+                    },
+                    FORWARD
+                )
+                .hits,
+                [15, 15]
+            );
+            let raw = g.encode_scaled_checkpoint(entry).unwrap();
+            let mut restored = GroupTraining::decode_scaled_checkpoint(&raw, entry).unwrap();
+            assert_eq!(restored.encode_scaled_checkpoint(entry).unwrap(), raw);
+            assert!(GroupTraining::decode_standard_entry_checkpoint(&raw, entry.entry).is_none());
+            assert!(GroupTraining::decode_dev_checkpoint(&raw, class, false).is_none());
+            assert!(GroupTraining::decode_scaled_checkpoint(&raw, zero).is_none());
+            assert!(GroupTraining::decode_scaled_checkpoint(
+                &raw,
+                ScaledGroupEntry::new(class, 82, cycle).unwrap()
+            )
+            .is_none());
+            assert!(GroupTraining::decode_scaled_checkpoint(
+                &raw,
+                ScaledGroupEntry::new(FighterClass::Barbarian, 81, cycle).unwrap()
+            )
+            .is_none());
+            for (field, val) in [
+                ("cycle", serde_json::json!(MAX_NG + 1)),
+                ("version", serde_json::json!(VERSION)),
+            ] {
+                let mut bad: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                bad[field] = val;
+                assert!(GroupTraining::decode_scaled_checkpoint(&bad.to_string(), entry).is_none());
+            }
+            let mut bad: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            bad["enemies"][1]["hp"] = serde_json::json!(113 + 12 * u16::from(cycle));
+            assert!(GroupTraining::decode_scaled_checkpoint(&bad.to_string(), entry).is_none());
+            let mut bad: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            bad["player"]["cycle"] = serde_json::json!(cycle);
+            assert!(GroupTraining::decode_scaled_checkpoint(&bad.to_string(), entry).is_none());
+            let mut bad: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            bad.as_object_mut().unwrap().remove("cycle");
+            assert!(GroupTraining::decode_scaled_checkpoint(&bad.to_string(), entry).is_none());
+            for _ in 0..30 {
+                let a = g.step(DT, Keys::default(), P, FORWARD);
+                let b = restored.step(DT, Keys::default(), P, FORWARD);
+                assert_eq!(a.hits, b.hits);
+                assert_eq!(
+                    a.incoming.map(|c| (c.index, c.cue)),
+                    b.incoming.map(|c| (c.index, c.cue))
+                );
+                assert_eq!(
+                    g.encode_scaled_checkpoint(entry).unwrap(),
+                    restored.encode_scaled_checkpoint(entry).unwrap()
+                );
+            }
+        }
     }
 
     #[test]

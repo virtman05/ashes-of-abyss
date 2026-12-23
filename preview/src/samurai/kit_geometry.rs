@@ -1,4 +1,4 @@
-//! Original rigid, low-poly forearm and shin accessories. The exact Samurai
+//! Original rigid, low-poly crown, forearm and shin accessories. The exact Samurai
 //! and Eirin GLBs share these unit-scale joints and existing bracer/boot shells.
 //! This is equipment presentation only, not a new collision or hit zone.
 use bevy::{
@@ -10,6 +10,7 @@ use super::super::duel::{Kit, SetPiece};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
+    Head,
     Hands,
     Feet,
 }
@@ -17,6 +18,7 @@ enum Slot {
 impl Slot {
     fn socket(name: &str) -> Option<Self> {
         match name {
+            "Head" => Some(Self::Head),
             "lowerarm_l" | "lowerarm_r" => Some(Self::Hands),
             "calf_l" | "calf_r" => Some(Self::Feet),
             _ => None,
@@ -31,6 +33,7 @@ struct Accessory {
 }
 
 pub(super) struct VisualKit {
+    head: Option<Accessory>,
     hands: Option<Accessory>,
     feet: Option<Accessory>,
 }
@@ -38,13 +41,14 @@ pub(super) struct VisualKit {
 impl VisualKit {
     pub(super) fn new(
         kit: Kit,
+        head_is_hood: bool,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> Self {
         // A shared material per set, shared mesh for the left/right pair.
         // Plain slots allocate nothing.
         let mut material = |piece: SetPiece| {
-            (kit.hands == piece || kit.feet == piece).then(|| {
+            (kit.head == piece || kit.hands == piece || kit.feet == piece).then(|| {
                 materials.add(StandardMaterial {
                     base_color: match piece {
                         SetPiece::Guard => Color::srgb(0.52, 0.69, 0.76),
@@ -72,12 +76,17 @@ impl VisualKit {
                 SetPiece::Plain => None,
             }?;
             Some(Accessory {
-                mesh: meshes.add(plate_mesh(slot, piece)),
+                mesh: meshes.add(if slot == Slot::Head {
+                    crown_mesh(piece, head_is_hood)
+                } else {
+                    plate_mesh(slot, piece)
+                }),
                 material: material.clone(),
                 piece,
             })
         };
         Self {
+            head: accessory(Slot::Head, kit.head),
             hands: accessory(Slot::Hands, kit.hands),
             feet: accessory(Slot::Feet, kit.feet),
         }
@@ -88,6 +97,7 @@ impl VisualKit {
             return;
         };
         let Some(part) = (match slot {
+            Slot::Head => &self.head,
             Slot::Hands => &self.hands,
             Slot::Feet => &self.feet,
         }) else {
@@ -219,7 +229,83 @@ fn plate_mesh(slot: Slot, piece: SetPiece) -> Mesh {
                 0.86,
             );
         }
-        (_, SetPiece::Plain) => unreachable!("plain slot has no mesh"),
+        (_, SetPiece::Plain) | (Slot::Head, _) => {
+            unreachable!("shaft mesh requires an equipped limb")
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
+// Central roof triangle ray audit of exact GLBs (metres). Samurai's hat
+// is a rigid Head child; Eirin's hood roof is skinned. Eirin uses only its
+// front, strongly Head-weighted region (0.924..0.967). Its edge seats into
+// the hood by 0.015..0.020 m rather than using the more deformable rear.
+fn crown_mesh(piece: SetPiece, hood: bool) -> Mesh {
+    // z, half width, edge y (seated below the roof), ridge y.
+    // Broad low steel crown vs narrow swept leaf crest; no visor or horns.
+    let rings = match (hood, piece) {
+        (false, SetPiece::Guard) => [
+            (-0.070, 0.032, 0.252, 0.274),
+            (-0.025, 0.062, 0.253, 0.313),
+            (0.040, 0.060, 0.248, 0.304),
+            (0.095, 0.038, 0.232, 0.256),
+        ],
+        (false, SetPiece::Wind) => [
+            (-0.080, 0.014, 0.250, 0.270),
+            (-0.035, 0.026, 0.257, 0.326),
+            (0.035, 0.023, 0.254, 0.304),
+            (0.106, 0.009, 0.229, 0.248),
+        ],
+        (true, SetPiece::Guard) => [
+            (0.010, 0.035, 0.215, 0.247),
+            (0.036, 0.061, 0.199, 0.277),
+            (0.068, 0.052, 0.196, 0.265),
+            (0.106, 0.025, 0.191, 0.225),
+        ],
+        (true, SetPiece::Wind) => [
+            (0.006, 0.008, 0.223, 0.247),
+            (0.031, 0.021, 0.216, 0.289),
+            (0.067, 0.023, 0.205, 0.264),
+            (0.112, 0.005, 0.197, 0.222),
+        ],
+        (_, SetPiece::Plain) => unreachable!("plain head has no crest"),
+    };
+    let point = |ring: usize, side: usize| {
+        let (z, width, edge, ridge) = rings[ring];
+        Vec3::new(
+            [-width, 0.0, width][side],
+            if side == 1 { ridge } else { edge },
+            z,
+        )
+    };
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut colors = Vec::new();
+    let mut tri = |a: Vec3, b: Vec3, c: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+            let tint = if p.x.abs() < 0.001 { 1.0 } else { 0.72 };
+            colors.push([tint, tint, tint, 1.0]);
+        }
+    };
+    for r in 0..rings.len() - 1 {
+        for side in 0..2 {
+            let a = point(r, side);
+            let b = point(r, side + 1);
+            let c = point(r + 1, side + 1);
+            let d = point(r + 1, side);
+            // Upward face winding: +Z along roof, +X across.
+            tri(a, c, b);
+            tri(a, d, c);
+        }
     }
     Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -236,7 +322,8 @@ mod tests {
     use bevy::render::mesh::VertexAttributeValues;
 
     #[test]
-    fn only_audited_shaft_joints_match() {
+    fn only_audited_joints_match() {
+        assert_eq!(Slot::socket("Head"), Some(Slot::Head));
         for name in ["lowerarm_l", "lowerarm_r"] {
             assert_eq!(Slot::socket(name), Some(Slot::Hands));
         }
@@ -250,8 +337,73 @@ mod tests {
             "foot_r",
             "Root",
             "SamuraiArmor_lowerarm_l",
+            "Socket_Head",
+            "SamuraiArmor_Head",
+            "spine_03",
         ] {
             assert_eq!(Slot::socket(name), None);
+        }
+    }
+
+    #[test]
+    fn plain_head_allocates_nothing_and_sets_share_existing_material() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let plain = VisualKit::new(Kit::default(), true, &mut meshes, &mut materials);
+        assert!(plain.head.is_none() && plain.hands.is_none() && plain.feet.is_none());
+        assert_eq!(meshes.len(), 0);
+        assert_eq!(materials.len(), 0);
+        let selected = VisualKit::new(
+            Kit {
+                head: SetPiece::Guard,
+                hands: SetPiece::Guard,
+                feet: SetPiece::Plain,
+            },
+            true,
+            &mut meshes,
+            &mut materials,
+        );
+        assert!(selected.head.is_some() && selected.hands.is_some() && selected.feet.is_none());
+        assert_eq!(meshes.len(), 2);
+        assert_eq!(materials.len(), 1);
+    }
+
+    #[test]
+    fn crown_profiles_use_seated_roof_bounds_and_different_widths() {
+        for hood in [false, true] {
+            let mut widths = Vec::new();
+            for piece in [SetPiece::Guard, SetPiece::Wind] {
+                let mesh = crown_mesh(piece, hood);
+                assert_eq!(mesh.count_vertices(), 36);
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("missing positions")
+                };
+                let Some(VertexAttributeValues::Float32x3(normals)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+                else {
+                    panic!("missing normals")
+                };
+                widths.push(points.iter().map(|p| p[0].abs()).fold(0.0_f32, f32::max));
+                for p in points {
+                    assert!(p.iter().all(|v| v.is_finite()));
+                    assert!(
+                        p[0].abs() < 0.065
+                            && p[1] > 0.18
+                            && p[1] < 0.335
+                            && p[2] > -0.09
+                            && p[2] < 0.12
+                    );
+                    if hood {
+                        assert!(p[1] < 0.30 && p[2] > 0.0);
+                    }
+                }
+                assert!(normals
+                    .iter()
+                    .all(|n| (Vec3::from_array(*n).length() - 1.0).abs() < 0.001 && n[1] > 0.0));
+            }
+            assert!(widths[0] > widths[1] * 2.0);
         }
     }
 

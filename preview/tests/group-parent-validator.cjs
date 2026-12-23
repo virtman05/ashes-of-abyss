@@ -32,18 +32,21 @@ const profiles=Object.freeze({
 
 // Current supported DEV profiles only. Map descriptor is a closed enum chosen
 // outside the checkpoint, not a kind guessed from JSON or iframe message.
-// Full or fixed wounded (maxHP−19) standard, cycle0; no arbitrary gear/runes/talents/F.
+// Full or fixed wounded (maxHP−19) cycle0; fixed NG+2 full only. No arbitrary gear/runes/talents/F.
 // A future group campaign must supply a real configured expected Rust loadout.
 function fixedGroupHeader(snapshot,visit,expected) {
-  if(!Object.hasOwn(profiles,expected.fighter)||expected.cycle!==0||expected.ultimateAvailable!==false)return null;
-  const p=profiles[expected.fighter], armored=expected.kind==='group-v5-armored';
+  if(!Object.hasOwn(profiles,expected.fighter)||expected.ultimateAvailable!==false)return null;
+  const p=profiles[expected.fighter], armored=expected.kind==='group-v5-armored',scaled=expected.kind==='group-v6-ng2';
+  const cycle=scaled?2:0;
+  if(expected.cycle!==cycle)return null;
   if(armored&&expected.fighter!=='samurai')return null;
-  if(!armored&&expected.kind!=='group-v4-ordinary')return null;
+  if(!armored&&!scaled&&expected.kind!=='group-v4-ordinary')return null;
   const profile=expected.entryProfile===undefined?'full':expected.entryProfile;
-  if(!['full','wounded'].includes(profile)||armored&&profile!=='full')return null;
+  if(scaled?profile!=='ng2':(!['full','wounded'].includes(profile)||armored&&profile!=='full'))return null;
   const entryHp=p.hp-(profile==='wounded'?19:0);
   if(expected.entryHp!==entryHp||visit.hp!==entryHp||visit.ultimateUsed!==false||typeof visit.ultimateBlocked!=='boolean')return null;
-  if(!object(snapshot)||snapshot.version!==(armored?5:4)||Object.hasOwn(snapshot,'duel')||!object(snapshot.player))return null;
+  if(!object(snapshot)||snapshot.version!==(scaled?6:armored?5:4)||Object.hasOwn(snapshot,'duel')||!object(snapshot.player))return null;
+  if(scaled?snapshot.cycle!==2:snapshot.cycle!==undefined&&snapshot.cycle!==0)return null;
   const d=snapshot.player;
   if(d.class!==p.class||d.start_hp!==entryHp||!intIn(d.player_hp,0,entryHp)||!finiteIn(d.combat_time,0,172800)||
      d.gear!=='Standard'||d.boss_relic!=='None'||d.rune!=='None'||d.talents!==0||d.cards!==0||
@@ -55,7 +58,7 @@ function fixedGroupHeader(snapshot,visit,expected) {
      !pair(d.player_location)||d.mark_left!==0||d.archer_mark_left!==0||
      d.rune_stacks!==0||d.rune_left!==0||d.rune_ticks!==0||d.rune_flash!==false||d.periodic_damage!==0||d.released_shot!==null)return null;
   const kinds=armored?['ShieldBearer','Sweeper']:['Guard','Sweeper'];
-  const maxima=armored?[124,112]:[96,112];
+  const maxima=armored?[124,112]:[96+12*cycle,112+12*cycle];
   if(!Array.isArray(snapshot.enemies)||snapshot.enemies.length!==2||
      !pair(snapshot.facing)||!Array.isArray(snapshot.flights)||
      !intIn(snapshot.next_attacker,0,1)||!finiteIn(snapshot.grace,0,Math.fround(.60))||
@@ -89,7 +92,7 @@ function fixedGroupHeader(snapshot,visit,expected) {
 function checkpointSummary(snapshot,visit,expected) {
   if(!object(visit)||!object(expected))return null;
   if(expected.kind==='duel-v1')return legacyV1(snapshot,visit);
-  if(expected.kind==='group-v4-ordinary'||expected.kind==='group-v5-armored')return fixedGroupHeader(snapshot,visit,expected);
+  if(['group-v4-ordinary','group-v5-armored','group-v6-ng2'].includes(expected.kind))return fixedGroupHeader(snapshot,visit,expected);
   return null; // fail closed; never autodetect version/kind from saved data.
 }
 
@@ -97,7 +100,7 @@ function checkpointSummary(snapshot,visit,expected) {
 // Lease is deliberately outside it: current storage persists token only;
 // the live lease is separately checked using persisted run + message source.
 function parseGroupPacket(raw,visit,expected){
-  if(!object(visit)||!object(expected)||!['group-v4-ordinary','group-v5-armored'].includes(expected.kind)||!tokenValid(visit.checkpointToken)||typeof raw!=='string'||raw.length>100000)return null;
+  if(!object(visit)||!object(expected)||!['group-v4-ordinary','group-v5-armored','group-v6-ng2'].includes(expected.kind)||!tokenValid(visit.checkpointToken)||typeof raw!=='string'||raw.length>100000)return null;
   try{
     const e=JSON.parse(raw);
     if(!object(e)||e.token!==visit.checkpointToken||typeof e.state!=='string'||e.state.length>65536||

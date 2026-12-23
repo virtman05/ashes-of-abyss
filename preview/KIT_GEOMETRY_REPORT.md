@@ -44,3 +44,19 @@ and hat unchanged, no detached parts obvious in that pose. Actual
 Light(1) t1.3325 (no contact assertion), Dodge t1.9825 stamina76;
 exit0, no errors or save. Both actual compatible rigs now verified,
 not every animated frame/class/item combination.
+
+Head-only next mesh: actual unit-scale Head joint on both rigs. Existing
+spine_03 talisman mounts and asymmetric chest/hood/bow/quiver make generic
+torso plate risky; torso unchanged. Rigid Samurai hat roof max localY .272,
+Eirin hood .244. Exact triangle intersections at crown footprints measured;
+rear hood weight .832 and sampled relative movement up to .029m Y/.042m Z,
+rejected. Eirin front z+.006…+.112 exact roof contacts .924–.967 Head
+influence, 650 FK samples across 26 authored idle/run/roll/attack/ulti
+clips, reconstructed bind error2e-7m, restricted front max absDelta
+.0057 X/.0107 Y/.0164 Z; base seated .015–.020m under measured roof.
+Guard wide shallow metal crown vs Wind narrow swept leaf crest, separate
+rig roof profile, one head-only draw12 triangles, shared kit material,
+Plain zero, no base/face/skeleton/physics changes. Optional reproducible
+`tools/audit_kit_head_roof.py`, `tools/audit_kit_head_pose.py` (numpy/scipy).
+Native shape/resource tests compile; actual head-only real browser test
+`tests/kit-head-browser.cjs` prepared, still required to assess appearance.

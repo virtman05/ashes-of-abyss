@@ -8,7 +8,8 @@ use super::{
     duel::{
         dodge_heading,
         group_core::{
-            EnemyKind, EnemyPose, FrameEvents, GroupTraining, ShieldStance, StandardGroupEntry,
+            EnemyKind, EnemyPose, FrameEvents, GroupTraining, ScaledGroupEntry, ShieldStance,
+            StandardGroupEntry,
         },
         Cue, FighterClass, Keys, Move, Shot, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN,
         HEAVY_CONTACT, LIGHT_CONTACT,
@@ -47,7 +48,7 @@ export function group_campaign_requested(){
       devTokenValid(devToken)&&devTokenValid(devLease) &&
       [...devParams.keys()].every(k=>['group-campaign-dev','class','visit','lease','entry'].includes(k)) &&
       ['group-campaign-dev','class','visit','lease'].every(k=>devParams.getAll(k).length===1) &&
-      devParams.getAll('entry').length<=1 && (!devParams.has('entry')||devProfile==='wounded');
+      devParams.getAll('entry').length<=1 && (!devParams.has('entry')||['wounded','ng2'].includes(devProfile));
   }catch{return false;}
 }
 const devCPKey=()=> 'ashes-group-campaign-dev-cp-v1:'+devToken+':'+devLease;
@@ -60,7 +61,7 @@ function devCurrent(){
 }
 let devAccepted=false,devFailed=false,devLatest='',devLastWrite=-Infinity,devTerminalSent=false;
 function devPost(type,extra={}){
-  parent.postMessage({type,visit:devToken,lease:devLease,fighter:devFighter,...(devProfile==='wounded'?{entryProfile:'wounded'}:{}),...extra},location.origin);
+  parent.postMessage({type,visit:devToken,lease:devLease,fighter:devFighter,...(devProfile!=='full'?{entryProfile:devProfile}:{}),...extra},location.origin);
 }
 function devFail(){
   if(!devFailed&&devCurrent())devPost('ashes-group-dev-invalid');
@@ -68,6 +69,9 @@ function devFail(){
 }
 export function group_campaign_entry_hp(){
   return devCurrent()?devEntryHp[devFighter]-(devProfile==='wounded'?19:0):0;
+}
+export function group_campaign_entry_cycle(){
+  return devCurrent()?(devProfile==='ng2'?2:0):255;
 }
 export function group_campaign_read(){
   const r=devCurrent();if(!r)return '!invalid';
@@ -82,7 +86,7 @@ export function group_campaign_read(){
 function devFlush(){
   if(devFailed||!devCurrent()||!devLatest)return false;
   try{
-    localStorage.setItem(devCPKey(),JSON.stringify({token:devToken,lease:devLease,state:devLatest,...(devProfile==='wounded'?{entryProfile:'wounded'}:{})}));
+    localStorage.setItem(devCPKey(),JSON.stringify({token:devToken,lease:devLease,state:devLatest,...(devProfile!=='full'?{entryProfile:devProfile}:{})}));
     devLastWrite=performance.now();return true;
   }catch{return devFail();}
 }
@@ -184,13 +188,13 @@ export function group_controls_ready(){
   const sound=panel.querySelector('#ashes-duel-sound');
   if(sound&&!panel.classList.contains('is-touch')&&!group_ultimate_requested())sound.style.top='95px';
 }
-export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady) {
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage, released, flights, impacts, misses, missing, releaseX, releaseY, releaseZ, defense, rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady,maxHp0,maxHp1) {
   const statusEl=document.getElementById('ashes-duel-status');
   if(statusEl)statusEl.textContent=status;
   const panel=document.getElementById('ashes-duel-overlay');
-  if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);}
+  if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);panel.dataset.maxHpGuard=String(maxHp0);panel.dataset.maxHpSweeper=String(maxHp1);}
   if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
-    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage,released,flights,impacts,misses,missing,releaseX,releaseY,releaseZ,defense,rendered,mana,spellX,spellZ,spellRadius,spellHit0,spellHit1,spellActive,spellContact,ultimateDev,ultimateReady,ultimateUsed,pulseBits,pulseHit0,pulseHit1,ultimateX,ultimateZ,ultimateElapsed,armoredDev,shieldPose,shieldLeft,shieldBlocks,shieldBreaks,shieldSocketReady,maxHp0,maxHp1
   }}));
 }
 "#)]
@@ -203,6 +207,7 @@ extern "C" {
     fn group_campaign_requested() -> bool;
     fn group_campaign_read() -> String;
     fn group_campaign_entry_hp() -> u8;
+    fn group_campaign_entry_cycle() -> u8;
     fn group_campaign_offer(raw: &str) -> bool;
     fn group_campaign_can_run() -> bool;
     fn group_campaign_frame(raw: &str, terminal: u8, hp: u8) -> bool;
@@ -270,6 +275,8 @@ extern "C" {
         shield_blocks: u8,
         shield_breaks: u8,
         shield_socket_ready: bool,
+        max_hp0: u16,
+        max_hp1: u16,
     );
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -294,6 +301,10 @@ fn group_armored_requested() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn group_campaign_entry_hp() -> u8 {
     0
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn group_campaign_entry_cycle() -> u8 {
+    255
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_campaign_requested() -> bool {
@@ -381,6 +392,8 @@ fn group_status(
     _: u8,
     _: u8,
     _: bool,
+    _: u16,
+    _: u16,
 ) {
 }
 
@@ -431,7 +444,7 @@ struct GroupArena {
     shield_socket_ready: bool,
     checkpoint: DevCheckpoint,
     campaign_dev: bool,
-    campaign_entry: Option<StandardGroupEntry>,
+    campaign_entry: Option<ScaledGroupEntry>,
     campaign_failed: bool,
     campaign_offered: bool,
     campaign_terminal_sent: bool,
@@ -477,10 +490,10 @@ fn save_dev_checkpoint(core: &GroupTraining, armored: bool) -> bool {
     }
 }
 
-fn load_campaign_core(core: GroupTraining, entry: StandardGroupEntry) -> (GroupTraining, bool) {
+fn load_campaign_core(core: GroupTraining, entry: ScaledGroupEntry) -> (GroupTraining, bool) {
     // Construct exactly one player at the fixed persisted-entry HP; never
     // use a clamped query or a snapshot's claimed starting health.
-    let Some(fresh) = GroupTraining::from_standard_entry(entry) else {
+    let Some(fresh) = GroupTraining::from_scaled_entry(entry) else {
         return (core, true);
     };
     #[cfg(target_arch = "wasm32")]
@@ -489,17 +502,17 @@ fn load_campaign_core(core: GroupTraining, entry: StandardGroupEntry) -> (GroupT
         if raw.is_empty() {
             return (fresh, false);
         }
-        if let Some(restored) = GroupTraining::decode_standard_entry_checkpoint(&raw, entry) {
+        if let Some(restored) = GroupTraining::decode_scaled_checkpoint(&raw, entry) {
             return (restored, false);
         }
     }
     (fresh, true)
 }
-fn offer_campaign_core(core: &GroupTraining, entry: Option<StandardGroupEntry>) -> bool {
+fn offer_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         entry
-            .and_then(|e| core.encode_standard_entry_checkpoint(e))
+            .and_then(|e| core.encode_scaled_checkpoint(e))
             .is_some_and(|raw| group_campaign_offer(&raw))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -508,7 +521,7 @@ fn offer_campaign_core(core: &GroupTraining, entry: Option<StandardGroupEntry>) 
         false
     }
 }
-fn write_campaign_core(core: &GroupTraining, entry: Option<StandardGroupEntry>) -> bool {
+fn write_campaign_core(core: &GroupTraining, entry: Option<ScaledGroupEntry>) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         // Only actual two bodies/player determine the terminal result.
@@ -520,7 +533,7 @@ fn write_campaign_core(core: &GroupTraining, entry: Option<StandardGroupEntry>) 
             0
         };
         entry
-            .and_then(|e| core.encode_standard_entry_checkpoint(e))
+            .and_then(|e| core.encode_scaled_checkpoint(e))
             .is_some_and(|raw| group_campaign_frame(&raw, terminal, core.player().player_hp))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -546,10 +559,13 @@ impl Default for GroupArena {
         // JS binds class/profile to persisted token + lease and returns a
         // fixed entry HP, never an arbitrary URL or saved snapshot value.
         let campaign_entry = if campaign_dev {
-            StandardGroupEntry::new(
-                FighterClass::from_query(&web::duel_class()),
-                group_campaign_entry_hp(),
-            )
+            let class = FighterClass::from_query(&web::duel_class());
+            let hp = group_campaign_entry_hp();
+            match group_campaign_entry_cycle() {
+                0 => StandardGroupEntry::new(class, hp).map(ScaledGroupEntry::from_standard),
+                2 => ScaledGroupEntry::ng2_full(class).filter(|entry| entry.entry_hp() == hp),
+                _ => None,
+            }
         } else {
             None
         };
@@ -2498,8 +2514,8 @@ fn update_hud(
     let hp = [u16::from(player.player_hp), enemies[0].hp, enemies[1].hp];
     let max = [
         u16::from(player.max_hp()),
-        enemies[0].kind.max_hp(),
-        enemies[1].kind.max_hp(),
+        arena.core.enemy_max_hp(0),
+        arena.core.enemy_max_hp(1),
     ];
     for (id, mut label) in &mut stats {
         let i = id.0 as usize;
@@ -2684,5 +2700,7 @@ fn update_hud(
         arena.events.shield_blocks[0],
         arena.events.shield_breaks[0],
         arena.shield_socket_ready,
+        max[1],
+        max[2],
     );
 }

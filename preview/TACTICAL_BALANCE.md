@@ -83,3 +83,9 @@ scenarios (two policies, each byte-identical). All 24 revised rotation
 wins still ≥300/600s, 46/48 revised wins. Strong Eirin Bastion 377–406s;
 starter 472s, Mage 308–410s; King and melee results unchanged.
 Raw tactical-bastion-pressure.csv. Real exact-patched browser rerun pending.
+Old run was actually stopped on the found defect at game t72.28:
+Bastion 7212→6324, player remained 90 HP, no further attacks after
+initial Guard/Q break, continuously Walk from t1.92. 147 damage
+contacts/projectile events recorded, no health/clock mutation. This
+is a failed balance acceptance, not a victory; the targeted fix is
+in 9006331 and its exact browser rerun is pending.

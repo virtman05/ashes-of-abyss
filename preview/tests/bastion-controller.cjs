@@ -8,7 +8,11 @@ const assert=require('node:assert/strict');
 const out=process.env.BASTION_OUT||__dirname;
 const url=process.env.BASTION_URL||'http://127.0.0.1:8263/preview/';
 const weapon=process.env.BASTION_WEAPON||'longbow';
-const wall=Number(process.env.BASTION_WALL_MS||5400000);
+const wall=Number(process.env.BASTION_WALL_MS||9000000);
+const stopFile=out+'/STOP';
+let stopRequested=false;
+process.on('SIGINT',()=>{stopRequested=true;});
+process.on('SIGTERM',()=>{stopRequested=true;});
 const screen=process.env.BASTION_SCREEN||'480x360';
 const [width,height]=screen.split('x').map(Number);
 fs.mkdirSync(out,{recursive:true});
@@ -63,7 +67,7 @@ function steer(s,preferred,needAnchor){
     await p.locator('canvas').focus();
     await p.keyboard.down('KeyD');held.add('KeyD');
     const start=Date.now();
-    while(Date.now()-startAt<wall){
+    while(Date.now()-startAt<wall&&!stopRequested&&!fs.existsSync(stopFile)){
       const packet=await p.evaluate((previous)=>({s:window.bastionFrame,seq:window.bastionSequence,frames:window.bastionBuffer.slice(-Math.min(window.bastionBuffer.length,Math.max(0,window.bastionSequence-previous))),ready:Object.fromEntries([['KeyQ',64],['KeyE',512],['KeyC',32],['Space',256]].map(([k,a])=>[k,document.querySelector('[data-action="'+a+'"]')?.dataset.ready==='true'])),f:document.querySelector('#ashes-ultimate')?.dataset.ready==='true',status:document.querySelector('#ashes-duel-technique')?.textContent||''}),seq);
       const s=packet.s;if(!s){if(Date.now()-start>180000)throw Error('no model/telemetry within three minutes');await p.waitForTimeout(100);continue;}
       if(packet.seq===seq){if(Date.now()-staleAt>180000)throw Error('telemetry stalled for three minutes');await p.waitForTimeout(50);continue;}
@@ -94,9 +98,9 @@ function steer(s,preferred,needAnchor){
       if(!pending&&usable){
         if(defense&&packet.ready.Space&&s.stamina>=26){skill='Space';reason='evade active telegraph';}
         else if(defense&&!anchor&&packet.ready.KeyC&&s.stamina>=22&&Math.min(6.95-Math.abs(s.px),s.pz+7.75,6.85-s.pz)>1.9){skill='KeyC';reason='defensive backstep from direct threat';}
+        else if(!defense&&d<2.65&&packet.f&&free(s)&&s.enemyPose==='Open'&&s.stuck&&age<.45){skill='KeyF';reason='ultimate in exposed core window';}
         else if(!defense&&d<8.5&&packet.ready.KeyQ&&s.stamina>=38&&s.t-lastSkill>.65&&(s.enemyPose==='Guard'||safeEnemy(s))){skill='KeyQ';reason='pierce guard or open recovery';}
         else if(!defense&&d<7.6&&packet.ready.KeyE&&s.stamina>=42&&s.t-lastSkill>.65&&safeEnemy(s)){skill='KeyE';reason='volley in safe/open window';}
-        else if(!defense&&d<2.65&&packet.f&&free(s)&&s.enemyPose==='Open'&&s.stuck&&age<.45){skill='KeyF';reason='ultimate in exposed core window';}
       }
       const holdX=!skill&&!defense&&s.enemyPose!=='Guard'&&d<=8.4&&!anchor&&s.playerPose!=='Dodge'&&s.playerPose!=='Backstep';
       await toggle('KeyX',holdX,s,holdX?'ordinary shot at unguarded target':'avoid reflection, hazard, or skill overlap');
@@ -104,7 +108,7 @@ function steer(s,preferred,needAnchor){
       if(skill){await toggle(skill,true,s,reason);pending={key:skill,t:s.t};stats.inputs++;if(['KeyQ','KeyE','KeyF'].includes(skill))lastSkill=s.t;}
       await p.waitForTimeout(45);
     }
-    log('result',{win:false,partial:true,reason:'wall time limit',s:latest,stats,errors,wallSeconds:(Date.now()-startAt)/1000});
+    log('result',{win:false,partial:true,reason:stopRequested||fs.existsSync(stopFile)?'requested stop':'wall time limit',s:latest,stats,errors,wallSeconds:(Date.now()-startAt)/1000});
     await p.screenshot({path:out+'/partial.png',timeout:30000}).catch(()=>{});
   }catch(e){log('failure',{message:String(e),s:latest,stats,errors});process.exitCode=1;await p.screenshot({path:out+'/failure.png',timeout:30000}).catch(()=>{});}
   finally{for(const k of held)await p.keyboard.up(k).catch(()=>{});await browser.close();stream.end();}

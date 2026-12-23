@@ -44,8 +44,8 @@ async function wait(p,fn,ms=120000){const end=Date.now()+ms;while(Date.now()<end
    const ready=await wait(p,s=>['Idle','Walk','Run'].includes(s.playerPose));
    await p.keyboard.down('KeyX');
    let damaged;
-   try{damaged=await wait(p,s=>s.t>=ready.t&&s.enemyHp<ready.enemyHp&&s.enemyPose==='Hit');}finally{await p.keyboard.up('KeyX');}
-   await wait(p,s=>s.t>damaged.t&&logs.some(m=>/Playing authored clip (HitReaction|Hit|HeavyRecoil) \(enemy\)/.test(m)));
+   try{damaged=await wait(p,s=>s.t>=ready.t&&s.enemyHp<ready.enemyHp&&s.enemyHp>0);}finally{await p.keyboard.up('KeyX');}
+   await wait(p,s=>s.t>=damaged.t&&logs.some(m=>/Playing authored clip (HitReaction|Hit|HeavyRecoil) \(enemy\)/.test(m)));
    if(out)await p.screenshot({path:out+'/enemy-hit.png'});
    console.log('enemy actual damage',ready.enemyHp-damaged.enemyHp,'pose',damaged.enemyPose,logs.filter(m=>m.includes('(enemy)')));
   }

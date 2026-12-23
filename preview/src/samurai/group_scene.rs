@@ -8,7 +8,8 @@ use super::{
     duel::{
         dodge_heading,
         group_core::{EnemyKind, EnemyPose, FrameEvents, GroupTraining},
-        Cue, Keys, Move, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN, HEAVY_CONTACT, LIGHT_CONTACT,
+        Cue, FighterClass, Keys, Move, ARENA_HALF_WIDTH, ARENA_Z_MAX, ARENA_Z_MIN, HEAVY_CONTACT,
+        LIGHT_CONTACT,
     },
     floor_mesh, web,
 };
@@ -31,7 +32,7 @@ export function requested() {
   const q = new URLSearchParams(location.search);
   // Direct local development entry only; never let a campaign iframe select it.
   return self===top && q.has('group-training') && !q.has('run') && !q.has('visit') &&
-    !q.has('lease') && (!q.has('class') || q.get('class')==='samurai');
+    !q.has('lease') && (!q.has('class') || ['samurai','barbarian'].includes(q.get('class')));
 }
 export function group_controls_ready(){
   const panel=document.getElementById('ashes-duel-overlay');
@@ -42,13 +43,13 @@ export function group_controls_ready(){
   const sound=panel.querySelector('#ashes-duel-sound');
   if(sound&&!panel.classList.contains('is-touch'))sound.style.top='95px';
 }
-export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1) {
+export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1, rage) {
   const statusEl=document.getElementById('ashes-duel-status');
   if(statusEl)statusEl.textContent=status;
   const panel=document.getElementById('ashes-duel-overlay');
   if(panel){panel.dataset.groupReady=String(modelReady);panel.dataset.playerHp=String(hp);panel.dataset.hpGuard=String(hp0);panel.dataset.hpSweeper=String(hp1);}
   if(window.__ashesGroupTelemetry===true)window.dispatchEvent(new CustomEvent('ashes-group-telemetry',{detail:{
-    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1
+    status,hp,hp0,hp1,stamina,q,e,dodge,clock,active,pose,x,z,x0,z0,x1,z1,hit0,hit1,incoming,modelReady,target0,target1,rage
   }}));
 }
 "#)]
@@ -79,11 +80,13 @@ extern "C" {
         model_ready: bool,
         target0: &str,
         target1: &str,
+        rage: u8,
     );
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn requested() -> bool {
     std::env::args().any(|a| a == "--group-training")
+        && matches!(web::duel_class().as_str(), "" | "samurai" | "barbarian")
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn group_controls_ready() {}
@@ -113,6 +116,7 @@ fn group_status(
     _: bool,
     _: &str,
     _: &str,
+    _: u8,
 ) {
 }
 
@@ -144,7 +148,8 @@ struct GroupArena {
 impl Default for GroupArena {
     fn default() -> Self {
         Self {
-            core: GroupTraining::new(),
+            core: GroupTraining::with_class(FighterClass::from_query(&web::duel_class()))
+                .unwrap_or_default(),
             started: false,
             ready: [false; 3],
             model_failed: false,
@@ -347,7 +352,7 @@ fn setup(
         commands.spawn((
             GroupActor(id),
             Name::new(match id {
-                0 => "Authoritative Samurai player",
+                0 => "Authoritative melee player",
                 1 => "Enemy 1: thrust guard",
                 _ => "Enemy 2: sweeper",
             }),
@@ -537,7 +542,7 @@ fn load_rigs(
         return;
     };
     const BASE: [&str; 5] = ["Idle", "Walk", "Run", "Death", "HitReaction"];
-    const ACT: [&str; 10] = [
+    const ACT: [&str; 14] = [
         "CombatSlash1",
         "CombatSlash2",
         "CombatSlash3",
@@ -547,6 +552,10 @@ fn load_rigs(
         "BladeGuard",
         "HeavyRecoil",
         "AxeSlash1",
+        "AxeSlash2",
+        "AxeSlash3",
+        "AxeRoll",
+        "AxeGuard",
         "AxeSlam",
     ];
     let mut names: Vec<_> = BASE
@@ -624,6 +633,84 @@ fn rig_ready(
                 commands.entity(entity).insert(Visibility::Hidden);
             } else if let Ok(name) = names.get(entity) {
                 sculpt.mount(&mut commands, entity, name.as_str());
+            }
+        }
+        if data.id == 0 && arena.core.player().class == FighterClass::Barbarian {
+            let name = names.get(entity).map(|n| n.as_str()).unwrap_or("");
+            if name.starts_with("Samurai_Blade")
+                || name.starts_with("SamuraiArmor_Head")
+                || name.starts_with("SamuraiArmor_spine")
+                || name.starts_with("SamuraiArmor_upperarm")
+            {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            if name.starts_with("Ranger_Body")
+                || name.starts_with("Ranger_Legs")
+                || name.starts_with("Ranger_Bracers")
+            {
+                if let Ok(mesh) = mesh_materials.get(entity) {
+                    if let Some(mut tint) = mats.get(&mesh.0).cloned() {
+                        tint.base_color = Color::srgb(0.58, 0.40, 0.24);
+                        commands
+                            .entity(entity)
+                            .insert(MeshMaterial3d(mats.add(tint)));
+                    }
+                }
+            }
+            if name == "hand_r" {
+                let grip = mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.24, 0.13, 0.065),
+                    perceptual_roughness: 0.87,
+                    ..default()
+                });
+                let metal = mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.38, 0.43, 0.46),
+                    metallic: 0.78,
+                    perceptual_roughness: 0.38,
+                    ..default()
+                });
+                let edge = mats.add(StandardMaterial {
+                    base_color: Color::srgb(0.78, 0.80, 0.81),
+                    metallic: 0.85,
+                    perceptual_roughness: 0.26,
+                    ..default()
+                });
+                let shaft = meshes.add(Cuboid::new(0.046, 0.046, 0.91));
+                let maul = false;
+                let head = meshes.add(Cuboid::new(
+                    if maul { 0.19 } else { 0.085 },
+                    if maul { 0.27 } else { 0.33 },
+                    0.22,
+                ));
+                let bevel = meshes.add(Cuboid::new(
+                    if maul { 0.20 } else { 0.065 },
+                    if maul { 0.055 } else { 0.075 },
+                    0.24,
+                ));
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Barbarian haft"),
+                        Mesh3d(shaft),
+                        MeshMaterial3d(grip),
+                        Transform::from_xyz(0.0, 0.04, 0.30),
+                    ));
+                    c.spawn((
+                        Name::new("Barbarian weapon head"),
+                        Mesh3d(head),
+                        MeshMaterial3d(metal),
+                        Transform::from_xyz(0.0, if maul { 0.04 } else { 0.15 }, 0.67),
+                    ));
+                    c.spawn((
+                        Name::new("Barbarian weapon edge"),
+                        Mesh3d(bevel),
+                        MeshMaterial3d(edge),
+                        Transform::from_xyz(0.0, if maul { 0.18 } else { 0.32 }, 0.67),
+                    ));
+                });
+                info!(
+                    "Barbarian weapon mounted: {}",
+                    if maul { "maul" } else { "axe" }
+                );
             }
         }
         let Ok(mut anim) = players.get_mut(entity) else {
@@ -711,7 +798,7 @@ fn drive(
         dodge: keyboard.just_pressed(KeyCode::Space) || has(256),
     };
     if keyboard.just_pressed(KeyCode::KeyR) || has(128) {
-        arena.core = GroupTraining::new();
+        arena.core = GroupTraining::with_class(arena.core.player().class).unwrap_or_default();
         arena.started = false;
         arena.events = FrameEvents::default();
         arena.flash = [0.; 2];
@@ -770,10 +857,28 @@ fn drive(
     arena.moved = moved;
     if action.pose != old_pose {
         match action.pose {
-            Move::Light(_) => web::duel_sound("slash"),
-            Move::Dash => web::duel_sound("dash"),
+            Move::Light(_) => {
+                web::duel_sound(if arena.core.player().class == FighterClass::Barbarian {
+                    "axe-slash"
+                } else {
+                    "slash"
+                })
+            }
+            Move::Dash => {
+                web::duel_sound(if arena.core.player().class == FighterClass::Barbarian {
+                    "axe-dash"
+                } else {
+                    "dash"
+                })
+            }
             Move::Dodge => web::duel_sound("dodge"),
-            Move::Heavy => web::duel_sound("sweep"),
+            Move::Heavy => {
+                web::duel_sound(if arena.core.player().class == FighterClass::Barbarian {
+                    "axe-sweep"
+                } else {
+                    "sweep"
+                })
+            }
             Move::Parry => web::duel_sound("warning"),
             _ => {}
         }
@@ -803,6 +908,7 @@ fn drive(
         arena.message = match c.cue {
             Cue::DodgeAvoided => "Уклонение!".into(),
             Cue::Parry => "Парирование!".into(),
+            Cue::Block(d) => format!("Блок! Урон {d}"),
             Cue::Hurt(d) => format!(
                 "{} · получен урон {d}",
                 if c.index == 0 {
@@ -817,6 +923,7 @@ fn drive(
         arena.message_left = 1.15;
         match c.cue {
             Cue::Parry => web::duel_sound("parry"),
+            Cue::Block(_) => web::duel_sound("block"),
             Cue::Hurt(_) | Cue::Loss => web::duel_sound("hit-player"),
             _ => {}
         }
@@ -843,15 +950,16 @@ fn animate(
     for (mut rig, mut player, mut transitions) in &mut rigs {
         let (name, looping, phase) = if rig.id == 0 {
             let a = arena.core.player().player;
+            let axe = arena.core.player().class == FighterClass::Barbarian;
             match a.pose {
                 Move::Idle | Move::Walk | Move::Run => {
                     (if a.pose == Move::Idle { "Idle" } else { "Run" }, true, 0.)
                 }
                 Move::Light(i) => {
                     let (n, c) = match i {
-                        1 => ("CombatSlash1", 0.41),
-                        2 => ("CombatSlash2", 0.391),
-                        _ => ("CombatSlash3", 0.347),
+                        1 => (if axe { "AxeSlash1" } else { "CombatSlash1" }, 0.41),
+                        2 => (if axe { "AxeSlash2" } else { "CombatSlash2" }, 0.391),
+                        _ => (if axe { "AxeSlash3" } else { "CombatSlash3" }, 0.347),
                     };
                     (
                         n,
@@ -865,12 +973,20 @@ fn animate(
                     action_phase(a.elapsed, a.duration(), 0.235, 0.56),
                 ),
                 Move::Heavy => (
-                    "CombatSweep",
+                    if axe { "AxeSlam" } else { "CombatSweep" },
                     false,
                     action_phase(a.elapsed, a.duration(), HEAVY_CONTACT, 0.596),
                 ),
-                Move::Dodge => ("BladeRoll", false, a.elapsed / a.duration()),
-                Move::Parry => ("BladeGuard", false, a.elapsed / a.duration()),
+                Move::Dodge => (
+                    if axe { "AxeRoll" } else { "BladeRoll" },
+                    false,
+                    a.elapsed / a.duration(),
+                ),
+                Move::Parry => (
+                    if axe { "AxeGuard" } else { "BladeGuard" },
+                    false,
+                    a.elapsed / a.duration(),
+                ),
                 Move::Hit => ("HeavyRecoil", false, a.elapsed / a.duration()),
                 Move::Down => ("Death", false, 0.92),
                 _ => ("Idle", true, 0.),
@@ -1102,7 +1218,7 @@ fn update_hud(
     for (id, mut label) in &mut stats {
         let i = id.0 as usize;
         let name = match i {
-            0 => "Самурай",
+            0 => player.class.name(),
             1 => "Страж",
             _ => "Палач",
         };
@@ -1152,7 +1268,7 @@ fn update_hud(
         player.dodge_left,
         player.dash_left,
         player.heavy_left,
-        0,
+        player.rage,
         player.parry_left,
         0.,
     );
@@ -1187,5 +1303,6 @@ fn update_hud(
         arena.ready.iter().all(|v| *v),
         &format!("{:?}", enemies[0].pose),
         &format!("{:?}", enemies[1].pose),
+        player.rage,
     );
 }

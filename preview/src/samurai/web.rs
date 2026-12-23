@@ -219,7 +219,7 @@ export function duel_shake_enabled(){return fx.shake;}
 export function duel_flashes_enabled(){return fx.flashes;}
 const FRAME_PREF='ashes-duel-frame-readout-v1';
 const frameQuery=new URLSearchParams(location.search);
-const frameSupported=!(self===top&&frameQuery.has('group-training')&&!frameQuery.has('run')&&!frameQuery.has('visit')&&!frameQuery.has('lease')&&(!frameQuery.has('class')||frameQuery.get('class')==='samurai'));
+const frameSupported=!(self===top&&frameQuery.has('group-training')&&!frameQuery.has('run')&&!frameQuery.has('visit')&&!frameQuery.has('lease')&&(!frameQuery.has('class')||['samurai','barbarian'].includes(frameQuery.get('class'))));
 let frameEnabled=false,frameReadout,frameElapsed=0,frameCount=0;
 try{frameEnabled=frameSupported&&localStorage.getItem(FRAME_PREF)==='on'}catch{}
 function resetFrameReadout(){

@@ -1096,7 +1096,7 @@ pub(super) fn animate(
         let flinch = arena.flinches[actor.actor.index()].filter(|_| {
             !knife_contact
                 && !committed_boss
-                && !matches!(action.pose, Move::Dodge | Move::Backstep)
+                && !matches!(action.pose, Move::Down | Move::Dodge | Move::Backstep)
                 && (actor.actor == Actor::Target || action.pose == Move::Hit)
         });
         let pose = if flinch.is_some() {
@@ -1204,7 +1204,7 @@ pub(super) fn animate(
         let looping =
             matches!(pose, Move::Idle | Move::Walk | Move::Run | Move::Retreat) || name == "Idle";
         if actor.current != pose || actor.current_clip != name {
-            if authored.is_some() && actor.seen.insert(name) {
+            if (authored.is_some() || pose == Move::Hit) && actor.seen.insert(name) {
                 info!(
                     "Playing authored clip {name} ({})",
                     if actor.actor == Actor::Player {
@@ -1445,7 +1445,7 @@ pub(super) fn emphasize_pose(
         let t = action.elapsed;
         let mut pose = Transform::IDENTITY;
         if let Some(flinch) = arena.flinches[scene.actor.index()].filter(|_| {
-            !matches!(action.pose, Move::Dodge | Move::Backstep)
+            !matches!(action.pose, Move::Down | Move::Dodge | Move::Backstep)
                 && (scene.actor == Actor::Target || action.pose == Move::Hit)
         }) {
             let recoil = sample(

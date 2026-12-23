@@ -1,5 +1,5 @@
 //! Two-enemy migration core, not a shipped arena. No second player/Duel is
-//! created. The one default Samurai uses the exact existing input, contact and
+//! created. The one standard melee fighter uses the exact existing input, contact and
 //! cooldown clock; separate enemy records own only their own geometry/HP/AI.
 //! This feature stays out of normal builds and is not connected to rewards,
 //! the map, projectiles, equipment, talents or campaign saves.
@@ -200,9 +200,16 @@ impl GroupTraining {
     }
 
     pub fn new() -> Self {
-        let mut player = Self::base_player();
+        Self::with_class(FighterClass::Samurai).unwrap()
+    }
+
+    pub fn with_class(class: FighterClass) -> Option<Self> {
+        if !matches!(class, FighterClass::Samurai | FighterClass::Barbarian) {
+            return None;
+        }
+        let mut player = Self::base_player().with_class(class);
         player.player_location = [0.0, 3.8];
-        Self {
+        Some(Self {
             version: VERSION,
             player,
             facing: [0., -1.],
@@ -213,7 +220,7 @@ impl GroupTraining {
             active: None,
             next_attacker: 0,
             grace: 0.45,
-        }
+        })
     }
 
     pub fn player(&self) -> &Duel {
@@ -360,6 +367,12 @@ impl GroupTraining {
                     events.hits[i] = self.damage_enemy(i, contact);
                 }
             }
+            if self.player.class == FighterClass::Barbarian
+                && matches!(contact.cue, Cue::Light(..))
+                && events.hits != [0, 0]
+            {
+                self.player.rage = (self.player.rage + 15).min(100);
+            }
             self.player.signal(if events.hits == [0, 0] {
                 Cue::Miss
             } else {
@@ -492,6 +505,30 @@ impl GroupTraining {
             {
                 Cue::DodgeAvoided
             } else if kind == EnemyKind::Guard
+                && self.player.class == FighterClass::Barbarian
+                && self.player.player.pose == Move::Parry
+                && (0.05..=0.40).contains(&self.player.player.elapsed)
+                && dot(self.facing, unit(sub(origin, p))) > 0.05
+            {
+                let direct = kind
+                    .base_damage()
+                    .saturating_sub(self.player.direct_reduction())
+                    .max(1);
+                let damage = ((u16::from(direct) * 35 / 100) as u8).max(1);
+                let damage = self
+                    .player
+                    .absorb_relic(self.player.typed_damage(damage, DamageKind::Physical));
+                self.player.player_hp = self.player.player_hp.saturating_sub(damage);
+                self.player.rage = (self.player.rage + 25).min(100);
+                self.player.lost = self.player.player_hp == 0;
+                if self.player.lost {
+                    self.player.player = Action::new(Move::Down);
+                    Cue::Loss
+                } else {
+                    Cue::Block(damage)
+                }
+            } else if kind == EnemyKind::Guard
+                && self.player.class == FighterClass::Samurai
                 && self.player.player.pose == Move::Parry
                 && (PARRY_BEGIN..=PARRY_END).contains(&self.player.player.elapsed)
                 && dot(self.facing, unit(sub(origin, p))) > 0.05
@@ -509,6 +546,9 @@ impl GroupTraining {
                     .player
                     .absorb_relic(self.player.typed_damage(damage, DamageKind::Physical));
                 self.player.player_hp = self.player.player_hp.saturating_sub(damage);
+                if self.player.class == FighterClass::Barbarian {
+                    self.player.rage = (self.player.rage + 10).min(100);
+                }
                 self.player.lost = self.player.player_hp == 0;
                 self.player.player = Action::new(if self.player.lost {
                     Move::Down
@@ -550,7 +590,13 @@ impl GroupTraining {
             || self.player.won
             || self.player.target_hp != MAX_TARGET_HP
             || self.player.target.pose != Move::Idle
-            || !self.player.validates_checkpoint(&Self::base_player())
+            || !matches!(
+                self.player.class,
+                FighterClass::Samurai | FighterClass::Barbarian
+            )
+            || !self
+                .player
+                .validates_checkpoint(&Self::base_player().with_class(self.player.class))
         {
             return false;
         }
@@ -613,6 +659,93 @@ mod tests {
     fn idle(g: &mut GroupTraining, n: usize) {
         for _ in 0..n {
             g.step(DT, Keys::default(), P, FORWARD);
+        }
+    }
+
+    #[test]
+    fn barbarian_uses_one_standard_melee_player_and_real_contacts() {
+        let barb = GroupTraining::with_class(FighterClass::Barbarian).unwrap();
+        assert_eq!(barb.player.max_hp(), 120);
+        assert_eq!(barb.player.weapon, Weapon::Axe);
+        assert!(barb.validates_training_snapshot());
+        assert!(GroupTraining::with_class(FighterClass::Mage).is_none());
+        assert!(GroupTraining::with_class(FighterClass::Archer).is_none());
+        let mut g = fixture();
+        g.player = barb.player.clone();
+        let hit = attack(
+            &mut g,
+            Keys {
+                light: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(hit.hits, [22, 0]);
+        assert_eq!(g.player.rage, 15);
+        let mut g = fixture();
+        g.player = barb.player.clone();
+        let hit = attack(
+            &mut g,
+            Keys {
+                dash: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(hit.hits, [27, 0]);
+        assert_eq!(g.player.rage, 0);
+        let mut g = fixture();
+        g.player = barb.player.clone();
+        g.player.rage = 60; // unit fixture, not runtime input
+        let hit = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(hit.hits, [28, 28]);
+        assert_eq!(g.player.rage, 0);
+        assert!(g.player.rage_surge);
+        assert!(g.player.heavy_left > 7.0);
+    }
+
+    #[test]
+    fn barbarian_guard_is_directional_partial_damage_and_area_is_unblockable() {
+        for (i, face, expected, hp, rage) in [
+            (0, FORWARD, Cue::Block(6), 114, 25),
+            (0, [0., 1.], Cue::Hurt(18), 102, 10),
+            (1, [0., 1.], Cue::Hurt(14), 106, 10),
+        ] {
+            let mut g = fixture();
+            g.player = GroupTraining::with_class(FighterClass::Barbarian)
+                .unwrap()
+                .player;
+            g.grace = 0.;
+            g.next_attacker = i;
+            assert_eq!(g.step(DT, Keys::default(), P, face).warning, Some(i));
+            let mut actual = None;
+            for _ in 0..40 {
+                let timely = g.enemies[i].elapsed >= g.enemies[i].kind.warning() - 0.20;
+                let e = g.step(
+                    DT,
+                    Keys {
+                        parry: timely,
+                        ..Default::default()
+                    },
+                    P,
+                    face,
+                );
+                if let Some(c) = e.incoming {
+                    actual = Some(c.cue);
+                    break;
+                }
+            }
+            assert_eq!(actual, Some(expected));
+            assert_eq!(g.player.player_hp, hp);
+            assert_eq!(g.player.rage, rage);
+            assert_eq!(g.enemies[i].recovery_for(), g.enemies[i].kind.recovery());
         }
     }
 

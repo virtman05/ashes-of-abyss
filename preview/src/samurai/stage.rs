@@ -1583,17 +1583,23 @@ pub(super) fn update_view(
     }
     if duel.mini {
         text = match ongoing {
-            Cue::Ready => format!("Мини-босс · {}", duel.mini_name()),
+            Cue::Ready => duel.mini_phase_hint().to_owned(),
             Cue::Win => format!("Победа · {} повержен", duel.mini_name()),
-            Cue::ElitePhase => format!(
-                "Фаза {} · {} меняет стойку",
-                duel.elite_phase(),
-                duel.mini_name()
-            ),
+            Cue::ElitePhase => format!("Фаза {} · {}", duel.elite_phase(), duel.mini_phase_hint()),
             Cue::EliteOpen | Cue::StalkerOpen if duel.bastion_stuck => {
                 "Щит застрял! Контратака Q / E / F".to_owned()
             }
             Cue::EliteOpen | Cue::StalkerOpen => "Мини-босс открыт · контратакуй".to_owned(),
+            Cue::CloseWarning(1) if duel.stalker => {
+                "Охотник: первый удар · следи за вторым".to_owned()
+            }
+            Cue::CloseWarning(2) if duel.stalker => {
+                "Охотник: второй удар · парируй или уклонись".to_owned()
+            }
+            Cue::LungeWarning if duel.stalker => "Охотник · выпад по линии, шагни вбок".to_owned(),
+            Cue::CleaveWarning if duel.stalker => {
+                "Охотник · размашистый удар, уйди поперёк".to_owned()
+            }
             Cue::LungeWarning if duel.shield => {
                 "Щитоносец готовит рывок · вбок или точный C".to_owned()
             }
@@ -1605,7 +1611,37 @@ pub(super) fn update_view(
                 "Удар по отмеченной позиции · выйди из круга".to_owned()
             }
             Cue::AreaWindup if duel.shield => "Удар щитом · покинь опасную зону".to_owned(),
+            Cue::CleaveWarning if duel.executioner() => {
+                "Палач держит замах · уходи вбок".to_owned()
+            }
+            Cue::Windup if duel.executioner() && duel.elite_phase() >= 2 => {
+                "Быстрый замах · не дай начать тяжёлую связку".to_owned()
+            }
+            Cue::LungeMiss if duel.executioner() => "Палач промахнулся".to_owned(),
+            Cue::Windup if duel.obsidian_knight() => {
+                "Стойка рыцаря · не сбить, уклонись или защищайся".to_owned()
+            }
+            Cue::LungeWarning if duel.obsidian_knight() && duel.elite_phase() == 2 => {
+                "Выпад · останешься рядом — второй удар".to_owned()
+            }
+            Cue::AreaWindup if duel.elite && !duel.chapter2 => {
+                format!(
+                    "Страж · круг {:.1} м, выйди за край",
+                    duel.enemy_area_radius()
+                )
+            }
             _ => text,
+        }
+    }
+    if duel.mini && duel.stalker && duel.target.pose == Move::Retreat && !duel.won && !duel.lost {
+        text = "Охотник отступает · догони точным Q".to_owned();
+    }
+    if let Some(tactic) = duel.ash_eater_tactic(ongoing) {
+        text = tactic.to_owned();
+    }
+    if matches!(ongoing, Cue::Ready | Cue::CastInterrupted) {
+        if let Some(remaining) = duel.ash_interrupt_remaining() {
+            text = format!("Печать сорвана · контратака {:.1} с", remaining);
         }
     }
     if duel.boss {

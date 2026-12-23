@@ -755,9 +755,12 @@ fn update_duel(
         }
         if arena.duel.mage {
             let distance = back.length();
-            if distance < 3.1 {
-                target.translation =
-                    inside(target.translation - pursuit * (1.45 * walk_dt).min(3.1 - distance));
+            let retreat_distance = arena.duel.mage_retreat_distance();
+            if distance < retreat_distance {
+                target.translation = inside(
+                    target.translation
+                        - pursuit * (1.45 * walk_dt).min(retreat_distance - distance),
+                );
                 arena.duel.target.pose = Move::Walk;
             } else if distance > 5.2 {
                 target.translation = inside(

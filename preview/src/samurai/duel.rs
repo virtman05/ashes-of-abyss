@@ -1398,6 +1398,49 @@ impl Duel {
             "Костяной палач"
         }
     }
+    /// Short player-facing lesson for each distinct encounter. The actual
+    /// pose warning always supersedes it when a threat is committed.
+    pub fn mini_phase_hint(&self) -> &'static str {
+        let hints = if self.stalker {
+            [
+                "Двойной удар вблизи, выпад издали",
+                "После окна отходит — догоняй Q",
+                "Уходи поперёк взмаха, лови отход Q",
+            ]
+        } else if self.shield {
+            [
+                "Пробей защиту или зайди сбоку",
+                "Уходи от отмеченного повторного удара",
+                "Дождись застрявшего щита",
+            ]
+        } else if self.mage {
+            [
+                "Прерывай печать, не стой в кольце",
+                "Две печати и три метеора",
+                "Меняй позицию между заклинаниями",
+            ]
+        } else if self.elite && self.chapter2 {
+            [
+                "Связка двух ударов",
+                "Стойку не сбить — точная защита",
+                "Выпад и размашистый второй удар",
+            ]
+        } else if self.elite {
+            [
+                "Выйди за круг, возвращайся после удара",
+                "Круг расширился — следи за краем",
+                "Широкий круг и удар по полосе",
+            ]
+        } else {
+            [
+                "Долгий замах: выходи вбок",
+                "Прерви первый удар или уйди от связки",
+                "После выпада жди тяжёлый клинок",
+            ]
+        };
+        hints[usize::from(self.boss_phase.clamp(1, 3) - 1)]
+    }
+
     pub fn enemy_area_radius(&self) -> f32 {
         if self.bastion_anchor.is_some() && self.target.pose == Move::AreaWindup {
             if self.boss_phase == 3 {
@@ -1410,6 +1453,12 @@ impl Duel {
                 4.6
             } else {
                 4.0
+            }
+        } else if self.mini && self.elite && !self.chapter2 {
+            match self.boss_phase {
+                2 => 2.95,
+                3 => 3.2,
+                _ => ENEMY_AREA_RADIUS,
             }
         } else {
             ENEMY_AREA_RADIUS
@@ -1485,7 +1534,9 @@ impl Duel {
         if self.won || self.lost {
             return None;
         }
-        if self.is_king() && self.boss_phase == 3 && self.target.pose == Move::CloseSlash(1) {
+        if (self.is_king() && self.boss_phase == 3 || self.mini && self.stalker)
+            && self.target.pose == Move::CloseSlash(1)
+        {
             return Some(Cue::CloseWarning(1));
         }
         self.target
@@ -1571,6 +1622,74 @@ impl Duel {
             }
     }
 
+    /// Ash Eater chooses at a real attack boundary, using only the player's
+    /// visible distance and the existing phase/cast index. The selected pose
+    /// then owns its normal warning, geometry and contact clock; no retarget.
+    fn ash_eater_next(&self, distance: f32) -> (Move, Cue, f32) {
+        let slot = self.elite_pattern % 3;
+        let in_ring = (NOVA_INNER..=NOVA_OUTER).contains(&distance);
+        // Phase II opens every cycle with the existing three locked meteors.
+        // The last phase pressures players staying beyond the ring with an
+        // extra meteor, but always retains a seal slot that can be interrupted.
+        if self.boss_phase >= 2 && slot == 0
+            || self.boss_phase == 3 && slot == 2 && distance > NOVA_OUTER
+        {
+            (Move::MeteorRain, Cue::MeteorWarning, 6.0)
+        } else if in_ring && slot == 1 {
+            // Threaten the annulus, not a player who is ALREADY in its safe
+            // center. The tell gives time to step inside or leave the rim.
+            (Move::Nova, Cue::NovaWarning, NOVA_OUTER)
+        } else {
+            (Move::Cast, Cue::CastWarning, 6.0)
+        }
+    }
+
+    /// Ash Eater retreats to a nearer casting position against melee, while
+    /// ordinary mages, the Queen and all ranged opponents retain 3.1m.
+    pub fn mage_retreat_distance(&self) -> f32 {
+        if self.mini
+            && self.mage
+            && matches!(self.class, FighterClass::Samurai | FighterClass::Barbarian)
+        {
+            2.2
+        } else {
+            3.1
+        }
+    }
+
+    pub fn ash_eater_tactic(&self, cue: Cue) -> Option<&'static str> {
+        if !self.mini || !self.mage {
+            return None;
+        }
+        let seal = match self.class {
+            FighterClass::Samurai | FighterClass::Barbarian => {
+                "Печать · выйди из круга или прерви E"
+            }
+            FighterClass::Archer => "Печать · выйди из круга или пробей Q",
+            FighterClass::Mage => "Печать · выйди из круга или прерви Q/E",
+        };
+        let echo = match self.class {
+            FighterClass::Samurai | FighterClass::Barbarian => {
+                "Вторая печать · новый круг, прерви E"
+            }
+            FighterClass::Archer => "Вторая печать · новый круг, пробей Q",
+            FighterClass::Mage => "Вторая печать · новый круг, прерви Q/E",
+        };
+        match cue {
+            Cue::Ready | Cue::ElitePhase => Some(match self.boss_phase {
+                1 => "I · Печати и огненное кольцо",
+                2 => "II · Двойная печать и три метеора",
+                _ => "III · Метеоры преследуют дальнюю цель",
+            }),
+            Cue::CastWarning => Some(seal),
+            Cue::EchoWarning => Some(echo),
+            Cue::NovaWarning => Some("Огненное кольцо · безопасны центр и край снаружи"),
+            Cue::MeteorWarning => Some("Три метеора · каждый отмечает новую позицию"),
+            Cue::CastInterrupted => Some("Печать сорвана · окно контратаки"),
+            _ => None,
+        }
+    }
+
     fn mini_next(&self) -> (Move, Cue, f32) {
         use Move::*;
         let late = self.elite_phase_two;
@@ -1632,6 +1751,123 @@ impl Duel {
             ),
             _ => (CloseSlash(1), Cue::CloseWarning(1), 1.73),
         }
+    }
+
+    /// The Hunter responds to the actual fighting distance, not just the
+    /// next slot in a fixed cycle. Every third committed step in later
+    /// phases can be a lane sweep; the close chain and leap remain distinct
+    /// threats, with their original visible hit geometry.
+    fn hunter_next(&self, distance: f32) -> Option<(Move, Cue, bool)> {
+        if distance > 3.3 {
+            return None;
+        }
+        let sweep = self.boss_phase >= 2 && self.elite_pattern == 1
+            || self.boss_phase == 3 && self.elite_pattern == 2;
+        let (pose, cue) = if sweep && distance <= 3.2 {
+            (Move::Cleave, Cue::CleaveWarning)
+        } else if distance <= 1.73 {
+            (Move::CloseSlash(1), Cue::CloseWarning(1))
+        } else {
+            (Move::Lunge, Cue::LungeWarning)
+        };
+        Some((pose, cue, false))
+    }
+
+    pub fn executioner(&self) -> bool {
+        self.mini && !self.elite && !self.stalker && !self.shield && !self.mage
+    }
+
+    pub fn obsidian_knight(&self) -> bool {
+        self.mini && self.elite && self.chapter2
+    }
+
+    fn tactical_melee_mini(&self) -> bool {
+        self.mini && !self.stalker && !self.shield && !self.mage
+    }
+
+    // Different threats at the same distance. The counter advances only
+    // when an actual attack is committed, so walking never eats a slot.
+    fn tactical_melee_next(&self, distance: f32) -> Option<(Move, Cue, bool)> {
+        use Move::*;
+        let phase = self.boss_phase;
+        let n = self.elite_pattern % 3;
+        let pose = if distance <= 1.73 {
+            let cycle = if self.executioner() {
+                match phase {
+                    1 => [Cleave, Windup, AreaWindup],
+                    2 => [Windup, Cleave, AreaWindup],
+                    _ => [CloseSlash(1), Cleave, Windup],
+                }
+            } else if self.obsidian_knight() {
+                match phase {
+                    1 => [CloseSlash(1), Windup, Cleave],
+                    2 => [Windup, CloseSlash(1), Cleave],
+                    _ => [CloseSlash(1), AreaWindup, Cleave],
+                }
+            } else {
+                match phase {
+                    1 => [AreaWindup, Windup, CloseSlash(1)],
+                    2 => [AreaWindup, CloseSlash(1), Cleave],
+                    _ => [Cleave, CloseSlash(1), AreaWindup],
+                }
+            };
+            cycle[n]
+        } else if distance <= 2.25 {
+            let cycle = if self.executioner() {
+                match phase {
+                    1 => [Cleave, AreaWindup, Lunge],
+                    2 => [Cleave, AreaWindup, Cleave],
+                    _ => [Lunge, Cleave, AreaWindup],
+                }
+            } else if self.obsidian_knight() {
+                match phase {
+                    1 => [Lunge, Lunge, Cleave],
+                    2 => [Lunge, Cleave, Lunge],
+                    _ => [Cleave, Lunge, AreaWindup],
+                }
+            } else {
+                match phase {
+                    1 => [AreaWindup, Lunge, AreaWindup],
+                    2 => [AreaWindup, Cleave, Lunge],
+                    _ => [Lunge, AreaWindup, Cleave],
+                }
+            };
+            cycle[n]
+        } else if distance <= 3.2 {
+            let cycle = if self.executioner() {
+                if phase == 3 {
+                    [Lunge, Cleave, Lunge]
+                } else {
+                    [Cleave, Lunge, Cleave]
+                }
+            } else if self.obsidian_knight() {
+                if phase == 3 {
+                    [Cleave, Lunge, Cleave]
+                } else {
+                    [Lunge, Cleave, Lunge]
+                }
+            } else if phase == 1 {
+                [Lunge, Cleave, Lunge]
+            } else if distance <= self.enemy_area_radius() {
+                [AreaWindup, Cleave, Lunge]
+            } else {
+                [Cleave, Lunge, Lunge]
+            };
+            cycle[n]
+        } else if distance <= 3.3 {
+            Lunge
+        } else {
+            return None;
+        };
+        let cue = match pose {
+            Cleave => Cue::CleaveWarning,
+            Windup => Cue::Windup,
+            AreaWindup => Cue::AreaWindup,
+            Lunge => Cue::LungeWarning,
+            CloseSlash(1) => Cue::CloseWarning(1),
+            _ => unreachable!(),
+        };
+        Some((pose, cue, false))
     }
 
     fn elite_next(&self) -> (Move, Cue, f32) {
@@ -2286,9 +2522,18 @@ impl Duel {
             {
                 1.0
             }
+            Move::Cleave if self.executioner() => match self.boss_phase {
+                1 => 1.0,
+                2 => 0.92,
+                _ => 1.08,
+            },
             Move::Windup | Move::AreaWindup | Move::Cleave | Move::Lunge | Move::CloseSlash(_) => {
                 rate
             }
+            // The Ash Eater's second seal starts at a newly locked position.
+            // Its full readable reaction window is preserved even in phase III;
+            // the first seal and Nova still gain their existing phase tempo.
+            Move::EchoCast if self.mini && self.mage => 1.0,
             Move::Cast | Move::Nova | Move::EchoCast => 1.0 + (rate - 1.0) * 0.5,
             // Recovery is the counter window; meteors have deliberately slow warnings.
             _ => 1.0,
@@ -2317,7 +2562,17 @@ impl Duel {
             .then(|| (self.target_action_duration() - self.target.elapsed).max(0.0))
     }
 
+    /// Only a genuinely interrupted, not-yet-landed Ash seal earns this
+    /// longer Countered window. No extra serialized state or dodge label.
+    pub fn ash_interrupt_remaining(&self) -> Option<f32> {
+        (self.mini && self.mage && self.target.pose == Move::Countered)
+            .then(|| (self.target_action_duration() - self.target.elapsed).max(0.0))
+    }
+
     fn target_action_duration(&self) -> f32 {
+        if self.mini && self.mage && self.target.pose == Move::Countered {
+            return 1.8;
+        }
         if self.target.pose == Move::Open {
             if self.king_core {
                 return KING_CORE_WINDOW;
@@ -3697,6 +3952,10 @@ impl Duel {
             };
             if contact.hits(reach_distance, facing) {
                 let casting = (self.mage || self.queen) && self.target.pose.is_cast();
+                let hunter_caught = self.mini
+                    && self.stalker
+                    && self.target.pose == Move::Retreat
+                    && matches!(cue, Cue::Dash(_) | Cue::Arrow(Shot::Pierce, _));
                 let guarded = self.shield
                     && self.target.pose == Move::Guard
                     && incoming.map_or(self.target_bearing, |(_, bearing)| bearing) >= 0.25;
@@ -3770,7 +4029,9 @@ impl Duel {
                                     | Move::Lunge
                                     | Move::CloseSlash(_)
                             ))
-                            || self.target.pose == Move::Windup && interrupts
+                            || self.target.pose == Move::Windup
+                                && interrupts
+                                && !self.obsidian_knight()
                         {
                             self.target = Action::new(Move::Hit);
                             self.target_wait = if matches!(cue, Cue::Light(1 | 2, _)) {
@@ -3780,9 +4041,20 @@ impl Duel {
                             };
                         }
                         if casting && interrupts {
-                            self.target = Action::new(Move::Open);
+                            // Only a genuinely interrupted pre-contact Ash seal
+                            // grants a longer recovery; late interrupts remain brief.
+                            let earned = self.mini && self.mage && !self.target.contact_done;
+                            self.target =
+                                Action::new(if earned { Move::Countered } else { Move::Open });
                             self.target_wait = 0.60;
                             outcome = Some(Cue::CastInterrupted);
+                        } else if hunter_caught {
+                            // Only a confirmed pursuit skill can stop the retreat.
+                            // This is a regular opening: no free damage or evade reward.
+                            self.target = Action::new(Move::Open);
+                            self.target_wait = 0.60;
+                            self.target_missed = false;
+                            outcome = Some(Cue::StalkerOpen);
                         } else if guarded {
                             self.target = Action::new(Move::Open);
                             self.target_wait = 0.60;
@@ -4016,6 +4288,9 @@ impl Duel {
             } else if spell {
                 self.target_missed = self.melee_boss();
                 outcome = Some(Cue::CastMiss);
+            } else if self.executioner() && self.target.pose == Move::Windup {
+                self.target_missed = true;
+                outcome = Some(Cue::LungeMiss);
             } else if area || nova || cleave {
                 self.target_missed = self.melee_boss();
                 outcome = Some(Cue::AreaBlast);
@@ -4092,6 +4367,22 @@ impl Duel {
                     // The shield is a threat, not downtime: it opens into a committed sweep.
                     outcome.get_or_insert(Cue::CleaveWarning);
                     Move::Cleave
+                } else if self.executioner()
+                    && self.boss_phase >= 2
+                    && ((state == Move::Windup && distance <= 3.2)
+                        || (self.boss_phase == 3 && state == Move::Lunge && distance <= 2.0))
+                    && !self.target_missed
+                {
+                    outcome.get_or_insert(Cue::CleaveWarning);
+                    Move::Cleave
+                } else if self.obsidian_knight()
+                    && self.boss_phase == 2
+                    && state == Move::Lunge
+                    && !self.target_missed
+                    && distance <= 1.9
+                {
+                    outcome.get_or_insert(Cue::CloseWarning(2));
+                    Move::CloseSlash(2)
                 } else if self.mini
                     && self.elite
                     && self.boss_phase == 3
@@ -4152,6 +4443,15 @@ impl Duel {
                     } else {
                         Move::Retreat
                     }
+                } else if self.mini && self.stalker && state == Move::Countered {
+                    // A frontal parry is a real opportunity before the Hunter can withdraw.
+                    self.target_wait = 0.40;
+                    outcome.get_or_insert(Cue::StalkerOpen);
+                    Move::Open
+                } else if self.mini && self.stalker && state == Move::Open && self.boss_phase >= 2 {
+                    // Give the full prior counter window, then change the space.
+                    // Ordinary attacks do not pin the retreat: catch it with Q.
+                    Move::Retreat
                 } else if self.elite && state == Move::Countered {
                     self.target_wait = 0.60;
                     Move::Idle
@@ -4170,8 +4470,16 @@ impl Duel {
                 self.target = Action::new(next);
             }
             if self.target.free() && self.mini && self.target_wait <= 0.0 {
-                if let Some((pose, cue, anchor)) = self.bastion_pressure(self.mini_next(), distance)
-                {
+                let intent = if self.stalker {
+                    self.hunter_next(distance)
+                } else if self.tactical_melee_mini() {
+                    self.tactical_melee_next(distance)
+                } else if self.mage {
+                    self.bastion_pressure(self.ash_eater_next(distance), distance)
+                } else {
+                    self.bastion_pressure(self.mini_next(), distance)
+                };
+                if let Some((pose, cue, anchor)) = intent {
                     self.elite_pattern = (self.elite_pattern + 1) % 3;
                     self.target_missed = false;
                     self.target = Action::new(pose);
@@ -6515,6 +6823,153 @@ mod relic_miniboss_tests {
         );
     }
     #[test]
+    fn hunter_selects_real_attack_by_range_and_phase() {
+        for (phase, pattern, distance, expected) in [
+            ("1", 0, 1.4, Some(Move::CloseSlash(1))),
+            ("1", 1, 2.8, Some(Move::Lunge)),
+            ("1", 2, 4.0, None),
+            ("2", 0, 1.4, Some(Move::CloseSlash(1))),
+            ("2", 1, 2.8, Some(Move::Cleave)),
+            ("2", 1, 3.25, Some(Move::Lunge)),
+            ("3", 2, 1.4, Some(Move::Cleave)),
+            ("3", 0, 3.0, Some(Move::Lunge)),
+        ] {
+            let mut d = Duel::new(true).with_mini(true).with_practice_phase(phase);
+            d.elite_pattern = pattern;
+            d.target_wait = 0.0;
+            let hp = d.player_hp;
+            let boss_hp = d.target_hp;
+            d.tick(0.01, distance, 1.0);
+            assert_eq!(d.target.pose, expected.unwrap_or(Move::Idle));
+            assert_eq!(
+                d.elite_pattern,
+                if expected.is_some() {
+                    (pattern + 1) % 3
+                } else {
+                    pattern
+                }
+            );
+            assert_eq!(
+                (d.player_hp, d.target_hp),
+                (hp, boss_hp),
+                "a tell is not an attack contact"
+            );
+        }
+    }
+
+    #[test]
+    fn hunter_phase_two_repositions_only_after_a_full_recovery_and_q_catches_it() {
+        // Controlled native fixture enters phase two through the real damage
+        // transition, not the training-only phase query (never checkpointable).
+        let start = || {
+            let mut d = Duel::new(true).with_mini(true);
+            while d.boss_phase == 1 {
+                d.damage_target(255);
+            }
+            d
+        };
+        let mut d = start();
+        d.target = Action::new(Move::Open);
+        d.target_missed = true;
+        d.target.elapsed = 1.78;
+        let hp = d.player_hp;
+        d.tick(0.01, 1.5, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+        d.tick(0.02, 1.5, 1.0);
+        assert_eq!(d.target.pose, Move::Retreat);
+        assert_eq!(d.player_hp, hp);
+        assert!(!d.target_missed);
+        let saved = d.checkpoint_copy();
+        assert!(
+            saved.validates_checkpoint(&Duel::new(true).with_mini(true)),
+            "retreat checkpoint remains compatible"
+        );
+        let mut restored = saved.clone();
+        let mut uninterrupted = d.clone();
+        for _ in 0..15 {
+            uninterrupted.tick(0.02, 2.0, 1.0);
+            restored.tick(0.02, 2.0, 1.0);
+        }
+        assert_eq!(restored.target.pose, uninterrupted.target.pose);
+        assert_eq!(restored.target.elapsed, uninterrupted.target.elapsed);
+        assert_eq!(restored.elite_pattern, uninterrupted.elite_pattern);
+        assert_eq!(restored.target_hp, uninterrupted.target_hp);
+        assert_eq!(restored.player_hp, uninterrupted.player_hp);
+
+        let mut held = d.clone();
+        held.player = Action::new(Move::Light(1));
+        held.player.elapsed = LIGHT_CONTACT - 0.01;
+        let before = held.target_hp;
+        held.tick(0.02, 1.5, 1.0);
+        assert!(held.target_hp < before, "ordinary hits still count");
+        assert_eq!(
+            held.target.pose,
+            Move::Retreat,
+            "spam does not stop the movement"
+        );
+        d.player = Action::new(Move::Dash);
+        d.player.elapsed = 0.225;
+        let before = d.target_hp;
+        d.tick(0.02, 1.5, 1.0);
+        assert!(d.target_hp < before);
+        assert_eq!(
+            d.target.pose,
+            Move::Open,
+            "confirmed pursuit skill catches Hunter"
+        );
+        assert!(
+            !d.target_missed,
+            "do not claim a dodge or refund its resources"
+        );
+        assert_eq!(d.target_action_duration(), d.target.duration());
+
+        let mut missed = start();
+        missed.target = Action::new(Move::Retreat);
+        missed.player = Action::new(Move::Dash);
+        missed.player.elapsed = 0.225;
+        let before = missed.target_hp;
+        missed.tick(0.02, 3.4, 1.0);
+        assert_eq!(missed.target_hp, before);
+        assert_eq!(
+            missed.target.pose,
+            Move::Retreat,
+            "out-of-range Q cannot open it"
+        );
+        let mut phase1 = Duel::new(true).with_mini(true);
+        phase1.target = Action::new(Move::Open);
+        phase1.target.elapsed = phase1.target.duration();
+        phase1.tick(0.01, 1.5, 1.0);
+        assert_ne!(phase1.target.pose, Move::Retreat);
+    }
+
+    #[test]
+    fn hunter_chained_warning_remains_after_contact_and_parry_earns_recovery() {
+        let mut d = Duel::new(true).with_mini(true).with_practice_phase("2");
+        d.target = Action::new(Move::CloseSlash(1));
+        d.target.elapsed = CLOSE_CONTACT_1 - 0.01;
+        d.tick(0.02, 1.4, 1.0);
+        assert!(d.target.contact_done);
+        assert_eq!(d.active_boss_warning(), Some(Cue::CloseWarning(1)));
+        assert!(d.player_hp < d.max_hp());
+        d.target.elapsed = d.target.duration();
+        d.tick(0.01, 1.4, 1.0);
+        assert_eq!(d.target.pose, Move::CloseSlash(2));
+
+        let mut parried = Duel::new(true).with_mini(true);
+        parried.target = Action::new(Move::CloseSlash(1));
+        parried.target.elapsed = CLOSE_CONTACT_1 - 0.01;
+        parried.player = Action::new(Move::Parry);
+        parried.player.elapsed = 0.12;
+        let hp = parried.player_hp;
+        assert_eq!(parried.tick(0.02, 1.4, 1.0), Some(Cue::Parry));
+        assert_eq!(parried.target.pose, Move::Countered);
+        parried.target.elapsed = parried.target.duration();
+        parried.tick(0.01, 1.4, 1.0);
+        assert_eq!(parried.target.pose, Move::Open);
+        assert_eq!(parried.player_hp, hp);
+    }
+
+    #[test]
     fn miniboss_variants_have_different_patterns_and_phase_transition() {
         let mut executioner = Duel::new(false).with_mini(true);
         assert_eq!(executioner.target_hp, MAX_TARGET_HP + MINIBOSS_HP_BONUS);
@@ -8245,7 +8700,7 @@ mod endurance_balance_tests {
     #[test]
     fn boss_swing_contact_accelerates_by_phase_without_shortening_meteor_or_opening() {
         for phase in 1..=3 {
-            let mut d = Duel::new(false).with_mini(true);
+            let mut d = Duel::new(false).with_elite_guard(true).with_mini(true);
             d.boss_phase = phase;
             d.target = Action::new(Move::Cleave);
             let rate = d.enemy_action_rate();
@@ -9384,3 +9839,420 @@ mod king_corruption_tests {
 #[cfg(any(test, feature = "group-core"))]
 #[path = "group_core.rs"]
 pub mod group_core;
+
+#[cfg(test)]
+mod tactical_armored_miniboss_tests {
+    use super::*;
+    fn bone() -> Duel {
+        Duel::new(false).with_mini(true)
+    }
+    fn coffin() -> Duel {
+        Duel::new(false).with_elite_guard(true).with_mini(true)
+    }
+    fn knight() -> Duel {
+        coffin().with_chapter2(true, false)
+    }
+    fn phase(d: &mut Duel, p: u8) {
+        while d.boss_phase < p {
+            d.damage_target(255);
+        }
+        d.target = Action::new(Move::Idle);
+        d.target_wait = 0.0;
+    }
+    fn start(d: &mut Duel, dist: f32, want: Move) {
+        d.target_wait = 0.0;
+        let hp = d.player_hp;
+        d.tick(0.01, dist, 1.0);
+        assert_eq!(d.target.pose, want);
+        assert_eq!(d.target.elapsed, 0.0);
+        assert_eq!(d.player_hp, hp);
+    }
+    #[test]
+    fn distinct_miniboss_identity_range_and_phase() {
+        for (ctor, close, mid, p2, p3) in [
+            (
+                bone as fn() -> Duel,
+                Move::Cleave,
+                Move::Cleave,
+                Move::Windup,
+                Move::CloseSlash(1),
+            ),
+            (
+                coffin as fn() -> Duel,
+                Move::AreaWindup,
+                Move::AreaWindup,
+                Move::AreaWindup,
+                Move::Cleave,
+            ),
+            (
+                knight as fn() -> Duel,
+                Move::CloseSlash(1),
+                Move::Lunge,
+                Move::Windup,
+                Move::CloseSlash(1),
+            ),
+        ] {
+            let mut d = ctor();
+            start(&mut d, 1.4, close);
+            let mut m = ctor();
+            start(&mut m, 2.1, mid);
+            let mut p = ctor();
+            phase(&mut p, 2);
+            start(&mut p, 1.4, p2);
+            let mut p = ctor();
+            phase(&mut p, 3);
+            start(&mut p, 1.4, p3);
+            let mut far = ctor();
+            far.target_wait = 0.0;
+            far.tick(0.01, 6.0, 1.0);
+            assert!(far.target.free());
+            assert_eq!(far.elite_pattern, 0);
+            start(&mut far, 3.25, Move::Lunge);
+        }
+    }
+
+    #[test]
+    fn bone_second_tell_and_geometric_escape_gets_melee_window() {
+        let mut d = bone();
+        phase(&mut d, 2);
+        start(&mut d, 1.4, Move::Windup);
+        let rate = d.enemy_action_rate();
+        d.tick(0.57 / rate + 0.01, 1.4, 1.0);
+        assert!(d.player_hp < 100);
+        let hp = d.player_hp;
+        d.tick(0.15, 1.4, 1.0);
+        assert_eq!(d.target.pose, Move::Cleave);
+        assert_eq!(d.target.elapsed, 0.0);
+        assert_eq!(d.player_hp, hp);
+        let delayed = CLEAVE_CONTACT / d.enemy_action_rate();
+        d.tick(delayed - 0.02, 1.4, 1.0);
+        assert_eq!(d.player_hp, hp);
+        d.target_bearing = 0.;
+        d.tick(0.03, 1.4, 1.0);
+        assert_eq!(d.player_hp, hp);
+        d.tick(0.7, 1.4, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+        assert_eq!(d.target_action_duration(), 1.8);
+        let mut miss = bone();
+        phase(&mut miss, 2);
+        start(&mut miss, 1.4, Move::Windup);
+        let rate = miss.enemy_action_rate();
+        miss.tick(0.57 / rate + 0.01, 2.8, 1.0);
+        miss.tick(0.15, 2.8, 1.0);
+        assert_eq!(miss.player_hp, 100);
+        assert_eq!(miss.target.pose, Move::Open);
+        assert_eq!(miss.target_action_duration(), 1.8);
+    }
+
+    #[test]
+    fn coffin_guard_circle_growth_uses_exact_visible_radius() {
+        let mut d = coffin();
+        assert_eq!(d.enemy_area_radius(), ENEMY_AREA_RADIUS);
+        phase(&mut d, 2);
+        start(&mut d, 2.8, Move::AreaWindup);
+        assert_eq!(d.enemy_area_radius(), 2.95);
+        phase(&mut d, 3);
+        start(&mut d, 3.0, Move::AreaWindup);
+        assert_eq!(d.enemy_area_radius(), 3.2);
+        let mut inside = d.clone();
+        let rate = d.enemy_action_rate();
+        inside.tick(ENEMY_AREA_CONTACT / rate + 0.01, 3.19, 1.0);
+        assert!(inside.player_hp < 100);
+        d.tick(ENEMY_AREA_CONTACT / rate + 0.01, 3.21, 1.0);
+        assert_eq!(d.player_hp, 100);
+        assert!(d.target_missed);
+        d.tick(1.0, 3.21, 1.0);
+        assert_eq!(d.target.pose, Move::Open);
+        assert_eq!(d.target_action_duration(), 1.8);
+    }
+
+    #[test]
+    fn knight_poise_and_second_contact_are_real() {
+        let mut d = knight();
+        phase(&mut d, 2);
+        start(&mut d, 1.4, Move::Windup);
+        d.player = Action::new(Move::Heavy);
+        d.player.elapsed = HEAVY_CONTACT - 0.01;
+        let hp = d.target_hp;
+        d.tick(0.02, 1.4, 1.0);
+        assert!(d.target_hp < hp);
+        assert_eq!(
+            d.target.pose,
+            Move::Windup,
+            "poise absorbs ordinary heavy stun, not damage"
+        );
+        let mut k = knight();
+        phase(&mut k, 2);
+        start(&mut k, 2.1, Move::Lunge);
+        let rate = k.enemy_action_rate();
+        k.tick(LUNGE_CONTACT / rate + 0.01, 1.4, 1.0);
+        let hp = k.player_hp;
+        assert!(hp < 100);
+        k.tick(0.2, 1.4, 1.0);
+        assert_eq!(k.target.pose, Move::CloseSlash(2));
+        assert_eq!(k.target.elapsed, 0.0);
+        assert_eq!(k.player_hp, hp);
+        let rate = k.enemy_action_rate();
+        k.tick(CLOSE_CONTACT_2 / rate - 0.02, 1.4, 1.0);
+        assert_eq!(k.player_hp, hp);
+        k.tick(0.03, 1.4, 1.0);
+        assert!(k.player_hp < hp);
+    }
+
+    #[test]
+    fn resumed_delayed_contact_neither_replayed_nor_skipped() {
+        let base = bone();
+        let mut d = base.clone();
+        phase(&mut d, 2);
+        d.combat_time = 15.;
+        d.target = Action::new(Move::Cleave);
+        d.target.elapsed = CLEAVE_CONTACT - 0.08;
+        let mut r = d.checkpoint_copy();
+        assert!(r.validates_checkpoint(&base));
+        #[cfg(feature = "checkpoint-codec")]
+        {
+            r = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+            assert!(r.validates_checkpoint(&base));
+        }
+        d.tick(0.20, 1.4, 1.0);
+        r.tick(0.20, 1.4, 1.0);
+        assert_eq!(r.player_hp, d.player_hp);
+        assert!(r.player_hp < 100);
+        assert!(r.target.contact_done);
+        let hp = r.player_hp;
+        let mut r = r.checkpoint_copy();
+        assert!(r.validates_checkpoint(&base));
+        r.tick(0.02, 1.4, 1.0);
+        assert_eq!(r.player_hp, hp);
+    }
+}
+
+#[cfg(test)]
+mod adaptive_ash_eater_tests {
+    use super::*;
+    fn ash(phase: &str, class: FighterClass) -> Duel {
+        Duel::new(false)
+            .with_mage(true)
+            .with_mini(true)
+            .with_class(class)
+            .with_practice_phase(phase)
+    }
+    fn select(phase: &str, slot: usize, distance: f32) -> Duel {
+        let mut d = ash(phase, FighterClass::Samurai);
+        d.target_wait = 0.0;
+        d.elite_pattern = slot;
+        d.player_location = [0.0, distance];
+        let hp = d.player_hp;
+        d.tick(0.01, distance, 1.0);
+        assert_eq!(d.player_hp, hp, "tell never inflicts immediate damage");
+        d
+    }
+    #[test]
+    fn phase_and_visible_range_choose_actual_telegraphed_actions() {
+        for (phase, slot, range, pose, cue) in [
+            ("1", 0, 3.0, Move::Cast, Cue::CastWarning),
+            ("1", 1, 3.0, Move::Nova, Cue::NovaWarning),
+            ("1", 1, 1.3, Move::Cast, Cue::CastWarning),
+            ("1", 1, 5.4, Move::Cast, Cue::CastWarning),
+            ("2", 0, 3.0, Move::MeteorRain, Cue::MeteorWarning),
+            ("2", 1, 3.0, Move::Nova, Cue::NovaWarning),
+            ("2", 1, 1.3, Move::Cast, Cue::CastWarning),
+            ("2", 2, 5.4, Move::Cast, Cue::CastWarning),
+            ("3", 0, 3.0, Move::MeteorRain, Cue::MeteorWarning),
+            ("3", 1, 3.0, Move::Nova, Cue::NovaWarning),
+            ("3", 1, 5.4, Move::Cast, Cue::CastWarning),
+            ("3", 2, 3.0, Move::Cast, Cue::CastWarning),
+            ("3", 2, 5.4, Move::MeteorRain, Cue::MeteorWarning),
+        ] {
+            let d = select(phase, slot, range);
+            assert_eq!(
+                d.target.pose, pose,
+                "phase {phase}, slot {slot}, range {range}"
+            );
+            assert_eq!(d.cue, cue);
+            assert_eq!(d.elite_pattern, (slot + 1) % 3);
+            assert!(d.ash_eater_tactic(cue).is_some());
+            if pose == Move::MeteorRain {
+                assert_eq!(d.meteor_centers, [Some([0., range]), None, None]);
+            }
+        }
+        let d = select("3", 2, 6.1);
+        assert!(d.target.free());
+        assert_eq!(d.elite_pattern, 2);
+    }
+    #[test]
+    fn ring_invites_real_inside_step_and_cast_echo_keep_interrupt_counterplay() {
+        let mut ring = select("1", 1, 3.0);
+        let hp = ring.player_hp;
+        // Enter the safe center after a committed warning. The same Nova
+        // cannot become a seal mid-cast when player changes range.
+        ring.tick(NOVA_CONTACT, 1.3, 1.0);
+        assert_eq!(ring.player_hp, hp);
+        assert_eq!(ring.target.pose, Move::Nova);
+        let mut exposed = select("1", 1, 3.0);
+        exposed.tick(NOVA_CONTACT, 3.0, 1.0);
+        assert!(exposed.player_hp < hp);
+        let mut cast = select("2", 1, 1.3);
+        cast.hazard_distance = 3.0;
+        cast.tick(CAST_CONTACT, 1.3, 1.0);
+        assert_eq!(cast.player_hp, hp);
+        cast.tick(0.50, 1.3, 1.0);
+        assert_eq!(cast.target.pose, Move::EchoCast);
+        assert_eq!(cast.enemy_action_rate(), 1.0);
+        // Heavy attacks genuinely interrupt a newly committed second seal.
+        cast.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        cast.hazard_distance = 0.0;
+        assert_eq!(
+            cast.tick(HEAVY_CONTACT + 0.01, 1.3, 1.0),
+            Some(Cue::CastInterrupted)
+        );
+        assert_eq!(cast.target.pose, Move::Countered);
+        assert_eq!(cast.ash_interrupt_remaining(), Some(1.8));
+        assert_eq!(cast.player_hp, hp);
+        cast.tick(1.0, 1.3, 1.0);
+        assert_eq!(cast.target.pose, Move::Countered);
+        assert!(cast.ash_interrupt_remaining().unwrap() > 0.7);
+        assert_eq!(
+            cast.player_hp, hp,
+            "interrupted second seal must not hit later"
+        );
+    }
+    #[test]
+    fn early_piercing_interrupt_earns_recovery_but_late_hit_does_not() {
+        let mut d = ash("1", FighterClass::Archer);
+        d.target_wait = 0.0;
+        d.tick(0.01, 4.0, 1.0);
+        assert_eq!(d.target.pose, Move::Cast);
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::CastInterrupted));
+        assert_eq!(d.target.pose, Move::Countered);
+        assert_eq!(d.ash_interrupt_remaining(), Some(1.8));
+        assert!(d.melee_recovery_remaining().is_none());
+        // A confirmed contact after the actual first seal has already hit
+        // must never claim a second, extended interrupt reward.
+        let mut late = ash("1", FighterClass::Archer);
+        late.target_wait = 0.0;
+        late.tick(0.01, 4.0, 1.0);
+        late.hazard_distance = 0.0;
+        late.tick(CAST_CONTACT, 4.0, 1.0);
+        assert!(late.target.contact_done);
+        assert!(late.player_hp < 90);
+        late.ranged_hit = Some((Shot::Pierce, 1.0));
+        assert_eq!(late.tick(0.01, 4.0, 1.0), Some(Cue::CastInterrupted));
+        assert_eq!(late.target.pose, Move::Open);
+        assert_eq!(late.ash_interrupt_remaining(), None);
+        assert_eq!(late.target_action_duration(), late.target.duration());
+    }
+    #[test]
+    fn only_ash_eater_melee_spacing_changes_and_hud_names_real_interrupt() {
+        for c in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let d = ash("1", c);
+            assert_eq!(
+                d.mage_retreat_distance(),
+                if matches!(c, FighterClass::Samurai | FighterClass::Barbarian) {
+                    2.2
+                } else {
+                    3.1
+                }
+            );
+            assert_eq!(
+                Duel::new(false)
+                    .with_mage(true)
+                    .with_class(c)
+                    .mage_retreat_distance(),
+                3.1
+            );
+            let text = d.ash_eater_tactic(Cue::CastWarning).unwrap();
+            assert_eq!(
+                text.contains("Q"),
+                matches!(c, FighterClass::Archer | FighterClass::Mage)
+            );
+            assert_eq!(
+                text.contains(" E") || text.contains("/E"),
+                c != FighterClass::Archer
+            );
+        }
+        assert_eq!(
+            Duel::new(false)
+                .with_mini(true)
+                .ash_eater_tactic(Cue::NovaWarning),
+            None
+        );
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn actual_adaptive_ash_pose_and_index_roundtrip_without_reselection() {
+        // Preserve the actual committed phase, pose, warning/contact state,
+        // and original next index. Old schema unchanged; no new state fields.
+        for (phase, slot, range) in [("1", 1, 3.0), ("2", 1, 1.3), ("3", 2, 5.4)] {
+            let base = ash("1", FighterClass::Samurai);
+            let mut d = base.clone();
+            // Arrange threshold HP only in the native fixture, then execute
+            // the real phase transition and recovery. Campaign snapshots
+            // never admit a practicePhase2/3 constructor.
+            let want: u8 = phase.parse().unwrap();
+            while d.boss_phase < want {
+                d.target_hp = if d.boss_phase == 1 {
+                    d.enemy_hp_max() * 2 / 3 + 1
+                } else {
+                    d.enemy_hp_max() / 3 + 1
+                };
+                assert_eq!(d.damage_target(1), Some(Cue::ElitePhase));
+                d.tick(1.0, 6.1, 1.0);
+                d.tick(1.0, 6.1, 1.0);
+            }
+            d.elite_pattern = slot;
+            d.target_wait = 0.0;
+            d.player_location = [0., range];
+            d.tick(0.01, range, 1.0);
+            d.hazard_distance = 3.0;
+            d.tick(0.1, range, 1.0);
+            assert!(d.validates_checkpoint(&base));
+            let raw = serde_json::to_string(&d.checkpoint_copy()).unwrap();
+            let mut resumed: Duel = serde_json::from_str(&raw).unwrap();
+            assert!(resumed.validates_checkpoint(&base));
+            assert_eq!(resumed.target.pose, d.target.pose);
+            assert_eq!(resumed.elite_pattern, d.elite_pattern);
+            for _ in 0..50 {
+                d.player_location = [0., 1.3];
+                resumed.player_location = [0., 1.3];
+                d.hazard_distance = 3.0;
+                resumed.hazard_distance = 3.0;
+                assert_eq!(d.tick(0.05, 1.3, 1.0), resumed.tick(0.05, 1.3, 1.0));
+                assert_eq!(
+                    serde_json::to_string(&d.checkpoint_copy()).unwrap(),
+                    serde_json::to_string(&resumed.checkpoint_copy()).unwrap()
+                );
+            }
+        }
+        let base = ash("1", FighterClass::Archer);
+        let mut d = base.clone();
+        d.target_wait = 0.0;
+        d.tick(0.01, 4.0, 1.0);
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        d.tick(0.01, 4.0, 1.0);
+        d.tick(0.95, 4.0, 1.0);
+        assert!(d.validates_checkpoint(&base));
+        let raw = serde_json::to_string(&d.checkpoint_copy()).unwrap();
+        let mut resumed: Duel = serde_json::from_str(&raw).unwrap();
+        assert!(resumed.validates_checkpoint(&base));
+        assert_eq!(
+            resumed.ash_interrupt_remaining(),
+            d.ash_interrupt_remaining()
+        );
+        d.tick(0.6, 4.0, 1.0);
+        resumed.tick(0.6, 4.0, 1.0);
+        assert_eq!(
+            serde_json::to_string(&resumed.checkpoint_copy()).unwrap(),
+            serde_json::to_string(&d.checkpoint_copy()).unwrap()
+        );
+    }
+}

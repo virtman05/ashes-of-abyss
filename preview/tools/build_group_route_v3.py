@@ -45,6 +45,10 @@ try{
 // started V3 requires real V7 decoder/lease transport; preserve its raw data.
 ''')
     s=replace_once(s,'const available=id=>!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id);','const available=id=>!devReadOnly&&!run.outcome&&!run.visit&&screen==="map"&&nextChoices(run).includes(id)&&!!groupRouteNode(run,id);')
+    # Choices are constructed before page('map', ...) sets screen. Mark the
+    # actual map transition first, otherwise every returning route button is
+    # disabled while available() still sees the preceding shop/reward screen.
+    s=replace_once(s,' const choices=nextChoices(run).map(id=>{',' screen="map";\n const choices=nextChoices(run).map(id=>{')
     s=replace_once(s,'const b=action(stops[id].name,()=>enter(id),{detail}),[risk,label]=routeRisk(stops[id]),counter=countermeasure(id);','''const group=groupRouteNode(run,id),name=group?.label||stops[id].name;
   const b=action(name,()=>enter(id),{detail:group?"Guard + Sweeper · подготовка без запуска":detail,disabled:!available(id)}),[risk,label]=group?["high","Два противника · DEV, запуск выключен"]:routeRisk(stops[id]),counter=group?"Подготовь точный комплект и здоровье; реальный V7 вход ещё не подключён.":countermeasure(id);''')
     s=replace_once(s,'b.setAttribute("aria-label",stops[id].name+" · "+detail+" · "+label+" · "+counter);','b.setAttribute("aria-label",name+" · "+(group?"Guard + Sweeper · подготовка без запуска":detail)+" · "+label+" · "+counter);')

@@ -119,6 +119,11 @@ impl Neg for V {
 enum Encounter {
     Bastion,
     King,
+    Hunter,
+    Executioner,
+    CoffinGuard,
+    ObsidianKnight,
+    AshEater,
 }
 #[derive(Clone, Copy, Debug)]
 enum Tier {
@@ -130,6 +135,7 @@ enum Tier {
 enum Tactic {
     Basic,
     Rotation,
+    Spam,
 }
 #[derive(Clone, Copy, Debug)]
 enum Controller {
@@ -182,7 +188,7 @@ fn build(c: FighterClass, t: Tier) -> Build {
 }
 impl Build {
     fn create(self, c: FighterClass, e: Encounter) -> Duel {
-        Duel::equipped(false, self.gear)
+        Duel::equipped(matches!(e, Encounter::Hunter), self.gear)
             .with_class(c)
             .with_technique(self.technique)
             .with_equipment(self.weapon, self.armor)
@@ -191,10 +197,15 @@ impl Build {
             .with_rune(self.rune)
             .with_talents(Talents::from_query(&self.talents.to_string()))
             .with_forge(self.fw, self.fa)
-            .with_elite_guard(matches!(e, Encounter::King))
+            .with_elite_guard(matches!(
+                e,
+                Encounter::King | Encounter::CoffinGuard | Encounter::ObsidianKnight
+            ))
             .with_boss(matches!(e, Encounter::King))
             .with_shield(matches!(e, Encounter::Bastion))
-            .with_mini(matches!(e, Encounter::Bastion))
+            .with_mage(matches!(e, Encounter::AshEater))
+            .with_chapter2(matches!(e, Encounter::ObsidianKnight), false)
+            .with_mini(!matches!(e, Encounter::King))
             .with_cycle(0)
             .with_start_hp("")
             .with_ultimate_available(true)
@@ -726,7 +737,13 @@ impl Arena {
             self.danger_at(self.p, pose) || direct && pose == Move::Lunge && dist < 3.3
         };
         let pool_danger = self.pool_contains(self.p);
-        let escape = if danger || aoe && warning {
+        // Ash Eater's separate marks require staying mobile across the
+        // entire channel, rather than stepping out of the first marker
+        // then running back into the last one. Only the diagnostic policy
+        // changes here; game rules and hit timing remain authoritative.
+        let ash_channel =
+            d.mini && d.mage && matches!(pose, Move::Cast | Move::EchoCast | Move::MeteorRain);
+        let escape = if danger || aoe && warning || ash_channel {
             self.escape(pose, 1.8)
         } else {
             walk
@@ -734,6 +751,7 @@ impl Arena {
         // Don't begin an attack with a visible threat pending. The exact
         // elapsed time is known to the diagnostic controller, unlike a human.
         let threat = pool_danger
+            || ash_channel
             || mage && pose == Move::MeteorRain
             || warning
                 && (danger
@@ -841,6 +859,41 @@ impl Arena {
                 keys.light = false;
             }
         }
+        // A deliberate early interrupt is an explicit Ash counter, distinct
+        // from standing in the seal while holding X. If insufficient time
+        // remains, keep moving and let the existing defensive checks win.
+        if d.mini
+            && d.mage
+            && pose.is_cast()
+            && self.tactic == Tactic::Rotation
+            && return_flight.is_none()
+            && !keys.parry
+            && !keys.dodge
+        {
+            let can_q = d.dash_left <= 0.0
+                && ready(d.player, Link::Q)
+                && (!mage || d.mana >= d.mana_cost_q());
+            let can_e =
+                d.heavy_left <= 0.0 && ready(d.player, Link::E) && (!mage || d.mana >= 42.0);
+            let qtime = if archer {
+                0.64 + dist / 22.0
+            } else {
+                0.64 + dist / 13.0
+            };
+            if ranged && can_q && remaining > qtime + 0.03 && dist < d.shot_range() - 0.35 {
+                keys.dash = true;
+                keys.light = false;
+                walk = V(0., 0.);
+            } else if !archer
+                && can_e
+                && remaining > HEAVY_CONTACT + 0.05
+                && dist <= if mage { 6.0 } else { d.heavy_radius() - 0.15 }
+            {
+                keys.heavy = true;
+                keys.light = false;
+                walk = V(0., 0.);
+            }
+        }
         // Enemy threat owns priority even if the current action cannot cancel.
         let mut ultimate = false;
         if !threat
@@ -906,7 +959,35 @@ impl Arena {
         }
         (walk.unit(), keys, ultimate)
     }
+    /// Negative control: follow the enemy just enough to sustain X,
+    /// never read a tell or activate a defensive/skill/ultimate input.
+    fn controls_spam(&self) -> (V, Keys, bool) {
+        let delta = self.enemy - self.p;
+        let dist = delta.len();
+        let ranged = matches!(self.d.class, FighterClass::Archer | FighterClass::Mage);
+        let range = if ranged {
+            self.d.shot_range() - 0.35
+        } else {
+            1.65
+        };
+        let walk = if dist > range {
+            delta.unit()
+        } else {
+            V(0., 0.)
+        };
+        (
+            walk,
+            Keys {
+                light: dist <= range,
+                ..Keys::default()
+            },
+            false,
+        )
+    }
     fn controls(&mut self) -> (V, Keys, bool) {
+        if self.tactic == Tactic::Spam {
+            return self.controls_spam();
+        }
         match self.controller {
             Controller::Initial => self.controls_initial(),
             Controller::Revised => self.controls_revised(),
@@ -1079,8 +1160,11 @@ impl Arena {
             }
             let dist = back.len();
             if self.d.mage {
-                if dist < 3.1 {
-                    self.enemy = (self.enemy - pursuit * (1.45 * walk_dt).min(3.1 - dist)).inside();
+                let retreat_distance = self.d.mage_retreat_distance();
+                if dist < retreat_distance {
+                    self.enemy = (self.enemy
+                        - pursuit * (1.45 * walk_dt).min(retreat_distance - dist))
+                    .inside();
                     self.d.target.pose = Move::Walk;
                 } else if dist > 5.2 {
                     self.enemy = (self.enemy
@@ -1579,6 +1663,25 @@ fn main() {
         Some("initial") => Controller::Initial,
         Some(_) => panic!("controller must be initial or revised"),
     };
+    let scope = std::env::args().nth(3);
+    let minis = matches!(scope.as_deref(), Some("minis" | "spam"));
+    let tactics: &[Tactic] = if scope.as_deref() == Some("spam") {
+        &[Tactic::Spam]
+    } else {
+        &[Tactic::Basic, Tactic::Rotation]
+    };
+    let encounters: &[Encounter] = if minis {
+        &[
+            Encounter::Hunter,
+            Encounter::Executioner,
+            Encounter::CoffinGuard,
+            Encounter::ObsidianKnight,
+            Encounter::AshEater,
+            Encounter::Bastion,
+        ]
+    } else {
+        &[Encounter::Bastion, Encounter::King]
+    };
     println!("class,tier,encounter,tactic,outcome,seconds,max_player_hp,player_hp,max_enemy_hp,enemy_hp,damage,X_damage,Q_damage,E_damage,F_damage,rune_periodic_damage,coincident_damage,unassigned_damage,damage_frames,X_releases,Q_releases,E_releases,projectile_groups_hit,projectile_groups_missed,reflections,returned_hits,returned_misses,miss_cues,shield_block_cues,melee_attempts,melee_damaging_attempts,melee_no_damage_attempts,melee_miss_cues,melee_block_cues,Q_casts,E_casts,F_casts,F_impacts,F_zero_damage_impacts,dodges,C_casts,evade_cues,parry_cues,defensive_block_cues,meteor_impacts,pending_projectile_groups,pending_reflections,open_damage,guard_damage,min_stamina,min_mana,final_stamina,final_mana,final_rage,stamina_spent_input,mana_spent_input,rage_spent_input,player_distance_m,enemy_distance_m,phase1_seconds,phase2_seconds,phase3_seconds,open_seconds,net_hp_lost,net_hp_healed,incoming_direct_net,incoming_area_net,incoming_cleave_net,incoming_rot_or_coincident_net,incoming_other_net,incoming_returned_net,death_pose,damage_10s,hp_10s,damage_20s,hp_20s");
     for c in [
         FighterClass::Samurai,
@@ -1587,8 +1690,8 @@ fn main() {
         FighterClass::Mage,
     ] {
         for t in [Tier::Starter, Tier::Synergy, Tier::Forged] {
-            for e in [Encounter::Bastion, Encounter::King] {
-                for tactic in [Tactic::Basic, Tactic::Rotation] {
+            for &e in encounters {
+                for &tactic in tactics {
                     run(c, t, e, tactic, controller, limit, true);
                 }
             }

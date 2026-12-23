@@ -840,7 +840,7 @@ fn update_duel(
                 arena.duel.enemy_area_radius(),
                 false,
             );
-            web::duel_sound("heavy-impact");
+            web::duel_sound("ground-impact");
         }
     }
     if arena.duel.ultimate_impacts != 0 {
@@ -912,7 +912,10 @@ fn update_duel(
                 }
             }
         }
-        web::duel_sound("heavy-impact");
+        web::duel_sound(match arena.duel.ground_hazard() {
+            duel::GroundHazard::Meteor | duel::GroundHazard::Rift => "ground-impact",
+            _ => "spell-impact",
+        });
     }
     if reflected_hit {
         cue = arena.duel.reflected_impact().or(cue);
@@ -933,10 +936,10 @@ fn update_duel(
             effect_radius,
             rich_fx,
         );
-        web::duel_sound(if magician {
-            "spell-impact"
-        } else {
-            "heavy-impact"
+        web::duel_sound(match arena.duel.class {
+            FighterClass::Mage => "spell-impact",
+            FighterClass::Barbarian => "ground-impact",
+            _ => "blade-contact",
         });
     }
     if dash_contact {
@@ -1071,7 +1074,11 @@ fn update_duel(
                     rich_fx,
                 );
                 web::duel_sound(if magician {
-                    "magic"
+                    if shot == Shot::Pierce {
+                        "magic-lance"
+                    } else {
+                        "magic"
+                    }
                 } else {
                     match shot {
                         Shot::Normal => "arrow",
@@ -1106,8 +1113,16 @@ fn update_duel(
             }),
             Move::Dodge => web::duel_sound("dodge"),
             Move::Backstep => web::duel_sound("backstep"),
-            Move::Dash => web::duel_sound("dash"),
-            Move::Heavy => web::duel_sound(if magician { "magic" } else { "sweep" }),
+            Move::Dash => web::duel_sound(if arena.duel.class == FighterClass::Barbarian {
+                "axe-dash"
+            } else {
+                "dash"
+            }),
+            Move::Heavy => web::duel_sound(match arena.duel.class {
+                FighterClass::Mage => "magic",
+                FighterClass::Barbarian => "axe-sweep",
+                _ => "sweep",
+            }),
             _ => {}
         }
     }
@@ -1247,10 +1262,10 @@ fn update_duel(
     }
     if let Some(cue) = cue {
         match cue {
-            Cue::Parry | Cue::Block(_) | Cue::ShieldBlock | Cue::ShieldBreak => {
-                web::duel_sound("parry")
-            }
-            Cue::ShieldRaise | Cue::CastWarning => web::duel_sound("warning"),
+            Cue::Parry | Cue::ShieldBreak => web::duel_sound("parry"),
+            Cue::Block(_) | Cue::ShieldBlock => web::duel_sound("block"),
+            Cue::ShieldRaise => web::duel_sound("bastion-guard"),
+            Cue::CastWarning => web::duel_sound("cast-warning"),
             Cue::EchoWarning => web::duel_sound("queen-echo"),
             Cue::MeteorWarning if arena.duel.is_king() => {
                 web::duel_sound(if arena.duel.elite_phase() == 2 {
@@ -1270,7 +1285,8 @@ fn update_duel(
             }
             Cue::Windup | Cue::AreaWindup | Cue::CloseWarning(_) => web::duel_sound("warning"),
             Cue::Miss => web::duel_sound("miss"),
-            Cue::LungeWarning | Cue::ElitePhase => web::duel_sound("lunge-warning"),
+            Cue::LungeWarning => web::duel_sound("lunge-warning"),
+            Cue::ElitePhase => web::duel_sound("boss-phase"),
             Cue::Win => web::duel_sound("victory"),
             Cue::Loss => web::duel_sound("defeat"),
             _ => {}

@@ -40,7 +40,7 @@ export function group_controls_ready(){
   panel.querySelector('.duel-version')?.remove();
   panel.querySelector('#ashes-duel-gear')?.remove();
   const sound=panel.querySelector('#ashes-duel-sound');
-  if(sound)sound.style.top='95px';
+  if(sound&&!panel.classList.contains('is-touch'))sound.style.top='95px';
 }
 export function group_status(status, hp, hp0, hp1, stamina, q, e, dodge, clock, active, pose, x, z, x0, z0, x1, z1, hit0, hit1, incoming, modelReady, target0, target1) {
   const statusEl=document.getElementById('ashes-duel-status');

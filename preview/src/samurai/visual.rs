@@ -11,6 +11,7 @@ use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState},
     gltf::Gltf,
     prelude::*,
+    render::{render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
     scene::SceneInstanceReady,
 };
 
@@ -292,6 +293,68 @@ pub(super) fn resolve_model(
     commands.remove_resource::<SamuraiModel>();
 }
 
+/// Rigid hood shell and split cloth panels on the existing humanoid joints.
+/// The front is open so the original character face remains visible.
+fn mage_hood_mesh() -> Mesh {
+    let slices = 12;
+    let opening = 0.94_f32;
+    let rings = [
+        (-0.04, 0.185, 0.165),
+        (0.055, 0.185, 0.175),
+        (0.16, 0.160, 0.165),
+        (0.245, 0.090, 0.115),
+        (0.29, 0.008, 0.035),
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut face = |a: Vec3, b: Vec3, c: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(n);
+        }
+    };
+    let point = |r: usize, k: usize| {
+        let (y, x, z) = rings[r];
+        let angle = opening + (std::f32::consts::TAU - 2.0 * opening) * k as f32 / slices as f32;
+        Vec3::new(x * angle.sin(), y, z * angle.cos() - 0.012)
+    };
+    for r in 0..rings.len() - 1 {
+        for k in 0..slices {
+            let a = point(r, k);
+            let b = point(r, k + 1);
+            let c = point(r + 1, k + 1);
+            let d = point(r + 1, k);
+            // This angular direction yields outward normals on the back/side.
+            face(a, b, c);
+            face(a, c, d);
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
+fn mage_cloth_panel() -> Mesh {
+    let points = [
+        [-0.11, 0.02, 0.0],
+        [0.11, 0.02, 0.0],
+        [0.14, 0.38, 0.015],
+        [-0.14, 0.38, 0.015],
+        [0.0, 0.49, 0.045],
+    ];
+    let order = [0, 1, 2, 0, 2, 3, 3, 2, 4];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, order.map(|i| points[i]).to_vec())
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 9])
+}
+
 fn scene_ready(
     trigger: Trigger<SceneInstanceReady>,
     mut commands: Commands,
@@ -558,6 +621,38 @@ fn scene_ready(
                             .insert(MeshMaterial3d(materials.add(tint)));
                     }
                 }
+            }
+            if name == "Head" && arena.duel.kit.head == SetPiece::Plain {
+                let cloth = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.24, 0.12, 0.34),
+                    cull_mode: None,
+                    perceptual_roughness: 0.91,
+                    ..default()
+                });
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Mage open hood"),
+                        Mesh3d(meshes.add(mage_hood_mesh())),
+                        MeshMaterial3d(cloth),
+                        Transform::IDENTITY,
+                    ));
+                });
+            }
+            if matches!(name, "thigh_l" | "thigh_r") {
+                let cloth = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.32, 0.18, 0.44),
+                    cull_mode: None,
+                    perceptual_roughness: 0.91,
+                    ..default()
+                });
+                commands.entity(entity).with_children(|c| {
+                    c.spawn((
+                        Name::new("Mage split robe panel"),
+                        Mesh3d(meshes.add(mage_cloth_panel())),
+                        MeshMaterial3d(cloth),
+                        Transform::from_xyz(0.0, 0.0, 0.087),
+                    ));
+                });
             }
             if name == "hand_r" {
                 let grip = materials.add(StandardMaterial {

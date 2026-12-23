@@ -94,32 +94,36 @@ const samples=p=>p.frameLocator('iframe').locator('canvas').evaluate(()=>window.
    await p.keyboard.press('Space');
    const dodge=await wait(p,async()=>(await samples(p)).find(x=>x.playerPose==='Dodge'));
    assert(dodge.stamina<=74.1);
-   // Circle the enemy, reversing at real arena boundaries rather than
-   // feeding a held movement key into a wall. Read-only telemetry guides UI input.
+   // After demonstrating held-fire roll, release X so deliberate skill
+   // inputs are not starved by auto-fire/cancel loops on a slow renderer.
+   await p.keyboard.up('KeyX');
    const directions=['KeyD','KeyW','KeyA','KeyS'];let activeDir=null;
    try{
-    const last={},end=Date.now()+150000;
+    const last={},end=Date.now()+240000;
     while(Date.now()<end){
      const run=await state(p);if(run.outcome||!run.visit)break;
      const s=await samples(p),lastSample=s.at(-1),q=s.some(x=>x.released==='Pierce'),e=s.some(x=>x.released==='Volley'),f=s.some(x=>x.ultimateBits!==0);
      if(lastSample?.playerHp===0)break;
-     if(lastSample){
-      const desired=directions[Math.floor(Math.max(0,lastSample.t-dodge.t)/1.5)%4];
-      if(desired!==activeDir){if(activeDir)await p.keyboard.up(activeDir);await p.keyboard.down(desired);activeDir=desired;}
-      const danger=['Lunge','AreaWindup','Cleave','Windup'].includes(lastSample.enemyPose);
-      const ready=await p.frameLocator('iframe').locator('[data-action="256"]').getAttribute('data-ready').catch(()=>null);
-      if(danger&&ready==='true'&&Date.now()-(last.dodge||0)>1000){await p.keyboard.press('Space');last.dodge=Date.now();}
-     }
      if(q&&e&&f)break;
-     for(const [key,bit] of [['KeyQ',64],['KeyE',512]]){
-      const control=p.frameLocator('iframe').locator('[data-action="'+bit+'"]');
-      const need=key==='KeyQ'?!q:!e;
-      if(need&&await control.getAttribute('data-ready').catch(()=>null)==='true'&&Date.now()-(last[key]||0)>800){
-       await p.keyboard.press(key);last[key]=Date.now();
+     if(!lastSample){await p.waitForTimeout(100);continue;}
+     const t=lastSample.t, distance=Math.hypot(lastSample.ex-lastSample.px,lastSample.ez-lastSample.pz);
+     const desired=directions[Math.floor(Math.max(0,t-dodge.t)/1.5)%4];
+     const free=['Idle','Walk','Run'].includes(lastSample.playerPose);
+     const danger=['Lunge','AreaWindup','Cleave','Windup'].includes(lastSample.enemyPose)&&distance<3.0;
+     const safe=!danger||lastSample.enemyPose==='Open';
+     if(desired!==activeDir){if(activeDir)await p.keyboard.up(activeDir);await p.keyboard.down(desired);activeDir=desired;}
+     if(danger&&free&&t-(last.dodge??-10)>1.9&&await p.frameLocator('iframe').locator('[data-action="256"]').getAttribute('data-ready').catch(()=>null)==='true'){
+      await p.keyboard.press('Space');last.dodge=t;
+     }else if(free&&safe&&distance<7.8){
+      if(!q&&t-(last.Q??-10)>.75&&await p.frameLocator('iframe').locator('[data-action="64"]').getAttribute('data-ready').catch(()=>null)==='true'){
+       await p.keyboard.press('KeyQ');last.Q=t;
+      }else if(q&&!e&&t-(last.E??-10)>.8&&await p.frameLocator('iframe').locator('[data-action="512"]').getAttribute('data-ready').catch(()=>null)==='true'){
+       await p.keyboard.press('KeyE');last.E=t;
+      }else if(q&&e&&!f&&t-(last.F??-10)>.8){
+       await p.keyboard.press('KeyF');last.F=t;
       }
      }
-     if(q&&e&&!f&&Date.now()-(last.F||0)>1200){await p.keyboard.press('KeyF');last.F=Date.now();}
-     await p.waitForTimeout(180);
+     await p.waitForTimeout(120);
     }
    }finally{if(activeDir)await p.keyboard.up(activeDir);}
   }finally{await p.keyboard.up('KeyX');}

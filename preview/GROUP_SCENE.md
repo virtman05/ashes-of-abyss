@@ -90,3 +90,9 @@ Suggested separate artifact test:
    training-map entry, more classes/statuses/gear, then proper campaign
    checkpoint schema v2 as planned in GROUPS.md. The prototype JSON
    serialization remains unwired to actual saves.
+
+Local full feature build hit a cloud process SIGKILL during WASM linking
+while multiple software browser runs were active; no binary or runtime
+success claimed. Candidate workflow includes an explicitly requested
+`[group-test]` job for a separate, non-LTO development artifact. The
+normal candidate job remains feature-off; neither job deploys Pages.

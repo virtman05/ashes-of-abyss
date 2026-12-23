@@ -144,7 +144,34 @@ export function duel_result(won, hp, ultimateUsed) {
 
 const AUDIO_PREF = 'ashes-duel-audio';
 const AudioType = window.AudioContext || window.webkitAudioContext;
+const MASTER_VOLUME = 0.44, MAX_VOICES = window.matchMedia?.('(pointer: coarse)').matches ? 16 : 24;
 let soundOn = true, audio, bus, noise, soundToggle, resume, pending;
+// A bounded best-effort pool: low-priority footwork cannot crowd out threats.
+// Each layer owns its nodes until ended; no permanent oscillators or loops.
+const activeVoices = new Set();
+let layerPriority = 1, noiseCursor = 0x6a09e667;
+function disposeVoice(voice, stop=false) {
+    if (!activeVoices.delete(voice)) return;
+    if (stop) try { voice.source.stop(); } catch {}
+    for (const node of voice.nodes) try { node.disconnect(); } catch {}
+}
+function stopVoices() {
+    for (const voice of [...activeVoices]) disposeVoice(voice,true);
+}
+function reserveVoice() {
+    for (const voice of [...activeVoices])
+        if (voice.until <= audio.currentTime) disposeVoice(voice);
+    if (activeVoices.size < MAX_VOICES) return true;
+    const victim = [...activeVoices].reduce((a,b) =>
+        a.priority < b.priority || a.priority === b.priority && a.until <= b.until ? a : b);
+    if (victim.priority > layerPriority) return false;
+    disposeVoice(victim,true);
+    return true;
+}
+function sampleOffset(length) {
+    noiseCursor = (Math.imul(noiseCursor,1664525) + 1013904223)|0;
+    return (noiseCursor >>> 0) / 4294967296 * Math.max(0, 0.995-length);
+}
 try { soundOn = localStorage.getItem(AUDIO_PREF) !== 'off'; } catch {}
 const lastSound = new Map();
 
@@ -158,12 +185,14 @@ function openAudio() {
     if (!soundOn || !AudioType || resume || audio?.state === 'running') return;
     try {
         if (!audio || audio.state === 'closed') {
+            stopVoices();
+            lastSound.clear();
             audio = new AudioType();
             bus = audio.createGain();
-            bus.gain.value = 0.53;
+            bus.gain.value = MASTER_VOLUME;
             const limiter = audio.createDynamicsCompressor();
-            limiter.threshold.value = -17; limiter.knee.value = 10;
-            limiter.ratio.value = 5; limiter.attack.value = 0.003; limiter.release.value = 0.10;
+            limiter.threshold.value = -18; limiter.knee.value = 9;
+            limiter.ratio.value = 6; limiter.attack.value = 0.003; limiter.release.value = 0.12;
             bus.connect(limiter); limiter.connect(audio.destination);
             noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
             const samples = noise.getChannelData(0);
@@ -178,7 +207,7 @@ function openAudio() {
             if (audio.state === 'running' && soundOn && pending && performance.now()-pending.at < 190)
                 duel_sound(pending.event);
             pending = undefined;
-        }).catch(() => {}).finally(() => { resume = undefined; });
+        }).catch(() => { pending = undefined; }).finally(() => { resume = undefined; });
     } catch { resume = undefined; }
 }
 const FX_PREF='ashes-duel-fx-v1';
@@ -189,18 +218,28 @@ try{const saved=JSON.parse(localStorage.getItem(FX_PREF)||'null');
 export function duel_shake_enabled(){return fx.shake;}
 export function duel_flashes_enabled(){return fx.flashes;}
 function installEffects(panel){
- const box=document.createElement('details');box.id='ashes-effects';box.style.cssText='position:absolute;pointer-events:auto;top:calc(max(0px,env(safe-area-inset-top)) + 155px);left:max(12px,env(safe-area-inset-left));z-index:15;color:#f5e4ce;font:600 11px system-ui;max-width:180px';
- const summary=document.createElement('summary');summary.textContent='Эффекты';summary.style.cssText='list-style:none;padding:7px 9px;border:1px solid #9c794b;border-radius:4px;background:#211916ed;cursor:pointer;min-height:26px;box-sizing:border-box';box.append(summary);
+ const box=document.createElement('details');box.id='ashes-effects';box.style.cssText='position:absolute;pointer-events:auto;z-index:15;color:#f5e4ce;font:600 11px system-ui';
+ const summary=document.createElement('summary');summary.textContent='Эффекты';summary.style.cssText='list-style:none;padding:7px 9px;border:1px solid #9c794b;border-radius:4px;background:#211916ed;cursor:pointer;min-height:44px;box-sizing:border-box;display:flex;align-items:center;justify-content:center';box.append(summary);
  const content=document.createElement('div');content.style.cssText='padding:8px;background:#1a1715f2;border:1px solid #9c794b;border-radius:5px;margin-top:3px;box-shadow:0 3px 14px #0008';
  for(const [key,name] of [['shake','Тряска камеры'],['flashes','Вспышки попаданий']]){
-  const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:6px;min-height:35px';
-  const input=document.createElement('input');input.type='checkbox';input.checked=fx[key];input.addEventListener('change',()=>{fx[key]=input.checked;try{localStorage.setItem(FX_PREF,JSON.stringify(fx))}catch{}});
+  const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer';
+  const input=document.createElement('input');input.type='checkbox';input.style.cssText='width:18px;height:18px;flex:none;accent-color:#e4b96e';input.checked=fx[key];input.addEventListener('change',()=>{fx[key]=input.checked;try{localStorage.setItem(FX_PREF,JSON.stringify(fx))}catch{}});
   label.append(input,document.createTextNode(name));content.append(label);
  }
  box.append(content);
  // Keep menu interactions out of combat input handlers; warnings remain visible.
  for(const type of ['pointerdown','pointerup','click','keydown'])box.addEventListener(type,e=>e.stopPropagation());
  panel.append(box);
+}
+function applySoundPreference(enabled) {
+    soundOn = enabled;
+    if (bus && audio?.state !== 'closed') {
+        bus.gain.cancelScheduledValues(audio.currentTime);
+        bus.gain.setTargetAtTime(soundOn ? MASTER_VOLUME : 0, audio.currentTime, 0.010);
+    }
+    pending = undefined;
+    if (!soundOn) stopVoices();
+    updateSoundToggle();
 }
 function installAudio(panel) {
     soundToggle = document.createElement('button');
@@ -211,14 +250,8 @@ function installAudio(panel) {
     soundToggle.addEventListener('pointerdown', e => e.stopPropagation());
     soundToggle.addEventListener('click', e => {
         if (!e.isTrusted) return;
-        soundOn = !soundOn;
+        applySoundPreference(!soundOn);
         try { localStorage.setItem(AUDIO_PREF,soundOn ? 'on' : 'off'); } catch {}
-        if (bus) {
-            bus.gain.cancelScheduledValues(audio.currentTime);
-            bus.gain.setTargetAtTime(soundOn ? 0.53 : 0, audio.currentTime, 0.013);
-        }
-        pending = undefined;
-        updateSoundToggle();
         if (soundOn) openAudio();
     });
     panel.append(soundToggle);
@@ -229,106 +262,168 @@ function installAudio(panel) {
     const targets = [window];
     try { if (parent !== window && parent.location.origin === location.origin) targets.push(parent); } catch {}
     for (const target of targets) for (const type of types) target.addEventListener(type,gesture,true);
+    const sync = e => {
+        if (e.key !== AUDIO_PREF && e.key !== null) return;
+        try { applySoundPreference(localStorage.getItem(AUDIO_PREF) !== 'off'); } catch {}
+    };
+    const silenceHidden = () => {
+        if (document.hidden) { pending=undefined; stopVoices(); }
+    };
+    window.addEventListener('storage',sync);
+    document.addEventListener('visibilitychange',silenceHidden);
     window.addEventListener('pagehide',e=>{
+        pending=undefined; stopVoices();
         if (e.persisted) return;
         for (const target of targets) for (const type of types) target.removeEventListener(type,gesture,true);
+        window.removeEventListener('storage',sync);
+        document.removeEventListener('visibilitychange',silenceHidden);
         if (audio && audio.state !== 'closed') audio.close().catch(()=>{});
     });
     if (navigator.userActivation?.isActive) openAudio();
 }
-function env(t, duration, level, attack, source) {
+// Every one-shot ramps from silence, has a scheduled stop, and explicitly
+// disconnects its source, filters and envelope on completion.
+function env(t, duration, level, attack, source, input=source, filters=[]) {
     const gain = audio.createGain(), a = Math.min(attack,duration*0.4);
     gain.gain.setValueAtTime(0.0001,t);
-    gain.gain.exponentialRampToValueAtTime(level,t+a);
+    gain.gain.exponentialRampToValueAtTime(Math.max(.0002,level),t+a);
     gain.gain.exponentialRampToValueAtTime(0.0001,t+duration);
-    source.connect(gain); gain.connect(bus);
+    input.connect(gain); gain.connect(bus);
+    const voice = {source,nodes:[source,...filters,gain],until:t+duration+0.01,priority:layerPriority};
+    activeVoices.add(voice);
+    source.onended=()=>disposeVoice(voice);
 }
 function grit(t, length, volume, f0, f1, q=0.9, attack=0.012, highpass=85) {
+    if (!reserveVoice()) return;
     const src = audio.createBufferSource(), tone = audio.createBiquadFilter(), hp = audio.createBiquadFilter();
     src.buffer = noise; src.connect(hp); hp.connect(tone);
     hp.type = 'highpass'; hp.frequency.value = highpass;
     tone.type = 'bandpass'; tone.Q.value = q;
     tone.frequency.setValueAtTime(f0,t); tone.frequency.exponentialRampToValueAtTime(f1,t+length);
-    env(t,length,volume,attack,tone);
-    src.start(t, Math.random()*0.22, length);
+    env(t,length,volume,attack,src,tone,[hp,tone]);
+    src.start(t,sampleOffset(length),length);
+    src.stop(t+length+0.006);
 }
 function tone(t, length, volume, f0, f1=f0, wave='sine', attack=0.005) {
+    if (!reserveVoice()) return;
     const osc = audio.createOscillator(); osc.type=wave;
     osc.frequency.setValueAtTime(f0,t); osc.frequency.exponentialRampToValueAtTime(f1,t+length);
     env(t,length,volume,attack,osc); osc.start(t); osc.stop(t+length+0.006);
 }
-function metal(t, strong) {
-    grit(t,0.12,strong?0.34:0.22,3400,1500,1.05,0.005,460);
-    for (const [hz,duration,amp] of [[831,0.24,0.096],[1439,0.20,0.064],[2331,0.16,0.041],[3307,0.12,0.026]]) {
-        tone(t,duration,amp*(strong?1:0.5),hz,hz*0.99);
-    }
+// Acoustic building blocks: separate body, attack, and non-harmonic tails.
+function weight(t,strong=false) {
+    tone(t,strong ? .19 : .115,strong ? .17 : .11,strong?118:160,strong?46:68,'triangle',.003);
+    grit(t+.006,strong ? .20 : .09,strong ? .19 : .12,390,125,1.05,.006,55);
 }
+function flesh(t,strong=false) {
+    weight(t,strong);
+    grit(t+.008,strong ? .15 : .07,strong ? .18 : .12,980,240,1.35,.004,100);
+    if(strong)grit(t+.035,.10,.08,2240,470,1.7,.006,250);
+}
+function metal(t,strong=false,parry=false) {
+    grit(t,.072,strong ? .24 : .15,parry?5100:3500,1000,1.2,.002,540);
+    for(const [hz,length,amp] of (parry?[[1217,.31,.095],[2093,.23,.062],[3491,.16,.037]]:[[724,.19,.085],[1643,.13,.052],[2927,.085,.027]]))
+        tone(t,length,amp*(strong?1:.64),hz,hz*.982,'sine',.002);
+    if(!parry)weight(t+.005,strong);
+}
+function cloth(t,heavy=false) {
+    grit(t,heavy ? .21 : .12,heavy ? .15 : .10,2200,410,.78,.024,180);
+    grit(t+.055,heavy ? .19 : .10,heavy ? .14 : .09,590,115,1.1,.020,85);
+}
+function blade(t,wide=false) {
+    grit(t,wide ? .31 : .18,wide ? .29 : .21,2350,390,1.1,wide ? .050 : .022,160);
+    grit(t+(wide ? .095 : .035),wide ? .21 : .11,wide ? .13 : .10,5100,1420,1.6,.010,720);
+}
+function axe(t,wide=false) {
+    grit(t,wide ? .40 : .22,wide ? .26 : .18,910,170,.95,wide ? .072 : .032,90);
+    grit(t+(wide ? .11 : .055),wide ? .20 : .11,wide ? .15 : .09,2900,570,1.3,.014,260);
+    tone(t+(wide ? .16 : .08),wide ? .16 : .10,.087,188,72,'triangle',.012);
+}
+function bowSnap(t,charged=false) {
+    grit(t,.027,charged ? .20 : .125,4600,1500,1.15,.0015,750);
+    tone(t,charged ? .15 : .085,charged ? .14 : .095,charged?268:385,charged?92:136,'triangle',.002);
+    grit(t+.013,charged ? .21 : .105,charged ? .19 : .13,3400,630,1.05,.012,380);
+}
+function arcane(t,strong=false,impact=false) {
+    // Inharmonic electrical fizz and glassy resonances, not a musical chord.
+    grit(t,strong ? .22 : .12,strong ? .19 : .11,impact?4200:1750,impact?660:510,1.8,.008,240);
+    tone(t,strong ? .20 : .11,strong ? .10 : .08,impact?631:473,impact?117:780,'sine',.006);
+    tone(t+.018,strong ? .17 : .085,strong ? .067 : .037,impact?1131:917,impact?331:1300,'triangle',.009);
+    if(strong)weight(t+.018,false);
+}
+const SOUND_GROUPS = [
+    ['step','miss','link'],
+    ['slash','axe-slash','dash','axe-dash','sweep','axe-sweep','dodge','backstep','arrow','arrow-pierce','arrow-volley','magic','magic-lance'],
+    ['blade-contact','hit-target','hit-flesh','hit-flesh-heavy','hit-player','hit-player-heavy','heavy-impact','ground-impact','spell-impact','block','parry',
+     'ultimate-sword-hit','ultimate-quake-hit','ultimate-arrows-hit','arrow-rain-final','ultimate-star-hit'],
+    ['warning','lunge-warning','boss-phase','bastion-guard','cast-warning','bastion-followup','king-root','king-rot','king-rifts','king-core','king-cleave',
+     'queen-nova','queen-echo','ultimate-sword','ultimate-quake','ultimate-arrows','ultimate-star','victory','defeat']
+];
+const soundPriorities = new Map(SOUND_GROUPS.flatMap((group,i)=>group.map(name=>[name,i])));
 export function duel_sound(event) {
-    if (!soundOn || !AudioType || !audio) return;
+    const priority = soundPriorities.get(event);
+    if (priority===undefined || !soundOn || !AudioType || !audio || document.hidden) return;
     if (audio.state !== 'running') { if (resume) pending = {event,at:performance.now()}; return; }
     const now = audio.currentTime;
-    if (now - (lastSound.get(event) ?? -1) < (event === 'step' ? 0.23 : 0.055)) return;
+    const gap = event === 'step' ? .23 : event === 'miss' ? .12 : priority===3 ? .13 : .055;
+    if (now - (lastSound.get(event) ?? -1) < gap) return;
     lastSound.set(event,now);
-    const t = now + 0.009;
-    switch (event) {
-        case 'king-root': tone(t,.8,.17,92,42,'triangle'); grit(t+.10,.60,.13,220,85,1.5,.04); break;
-        case 'king-rot': tone(t,.8,.14,180,68,'triangle'); grit(t+.15,.65,.16,980,240,1.4,.08); break;
-        case 'king-rifts': tone(t,.7,.15,70,25,'triangle'); grit(t+.10,.60,.19,360,1200,1.5,.06); break;
-        case 'king-core': tone(t,.32,.11,220,330,'sine'); tone(t+.14,.45,.13,330,660,'triangle'); break;
-        case 'king-cleave':
-            tone(t,0.72,0.20,70,102,'triangle',0.10);grit(t+0.12,0.52,0.18,320,1230,1.8,0.16);break;
-        case 'ultimate-sword': tone(t,.24,.14,220,990,'triangle'); tone(t+.18,.36,.15,660,220,'sawtooth'); break;
-        case 'ultimate-sword-hit': grit(t,.18,.27,2500,270,2,.006); tone(t,.18,.11,700,140,'triangle'); break;
-        case 'ultimate-quake': tone(t,.7,.17,90,35,'triangle'); grit(t,.46,.13,250,65,1.3,.04); break;
-        case 'ultimate-quake-hit': grit(t,.40,.30,420,50,1.8,.008); tone(t,.5,.26,62,32,'triangle'); break;
-        case 'ultimate-arrows': tone(t,.35,.12,360,1440,'triangle'); tone(t+.18,.42,.09,540,1600,'sine'); break;
-        case 'ultimate-arrows-hit': grit(t,.15,.22,3400,500,1.2,.004); tone(t,.20,.10,880,440,'triangle'); break;
-        case 'ultimate-star': tone(t,.85,.14,110,440,'sine'); tone(t+.16,.7,.11,220,880,'triangle'); break;
-        case 'ultimate-star-hit': tone(t,.52,.22,140,35,'triangle'); grit(t,.45,.27,2500,100,2,.02); break;
-        case 'queen-nova':
-            tone(t,0.70,0.13,340,510,'sine',0.13);tone(t+0.10,0.59,0.10,510,765,'sine',0.09);break;
-        case 'queen-echo':
-            tone(t,0.23,0.13,620,410,'triangle',0.025);tone(t+0.14,0.30,0.10,830,550,'sine',0.035);break;
-        case 'magic': tone(t,0.22,0.16,550,170,'sine',0.02);grit(t+0.035,0.18,0.19,1800,680,1.3,0.035);break;
-        case 'arrow': grit(t,0.12,0.28,2700,620,0.95,0.004); tone(t,0.09,0.12,290,140,'triangle'); break;
-        case 'arrow-pierce': grit(t,.26,.34,1600,390,1.3,.008); tone(t,.21,.15,175,580,'triangle'); break;
-        case 'arrow-volley': grit(t,.16,.22,3100,740,1.1,.008); tone(t,.15,.075,440,660,'triangle'); tone(t+.035,.12,.055,660,880); break;
-        case 'arrow-rain-final': grit(t,.35,.30,1800,120,1.7,.008); tone(t,.42,.18,360,90,'triangle'); tone(t,.2,.08,880,440); break;
-        case 'bastion-followup': grit(t,.40,.22,240,1000,1.6,.035); tone(t,.35,.17,95,170,'triangle'); break;
-        case 'backstep': grit(t,.13,.20,1800,290,1.2,.009); tone(t,.13,.08,230,110,'triangle'); break;
-        case 'miss': grit(t,.085,.075,1500,650,.9,.008); break;
-        case 'link': tone(t,0.12,0.08,660,990,'triangle',0.009); break;
-        case 'axe-slash': grit(t,0.26,0.32,720,170,1.3,0.035); tone(t+0.12,0.14,0.10,125,70,'triangle'); break;
-        case 'slash':
-            grit(t,0.235,0.34,2050,390,1.25,0.032,110); grit(t+0.043,0.11,0.12,3650,1210,0.85,0.016,660); break;
-        case 'dash':
-            grit(t,0.31,0.37,960,270,0.90,0.025); grit(t+0.075,0.15,0.16,3000,890,1.2,0.022,560); break;
-        case 'sweep':
-            grit(t,0.41,0.49,1710,215,1.0,0.060); grit(t+0.075,0.29,0.17,3540,680,1.5,0.045,470); break;
-        case 'hit-target': metal(t,false); tone(t,0.13,0.21,132,59,'triangle'); break;
-        case 'hit-flesh': grit(t,.12,.25,720,160,1.15,.008); tone(t,.10,.12,145,78,'triangle'); break;
-        case 'hit-flesh-heavy': grit(t,.24,.31,510,100,1.2,.006); tone(t,.21,.23,90,35,'triangle'); break;
-        case 'hit-player-heavy': grit(t,.25,.36,440,110,1.2,.007); tone(t,.24,.27,112,42,'triangle'); break;
-        case 'heavy-impact': metal(t,true); grit(t,0.27,0.36,570,98,1.15,0.012); tone(t,0.28,0.30,98,41,'triangle',0.009); break;
-        case 'spell-impact': tone(t,0.25,0.18,580,128,'sine',0.025); grit(t+0.02,0.14,0.22,2200,640,1.5,0.018); break;
-        case 'hit-player': grit(t,0.18,0.32,720,240,1.2,0.012); tone(t,0.16,0.26,108,49,'triangle'); break;
-        case 'parry': metal(t,true); metal(t+0.032,false); break;
-        case 'dodge':
-            grit(t,0.27,0.25,920,175,0.95,0.033); grit(t+0.115,0.15,0.18,410,155,1.1); break;
-        case 'warning':
-            grit(t,0.27,0.16,530,1210,1.6,0.043); tone(t,0.28,0.11,101,154,'triangle',0.066); break;
-        case 'lunge-warning':
-            grit(t,0.32,0.21,430,1800,1.4,0.065); tone(t,0.22,0.12,83,142,'triangle',0.056);
-            tone(t+0.13,0.24,0.09,143,194,'sine',0.059); break;
-        case 'step':
-            grit(t,0.10,0.11,645,190,1.2,0.009); tone(t,0.066,0.067,78,50,'triangle'); break;
+    layerPriority=priority;
+    const t = now + .009;
+    switch(event) {
+        case 'slash': blade(t);break;
+        case 'sweep': blade(t,true);break;
+        case 'axe-slash': axe(t);break;
+        case 'axe-sweep': axe(t,true);break;
+        case 'dash': cloth(t);blade(t+.065);break;
+        case 'axe-dash': cloth(t,true);axe(t+.055);break;
+        case 'dodge': cloth(t,true);grit(t+.14,.12,.12,780,155,1.2,.014);break;
+        case 'backstep': cloth(t);grit(t+.058,.065,.09,710,240,.9,.008);break;
+        case 'step': grit(t,.075,.075,650,210,.9,.007);tone(t,.055,.045,86,52,'triangle');break;
+        case 'miss': grit(t,.072,.062,1450,660,1,.005);break;
+        case 'link': grit(t,.049,.043,3200,1750,2,.003);tone(t,.062,.047,568,815,'sine');break;
+        case 'arrow': bowSnap(t);break;
+        case 'arrow-pierce': bowSnap(t,true);grit(t+.032,.21,.10,1700,320,1.3,.026,270);break;
+        case 'arrow-volley': bowSnap(t);grit(t+.032,.092,.096,3250,810,1.4,.010,450);break;
+        case 'magic': arcane(t);break;
+        case 'magic-lance': arcane(t,true);grit(t+.025,.22,.11,4100,920,1.9,.012,350);break;
+        case 'spell-impact': arcane(t,true,true);break;
+        case 'blade-contact': grit(t,.105,.14,4350,1300,1.65,.004,620);break;
+        case 'hit-flesh': flesh(t);break;
+        case 'hit-flesh-heavy': flesh(t,true);break;
+        case 'hit-player': weight(t);grit(t,.11,.14,470,165,1.2,.004,80);break;
+        case 'hit-player-heavy': flesh(t,true);tone(t+.012,.20,.12,86,38,'sine',.006);break;
+        case 'hit-target': metal(t);break;
+        case 'heavy-impact': metal(t,true);grit(t+.027,.20,.12,520,120,1.1,.010);break;
+        case 'ground-impact': weight(t,true);grit(t,.27,.25,400,80,1.6,.007,45);grit(t+.07,.23,.12,1750,240,1.25,.04,140);break;
+        case 'parry': metal(t,true,true);grit(t+.035,.092,.11,5400,1900,2,.004,820);break;
+        case 'block': weight(t,true);grit(t,.09,.16,1580,440,1.6,.003,250);tone(t,.12,.075,522,469,'sine');break;
+        case 'warning': grit(t,.24,.14,640,1270,1.25,.055);tone(t,.28,.085,114,168,'triangle',.055);break;
+        case 'lunge-warning': grit(t,.32,.19,450,2300,1.4,.043);tone(t+.045,.21,.095,94,188,'triangle',.037);break;
+        case 'boss-phase': tone(t,.51,.145,92,42,'triangle',.075);grit(t,.45,.12,480,112,1.4,.05);weight(t+.22,true);break;
+        case 'bastion-guard': metal(t,false);grit(t+.05,.18,.13,420,820,1.6,.027);break;
+        case 'bastion-followup': grit(t,.43,.17,250,1340,1.5,.045);tone(t,.35,.13,93,168,'triangle',.037);break;
+        case 'cast-warning': grit(t,.33,.13,850,2390,2,.05,160);tone(t,.30,.095,277,612,'sine',.065);break;
+        case 'king-root': tone(t,.66,.135,107,48,'triangle',.07);grit(t+.09,.48,.16,180,90,1.7,.04,45);break;
+        case 'king-rot': grit(t,.55,.13,740,240,1.7,.06);tone(t,.42,.12,180,66,'sine',.045);grit(t+.23,.23,.10,1480,330,1.2,.018);break;
+        case 'king-rifts': tone(t,.55,.145,84,38,'triangle',.025);grit(t+.08,.28,.17,400,1540,1.9,.04);grit(t+.29,.20,.13,1300,280,1.25,.015);break;
+        case 'king-core': grit(t,.14,.12,1280,380,1.6,.02);tone(t+.04,.29,.12,623,1108,'sine',.02);break;
+        case 'king-cleave': tone(t,.58,.14,77,118,'triangle',.08);grit(t+.08,.48,.17,590,2290,1.6,.13);break;
+        case 'queen-nova': tone(t,.60,.115,338,621,'sine',.115);tone(t+.10,.52,.085,823,1198,'sine',.09);grit(t+.17,.30,.10,1400,600,2.4,.08);break;
+        case 'queen-echo': tone(t,.21,.10,817,402,'triangle',.018);grit(t+.02,.14,.09,1880,540,2.1,.017);tone(t+.16,.23,.095,1089,537,'sine',.026);break;
+        case 'ultimate-sword': blade(t,true);tone(t,.32,.10,277,1103,'triangle',.09);break;
+        case 'ultimate-sword-hit': blade(t);grit(t+.026,.092,.13,4800,1380,1.6,.004,740);break;
+        case 'ultimate-quake': axe(t,true);tone(t,.62,.13,91,36,'triangle',.11);break;
+        case 'ultimate-quake-hit': weight(t,true);grit(t,.34,.23,450,55,1.5,.008,45);grit(t+.10,.24,.12,1950,280,1.3,.028);break;
+        case 'ultimate-arrows': bowSnap(t,true);tone(t+.03,.35,.095,390,1477,'sine',.06);break;
+        case 'ultimate-arrows-hit': grit(t,.12,.15,2960,480,1.3,.004);grit(t+.045,.12,.09,1400,370,1.1,.004);weight(t+.022);break;
+        case 'arrow-rain-final': grit(t,.31,.23,3700,180,1.35,.012);grit(t+.06,.20,.15,2100,170,1.4,.01);weight(t,true);break;
+        case 'ultimate-star': tone(t,.68,.12,162,730,'sine',.095);grit(t+.12,.43,.11,1300,2620,2,.08);break;
+        case 'ultimate-star-hit': arcane(t,true,true);tone(t+.02,.38,.16,138,39,'triangle',.012);grit(t+.08,.33,.17,3200,160,1.6,.025);break;
         case 'victory':
-            for (const [offset,hz] of [[0,195.998],[0.12,293.665],[0.26,391.995]]) {
-                tone(t+offset,0.36,0.083,hz,hz,'triangle',0.014); tone(t+offset,0.22,0.036,hz*2.013);
-            } break;
+            tone(t,.27,.085,245,391,'sine',.025);tone(t+.15,.38,.09,392,587,'triangle',.025);break;
         case 'defeat':
-            tone(t,0.37,0.14,146.83,134,'triangle',0.033);
-            tone(t+0.14,0.42,0.11,97.999,69.296,'sine',0.036);
+            tone(t,.35,.12,155,81,'triangle',.035);grit(t,.30,.085,380,105,1.2,.055);break;
     }
 }
 export function duel_status(text, technique) {
@@ -362,7 +457,7 @@ export function duel_controls(gearId, gearLabel) {
     const ultimateHint=ultimateButton.querySelector('.ultimate-state');
     ultimateButton.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;e.preventDefault();e.stopPropagation();presses|=1024;});
     ultimateButton.addEventListener('click',e=>{if(e.detail===0)presses|=1024;});
-    document.addEventListener('keydown',e=>{if(e.code==='KeyF'&&!e.repeat){presses|=1024;}},true);
+    document.addEventListener('keydown',e=>{if(e.target instanceof HTMLElement&&e.target.closest('#ashes-effects'))return;if(e.code==='KeyF'&&!e.repeat){presses|=1024;}},true);
     panel.append(ultimateButton);
     document.body.append(panel);
     installAudio(panel);
@@ -373,8 +468,6 @@ export function duel_controls(gearId, gearLabel) {
       #ashes-ultimate{position:absolute;pointer-events:auto;right:max(12px,env(safe-area-inset-right));bottom:calc(max(10px,env(safe-area-inset-bottom)) + 56px);min-height:48px;min-width:106px;max-width:160px;border:2px solid #e8bb64;border-radius:8px;background:linear-gradient(145deg,#614221,#1c1716);color:#fff1b7;box-shadow:0 3px 20px #c38b3866;padding:6px;touch-action:manipulation;cursor:pointer}
       #ashes-ultimate strong{display:block;font-size:inherit;line-height:1.15} #ashes-ultimate small{display:block;color:#ecd3a4;font-size:10px} #ashes-ultimate .ultimate-prefix{font-weight:800;letter-spacing:.08em;color:#ffe099} #ashes-ultimate .ultimate-state{margin-top:2px}
       #ashes-ultimate[data-ready="false"]{opacity:.64;box-shadow:none;background:#221a1e;border-color:#85716d}
-      .is-touch #ashes-ultimate{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 178px);min-width:72px;max-width:110px;min-height:58px;font-size:10px}
-      @media(min-width:560px) and (max-height:500px){.is-touch #ashes-ultimate{bottom:calc(max(0px,env(safe-area-inset-bottom)) + 152px)}}
       #ashes-duel-overlay {position:fixed;inset:0;pointer-events:none;z-index:12;color:#f5e4ce;font:600 12px system-ui}
       .duel-sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
       .duel-version,.duel-vigor {position:absolute;left:50%;transform:translateX(-50%);width:max-content;
@@ -467,8 +560,38 @@ export function duel_controls(gearId, gearLabel) {
       #ashes-duel-overlay #ashes-duel-technique:not(:empty){top:auto;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 103px);max-width:92vw}
       #ashes-duel-overlay.is-touch #ashes-duel-technique:not(:empty){top:auto;bottom:calc(max(0px,env(safe-area-inset-bottom)) + 208px)}
       #ashes-duel-overlay.is-touch #ashes-duel-sound{top:calc(max(0px,env(safe-area-inset-top)) + 112px)}
+      /* Touch layout: F occupies a real action cell, not a floating overlapping button. */
+      #ashes-duel-overlay.is-touch #ashes-ultimate{position:static;grid-area:2/1;right:auto;bottom:auto;
+        width:100%;height:100%;min-width:0;min-height:44px;max-width:none;padding:2px;box-sizing:border-box;
+        border:2px solid #e8bb64;border-radius:11px;background:linear-gradient(145deg,#614221,#1c1716);box-shadow:0 3px 12px #c38b3855}
+      #ashes-duel-overlay.is-touch #ashes-ultimate[data-ready="false"]{background:#221a1e;border-color:#85716d;box-shadow:none}
+      #ashes-duel-overlay.is-touch #ashes-ultimate strong{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+      #ashes-duel-overlay.is-touch #ashes-ultimate .ultimate-prefix{font-size:clamp(9px,2.5vw,12px);letter-spacing:0;line-height:1.15;padding:0}
+      #ashes-duel-overlay.is-touch #ashes-ultimate .ultimate-state{font-size:10px;line-height:1.1;white-space:normal;padding:0;margin-top:3px}
+      #ashes-effects{top:calc(max(0px,env(safe-area-inset-top)) + 155px);left:max(12px,env(safe-area-inset-left));width:82px}
+      #ashes-effects > div{position:absolute;top:calc(100% + 3px);left:0;width:180px;max-width:calc(100vw - 28px);box-sizing:border-box}
+      #ashes-effects summary:focus-visible,#ashes-effects input:focus-visible{outline:2px solid #f4cb92;outline-offset:1px}
+      #ashes-duel-overlay.is-touch #ashes-effects{top:calc(max(0px,env(safe-area-inset-top)) + 112px);left:calc(max(0px,env(safe-area-inset-left)) + 92px)}
+      .duel-training-restart{position:absolute;pointer-events:auto;top:calc(max(0px,env(safe-area-inset-top)) + 164px);
+        right:max(12px,env(safe-area-inset-right));min-height:44px;min-width:72px;padding:4px 8px;
+        border:1px solid #9c794b;border-radius:5px;background:#211916ed;color:#ffe8ce;font:650 11px system-ui;cursor:pointer;touch-action:manipulation}
+      #ashes-duel-overlay.is-touch .duel-vigor:has(#ashes-duel-rage),
+      #ashes-duel-overlay.is-touch .duel-vigor:has(#ashes-duel-mana){display:grid;grid-template-columns:max-content minmax(0,128px);gap:3px 7px}
+      #ashes-duel-overlay.is-touch .duel-vigor meter{min-width:0;width:100%;max-width:128px}
+      #ashes-duel-overlay.is-touch .duel-vigor{display:grid;grid-template-columns:max-content minmax(72px,128px);font-size:11px;bottom:calc(max(0px,env(safe-area-inset-bottom)) + 162px)}
+      #ashes-duel-overlay.is-touch #ashes-duel-technique:not(:empty){bottom:calc(max(0px,env(safe-area-inset-bottom)) + 213px)}
+      @media(max-width:420px){#ashes-duel-overlay.is-touch #ashes-duel-actions button:not([data-action="16"]){font-size:clamp(10px,2.8vw,12px)}}
+      @media(max-width:350px){#ashes-duel-overlay.is-touch #ashes-effects > div{width:calc(100vw - 190px);min-width:120px}}
       @media(min-width:560px) and (max-height:500px){
-        #ashes-duel-overlay.is-touch #ashes-duel-technique:not(:empty){bottom:calc(max(0px,env(safe-area-inset-bottom)) + 50px)}
+        #ashes-duel-overlay.is-touch .duel-vigor{
+          left:calc(max(0px,env(safe-area-inset-left)) + 174px);right:calc(max(0px,env(safe-area-inset-right)) + 240px);
+          width:auto;max-width:240px;margin-inline:auto;transform:none;grid-template-columns:max-content minmax(0,128px);
+          bottom:calc(max(0px,env(safe-area-inset-bottom)) + 12px)}
+        #ashes-duel-overlay.is-touch #ashes-duel-technique:not(:empty){
+          left:calc(max(0px,env(safe-area-inset-left)) + 174px);right:calc(max(0px,env(safe-area-inset-right)) + 240px);
+          width:auto;max-width:none;margin-inline:auto;transform:none;bottom:calc(max(0px,env(safe-area-inset-bottom)) + 72px)}
+        #ashes-duel-overlay.is-touch #ashes-effects > div{left:86px;width:clamp(128px,calc(100vw - 420px),180px)}
+        .duel-training-restart{top:calc(max(0px,env(safe-area-inset-top)) + 112px);left:50%;right:auto;transform:translateX(-50%)}
       }
 
     `;
@@ -483,7 +606,8 @@ export function duel_controls(gearId, gearLabel) {
     function pad(id, specs, movement) {
         const node = document.createElement('div'); node.className = 'ashes-duel-pad'; node.id = id;
         node.setAttribute('role','group');
-        node.setAttribute('aria-label',movement ? 'Движение самурая' : 'Приёмы самурая');
+        const name=archer?'Эйрин':magician?'мага':barbarian?'варвара':'самурая';
+        node.setAttribute('aria-label',movement ? 'Движение '+name : 'Приёмы '+name);
         for (const [label, name, bit, detail] of specs) {
             const b = document.createElement('button'); b.type='button'; b.textContent=label;
             b.setAttribute('aria-label',name); b.dataset.action=String(bit);
@@ -536,6 +660,13 @@ export function duel_controls(gearId, gearLabel) {
     }
     const actions=magician?ACTIONS.map(a=>a[2]===16?['Искра','Искра',16,'ЛКМ / X']:a[2]===32?['Барьер','Барьер',32,'ПКМ / C']:a[2]===64?['Копьё','Копьё молнии',64,'Q']:a[2]===512?['Буря','Буря пепла',512,'E']:a):archer?ACTIONS.map(a=>a[2]===16?['Стрела','Стрела',16,'Удерж. ЛКМ/X']:a[2]===32?['Отскок','Отскок',32,'ПКМ / C']:a[2]===64?['Пробой','Пробивная стрела',64,'Q']:a[2]===512?['Веер','Веер стрел',512,'E']:a):barbarian?ACTIONS.map(a=>a[2]===32?['Блок','Блокировать',32,'ПКМ / C']:a[2]===512?['Раскол','Раскол',512,'E']:a):ACTIONS;
     pad('ashes-duel-actions', is_campaign() ? actions.filter(action => action[2] !== 128) : actions, false);
+    if(touch){
+        const actionsPad=panel.querySelector('#ashes-duel-actions');
+        const restart=actionsPad.querySelector('[data-action="128"]');
+        // Training restart is still available, but away from the attack thumb.
+        if(restart){restart.classList.add('duel-training-restart');panel.append(restart);}
+        actionsPad.append(ultimateButton);
+    }
     ui = {touch,statuses,meter:document.getElementById('ashes-duel-stamina'),ultimateButton,ultimateHint,ultimateName};
     return touch;
 }

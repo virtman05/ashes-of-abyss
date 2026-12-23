@@ -83,3 +83,51 @@ Two original small architecture textures (masonry and cloth sigil) replace
 plain wall/banner faces, using no external artwork. Shared chamfered armor
 block gives boss plates and weapons beveled edges with 44 triangles rather
 than adding per-part meshes/entities; original rig and collision unchanged.
+
+Second exact candidate (03cfcbc, CI 51224721249) repeated natural first
+victory with 90 HP, earned and equipped longbow, real reflection, roll,
+Pierce and Volley. The held-X automated controller ran out of wall time
+at game t=19.11 with 35 HP, phase I, before F; do not claim a complete
+repeat. Earlier exact a12af did record an F impact. Test controller now
+releases held X after initial roll and prioritizes deliberate skill input
+with game-clock cooldown, not wall-clock spam. Further actual tests pending.
+Exact 03cfcbc direct practice, six real class-skill observations: Eirin Q
+released and dealt damage; E three distinct releases and damage; F three
+real impact bits before interruption. Mage Q released and hit; E area
+contact hit; F two actual impact bits. All six expected authored clips
+loaded and played, no response/JS errors. Practice only, no campaign win.
+
+Further unpublished refinement: Mage's plain gear now has an open-front
+hood on the real Head joint and split robe panels on its animated thighs;
+the original face, weapon and equipment rules stay independent. A lower
+decorative stone apron prevents black void beside the low walls, without
+changing the collision. New layered audio uses the exact contact/actual
+HP branches; see AUDIO_REPORT.md for bounded 51-cue graph tests.
+
+Mobile overlay pass: the old exact layout overlapped F with resources on
+portrait and C/E on landscape; the FX menu overlapped the joystick.
+New F occupies its own touch-grid cell; training R is separated, both
+resource meters and technique text fit the available gaps; FX summary
+and options have ≥44px targets, pointer IDs stay independent. The parent
+offers an explicit full-screen retry/button without resetting combat.
+Exact-inline-snippet DOM fixture passes all four classes, campaign and
+training, 360×800 and 800×360, including simultaneous CDP stick, held X,
+dodge and F. Actual integrated WASM/browser test still required; not
+physical-phone acceptance.
+
+Melee skill follow-up on exact 667dbd: Samurai Q/E each caused real HP
+damage, F played UltimateMoon and recorded three impact bits. Barbarian
+Q/E each hit, F played UltimateQuake and recorded its actual impact.
+One earlier software Chromium pass crashed during concurrent WASM
+link/browser work; retest in separate contexts passed. Together with
+Eirin/Mage prior exact 03cfcbc, actual class Q/E/F clip selection and
+damage/release are observed for all four. This is not a claim that every
+cast hits or cannot be interrupted. 
+Real browser follow-up: previous exact 03cfcbc engine plus patched
+inline UI, emulated DPR3 portrait Mage 360×800 and landscape Eirin
+800×360, canvas backing dimensions equal viewport CSS dimensions in both,
+same as DPR1. No need for speculative DPR override. Actual Eirin
+simultaneous joystick+held X released a shot, rolled while held, and
+activated F; controls remained disjoint and at least 44px. This is
+Chromium emulation and JS integration, not yet the latest compiled
+candidate or physical phone.

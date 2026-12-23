@@ -45,3 +45,16 @@ This is a deterministic native diagnostic using real Duel and swept collision, w
 ## Reproduction
 
 Run `bash tests/run-combat-matrix.sh /tmp/result 1800` from preview. 96 scenarios across Initial/Revised, each replay byte-identical. 150 native tests (includes gated group core); source-level 150 checkpoint codec tests. Paired CSV files in tests/combat-matrix-data/tactical-{base,candidate,initial}.csv. Paired baseline exact pre-counter Duel source 84c2fbc0ef6bcb1915f6393b9baaa5a4f3db2ffcf9c5aa8f6beec7ffbb2584d6, same controller source. Older matrix reports are historical.
+
+## Exact candidate browser proof
+667dbdf, CI 51226141990, artifact 17617522819 digest
+e16927abe62788cc61bb62796bd65a1dddba96be59fa984867ee63f1a1b553c0:
+actual Eirin recurve vs longbow draw was 0.250/0.350s (one 50ms frame
+tolerance), damage 9/12 on actual projectile contact, only longbow logged
+the changed geometry. Actual Bastion block with Barbarian consumed 8 HP
+(120→112), HUD showed the next Q/E +25 and armor bypass for four seconds.
+A real Q landed 52 damage (27+25 despite ordinary closed reduction),
+consumed the counter immediately with over two seconds remaining.
+No missing assets/JS errors, actual practice only. Reproduce with
+tests/tactical-browser.cjs. This verifies the new mechanics, not a full
+long fight or physical device FPS.

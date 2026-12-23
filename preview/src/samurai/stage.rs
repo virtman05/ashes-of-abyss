@@ -287,6 +287,13 @@ pub(super) fn setup(
             Visibility::Hidden,
         ));
     } else {
+        // A lower, non-playable stone apron fills the camera view beyond the
+        // side walls without adding a collider or obscuring the hero.
+        block(
+            &masonry,
+            Vec3::new(0., -0.45, FLOOR_CENTER_Z),
+            Vec3::new(31.0, 0.60, 32.0),
+        );
         block(
             &dark,
             Vec3::new(0., -0.22, FLOOR_CENTER_Z),

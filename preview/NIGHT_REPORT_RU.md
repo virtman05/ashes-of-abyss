@@ -1053,3 +1053,18 @@ Exact914c CI both success; actual Gate Q/rebind/one-down/both-down at2.3628,
 Rust authority startup mismatch (JS started/pendingLease omitted from Rust
 struct); fixed exact required fields/proposal, deny_unknown_fields unchanged,
 gated WASM tests check PASS. Not a real V1 admission claim; next exact rerun.
+Exact b2a real mixed V3 browser PASS: actual Gate group win F spent → +30 Seal once,
+merchant Amber25 leaves5; ShieldWatch genuine HP90/7212, F disabled including actual
+key, Q t.7726 -> actual damage27 at.87260014 target7185. Rust old→new lease physical
+string exact before init, full restored state (quaternion equivalent), freeze1.2s,
+Continue KeyD t1.003 x.352 z3.8, abandon no payout, CP cleared, final reload exact;
+main/prior DEV untouched, no JS/network errors. This is DEV only, not full V1 victory.
+Normal exact b2a final mobile touch X .0176 → Dodge .1685 stamina100→74, 3.05m,
+F1.0492; separate real F victory1.3838 96→61→0. Six-slot 360x800 inventory locked
+Longbow nonmutating, empty talisman disabled, Back/Equip48.375px, no overflow/errors.
+Normal b2a approved and published main b836f510 CI51301846420 SUCCESS; public root /
+redirect, preview200 Alpha0.63-dev, normal HTML/JS/arena/model byte equal, DEV route404;
+public engine rebuild differs from candidate gzip but loaded URL verified HTTP200.
+Next dev patch King phaseIII unique two-tick sound and actual pose-entry heavy cleave
+warn independent of transient cue, exactly once, no timing/HP/damage changes. Native229,
+Node52 WebAudio graphs (synthesis not audible test), full normal WASM tests check PASS.

@@ -550,7 +550,7 @@ const SOUND_GROUPS = [
     ['slash','axe-slash','dash','axe-dash','sweep','axe-sweep','dodge','backstep','arrow','arrow-pierce','arrow-volley','magic','magic-lance'],
     ['blade-contact','hit-target','hit-flesh','hit-flesh-heavy','hit-player','hit-player-heavy','heavy-impact','ground-impact','spell-impact','block','parry',
      'ultimate-sword-hit','ultimate-quake-hit','ultimate-arrows-hit','arrow-rain-final','ultimate-star-hit'],
-    ['warning','lunge-warning','boss-phase','bastion-guard','cast-warning','bastion-followup','king-root','king-rot','king-rifts','king-core','king-cleave',
+    ['warning','lunge-warning','boss-phase','bastion-guard','cast-warning','bastion-followup','king-root','king-rot','king-rifts','king-core','king-feint','king-cleave',
      'queen-nova','queen-echo','ultimate-sword','ultimate-quake','ultimate-arrows','ultimate-star','victory','defeat']
 ];
 const soundPriorities = new Map(SOUND_GROUPS.flatMap((group,i)=>group.map(name=>[name,i])));
@@ -602,6 +602,9 @@ export function duel_sound(event) {
         case 'king-rot': grit(t,.55,.13,740,240,1.7,.06);tone(t,.42,.12,180,66,'sine',.045);grit(t+.23,.23,.10,1480,330,1.2,.018);break;
         case 'king-rifts': tone(t,.55,.145,84,38,'triangle',.025);grit(t+.08,.28,.17,400,1540,1.9,.04);grit(t+.29,.20,.13,1300,280,1.25,.015);break;
         case 'king-core': grit(t,.14,.12,1280,380,1.6,.02);tone(t+.04,.29,.12,623,1108,'sine',.02);break;
+        // Two very short separated metal ticks announce the first half of a chain;
+        // the heavy cleave retains its distinct lower, rising warning.
+        case 'king-feint': tone(t,.075,.105,450,247,'triangle',.006);grit(t+.015,.055,.10,2400,1050,1.6,.004,460);tone(t+.11,.095,.13,612,309,'triangle',.006);break;
         case 'king-cleave': tone(t,.58,.14,77,118,'triangle',.08);grit(t+.08,.48,.17,590,2290,1.6,.13);break;
         case 'queen-nova': tone(t,.60,.115,338,621,'sine',.115);tone(t+.10,.52,.085,823,1198,'sine',.09);grit(t+.17,.30,.10,1400,600,2.4,.08);break;
         case 'queen-echo': tone(t,.21,.10,817,402,'triangle',.018);grit(t+.02,.14,.09,1880,540,2.1,.017);tone(t+.16,.23,.095,1089,537,'sine',.026);break;

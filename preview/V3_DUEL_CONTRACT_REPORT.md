@@ -33,3 +33,12 @@ startup rejected because JS supplies started and pendingLease, which the
 strict Rust struct omitted. Added those required fields, typed null/exact
 proposal and monotonic started/F checks, preserved deny_unknown_fields and
 old lease validation; gated WASM tests compile. Actual next exact rerun needed.
+
+Exact b2a9075 real Chromium gated route PASS after strict authority fix:
+actual starting group Q flight and V7 rebind, real both-down at t2.3488, +30 Seal
+once, merchant Amber25 →5/reload/leave. ShieldWatch HP90/7212 real Rust decode,
+F unavailable by actual key, genuine Q t.7726 hits27 at .87260014. Exact old
+state string rebind pre-init, full physical restore (quaternion equivalent),
+fresh lease and removal of old key, frozen1.2s; Continue real KeyD movement at1.003,
+abandon no payout, CP cleared, reload exact. Main and previous DEV saves unaffected.
+No JS/network errors. Not a complete V1 victory or production group feature.

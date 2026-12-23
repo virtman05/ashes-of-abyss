@@ -1381,8 +1381,13 @@ fn update_duel(
             return;
         }
     }
+    let king_chain_sound = arena.duel.king_chain_sound(previous_target_pose);
+    let king_chain_owns_warning = arena.duel.is_king() && arena.duel.elite_phase() == 3;
     if let Some(cue) = cue {
         match cue {
+            // Phase III warnings are emitted once on pose entry below, even
+            // when the frame's outcome cue is a simultaneous player hit.
+            Cue::CloseWarning(1) | Cue::CleaveWarning if king_chain_owns_warning => {}
             Cue::Parry | Cue::ShieldBreak => web::duel_sound("parry"),
             Cue::Block(_) | Cue::ShieldBlock => web::duel_sound("block"),
             Cue::ShieldRaise => web::duel_sound("bastion-guard"),
@@ -1430,5 +1435,8 @@ fn update_duel(
                 arena.duel.ultimate_used,
             );
         }
+    }
+    if let Some(sound) = king_chain_sound {
+        web::duel_sound(sound);
     }
 }

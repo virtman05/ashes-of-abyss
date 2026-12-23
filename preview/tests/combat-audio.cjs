@@ -96,9 +96,18 @@ function fixture({mobile=false,denied=false,initialOff=false,musicOff=false}={})
   assert(s.every(v=>v.disconnected),event+' disconnected source');
   assert(c.nodes.filter(n=>!n.disconnected).length===3,event+' only persistent bus/limiter/destination survive');
  }
- for(const [a,b] of [['hit-target','hit-flesh'],['parry','block'],['slash','axe-slash'],['arrow','arrow-pierce'],['arrow-volley','magic-lance'],['dodge','backstep'],['king-root','king-rifts'],['queen-nova','queen-echo'],['boss-phase','lunge-warning']])
+ for(const [a,b] of [['hit-target','hit-flesh'],['parry','block'],['slash','axe-slash'],['arrow','arrow-pierce'],['arrow-volley','magic-lance'],['dodge','backstep'],['king-root','king-rifts'],['king-feint','warning'],['king-feint','king-cleave'],['queen-nova','queen-echo'],['boss-phase','lunge-warning']])
   assert.notEqual(signatures.get(a),signatures.get(b),a+' versus '+b);
- const c=f.current(),before=c.sources.length;f.api.duel_sound('unknown-event');
+ const c=f.current();
+ const feintStart=c.sources.length;f.api.duel_sound('king-feint');
+ const feint=c.sources.slice(feintStart);
+ assert.equal(feint.filter(v=>v.kind==='tone').length,2,'distinct two-tick first tell');
+ assert(Math.max(...feint.map(v=>v.stopAt))-Math.min(...feint.map(v=>v.startAt))<.24,'feint remains short');
+ f.advance(.4);
+ const cleaveStart=c.sources.length;f.api.duel_sound('king-cleave');
+ assert(c.sources.length>cleaveStart,'follow-up not suppressed by feint cooldown');
+ f.advance(2);
+ const before=c.sources.length;f.api.duel_sound('unknown-event');
  assert.equal(c.sources.length,before);assert(f.api.state().lastCount<=f.api.state().cueCount);
  for(const event of f.api.state().cues)f.api.duel_sound(event);
  assert(f.api.state().voiceCount<=24,'desktop active voice cap');
@@ -109,7 +118,7 @@ function fixture({mobile=false,denied=false,initialOff=false,musicOff=false}={})
  f.api.toggle().dispatch('click');
  assert.equal(f.store.get('ashes-duel-audio'),'off');
  assert.equal(f.api.state().voiceCount,0,'muting clears tails');
- const muted=c.sources.length;f.api.duel_sound('parry');assert.equal(c.sources.length,muted);
+ const muted=c.sources.length;f.api.duel_sound('parry');f.api.duel_sound('king-feint');f.api.duel_sound('king-cleave');assert.equal(c.sources.length,muted);
  f.store.set('ashes-duel-audio','on');f.win.dispatch('storage',{key:'ashes-duel-audio'});assert.equal(f.api.state().soundOn,true);
  f.api.reduced();f.advance(.3);f.api.duel_sound('bastion-guard');assert(c.sources.length>muted,'visual reduction does not mute mechanics');
  f.doc.hidden=true;f.doc.dispatch('visibilitychange');assert.equal(f.api.state().voiceCount,0);

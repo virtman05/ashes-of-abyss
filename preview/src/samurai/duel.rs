@@ -1495,6 +1495,24 @@ impl Duel {
             .map(|(warning, _)| warning)
     }
 
+    /// The two-part King tell is tied to actual enemy pose entry, not the
+    /// transient outcome cue (which can be replaced by a simultaneous hit).
+    pub fn king_chain_sound(&self, previous: Move) -> Option<&'static str> {
+        if self.won
+            || self.lost
+            || !self.is_king()
+            || self.boss_phase != 3
+            || previous == self.target.pose
+        {
+            return None;
+        }
+        match self.target.pose {
+            Move::CloseSlash(1) => Some("king-feint"),
+            Move::Cleave => Some("king-cleave"),
+            _ => None,
+        }
+    }
+
     pub fn king_stride_scale(&self) -> f32 {
         if self.is_king() {
             match self.boss_phase {
@@ -9096,6 +9114,53 @@ mod king_corruption_tests {
         d.lost = false;
         d.won = true;
         assert_eq!(d.active_boss_warning(), None);
+    }
+    #[test]
+    fn king_chain_sound_follows_actual_pose_transition_not_transient_hit() {
+        let mut d = king("3");
+        d.target = Action::new(Move::CloseSlash(1));
+        for cue in [
+            Cue::CloseWarning(1),
+            Cue::Arrow(Shot::Normal, 4),
+            Cue::Hurt(10),
+        ] {
+            d.cue = cue;
+            assert_eq!(d.king_chain_sound(Move::Walk), Some("king-feint"));
+            assert_eq!(d.king_chain_sound(Move::CloseSlash(1)), None);
+        }
+
+        // Real first attack transitions to Cleave without an opening.
+        d.target.elapsed = d.target.duration() - 0.01;
+        d.target.contact_done = true;
+        d.tick(0.02, 4., 1.);
+        assert_eq!(d.target.pose, Move::Cleave);
+        for cue in [
+            Cue::CleaveWarning,
+            Cue::Arrow(Shot::Pierce, 12),
+            Cue::Hurt(10),
+        ] {
+            d.cue = cue;
+            assert_eq!(d.king_chain_sound(Move::CloseSlash(1)), Some("king-cleave"));
+            assert_eq!(d.king_chain_sound(Move::Cleave), None);
+        }
+        assert_eq!(d.king_chain_sound(Move::Walk), Some("king-cleave"));
+        d.target = Action::new(Move::Open);
+        assert_eq!(d.king_chain_sound(Move::Cleave), None);
+
+        for phase in ["1", "2"] {
+            let mut other = king(phase);
+            other.target = Action::new(Move::Cleave);
+            assert_eq!(other.king_chain_sound(Move::CloseSlash(1)), None);
+        }
+        d.target = Action::new(Move::Cleave);
+        d.queen = true;
+        assert_eq!(d.king_chain_sound(Move::Walk), None);
+        d.queen = false;
+        d.lost = true;
+        assert_eq!(d.king_chain_sound(Move::Walk), None);
+        d.lost = false;
+        d.won = true;
+        assert_eq!(d.king_chain_sound(Move::Walk), None);
     }
     #[test]
     fn king_roots_fix_warning_clock_and_respect_ground_exit() {

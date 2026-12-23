@@ -325,6 +325,40 @@ pub const NOVA_INNER: f32 = NOVA_OUTER * 0.35;
 pub const ECHO_CONTACT: f32 = 0.78;
 /// Three separately locked ground targets, each shown for a full 1.15s before impact.
 pub const METEOR_RADIUS: f32 = 1.25;
+pub const RIFT_HALF_LENGTH: f32 = 5.2;
+pub const RIFT_HALF_WIDTH: f32 = 0.72;
+pub const ORBIT_INNER: f32 = 0.85;
+pub const ORBIT_OUTER: f32 = 2.45;
+pub const ORBIT_CORE_RADIUS: f32 = 1.50;
+pub fn rift_angle(index: usize) -> f32 {
+    [
+        0.0,
+        std::f32::consts::FRAC_PI_2,
+        std::f32::consts::FRAC_PI_4,
+    ][index]
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroundHazard {
+    Meteor,
+    Rift,
+    Orbit,
+}
+impl GroundHazard {
+    pub fn contains(self, index: usize, delta: [f32; 2]) -> bool {
+        let [x, z] = delta;
+        match self {
+            Self::Meteor => x * x + z * z <= METEOR_RADIUS.powi(2),
+            Self::Orbit if index == 1 => x * x + z * z <= ORBIT_CORE_RADIUS.powi(2),
+            Self::Orbit => (ORBIT_INNER.powi(2)..=ORBIT_OUTER.powi(2)).contains(&(x * x + z * z)),
+            Self::Rift => {
+                let (sin, cos) = rift_angle(index).sin_cos();
+                let along = x * sin + z * cos;
+                let across = x * cos - z * sin;
+                along.abs() <= RIFT_HALF_LENGTH && across.abs() <= RIFT_HALF_WIDTH
+            }
+        }
+    }
+}
 pub const METEOR_WARN: [f32; 3] = [0.0, 0.60, 1.20];
 pub const METEOR_FALL: f32 = 1.15;
 pub const METEOR_END: f32 = METEOR_WARN[2] + METEOR_FALL + 0.38;
@@ -624,10 +658,10 @@ impl FighterClass {
     /// Independent, authored ultimate timings. Every impact is a real spatial check.
     pub const fn ultimate_times(self) -> &'static [(f32, u8)] {
         match self {
-            Self::Samurai => &[(0.42, 18), (0.73, 18), (1.04, 25)],
-            Self::Barbarian => &[(0.86, 56)],
+            Self::Samurai => &[(0.42, 42), (0.73, 52), (1.04, 75)],
+            Self::Barbarian => &[(0.86, 172)],
             Self::Archer => &[(0.79, 40), (1.12, 40), (1.45, 40), (1.78, 65)],
-            Self::Mage => &[(0.78, 12), (1.34, 47)],
+            Self::Mage => &[(0.78, 35), (1.34, 140)],
         }
     }
     pub const fn ultimate_duration(self) -> f32 {
@@ -825,6 +859,7 @@ pub struct Duel {
     combo_hits: u8,
     pub player_hp: u8,
     pub target_hp: u16,
+    pub practice_phase: u8,
     pub combat_time: f32,
     pub stalker: bool,
     pub shield: bool,
@@ -924,6 +959,7 @@ impl Default for Duel {
             combo_hits: 0,
             player_hp: MAX_PLAYER_HP,
             target_hp: MAX_TARGET_HP,
+            practice_phase: 1,
             combat_time: 0.0,
             stalker: false,
             shield: false,
@@ -1101,6 +1137,39 @@ impl Duel {
         self
     }
 
+    pub fn with_practice_phase(mut self, phase: &str) -> Self {
+        if !(self.mini || self.boss) {
+            return self;
+        }
+        let phase = phase
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (1..=3).contains(n))
+            .unwrap_or(1);
+        self.practice_phase = phase;
+        self.boss_phase = phase;
+        self.elite_phase_two = phase > 1;
+        self.elite_pattern = 0;
+        self.target_hp = match phase {
+            2 => self.enemy_hp_max() * 2 / 3,
+            3 => self.enemy_hp_max() / 3,
+            _ => self.enemy_hp_max(),
+        };
+        self
+    }
+
+    pub fn ground_hazard(&self) -> GroundHazard {
+        if self.boss {
+            if self.queen {
+                GroundHazard::Orbit
+            } else {
+                GroundHazard::Rift
+            }
+        } else {
+            GroundHazard::Meteor
+        }
+    }
+
     pub fn enemy_hp_max(&self) -> u16 {
         let (base, step) = if self.boss {
             (if self.queen { QUEEN_HP } else { BOSS_HP }, BOSS_NG_HP)
@@ -1208,14 +1277,14 @@ impl Duel {
             (Move::Lunge, Cue::LungeWarning, 2.85),
         ];
         const KING_TWO: [(Move, Cue, f32); 4] = [
-            (Move::Cleave, Cue::CleaveWarning, 3.2),
+            (Move::MeteorRain, Cue::MeteorWarning, 7.5),
             (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
             (Move::AreaWindup, Cue::AreaWindup, 3.65),
             (Move::Lunge, Cue::LungeWarning, 2.85),
         ];
         const KING_THREE: [(Move, Cue, f32); 4] = [
+            (Move::MeteorRain, Cue::MeteorWarning, 7.5),
             (Move::CloseSlash(1), Cue::CloseWarning(1), 1.73),
-            (Move::Cleave, Cue::CleaveWarning, 3.2),
             (Move::AreaWindup, Cue::AreaWindup, 4.2),
             (Move::Cleave, Cue::CleaveWarning, 3.2),
         ];
@@ -1226,13 +1295,13 @@ impl Duel {
             (Move::AreaWindup, Cue::AreaWindup, 2.25),
         ];
         const QUEEN_TWO: [(Move, Cue, f32); 4] = [
-            (Move::Cast, Cue::CastWarning, 6.0),
+            (Move::MeteorRain, Cue::MeteorWarning, 7.5),
             (Move::Nova, Cue::NovaWarning, 4.6),
             (Move::Lunge, Cue::LungeWarning, 2.85),
             (Move::Cast, Cue::CastWarning, 6.0),
         ];
         const QUEEN_THREE: [(Move, Cue, f32); 4] = [
-            (Move::Nova, Cue::NovaWarning, 4.6),
+            (Move::MeteorRain, Cue::MeteorWarning, 7.5),
             (Move::Cast, Cue::CastWarning, 6.0),
             (Move::AreaWindup, Cue::AreaWindup, 4.2),
             (Move::Nova, Cue::NovaWarning, 4.6),
@@ -1717,6 +1786,7 @@ impl Duel {
 
     pub fn restart(&mut self) {
         let hp = self.start_hp;
+        let phase = self.practice_phase;
         *self = Self::equipped(self.stalker, self.gear)
             .with_elite_guard(self.elite)
             .with_boss(self.boss)
@@ -1736,7 +1806,8 @@ impl Duel {
             .with_forge(
                 &self.forge_weapon.to_string(),
                 &self.forge_armor.to_string(),
-            );
+            )
+            .with_practice_phase(&phase.to_string());
         self.start_hp = hp;
         self.player_hp = hp;
     }
@@ -2409,11 +2480,14 @@ impl Duel {
             } else {
                 damage
             };
-            let damage = if class == FighterClass::Archer {
-                damage
-            } else {
-                self.armored_damage(damage)
-            };
+            // Once per two fights: all four ultimates pierce ordinary boss stance.
+            // Front shield remains a real exception for Samurai unless talent upgrades it.
+            let damage =
+                if (self.boss || self.mini) && self.boss_open() && class != FighterClass::Archer {
+                    (u16::from(damage) * self.boss_open_percent() / 100).min(255) as u8
+                } else {
+                    damage
+                };
             outcome = Some(Cue::UltimateImpact(class, damage));
             if let Some(result) = self.damage_target(damage) {
                 outcome = Some(result);
@@ -2499,7 +2573,7 @@ impl Duel {
             let center = self.meteor_centers[index].expect("meteor warning preceded impact");
             let dx = self.player_location[0] - center[0];
             let dz = self.player_location[1] - center[1];
-            if dx * dx + dz * dz > METEOR_RADIUS * METEOR_RADIUS {
+            if !self.ground_hazard().contains(index, [dx, dz]) {
                 outcome.get_or_insert(Cue::CastMiss);
                 continue;
             }
@@ -2530,11 +2604,13 @@ impl Duel {
             let ward = self.class == FighterClass::Mage
                 && self.player.pose == Move::Parry
                 && (0.05..=0.40).contains(&self.player.elapsed);
-            let damage = 13 + 2 * self.cycle + if self.chapter2 { 2 } else { 0 };
-            let damage = self.typed_damage(
-                if ward { (damage / 2).max(1) } else { damage },
-                DamageKind::Fire,
-            );
+            let (base, kind) = match self.ground_hazard() {
+                GroundHazard::Meteor => (13, DamageKind::Fire),
+                GroundHazard::Rift => (17, DamageKind::Physical),
+                GroundHazard::Orbit => (16, DamageKind::Magic),
+            };
+            let damage = base + 2 * self.cycle + if self.chapter2 { 2 } else { 0 };
+            let damage = self.typed_damage(if ward { (damage / 2).max(1) } else { damage }, kind);
             let damage = self.absorb_relic(damage);
             if ward {
                 self.talent_guard();
@@ -3176,6 +3252,24 @@ impl Duel {
                 {
                     outcome.get_or_insert(Cue::CloseWarning(2));
                     Move::CloseSlash(2)
+                } else if self.mini
+                    && self.shield
+                    && self.boss_phase >= 2
+                    && state == Move::Guard
+                    && distance <= 2.5
+                {
+                    // The shield is a threat, not downtime: it opens into a committed sweep.
+                    outcome.get_or_insert(Cue::CleaveWarning);
+                    Move::Cleave
+                } else if self.mini
+                    && self.elite
+                    && self.boss_phase == 3
+                    && state == Move::Lunge
+                    && !self.target_missed
+                    && distance <= 2.0
+                {
+                    outcome.get_or_insert(Cue::CleaveWarning);
+                    Move::Cleave
                 } else if (self.boss || self.mini)
                     && matches!(
                         state,
@@ -3265,6 +3359,10 @@ impl Duel {
                     self.elite_pattern = (self.elite_pattern + 1) % if self.boss { 4 } else { 3 };
                     self.target_missed = false;
                     self.target = Action::new(pose);
+                    if pose == Move::MeteorRain {
+                        self.clear_meteors();
+                        self.meteor_centers[0] = Some(self.player_location);
+                    }
                     outcome.get_or_insert(cue);
                 }
             } else if self.target.free() && self.mage && distance <= 6.0 && self.target_wait <= 0.0
@@ -6067,10 +6165,10 @@ mod ultimate_tests {
     #[test]
     fn four_ultimates_have_real_distinct_timed_hits_and_one_charge() {
         for (class, damage, impacts) in [
-            (FighterClass::Samurai, 61, 3),
-            (FighterClass::Barbarian, 56, 1),
+            (FighterClass::Samurai, 169, 3),
+            (FighterClass::Barbarian, 172, 1),
             (FighterClass::Archer, 185, 4),
-            (FighterClass::Mage, 59, 2),
+            (FighterClass::Mage, 175, 2),
         ] {
             let mut d = ready(class);
             d.target_hp = 240;
@@ -6213,10 +6311,10 @@ mod expanded_tree_tests {
     #[test]
     fn ultimate_capstones_change_distinct_real_spatial_checks() {
         for (class, distance, facing, target_hp) in [
-            (FighterClass::Samurai, 3.0, -0.25, 199),
-            (FighterClass::Barbarian, 5.7, 1.0, 201),
+            (FighterClass::Samurai, 3.0, -0.25, 123),
+            (FighterClass::Barbarian, 5.7, 1.0, 120),
             (FighterClass::Archer, 4.0, 1.0, 195),
-            (FighterClass::Mage, 3.8, 1.0, 232),
+            (FighterClass::Mage, 3.8, 1.0, 216),
         ] {
             let mut d = ready(class, "12288");
             d.target_location = [distance, 0.];
@@ -6612,5 +6710,101 @@ mod smith_tests {
         d.player = Action::new(Move::Idle);
         d.tick(0.02, 1., 1.);
         assert_eq!(d.player_hp, 78);
+    }
+}
+
+#[cfg(test)]
+mod new_boss_hazard_tests {
+    use super::*;
+    fn boss(queen: bool, phase: &str) -> Duel {
+        Duel::new(false)
+            .with_elite_guard(true)
+            .with_boss(true)
+            .with_chapter2(queen, queen)
+            .with_practice_phase(phase)
+    }
+    #[test]
+    fn king_rifts_lock_independently_and_use_real_rectangular_hit_zones() {
+        let mut d = boss(false, "2");
+        assert_eq!(d.elite_phase(), 2);
+        d.target_wait = 0.0;
+        d.player_location = [1.0, 2.0];
+        d.tick(0.01, 5.0, 1.0);
+        assert_eq!(d.target.pose, Move::MeteorRain);
+        assert_eq!(d.meteor_centers[0], Some([1.0, 2.0]));
+        d.player_location = [2.5, 2.0];
+        d.tick(0.62, 5.0, 1.0);
+        assert_eq!(d.meteor_centers[1], Some([2.5, 2.0]));
+        // First stripe is vertical; an actual sideways step leaves that locked strip.
+        d.tick(0.55, 5.0, 1.0);
+        assert_eq!(d.player_hp, 100);
+        assert_eq!(d.meteor_impacts & 1, 1);
+        d.player_location = [3.5, 2.1];
+        d.tick(0.61, 5.0, 1.0);
+        assert_eq!(
+            d.player_hp, 83,
+            "second stripe is horizontal and still hits along its length"
+        );
+        assert!(GroundHazard::Rift.contains(2, [1., 1.]));
+        assert!(!GroundHazard::Rift.contains(2, [1., -1.]));
+        assert!(!GroundHazard::Rift.contains(0, [0., 6.0]));
+    }
+
+    #[test]
+    fn queen_alternates_safe_center_with_dangerous_core() {
+        let mut d = boss(true, "3");
+        d.target_wait = 0.0;
+        d.tick(0.01, 5.0, 1.0);
+        assert_eq!(d.target.pose, Move::MeteorRain);
+        d.tick(1.16, 5.0, 1.0); // safe center of first ring
+        assert_eq!(d.player_hp, 100);
+        d.tick(0.6, 5.0, 1.0); // second wave hits core of locked circle
+        assert_eq!(d.player_hp, 82);
+        assert!(GroundHazard::Orbit.contains(0, [1.2, 0.]));
+        assert!(!GroundHazard::Orbit.contains(0, [0., 0.]));
+        assert!(!GroundHazard::Orbit.contains(0, [3., 0.]));
+        assert!(GroundHazard::Orbit.contains(1, [0., 0.]));
+        assert!(!GroundHazard::Orbit.contains(1, [2., 0.]));
+    }
+
+    #[test]
+    fn training_phase_limits_and_restart_preserve_phase_not_campaign_progress() {
+        let mut king = boss(false, "3");
+        let hp = king.enemy_hp_max() / 3;
+        assert_eq!(king.target_hp, hp);
+        assert_eq!(king.player_hp, king.max_hp());
+        king.target_hp -= 10;
+        king.restart();
+        assert_eq!(king.elite_phase(), 3);
+        assert_eq!(king.target_hp, hp);
+        assert_eq!(boss(false, "4").elite_phase(), 1);
+        assert_eq!(Duel::new(false).with_practice_phase("3").elite_phase(), 1);
+        assert_eq!(boss(false, "1").elite_next().0, Move::AreaWindup);
+    }
+
+    #[test]
+    fn shield_and_knight_have_actual_phase_specific_followups() {
+        for (mut d, state) in [
+            (
+                Duel::new(false)
+                    .with_shield(true)
+                    .with_mini(true)
+                    .with_practice_phase("2"),
+                Move::Guard,
+            ),
+            (
+                Duel::new(false)
+                    .with_elite_guard(true)
+                    .with_mini(true)
+                    .with_practice_phase("3"),
+                Move::Lunge,
+            ),
+        ] {
+            d.target = Action::new(state);
+            d.target.elapsed = d.target.duration();
+            d.target.contact_done = true;
+            d.tick(0.01, 1.5, 1.0);
+            assert_eq!(d.target.pose, Move::Cleave);
+        }
     }
 }

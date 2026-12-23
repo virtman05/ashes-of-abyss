@@ -92,6 +92,11 @@ struct Arena {
 
 impl Default for Arena {
     fn default() -> Self {
+        let practice = if web::is_campaign() {
+            String::new()
+        } else {
+            web::duel_piece("phase")
+        };
         Self {
             duel: Duel::equipped(web::is_stalker(), Gear::from_query(&web::duel_gear()))
                 .with_class(FighterClass::from_query(&web::duel_class()))
@@ -121,7 +126,8 @@ impl Default for Arena {
                 .with_mini(web::is_mini())
                 .with_cycle(web::duel_ng())
                 .with_start_hp(&web::duel_hp())
-                .with_ultimate_available(web::duel_ultimate_available()),
+                .with_ultimate_available(web::duel_ultimate_available())
+                .with_practice_phase(&practice),
             facing: Vec3::NEG_Z,
             direction: Vec3::NEG_Z,
             flash: None,
@@ -733,15 +739,18 @@ fn update_duel(
         for (index, center) in arena.duel.meteor_centers.iter().copied().enumerate() {
             if arena.duel.meteor_impacts & (1 << index) != 0 {
                 if let Some([x, z]) = center {
-                    effects::area_burst(
-                        &mut commands,
-                        &effects,
-                        Vec3::new(x, 0.06, z),
-                        duel::METEOR_RADIUS,
-                        true,
-                    );
+                    let hazard = arena.duel.ground_hazard();
+                    if hazard == duel::GroundHazard::Meteor {
+                        effects::area_burst(
+                            &mut commands,
+                            &effects,
+                            Vec3::new(x, 0.06, z),
+                            duel::METEOR_RADIUS,
+                            true,
+                        );
+                    }
                     info!(
-                        "Meteor {} impacted at ({x:.2}, {z:.2}), player HP {}",
+                        "{hazard:?} {} impacted at ({x:.2}, {z:.2}), player HP {}",
                         index + 1,
                         arena.duel.player_hp
                     );

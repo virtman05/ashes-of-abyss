@@ -677,3 +677,16 @@ const modernSecond=setup([[initialV4,JSON.stringify({campaign:2,routeVersion:2,p
 assert.equal(state(modernSecond).routeVersion,2);assert.equal(state(modernSecond).visit.id,"citadel-smith");
 assert.equal(state(modernSecond).visit.bought,true);assert.equal(modernSecond.value("screen"),"shop");
 console.log("PASS: empty old save upgraded without item/class loss, modern and legacy second-chapter active shop sessions retained");
+const phaseLab=setup([]);
+phaseLab.value("practicePhase=3");
+call(phaseLab,"training","king");
+assert.match(active(phaseLab).src,/&boss&phase=3/);
+assert.equal(state(phaseLab).visit,null);
+call(phaseLab,"returned");
+phaseLab.value("practicePhase=2");
+call(phaseLab,"training","queen");
+assert.match(active(phaseLab).src,/&queen&phase=2/);
+call(phaseLab,"returned");
+open(phaseLab,"north-gate");
+assert.ok(!active(phaseLab).src.includes("&phase="),"campaign cannot start at training phase");
+console.log("PASS: phase practice is available for both boss arenas and cannot change the campaign");

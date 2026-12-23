@@ -115,8 +115,13 @@ pub(super) fn setup(
         Transform::from_scale(Vec3::splat(0.01)),
         Visibility::Hidden,
     ));
-    if arena.duel.mage && arena.duel.mini {
-        setup_meteor_visuals(&mut commands, &mut meshes, &mut materials);
+    if (arena.duel.mage && arena.duel.mini) || arena.duel.boss {
+        setup_meteor_visuals(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            arena.duel.ground_hazard(),
+        );
     }
     setup_ultimate_visuals(&mut commands, &mut meshes, &mut materials, arena.duel.class);
     let skill_arrow = meshes.add(skill_arrow_mesh());
@@ -512,12 +517,21 @@ enum MeteorKind {
     Core,
     Glow,
     Trail,
+    RiftStrip,
+    RiftLeft,
+    RiftRight,
+    RiftImpact,
+    OrbitBand,
+    OrbitOuter,
+    OrbitInner,
+    OrbitFall,
 }
 
 fn setup_meteor_visuals(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    hazard: super::duel::GroundHazard,
 ) {
     // All three share meshes/materials: a bounded 15 drawables, no shadow/light costs.
     let ring = meshes.add(Torus::new(0.94, 1.0));
@@ -541,6 +555,113 @@ fn setup_meteor_visuals(
     let rock = mat(materials, Color::srgb(0.92, 0.24, 0.055), false);
     let glow = mat(materials, Color::srgb(1.0, 0.75, 0.22), false);
     let trail = mat(materials, Color::srgba(1.0, 0.43, 0.07, 0.46), true);
+    use super::duel::{GroundHazard, ORBIT_INNER, ORBIT_OUTER};
+    if hazard != GroundHazard::Meteor {
+        let block = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+        let stripe = mat(materials, Color::srgba(1.0, 0.28, 0.04, 0.34), true);
+        let edge = mat(materials, Color::srgb(1.0, 0.62, 0.12), false);
+        let blast = mat(materials, Color::srgb(0.65, 0.94, 0.23), false);
+        let orbit_band = if hazard == GroundHazard::Orbit {
+            let mut verts = Vec::new();
+            for i in 0..48 {
+                let a = i as f32 * std::f32::consts::TAU / 48.0;
+                let b = (i + 1) as f32 * std::f32::consts::TAU / 48.0;
+                let pt = |r: f32, angle: f32| [r * angle.cos(), 0.0, r * angle.sin()];
+                verts.extend_from_slice(&[
+                    pt(ORBIT_INNER, a),
+                    pt(ORBIT_OUTER, a),
+                    pt(ORBIT_OUTER, b),
+                    pt(ORBIT_INNER, a),
+                    pt(ORBIT_OUTER, b),
+                    pt(ORBIT_INNER, b),
+                ]);
+            }
+            let mut m = Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+            );
+            m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; verts.len()]);
+            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, verts);
+            Some(meshes.add(m))
+        } else {
+            None
+        };
+        let violet_danger = mat(materials, Color::srgba(0.78, 0.2, 1.0, 0.32), true);
+        let violet_edge = mat(materials, Color::srgb(0.95, 0.6, 1.0), false);
+        let orbit_disk = meshes.add(Cylinder::new(1.0, 0.012));
+        for index in 0..3 {
+            let variants = if let Some(band) = &orbit_band {
+                [
+                    (
+                        MeteorKind::OrbitBand,
+                        if index == 1 {
+                            orbit_disk.clone()
+                        } else {
+                            band.clone()
+                        },
+                        violet_danger.clone(),
+                        "Orbit danger annulus",
+                    ),
+                    (
+                        MeteorKind::OrbitOuter,
+                        ring.clone(),
+                        violet_edge.clone(),
+                        "Orbit outer boundary",
+                    ),
+                    (
+                        MeteorKind::OrbitInner,
+                        ring.clone(),
+                        violet_edge.clone(),
+                        "Orbit safe center boundary",
+                    ),
+                    (
+                        MeteorKind::OrbitFall,
+                        ring.clone(),
+                        violet_edge.clone(),
+                        "Descending lunar seal",
+                    ),
+                ]
+            } else {
+                [
+                    (
+                        MeteorKind::RiftStrip,
+                        block.clone(),
+                        stripe.clone(),
+                        "Rift rectangular warning",
+                    ),
+                    (
+                        MeteorKind::RiftLeft,
+                        block.clone(),
+                        edge.clone(),
+                        "Rift left boundary",
+                    ),
+                    (
+                        MeteorKind::RiftRight,
+                        block.clone(),
+                        edge.clone(),
+                        "Rift right boundary",
+                    ),
+                    (
+                        MeteorKind::RiftImpact,
+                        block.clone(),
+                        blast.clone(),
+                        "Rot shard rising line",
+                    ),
+                ]
+            };
+            for (kind, mesh, material, name) in variants {
+                commands.spawn((
+                    Name::new(name),
+                    MeteorVisual { index, kind },
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    Transform::IDENTITY,
+                    Visibility::Hidden,
+                ));
+            }
+        }
+        return;
+    }
     for index in 0..3 {
         for (kind, mesh, material, name) in [
             (
@@ -590,7 +711,10 @@ pub(super) fn update_meteors(
     arena: Res<Arena>,
     mut q: Query<(&MeteorVisual, &mut Transform, &mut Visibility)>,
 ) {
-    use super::duel::{meteor_progress, METEOR_FALL, METEOR_RADIUS, METEOR_WARN};
+    use super::duel::{
+        meteor_progress, rift_angle, METEOR_FALL, METEOR_RADIUS, METEOR_WARN, ORBIT_CORE_RADIUS,
+        ORBIT_INNER, ORBIT_OUTER, RIFT_HALF_LENGTH, RIFT_HALF_WIDTH,
+    };
     for (visual, mut transform, mut visibility) in &mut q {
         let d = &arena.duel;
         let t = d.target.elapsed;
@@ -613,6 +737,77 @@ pub(super) fn update_meteors(
         let y = 5.0 * (1.0 - p).powf(1.22) + 0.16;
         *visibility = Visibility::Inherited;
         match visual.kind {
+            MeteorKind::RiftStrip
+            | MeteorKind::RiftLeft
+            | MeteorKind::RiftRight
+            | MeteorKind::RiftImpact => {
+                let angle = rift_angle(visual.index);
+                let lateral = match visual.kind {
+                    MeteorKind::RiftLeft => -RIFT_HALF_WIDTH,
+                    MeteorKind::RiftRight => RIFT_HALF_WIDTH,
+                    _ => 0.0,
+                };
+                transform.rotation = Quat::from_rotation_y(angle);
+                let edge = matches!(visual.kind, MeteorKind::RiftLeft | MeteorKind::RiftRight);
+                let impact = matches!(visual.kind, MeteorKind::RiftImpact);
+                transform.translation = Vec3::new(
+                    x + angle.cos() * lateral,
+                    if impact {
+                        0.35 * (1.0 - pulse)
+                    } else {
+                        0.045 + visual.index as f32 * 0.004
+                    },
+                    z - angle.sin() * lateral,
+                );
+                transform.scale = Vec3::new(
+                    if edge { 0.055 } else { RIFT_HALF_WIDTH * 2.0 },
+                    if impact {
+                        (0.65 * (1.0 - pulse)).max(0.015)
+                    } else {
+                        0.018
+                    },
+                    RIFT_HALF_LENGTH * 2.0,
+                );
+                if (impact && !landed) || (!impact && landed) {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            MeteorKind::OrbitBand => {
+                transform.translation = Vec3::new(x, 0.043 + visual.index as f32 * 0.004, z);
+                transform.scale = if visual.index == 1 {
+                    Vec3::new(ORBIT_CORE_RADIUS, 1.0, ORBIT_CORE_RADIUS)
+                } else {
+                    Vec3::ONE
+                };
+                if landed {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            MeteorKind::OrbitOuter | MeteorKind::OrbitInner | MeteorKind::OrbitFall => {
+                let radius = if visual.index == 1 {
+                    ORBIT_CORE_RADIUS
+                } else if matches!(visual.kind, MeteorKind::OrbitInner) {
+                    ORBIT_INNER
+                } else {
+                    ORBIT_OUTER
+                };
+                let falling = matches!(visual.kind, MeteorKind::OrbitFall);
+                transform.translation = Vec3::new(
+                    x,
+                    if falling {
+                        3.7 * (1.0 - p) + 0.09
+                    } else {
+                        0.09 + visual.index as f32 * 0.004
+                    },
+                    z,
+                );
+                transform.scale = Vec3::new(radius, 0.7, radius);
+                if falling && landed
+                    || (visual.index == 1 && matches!(visual.kind, MeteorKind::OrbitInner))
+                {
+                    *visibility = Visibility::Hidden;
+                }
+            }
             MeteorKind::Ring => {
                 transform.translation = Vec3::new(x, 0.095 + 0.003 * visual.index as f32, z);
                 // Exact radius during warning; impact ring then expands for 0.25s.
@@ -657,6 +852,51 @@ pub(super) fn update_meteors(
 /// in world space, not screen overlays; no added lights or simulation objects.
 #[derive(Component)]
 pub(super) struct UltimateVisual(usize);
+// A swept crescent mesh, tapering to a real blade-like rim at both ends.
+fn moon_crescent() -> Mesh {
+    let mut vertices = Vec::new();
+    let mut colors = Vec::new();
+    let n = 32;
+    let sample = |i: usize, outer: bool| {
+        let t = i as f32 / n as f32;
+        let angle = (t - 0.5) * 2.65;
+        let width = (std::f32::consts::PI * t).sin() * 0.32;
+        let r = if outer { 1.0 } else { 1.0 - width };
+        (
+            [r * angle.sin(), 0.0, r * angle.cos()],
+            if outer {
+                [1.0, 1.0, 1.0, 1.0]
+            } else {
+                [0.16, 0.55, 0.95, 1.0]
+            },
+        )
+    };
+    for i in 0..n {
+        for (j, outer) in [
+            (i, false),
+            (i, true),
+            (i + 1, true),
+            (i, false),
+            (i + 1, true),
+            (i + 1, false),
+        ] {
+            let (v, c) = sample(j, outer);
+            vertices.push(v);
+            colors.push(c);
+        }
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0, 1.0, 0.0]; vertices.len()],
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vertices);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
 fn setup_ultimate_visuals(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -666,6 +906,11 @@ fn setup_ultimate_visuals(
     let ring = meshes.add(Torus::new(0.94, 1.0));
     let core = meshes.add(Sphere::new(1.0).mesh().uv(14, 7));
     let shards = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let crescent = if class == FighterClass::Samurai {
+        Some(meshes.add(moon_crescent()))
+    } else {
+        None
+    };
     let (main, accent) = match class {
         FighterClass::Samurai => (Color::srgb(0.46, 0.82, 1.0), Color::srgb(0.98, 0.94, 1.0)),
         FighterClass::Barbarian => (Color::srgb(1.0, 0.42, 0.06), Color::srgb(1.0, 0.83, 0.20)),
@@ -685,9 +930,11 @@ fn setup_ultimate_visuals(
     for i in 0..if class == FighterClass::Archer {
         32
     } else {
-        14
+        24
     } {
-        let mesh = if i < 2 || (class == FighterClass::Archer && i >= 28) {
+        let mesh = if i < 2 && crescent.is_some() {
+            crescent.as_ref().unwrap().clone()
+        } else if i < 2 || (class == FighterClass::Archer && i >= 28) {
             ring.clone()
         } else if i == 2 {
             core.clone()
@@ -772,24 +1019,33 @@ pub(super) fn update_ultimates(
         let age = last_hit.map_or(-1.0, |at| t - at);
         match class {
             FighterClass::Samurai => {
-                // Materialize a blue crescent and three differently angled cuts.
+                // Three sweeping crescents follow the actual landed contact clocks.
                 if *i < 2 {
-                    let r = (0.8 + phase * 1.35) * radius_scale;
-                    tr.translation =
-                        center + facing * (0.6 + phase * 0.4) + Vec3::Y * (0.85 + *i as f32 * 0.24);
-                    tr.rotation = Quat::from_rotation_z(if *i == 0 { 0.9 } else { -0.76 })
-                        * Quat::from_rotation_y(t * 2.7);
-                    tr.scale = ring(r);
+                    let hit = last_hit.map_or(0.0, |at| t - at);
+                    let active = age >= 0.0 && age < 0.24;
+                    let r = if active {
+                        impact_radius * (0.78 + hit * 0.9)
+                    } else {
+                        0.72 + phase * 0.72
+                    };
+                    let yaw = facing.x.atan2(facing.z);
+                    let tilt = [0.35, -0.46, 0.12][impact_index];
+                    tr.translation = center + Vec3::Y * (0.95 + *i as f32 * 0.16);
+                    tr.rotation =
+                        Quat::from_rotation_y(yaw + if *i == 0 { 0.0 } else { hit * 2.7 - 0.12 })
+                            * Quat::from_rotation_x(tilt);
+                    tr.scale = Vec3::new(r, 1.0, r);
                 } else if *i > 2 && age >= 0.0 && age < 0.24 {
                     let n = (*i - 3) as f32;
-                    let angle = (n * 0.44 - 2.0) * if d.talents.has(13) { 1.35 } else { 1.0 };
+                    let angle =
+                        ((n % 11.0) * 0.24 - 1.2) * if d.talents.has(13) { 1.35 } else { 1.0 };
                     let dir = Quat::from_rotation_y(angle) * facing;
                     tr.translation = center
                         + dir * (1.0 + age * 7.0) * radius_scale
                         + Vec3::Y * (0.7 + n % 3.0 * 0.21);
                     tr.rotation = Quat::from_rotation_arc(Vec3::Z, dir)
                         * Quat::from_rotation_z((n % 3.0 - 1.0) * 0.6);
-                    tr.scale = Vec3::new(0.055, 0.08, 1.5 * (1.0 - age / 0.24).max(0.02));
+                    tr.scale = Vec3::new(0.09, 0.10, 1.6 * (1.0 - age / 0.24).max(0.02));
                 } else {
                     *vis = Visibility::Hidden;
                 }
@@ -805,13 +1061,19 @@ pub(super) fn update_ultimates(
                     tr.scale = ring(r * radius_scale * if *i == 0 { 1.0 } else { 0.8 });
                 } else if *i > 2 && age >= 0.0 && age < 0.56 {
                     let n = (*i - 3) as f32;
-                    let a = n * 0.571;
+                    let a = (n % 11.0) * 0.571;
                     let dir = Vec3::new(a.sin(), 0.0, a.cos());
+                    if n < 11.0 {
+                        tr.translation = center + dir * impact_radius * 0.5 + Vec3::Y * 0.08;
+                        tr.rotation = Quat::from_rotation_y(a);
+                        tr.scale = Vec3::new(0.085, 0.035, impact_radius * (0.35 + age * 1.1));
+                        continue;
+                    }
                     tr.translation = center
                         + dir * (0.6 + age * 5.6) * radius_scale
                         + Vec3::Y * (0.08 + (age * 14.0).sin().max(0.0) * 0.45);
                     tr.rotation = Quat::from_rotation_y(a) * Quat::from_rotation_z(age * 3.0);
-                    tr.scale = Vec3::new(0.15, 0.25, 0.6) * (1.0 - age / 0.56).max(0.03);
+                    tr.scale = Vec3::new(0.24, 0.42, 0.7) * (1.0 - age / 0.56).max(0.03);
                 } else {
                     *vis = Visibility::Hidden;
                 }
@@ -846,6 +1108,15 @@ pub(super) fn update_ultimates(
                     tr.scale = Vec3::splat(0.18 + 0.84 * (t / 1.1).min(1.0));
                 } else {
                     let n = (*i - 3) as f32;
+                    if n < 6.0 && t <= 1.34 {
+                        let fall = ((t - 0.75) / 0.59).clamp(0.0, 1.0);
+                        let a = n * std::f32::consts::TAU / 6.0 + t * 3.0;
+                        tr.translation = center
+                            + Vec3::new(a.cos() * 0.46, 3.8 * (1.0 - fall) + 1.4, a.sin() * 0.46);
+                        tr.rotation = Quat::IDENTITY;
+                        tr.scale = Vec3::new(0.13, 1.5 + fall * 0.65, 0.13);
+                        continue;
+                    }
                     let a = n * 0.571 + t * 1.6;
                     let r = if t < 1.34 {
                         1.9 * (1.0 - phase * 0.55)
@@ -862,7 +1133,7 @@ pub(super) fn update_ultimates(
                                 0.2 + phase * 0.5
                             });
                     tr.rotation = Quat::from_rotation_arc(Vec3::Z, dir);
-                    tr.scale = Vec3::new(0.07, 0.07, 0.55);
+                    tr.scale = Vec3::new(0.12, 0.12, if t < 1.34 { 0.9 } else { 1.45 });
                 }
             }
         }

@@ -1310,6 +1310,7 @@ pub(super) fn update_view(
             Cue::Ready => text = "Король гнили · тронный зал".to_owned(),
             Cue::Win => text = "Победа · Король гнили повержен".to_owned(),
             Cue::LungeWarning => text = "Король гнили готовит выпад".to_owned(),
+            Cue::MeteorWarning => text = "Разломы гнили · три полосы, уходи вбок".to_owned(),
             Cue::LungeMiss => text = "Король гнили промахнулся".to_owned(),
             Cue::EliteOpen => text = "Король открыт · ответь ударом".to_owned(),
             Cue::AreaBlast if duel.target.pose == Move::Cleave => {
@@ -1337,6 +1338,7 @@ pub(super) fn update_view(
                 "Двойная печать · не останавливайся после первой".to_owned()
             }
             Cue::CastWarning => "Печать королевы · выйди из круга".to_owned(),
+            Cue::MeteorWarning => "Лунное затмение · кольцо → ядро → кольцо".to_owned(),
             Cue::CastMiss => "Печать рассеяна".to_owned(),
             Cue::AreaBlast if duel.target.pose == Move::Nova => {
                 "Кольцо рассеялось · безопасная зона".to_owned()

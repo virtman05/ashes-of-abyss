@@ -198,3 +198,34 @@ does [33,15] (baseline [15,15]), Venom X and DOT kills only A, Archer
 followup on B does not apply Frost. Visible group remains Rune::None; V4
 codec supports expected-rune test constructor only, rejects old unshipped
 V3, no production save or gear selector. No false campaign reward.
+
+One shared leading player transaction in group core: actual selected E checks
+geometry first, captures forge and critical multiplier once, then applies
+victim Rune and scales each victim, shared post-contact effects once. Replaces
+old extra Barbarian rage path. Leading ranged forge→rune→selected Archer mark
+→crit→shared procs; followup retains original standard behavior. Limited
+test-only whitelist for supported build effects, no visible gear selector or
+general equipped group validation. Tests actual E [36,36] exact standalone
+parity and one cooldown/rage/critical/barrier mutation, miss no proc, local
+Ember [64,28], Mirror [27,27] consumed once, 3 X charge Execution once and
+Q miss does not consume, Q hit does; Archer [34,11,11] demonstrates only
+leading effect. Critical flash decays at the normal timing slot. Native
+178/178 passed; group outgoing shield block remains not implemented
+(Guard is a thrust enemy), normal blocked tests remain. No F/campaign/reward.
+
+Ultimate pulse boundary: lazy `take_ultimate_pulse(index)` consumes one
+due bit at a time (normal early victory leaves subsequent bits unconsumed),
+pure explicit spatial geometry and talent damage, normal target guard/open
+and enemy-contact-before-player-F order unchanged. 4,320 actual old/new
+frames including all four classes, capstone, shield/mini, early win,
+interrupt and multiple due pulse times serialized identically.
+Group F core test-only activates one real charge and locks nearest target
+center/facing; each actual timed pulse after enemy contact independently
+tests both alive bodies, no stagger/duplicate proc, misses consume bits.
+Samurai uses actual lunge distance; actual all four F sequences can kill
+both standard targets, rear/far/moving-out misses, same-frame incoming
+thrust interrupts before first pulse without charge refund. V4 structural
+test restore after first Archer pulse yields identical subsequent hits and
+serialized full state, no replay; invalid pulse prefix/availability/config
+reject. 181 native/190 gated serde pass; no visible F input or renderer
+yet, no campaign/localStorage/reward.

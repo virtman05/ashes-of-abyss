@@ -443,7 +443,9 @@ pub(super) fn setup(
         ));
         // Reuse the game's textured ruin meshes. Decorative objects stay beyond the movement clamp.
         for (file, x, z, sx, sy, sz, rotation) in [
-            ("arch.glb", 0.0, BACK_WALL_Z - 0.65, 5.0, 5.5, 1.0, 0.0),
+            // Place the carved arch in front of the solid backdrop, not
+            // hidden behind it. The entire depth remains outside the arena.
+            ("arch.glb", 0.0, BACK_WALL_Z + 0.37, 3.65, 3.55, 0.34, 0.0),
             (
                 "pillar.glb",
                 -7.1,
@@ -477,7 +479,23 @@ pub(super) fn setup(
                     .with_rotation(Quat::from_rotation_y(rotation)),
             ));
         }
+        if arena.duel.is_king() {
+            // Ruined throne growth frames the backdrop, outside the
+            // movement clamp. Shared authored forest model, only two roots.
+            for (x, sx, y, angle) in [(-3.35, 1.55, 4.60, 0.0), (3.64, 1.25, 4.05, 0.0)] {
+                commands.spawn((
+                    Name::new("Dead trees behind the Rot King's throne"),
+                    SceneRoot(
+                        assets.load(GltfAssetLabel::Scene(0).from_asset("models/forest/snag.glb")),
+                    ),
+                    Transform::from_xyz(x, 0.0, BACK_WALL_Z + 0.19)
+                        .with_scale(Vec3::new(sx, y, 0.26))
+                        .with_rotation(Quat::from_rotation_y(angle)),
+                ));
+            }
+        }
         if arena.duel.chapter2 {
+            let crystal_mesh = meshes.add(super::floor_mesh::crystal_mesh());
             for (i, (x, z)) in [
                 (-SIDE_WALL_X, -7.0),
                 (SIDE_WALL_X, -7.0),
@@ -491,7 +509,7 @@ pub(super) fn setup(
             {
                 commands.spawn((
                     Name::new("Citadel shard"),
-                    Mesh3d(cube.clone()),
+                    Mesh3d(crystal_mesh.clone()),
                     MeshMaterial3d(glow.clone()),
                     Transform::from_xyz(x, 0.6 + (i % 3) as f32 * 0.16, z)
                         .with_scale(Vec3::new(0.28, 1.25, 0.28))
@@ -1045,17 +1063,30 @@ pub(super) fn update_view(
         let wall_blend = ((focus.x + 1.5) / 6.7).clamp(0.0, 1.0);
         let wall_blend = wall_blend * wall_blend * (3.0 - 2.0 * wall_blend);
         let side = (1.0 - 2.0 * wall_blend) * if arena.mobile { 1.8 } else { 2.8 };
+        // Lift and widen the view a little during the actual aerial
+        // ultimate wind-up, so the star/rain is not cropped above the
+        // target. Still keep the fighter and every ground threat in view.
+        // This is purely camera presentation; the existing smoothing blends
+        // in/out and the optional shake setting remains respected.
+        let aerial = if matches!(
+            duel.player.pose,
+            Move::Ultimate(super::duel::FighterClass::Archer | super::duel::FighterClass::Mage)
+        ) {
+            (duel.player.elapsed / 0.30).clamp(0.0, 1.0) * (if arena.mobile { 0.52 } else { 1.0 })
+        } else {
+            0.0
+        };
         let height = if arena.mobile { 4.85 } else { 4.55 };
         let depth = if arena.mobile { 7.1 } else { 6.7 };
         let position = Vec3::new(
             (focus.x + side).clamp(-ARENA_HALF_WIDTH + 0.48, ARENA_HALF_WIDTH - 0.48),
-            height + spread * 1.35,
-            focus.z + depth + spread * 1.25,
+            height + spread * 1.35 + aerial * 0.26,
+            focus.z + depth + spread * 1.25 + aerial * 0.68,
         ) + shake;
         cam.translation = cam
             .translation
             .lerp(position, 1.0 - (-time.delta_secs().min(0.12) * 6.0).exp());
-        let look = focus + Vec3::new(0.0, 0.68, 0.0);
+        let look = focus + Vec3::new(0.0, 0.68 + aerial * 0.42, 0.0);
         // Smooth both rotation and translation: rapid reversals at the clamp
         // cannot snap the camera orientation while target position is moving.
         let desired_rotation = Transform::from_translation(cam.translation)

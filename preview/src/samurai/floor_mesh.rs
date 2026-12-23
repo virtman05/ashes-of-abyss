@@ -114,3 +114,47 @@ pub(super) fn contact_shadow_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(Indices::U32(indices))
 }
+
+/// A single faceted citadel crystal mesh, six sides and two pointed tips.
+/// Shared by existing decorative crystals; no additional entities or lights.
+pub(super) fn crystal_mesh() -> Mesh {
+    let n = 6;
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+    let point = |i: usize, y: f32| {
+        let a = std::f32::consts::TAU * i as f32 / n as f32;
+        Vec3::new(0.5 * a.cos(), y, 0.5 * a.sin())
+    };
+    let mut tri = |a: Vec3, mut b: Vec3, mut c: Vec3, out: Vec3, tint: f32| {
+        if (b - a).cross(c - a).dot(out) < 0.0 {
+            std::mem::swap(&mut b, &mut c);
+        }
+        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for p in [a, b, c] {
+            positions.push(p.to_array());
+            normals.push(normal);
+            colors.push([tint, tint, tint, 1.0]);
+        }
+    };
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let a = point(i, -0.23);
+        let b = point(j, -0.23);
+        let c = point(j, 0.18);
+        let d = point(i, 0.18);
+        let out = (a + b + c + d).with_y(0.0);
+        let tint = 0.56 + (i % 3) as f32 * 0.18;
+        tri(a, b, c, out, tint);
+        tri(a, c, d, out, tint);
+        tri(d, c, Vec3::new(0.0, 0.50, 0.0), out + Vec3::Y, tint * 1.04);
+        tri(a, b, Vec3::new(0.0, -0.50, 0.0), out - Vec3::Y, tint * 0.8);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}

@@ -1,0 +1,5 @@
+# V4 standard ranged group gate actual browser regression
+Commit e978a316, artifact 17622736521 digest verified by root. Exact WASM, Chromium software rendering, direct top-level DEV training only, no campaign/save or synthetic state. Standard visible gate Rune::None; rune-enabled private fixtures are not a browser claim. Sequential tests using prior verified real-input scripts.
+
+## Archer exact PASS
+X releases .249/.617 → actual contacts .417/.767 for Guard9+9. Q release .631 → actual Guard43 at .781. E three actual releases .550/.806/1.106 → real contacts .706/.956/1.256 for Guard14+14/Sweeper14. All real nock Y1.147–1.232, flight and rendered mesh counts match (3 for each E wave), no instant first release damage/missing socket. C actual backstep2.100m, remaining CD3.65. Held X + Space accepts roll, stamina74/CD1.75. Reset and save isolation, no browser/HTTP errors. Distinct updated rigs visible in screenshots. Direct mark state is not exposed by current telemetry; standard isolated casts prove no accidental rune/mark damage, not the target-local mark-consumption path. Native mark/rune tests remain separate.

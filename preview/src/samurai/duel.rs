@@ -1054,6 +1054,13 @@ impl TargetMarks {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct UltimatePulse {
+    class: FighterClass,
+    index: usize,
+    base_damage: u8,
+}
+
 #[derive(Clone, Copy)]
 enum DamageKind {
     Physical,
@@ -2915,6 +2922,66 @@ impl Duel {
         true
     }
 
+    /// Consume exactly one due pulse before spatial resolution, including a
+    /// miss. Do not fetch later pulses eagerly: a terminal hit can stop them.
+    fn take_ultimate_pulse(&mut self, index: usize) -> Option<UltimatePulse> {
+        let Move::Ultimate(class) = self.player.pose else {
+            return None;
+        };
+        if self.won || self.lost {
+            return None;
+        }
+        let &(at, base_damage) = class.ultimate_times().get(index)?;
+        let bit = 1 << index;
+        if self.player.elapsed < at || self.ultimate_landed & bit != 0 {
+            return None;
+        }
+        self.ultimate_landed |= bit;
+        self.ultimate_impacts |= bit;
+        Some(UltimatePulse {
+            class,
+            index,
+            base_damage,
+        })
+    }
+
+    /// The caller supplies real victim geometry and stance; no mutable target
+    /// information or charge consumption is hidden inside the spatial test.
+    fn ultimate_pulse_hits(
+        &self,
+        pulse: UltimatePulse,
+        distance: f32,
+        facing: f32,
+        target: [f32; 2],
+        frontal_guard: bool,
+    ) -> bool {
+        let radius = self.ultimate_radius(pulse.index);
+        let in_range = match pulse.class {
+            FighterClass::Samurai => {
+                distance <= radius && facing >= if self.talents.has(13) { -0.5 } else { 0.18 }
+            }
+            FighterClass::Barbarian => distance <= radius,
+            FighterClass::Archer | FighterClass::Mage => {
+                let dx = target[0] - self.ultimate_center[0];
+                let dz = target[1] - self.ultimate_center[1];
+                dx * dx + dz * dz <= radius * radius
+            }
+        };
+        // Frontal shield can stop sword cuts, never a quake or overhead hit.
+        in_range
+            && !(pulse.class == FighterClass::Samurai && frontal_guard && !self.talents.has(13))
+    }
+
+    fn ultimate_pulse_damage(&self, pulse: UltimatePulse) -> u8 {
+        if self.talents.has(13) {
+            (u16::from(pulse.base_damage) * 7 / 10) as u8
+        } else if self.talents.has(12) {
+            (u16::from(pulse.base_damage) * 8 / 10) as u8
+        } else {
+            pulse.base_damage
+        }
+    }
+
     fn ultimate_tick(&mut self, distance: f32, facing: f32) -> Option<Cue> {
         let Move::Ultimate(class) = self.player.pose else {
             return None;
@@ -2923,44 +2990,23 @@ impl Duel {
             return None;
         }
         let mut outcome = None;
-        for (i, (at, damage)) in class.ultimate_times().iter().copied().enumerate() {
-            let bit = 1 << i;
-            if self.player.elapsed < at || self.ultimate_landed & bit != 0 {
+        for i in 0..class.ultimate_times().len() {
+            let Some(pulse) = self.take_ultimate_pulse(i) else {
                 continue;
-            }
-            self.ultimate_landed |= bit;
-            self.ultimate_impacts |= bit;
-            let in_range = match class {
-                FighterClass::Samurai => {
-                    distance <= self.ultimate_radius(i)
-                        && facing >= if self.talents.has(13) { -0.5 } else { 0.18 }
-                }
-                FighterClass::Barbarian => distance <= self.ultimate_radius(i),
-                FighterClass::Archer | FighterClass::Mage => {
-                    let dx = self.target_location[0] - self.ultimate_center[0];
-                    let dz = self.target_location[1] - self.ultimate_center[1];
-                    let radius = self.ultimate_radius(i);
-                    dx * dx + dz * dz <= radius * radius
-                }
             };
-            // The stance can stop frontal sword cuts, but not a quake or an overhead strike.
-            if !in_range
-                || (class == FighterClass::Samurai
-                    && self.shield
-                    && !self.talents.has(13)
-                    && self.target.pose == Move::Guard
-                    && self.target_bearing >= 0.25)
-            {
+            let frontal_guard =
+                self.shield && self.target.pose == Move::Guard && self.target_bearing >= 0.25;
+            if !self.ultimate_pulse_hits(
+                pulse,
+                distance,
+                facing,
+                self.target_location,
+                frontal_guard,
+            ) {
                 outcome = Some(Cue::UltimateImpact(class, 0));
                 continue;
             }
-            let damage = if self.talents.has(13) {
-                (u16::from(damage) * 7 / 10) as u8
-            } else if self.talents.has(12) {
-                (u16::from(damage) * 8 / 10) as u8
-            } else {
-                damage
-            };
+            let damage = self.ultimate_pulse_damage(pulse);
             // Once per two fights: all four ultimates pierce ordinary boss stance.
             // Front shield remains a real exception for Samurai unless talent upgrades it.
             let damage =
@@ -7347,6 +7393,37 @@ mod ultimate_tests {
         d.target_hp = 180;
         d
     }
+    #[test]
+    fn ultimate_pulse_token_is_lazy_one_use_and_reuses_only_spatial_test() {
+        let mut d = ready(FighterClass::Samurai);
+        assert!(d.activate_ultimate([0., 0.]));
+        assert!(d.take_ultimate_pulse(0).is_none());
+        d.player.elapsed = 1.1;
+        let pulse = d.take_ultimate_pulse(0).unwrap();
+        assert_eq!(d.ultimate_landed, 1);
+        assert_eq!(d.ultimate_impacts, 1);
+        assert!(d.take_ultimate_pulse(0).is_none());
+        assert!(d.ultimate_pulse_hits(pulse, 1., 1., [0., 0.], false));
+        assert!(!d.ultimate_pulse_hits(pulse, 1., -1., [0., 0.], false));
+        assert!(!d.ultimate_pulse_hits(pulse, 1., 1., [0., 0.], true));
+        assert_eq!(d.ultimate_pulse_damage(pulse), 42);
+        assert_eq!(
+            d.ultimate_landed, 1,
+            "multiple victims cannot consume another pulse"
+        );
+
+        let mut terminal = ready(FighterClass::Samurai);
+        terminal.target_hp = 1;
+        assert!(terminal.activate_ultimate([0., 0.]));
+        terminal.tick(1.1, 1., 1.);
+        assert!(terminal.won);
+        assert_eq!(
+            terminal.ultimate_landed, 1,
+            "early lethal pulse must not consume later due bits"
+        );
+        assert_eq!(terminal.ultimate_impacts, 1);
+    }
+
     #[test]
     fn four_ultimates_have_real_distinct_timed_hits_and_one_charge() {
         for (class, damage, impacts) in [

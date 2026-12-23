@@ -186,6 +186,9 @@ pub struct FrameEvents {
     /// Real timed Mage E contact center, even on a whiff.
     pub spell_impact: Option<(Point, f32)>,
     pub spell_hits: [u16; 2],
+    /// Timed F pulse bits, including misses; damage is capped per live victim.
+    pub ultimate_pulses: u8,
+    pub ultimate_hits: [u16; 2],
 }
 
 /// One rendered arrow. Siblings in a wave share a single damage budget.
@@ -316,6 +319,68 @@ impl GroupTraining {
         self
     }
 
+    /// Limited dev fixture, never a production entry. No Oath/gear stance,
+    /// boss relic, arbitrary technique or general loadout activation here.
+    #[cfg(test)]
+    fn with_test_offense(mut self, gear: Gear, cards: Cards, forge: u8, crit: Talents) -> Self {
+        assert!(forge <= 3);
+        assert!(matches!(
+            gear,
+            Gear::Standard | Gear::Execution | Gear::Mirror | Gear::Bastion
+        ));
+        assert!(gear != Gear::Mirror || self.player.class != FighterClass::Archer);
+        assert_eq!(
+            cards.0 & !(Cards::FOCUS | Cards::AFTERSHOCK | Cards::ECHO),
+            0
+        );
+        assert_eq!(crit.0 & !((1 << 10) | (1 << 11)), 0);
+        let mut player = Duel::equipped(false, gear)
+            .with_class(self.player.class)
+            .with_ultimate_available(false)
+            .with_cards(cards)
+            .with_forge(&forge.to_string(), "0")
+            .with_talents(crit)
+            .with_rune(self.player.rune);
+        player.player_location = self.player.player_location;
+        self.player = player;
+        self
+    }
+
+    #[cfg(test)]
+    fn with_test_ultimate(mut self) -> Self {
+        self.player.ultimate_available = true;
+        self
+    }
+
+    /// Dev-only commitment using the existing one-charge player action.
+    /// No renderer or public training input may call this yet.
+    #[cfg(test)]
+    fn activate_test_ultimate(&mut self) -> bool {
+        if self.won() || self.lost() {
+            return false;
+        }
+        let p = self.player.player_location;
+        let Some(target) = self
+            .enemies
+            .iter()
+            .filter(|e| e.alive())
+            .min_by(|a, b| length(sub(a.position, p)).total_cmp(&length(sub(b.position, p))))
+            .map(|e| e.position)
+        else {
+            return false;
+        };
+        let delta = sub(target, p);
+        let direction = unit(delta);
+        let center = add(p, mul(direction, length(delta).min(7.5)));
+        if !self.player.activate_ultimate(center) {
+            return false;
+        }
+        if direction != [0., 0.] {
+            self.facing = direction;
+        }
+        true
+    }
+
     pub fn player(&self) -> &Duel {
         &self.player
     }
@@ -422,6 +487,9 @@ impl GroupTraining {
             ),
             Move::Dash if a.elapsed < 0.24 => mul(dir, 10.4 * dt.min(0.24 - a.elapsed)),
             Move::Light(_) if a.elapsed < 0.12 => mul(dir, 1.35 * dt.min(0.12 - a.elapsed)),
+            Move::Ultimate(FighterClass::Samurai) if a.elapsed < 0.30 => {
+                mul(dir, 4.8 * dt.min(0.30 - a.elapsed))
+            }
             _ => [0., 0.],
         };
         let next = add(p, step);
@@ -479,11 +547,13 @@ impl GroupTraining {
         nock: Option<(Point, f32)>,
     ) -> FrameEvents {
         let mut events = FrameEvents::default();
+        self.player.ultimate_impacts = 0;
         if self.won() || self.lost() || !dt.is_finite() || dt <= 0.0 || !point_valid(position) {
             return events;
         }
         let dt = dt.min(0.05);
         self.player.player_location = position;
+        self.player.crit_flash = (self.player.crit_flash - dt).max(0.0);
         self.player.tick_player_timers(dt);
         // Advance each victim's periodic clock once. Damage is applied after
         // actual direct contacts, just as in Duel. A dead victim drops its
@@ -513,6 +583,9 @@ impl GroupTraining {
             self.advance_flights(dt, &mut events);
         }
 
+        // Standard enemies have no shield/armor/stance modifiers. Oath,
+        // boss relic, Crimson and counter damage require their own target
+        // transaction before any nonstandard campaign loadout can be allowed.
         // A single call consumes the real ContactDone bit. X and Q choose one
         // qualified opponent; E checks all actual positions independently.
         // Never iterate whole player input/timers/on-contact state per target.
@@ -540,37 +613,41 @@ impl GroupTraining {
                     candidates[i] = Some(distance);
                 }
             }
-            let mut melee_hits = [0u16; 2];
-            if area {
-                for (i, eligible) in candidates.iter().enumerate() {
-                    if eligible.is_some() {
-                        let resolved = self.with_enemy_rune(i, contact);
-                        melee_hits[i] = self.damage_enemy(i, resolved);
-                        events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
-                    }
-                }
+            // X/Q choose one nearest actual candidate; E hits each eligible
+            // victim. Shared offense is captured once, before any target
+            // mutates it. Rune bonuses still precede critical scaling.
+            let selected = if area {
+                candidates.map(|d| d.is_some())
             } else {
-                // Nearest actual intersecting target; stable id is tie-break.
                 let pick = candidates
                     .iter()
                     .enumerate()
                     .filter_map(|(i, d)| d.map(|d| (i, d)))
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(i, _)| i);
-                if let Some(i) = pick {
-                    let resolved = self.with_enemy_rune(i, contact);
-                    melee_hits[i] = self.damage_enemy(i, resolved);
-                    events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
+                [pick == Some(0), pick == Some(1)]
+            };
+            let mut melee_hits = [0u16; 2];
+            if selected.iter().any(|&hit| hit) {
+                let mut forged = contact;
+                forged.damage = self.player.forged_leading_damage(contact.damage);
+                let critical = self.player.take_critical_multiplier(contact.cue);
+                for (i, &hit) in selected.iter().enumerate() {
+                    if hit {
+                        let mut resolved = self.with_enemy_rune(i, forged);
+                        resolved.damage = Duel::scale_critical_damage(resolved.damage, critical);
+                        melee_hits[i] = self.damage_enemy(i, resolved);
+                        events.hits[i] = events.hits[i].saturating_add(melee_hits[i]);
+                    }
+                }
+                // One leading contact transaction, not one charge/refund per
+                // enemy. This includes the existing Barbarian X rage gain.
+                if melee_hits != [0, 0] {
+                    self.player.apply_confirmed_player_contact(contact.cue);
                 }
             }
             if mage_area {
                 events.spell_hits = melee_hits;
-            }
-            if self.player.class == FighterClass::Barbarian
-                && matches!(contact.cue, Cue::Light(..))
-                && melee_hits != [0, 0]
-            {
-                self.player.rage = (self.player.rage + 15).min(100);
             }
             self.player.signal(if melee_hits == [0, 0] {
                 Cue::Miss
@@ -593,7 +670,10 @@ impl GroupTraining {
             if let Some(i) = self.active {
                 self.advance_active(i, dt, &mut events);
             }
-            if self.active.is_none() && self.grace == 0.0 && !self.lost() {
+            // Just like normal Duel, an incoming contact can interrupt a
+            // committed F before a pulse in the same frame.
+            self.advance_ultimate(&mut events);
+            if !self.won() && self.active.is_none() && self.grace == 0.0 && !self.lost() {
                 self.begin_warning(&mut events);
             }
         }
@@ -614,6 +694,51 @@ impl GroupTraining {
             self.cast_center = None;
         }
         events
+    }
+
+    fn advance_ultimate(&mut self, events: &mut FrameEvents) {
+        let Move::Ultimate(class) = self.player.player.pose else {
+            return;
+        };
+        if self.won() || self.lost() {
+            return;
+        }
+        for i in 0..class.ultimate_times().len() {
+            let Some(pulse) = self.player.take_ultimate_pulse(i) else {
+                continue;
+            };
+            events.ultimate_pulses |= 1 << i;
+            let damage = self.player.ultimate_pulse_damage(pulse);
+            let mut contacted = false;
+            for index in 0..2 {
+                let enemy = self.enemies[index];
+                let delta = sub(enemy.position, self.player.player_location);
+                // Current standard training enemies have no frontal shield
+                // stance or boss armor. Do not invent one for this dev test.
+                if enemy.alive()
+                    && self.player.ultimate_pulse_hits(
+                        pulse,
+                        length(delta),
+                        dot(self.facing, unit(delta)),
+                        enemy.position,
+                        false,
+                    )
+                {
+                    let actual = self.damage_enemy_hp(index, damage);
+                    events.ultimate_hits[index] =
+                        events.ultimate_hits[index].saturating_add(actual);
+                    events.hits[index] = events.hits[index].saturating_add(actual);
+                    contacted |= actual > 0;
+                }
+            }
+            self.player.signal(Cue::UltimateImpact(
+                class,
+                if contacted { damage } else { 0 },
+            ));
+            if self.won() {
+                break;
+            }
+        }
     }
 
     fn launch_wave(
@@ -723,6 +848,7 @@ impl GroupTraining {
                     .take_player_contact(Some((wave.shot, bearing)), wave.followup)
                     .unwrap();
                 if !wave.followup {
+                    contact.damage = self.player.forged_leading_damage(contact.damage);
                     contact = self.with_enemy_rune(i, contact);
                     contact.damage =
                         contact
@@ -732,6 +858,11 @@ impl GroupTraining {
                                 wave.linked,
                                 &mut self.enemies[i].marks,
                             ));
+                    // Normal ordering: actual victim rune and Archer mark
+                    // before one critical opportunity and shared player proc.
+                    let critical = self.player.take_critical_multiplier(contact.cue);
+                    contact.damage = Duel::scale_critical_damage(contact.damage, critical);
+                    self.player.apply_confirmed_player_contact(contact.cue);
                 }
                 contact.cue = Cue::Arrow(wave.shot, contact.damage);
                 let damage = self.damage_enemy(i, contact);
@@ -990,6 +1121,11 @@ impl GroupTraining {
     /// The public training gate only ever accepts standard Rune::None.
     #[cfg(any(target_arch = "wasm32", test))]
     fn validates_snapshot_for(&self, rune: Rune) -> bool {
+        self.validates_snapshot_config(rune, false)
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_snapshot_config(&self, rune: Rune, ultimate: bool) -> bool {
         if self.version != VERSION
             || self.next_attacker >= 2
             || !(0.0..=HANDOFF_GRACE).contains(&self.grace)
@@ -1008,6 +1144,7 @@ impl GroupTraining {
             || self.player.rune_target_state() != RuneTargetState::default()
             || self.player.periodic_damage != 0
             || self.player.released_shot.is_some()
+            || !self.validates_ultimate_state()
             || self.won() && self.lost()
             || (self.won() || self.lost())
                 && (!self.flights.is_empty() || self.cast_center.is_some())
@@ -1021,7 +1158,8 @@ impl GroupTraining {
             || !self.player.validates_checkpoint(
                 &Self::base_player()
                     .with_class(self.player.class)
-                    .with_rune(rune),
+                    .with_rune(rune)
+                    .with_ultimate_available(ultimate),
             )
         {
             return false;
@@ -1058,6 +1196,37 @@ impl GroupTraining {
             };
             if !(0.0..=limit).contains(&e.elapsed) {
                 return false;
+            }
+        }
+        true
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn validates_ultimate_state(&self) -> bool {
+        let landed = self.player.ultimate_landed;
+        if self.player.ultimate_requested
+            || self.player.ultimate_impacts & !landed != 0
+            || landed & landed.wrapping_add(1) != 0
+        {
+            return false;
+        }
+        if let Move::Ultimate(class) = self.player.player.pose {
+            if !self.won() && !self.lost() {
+                let due =
+                    class
+                        .ultimate_times()
+                        .iter()
+                        .enumerate()
+                        .fold(0u8, |bits, (i, (at, _))| {
+                            if self.player.player.elapsed >= *at {
+                                bits | (1 << i)
+                            } else {
+                                bits
+                            }
+                        });
+                // An end-of-frame active cast must have consumed every due
+                // pulse; interrupted/terminal casts may finish a prefix only.
+                return landed == due;
             }
         }
         true
@@ -1560,6 +1729,412 @@ mod tests {
         let mut bad = g.clone();
         bad.enemies[0].marks.crimson_left = 1.;
         assert!(!bad.validates_full_training_snapshot());
+    }
+
+    fn ultimate_fixture(class: FighterClass) -> GroupTraining {
+        let mut g = GroupTraining::new_class(class).with_test_ultimate();
+        g.player.player_location = P;
+        g.enemies[0].position = [-0.7, -1.7];
+        g.enemies[1].position = [0.7, -1.7];
+        // Real active recovery fixture delays the next hostile strike long
+        // enough to observe the authored F contacts; no synthetic damage.
+        g.enemies[0].recover(1.15, false);
+        g.active = Some(0);
+        g.next_attacker = 1;
+        g.grace = 0.;
+        g
+    }
+
+    fn ultimate_frame(g: &mut GroupTraining) -> FrameEvents {
+        assert!(g.begin_input(Keys::default(), [0., 1.]));
+        let p = g.controller_position([0., 0.], DT);
+        g.resolve_after_move_with_release(DT, p, Some(p))
+    }
+
+    #[test]
+    fn actual_group_f_all_classes_reach_both_and_consume_one_charge_at_timed_pulses() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let mut g = ultimate_fixture(class);
+            assert!(g.activate_test_ultimate());
+            assert!(!g.activate_test_ultimate());
+            let center = g.player.ultimate_center;
+            let heading = g.facing;
+            let mut hit_frames = Vec::new();
+            assert_eq!(g.enemies[0].hp, 96);
+            assert_eq!(g.enemies[1].hp, 112);
+            assert!(g.player.ultimate_used);
+            assert!(!g.player.ultimate_available);
+            assert!(g.validates_snapshot_config(Rune::None, true));
+            assert!(!g.validates_full_training_snapshot());
+            for _ in 0..50 {
+                let f = ultimate_frame(&mut g);
+                assert_eq!(g.player.ultimate_center, center);
+                if matches!(g.player.player.pose, Move::Ultimate(_)) {
+                    assert_eq!(g.facing, heading);
+                }
+                if f.ultimate_pulses != 0 {
+                    for (i, (at, _)) in class.ultimate_times().iter().enumerate() {
+                        if f.ultimate_pulses & (1 << i) != 0 {
+                            assert!(g.player.combat_time >= *at);
+                            assert!(g.player.combat_time < *at + DT + 0.001);
+                        }
+                    }
+                    hit_frames.push((g.player.combat_time, f.ultimate_pulses, f.ultimate_hits));
+                } else {
+                    assert_eq!(f.ultimate_hits, [0, 0]);
+                }
+                if g.won() {
+                    break;
+                }
+            }
+            assert!(g.won(), "{:?} {:?}", class, hit_frames);
+            assert!(hit_frames[0].0 >= class.ultimate_times()[0].0);
+            let total = hit_frames
+                .iter()
+                .fold([0u16, 0], |a, (_, _, h)| [a[0] + h[0], a[1] + h[1]]);
+            assert_eq!(total, [96, 112], "{class:?} {hit_frames:?}");
+            assert_eq!(g.player.target_hp, MAX_TARGET_HP);
+            assert!(!g.activate_test_ultimate());
+            assert!(g.validates_snapshot_config(Rune::None, true));
+            if class == FighterClass::Samurai {
+                assert!(length(g.player.player_location) > 0.1, "actual F lunge");
+            }
+        }
+    }
+
+    #[test]
+    fn actual_group_f_spatial_misses_and_incoming_interrupt_never_refund_charge() {
+        for class in [
+            FighterClass::Samurai,
+            FighterClass::Barbarian,
+            FighterClass::Archer,
+            FighterClass::Mage,
+        ] {
+            let mut g = ultimate_fixture(class);
+            // B is committed far away, or behind the actual Samurai cone.
+            g.enemies[0].enter(EnemyPose::Approach);
+            g.enemies[1].position = if class == FighterClass::Samurai {
+                [0., 2.]
+            } else {
+                [6.7, -7.]
+            };
+            g.enemies[1].recover(1.15, false);
+            g.active = Some(1);
+            g.next_attacker = 0;
+            assert!(g.activate_test_ultimate());
+            for _ in 0..45 {
+                ultimate_frame(&mut g);
+            }
+            assert_eq!(g.enemies[1].hp, 112, "{class:?} outside actual geometry");
+            assert!(g.player.ultimate_used);
+            assert!(!g.player.ultimate_available);
+        }
+        // Locked ground center must not track either victim after cast.
+        let mut miss = ultimate_fixture(FighterClass::Archer);
+        assert!(miss.activate_test_ultimate());
+        let center = miss.player.ultimate_center;
+        miss.enemies[0].position = [6.7, -7.];
+        miss.enemies[1].position = [-6.7, -7.];
+        let mut missed_pulses = 0u8;
+        for _ in 0..45 {
+            let frame = ultimate_frame(&mut miss);
+            missed_pulses |= frame.ultimate_pulses;
+            assert_eq!(frame.ultimate_hits, [0, 0]);
+        }
+        assert_eq!(missed_pulses, 0b1111);
+        assert_eq!(miss.player.ultimate_center, center);
+        assert_eq!(miss.enemies[0].hp, 96);
+        assert_eq!(miss.enemies[1].hp, 112);
+        assert!(miss.player.ultimate_used);
+
+        let mut g = ultimate_fixture(FighterClass::Samurai);
+        g.enemies[0].position = [0., -1.3];
+        g.enemies[0].heading = [0., 1.];
+        g.enemies[0].enter(EnemyPose::Windup);
+        g.enemies[0].elapsed = g.enemies[0].kind.warning() - 0.02;
+        assert!(g.activate_test_ultimate());
+        // Both actual incoming thrust and our first pulse become due this
+        // frame. The real enemy contact wins and cancels F.
+        g.player.player.elapsed = 0.41;
+        let frame = ultimate_frame(&mut g);
+        assert!(matches!(frame.incoming.map(|c| c.cue), Some(Cue::Hurt(_))));
+        assert_eq!(frame.ultimate_pulses, 0);
+        assert_eq!(frame.ultimate_hits, [0, 0]);
+        assert_eq!(g.player.ultimate_landed, 0);
+        assert!(g.player.ultimate_used);
+        assert!(!g.activate_test_ultimate());
+    }
+
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn v4_group_active_ultimate_restore_does_not_repeat_pulse_or_charge() {
+        let mut g = ultimate_fixture(FighterClass::Archer);
+        assert!(g.activate_test_ultimate());
+        while g.player.ultimate_landed == 0 {
+            ultimate_frame(&mut g);
+        }
+        assert_eq!(g.player.ultimate_landed, 1);
+        assert!(g.validates_snapshot_config(Rune::None, true));
+        let snapshot = serde_json::to_string(&g).unwrap();
+        let mut restored: GroupTraining = serde_json::from_str(&snapshot).unwrap();
+        assert!(restored.validates_snapshot_config(Rune::None, true));
+        assert!(!restored.activate_test_ultimate());
+        let mut seen = 1;
+        for _ in 0..40 {
+            let a = ultimate_frame(&mut g);
+            let b = ultimate_frame(&mut restored);
+            assert_eq!(a.ultimate_pulses, b.ultimate_pulses);
+            assert_eq!(a.ultimate_hits, b.ultimate_hits);
+            assert_eq!(seen & b.ultimate_pulses, 0);
+            seen |= b.ultimate_pulses;
+            assert_eq!(
+                serde_json::to_value(&g).unwrap(),
+                serde_json::to_value(&restored).unwrap()
+            );
+            assert!(restored.validates_snapshot_config(Rune::None, true));
+            if g.won() {
+                break;
+            }
+        }
+        assert!(restored.won());
+        let good: GroupTraining = serde_json::from_str(&snapshot).unwrap();
+        let mut bad = good.clone();
+        bad.player.ultimate_landed = 2;
+        assert!(!bad.validates_snapshot_config(Rune::None, true));
+        let mut bad = good.clone();
+        bad.player.ultimate_landed = 0;
+        assert!(!bad.validates_snapshot_config(Rune::None, true));
+        let mut bad = good.clone();
+        bad.player.ultimate_used = false;
+        assert!(!bad.validates_snapshot_config(Rune::None, true));
+        let mut bad = good.clone();
+        bad.player.ultimate_available = true;
+        assert!(!bad.validates_snapshot_config(Rune::None, true));
+        assert!(!good.validates_snapshot_config(Rune::None, false));
+    }
+
+    #[test]
+    fn actual_group_e_uses_one_shared_critical_and_echo_refund_for_both_hits() {
+        let mut g = fixture().with_test_offense(
+            Gear::Bastion,
+            Cards::from_query("echo"),
+            3,
+            Talents::from_query("3072"),
+        );
+        g.player.crit_hits = 2;
+        g.player.dash_left = 6.;
+        let mut normal = g.player.clone();
+        normal.target_wait = 10.;
+        let keys = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        normal.input(keys);
+        let result = attack(&mut g, keys, FORWARD);
+        for _ in 0..(g.player.combat_time / DT).round() as usize {
+            normal.tick(DT, 1.3, 1.);
+        }
+        // E15 - Echo3 + forge6 = 18, one ×2 critical result for both.
+        assert_eq!(result.hits, [36, 36]);
+        assert_eq!(normal.target_hp, MAX_TARGET_HP - 36);
+        assert_eq!(g.player.crit_hits, 0);
+        assert_eq!(g.player.crit_hits, normal.crit_hits);
+        assert_eq!(g.player.crit_flash, normal.crit_flash);
+        assert_eq!(g.player.dash_left, normal.dash_left);
+        assert!((6. - g.player.dash_left - g.player.combat_time - 1.5).abs() < 0.001);
+        assert_eq!(g.player.heavy_left, normal.heavy_left);
+        assert_eq!(g.player.stamina, normal.stamina);
+        assert_eq!(g.player.relic_barrier_left, 6.);
+        assert_eq!(g.player.relic_barrier_left, normal.relic_barrier_left);
+        let flash = g.player.crit_flash;
+        g.step(DT, Keys::default(), P, FORWARD);
+        normal.tick(DT, 1.3, 1.);
+        assert_eq!(g.player.crit_flash, normal.crit_flash);
+        assert!((flash - g.player.crit_flash - DT).abs() < 0.001);
+        assert!(g.player.rune_target_state() == RuneTargetState::default());
+        assert!(!g.validates_full_training_snapshot(), "dev gear not public");
+
+        let mut miss = fixture().with_test_offense(
+            Gear::Bastion,
+            Cards::from_query("echo"),
+            3,
+            Talents::from_query("3072"),
+        );
+        miss.player.crit_hits = 2;
+        miss.player.dash_left = 6.;
+        miss.enemies[0].position = [6.7, -7.];
+        miss.enemies[1].position = [-6.7, -7.];
+        assert_eq!(attack(&mut miss, keys, FORWARD).hits, [0, 0]);
+        assert_eq!(miss.player.crit_hits, 2);
+        assert_eq!(miss.player.relic_barrier_left, 0.);
+        assert!((6. - miss.player.dash_left - miss.player.combat_time).abs() < 0.001);
+    }
+
+    #[test]
+    fn actual_group_e_scales_each_target_rune_bonus_and_spends_mirror_only_on_contact() {
+        let mut g = fixture().with_test_rune(Rune::Ember).with_test_offense(
+            Gear::Standard,
+            Cards::from_query("echo"),
+            1,
+            Talents::from_query("3072"),
+        );
+        let q = attack(
+            &mut g,
+            Keys {
+                dash: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(q.hits, [26, 0]);
+        assert_eq!(g.enemies[0].rune.ticks, 3);
+        for _ in 0..8 {
+            if g.player.player.free() {
+                break;
+            }
+            g.step(DT, Keys::default(), P, FORWARD);
+        }
+        // Seed the last crit pip as a dev fixture, then real E must scale
+        // each victim's own damage after its independent Ember detonation.
+        g.player.crit_hits = 2;
+        let e = attack(
+            &mut g,
+            Keys {
+                heavy: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(e.hits, [64, 28]);
+        assert_eq!(g.player.crit_hits, 0);
+        assert_eq!(g.enemies[0].rune.ticks, 0);
+        assert_eq!(g.enemies[1].rune.ticks, 0);
+
+        let mut mirror =
+            fixture().with_test_offense(Gear::Mirror, Cards::default(), 0, Talents::default());
+        // Pre-earned defensive relic charge fixture, not a new group reward.
+        mirror.player.relic_ready = true;
+        let mut miss = mirror.clone();
+        miss.enemies[0].position = [6.7, -7.];
+        miss.enemies[1].position = [-6.7, -7.];
+        let keys = Keys {
+            heavy: true,
+            ..Default::default()
+        };
+        assert_eq!(attack(&mut miss, keys, FORWARD).hits, [0, 0]);
+        assert!(miss.player.relic_ready);
+        assert_eq!(attack(&mut mirror, keys, FORWARD).hits, [27, 27]);
+        assert!(!mirror.player.relic_ready);
+    }
+
+    #[test]
+    fn actual_group_execution_and_barbarian_rage_charge_once_per_x_and_consume_on_q() {
+        let mut g = fixture();
+        g.player = GroupTraining::with_class(FighterClass::Barbarian)
+            .unwrap()
+            .player;
+        g = g.with_test_offense(
+            Gear::Execution,
+            Cards::from_query("focus,aftershock"),
+            0,
+            Talents::default(),
+        );
+        let keys = Keys {
+            light: true,
+            ..Default::default()
+        };
+        for i in 1..=3 {
+            // Isolate offensive pips from incoming Barbarian rage in this
+            // fixture; the real X geometry and contact clock are unchanged.
+            g.active = None;
+            g.grace = HANDOFF_GRACE;
+            for enemy in &mut g.enemies {
+                enemy.enter(EnemyPose::Approach);
+            }
+            let frame = attack(&mut g, keys, FORWARD);
+            assert_eq!(frame.hits, [20, 0]);
+            assert_eq!(g.player.rage, i * 15);
+            assert_eq!(g.player.relic_hits, i);
+            assert_eq!(g.player.relic_ready, i == 3);
+            // Real recovery and next input.
+            for _ in 0..16 {
+                if g.player.player.free() {
+                    break;
+                }
+                g.step(DT, Keys::default(), P, FORWARD);
+            }
+        }
+        g.active = None;
+        g.grace = HANDOFF_GRACE;
+        for enemy in &mut g.enemies {
+            enemy.enter(EnemyPose::Approach);
+        }
+        let hp = g.enemies[0].hp;
+        let mut miss = g.clone();
+        miss.enemies[0].position = [6.7, -7.];
+        miss.enemies[1].position = [-6.7, -7.];
+        assert_eq!(
+            attack(
+                &mut miss,
+                Keys {
+                    dash: true,
+                    ..Default::default()
+                },
+                FORWARD
+            )
+            .hits,
+            [0, 0]
+        );
+        assert!(miss.player.relic_ready);
+        assert_eq!(miss.player.relic_hits, 3);
+        let q = attack(
+            &mut g,
+            Keys {
+                dash: true,
+                ..Default::default()
+            },
+            FORWARD,
+        );
+        assert_eq!(q.hits, [hp, 0]);
+        assert_eq!(g.player.rage, 45);
+        assert!(!g.player.relic_ready);
+        assert_eq!(g.player.relic_hits, 0);
+    }
+
+    #[test]
+    fn actual_archer_group_followup_keeps_only_base_damage_and_no_echo_or_crit_proc() {
+        let mut g = archer_fixture().with_test_offense(
+            Gear::Standard,
+            Cards::from_query("echo"),
+            3,
+            Talents::from_query("3072"),
+        );
+        g.player.crit_hits = 2;
+        g.player.dash_left = 6.;
+        let mut hits = Vec::new();
+        for i in 0..45 {
+            let frame = ranged_frame(
+                &mut g,
+                Keys {
+                    heavy: i == 0,
+                    ..Default::default()
+                },
+                Some(P),
+            );
+            hits.extend(frame.impacts);
+        }
+        // First E14 - Echo3 + forge6 =17, ×2. Followups E14-Echo3 only.
+        assert_eq!(
+            hits.iter().map(|(_, _, d)| *d).collect::<Vec<_>>(),
+            vec![34, 11, 11]
+        );
+        assert_eq!(g.player.crit_hits, 0);
+        assert!((6. - g.player.dash_left - g.player.combat_time - 1.5).abs() < 0.001);
     }
 
     #[test]

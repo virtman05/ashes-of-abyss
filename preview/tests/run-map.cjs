@@ -648,7 +648,7 @@ const modernRun=setup([]);
 assert.equal(state(modernRun).routeVersion,2);
 assert.deepEqual(visibleChoices(modernRun),["north-gate","ash-grove","forest-track"]);
 assert.match(modernRun.el["#view"].html,/Три дороги/);
-assert.match(modernRun.el["#view"].html,/До 4 мини-боссов/);
+assert.match(modernRun.el["#view"].children.find(x=>x.className==="route-explainer").children[1].html,/До 4 мини-боссов/);
 const modernStops=json(modernRun.value("stops"));
 let modernCount=1;
 for(const [gn,ln,boss] of [["modernPaths","modernLayers","rot-king"],["modernPaths2","modernLayers2","ashen-queen"]]){
@@ -786,3 +786,60 @@ console.log("PASS: camp navigation isolated from campaign, preview never saves, 
  const protectedState=state(camp);call(camp,"salvage","amber");assert.deepEqual(state(camp),protectedState);
 }
 console.log("PASS: verified reward metadata and rare/equip/dismantle feedback, refused upgrade/protected salvage, reload and duplicate reward safe");
+
+// Seeded supply variation is intentionally independent of the fixed combat graph.
+{
+ const fresh=setup([]),seed=state(fresh).routeSeed;
+ assert.match(seed,/^[a-f0-9]{8}$/);
+ assert.equal(state(reload(fresh)).routeSeed,seed,"fresh seed saved once");
+ assert.equal(state(setup()).routeSeed,null,"old route has fixed supplies");
+ const malformed=setup([[initialV4,JSON.stringify({routeVersion:2,routeSeed:"not-a-seed",campaign:2})]]);
+ assert.equal(state(malformed).routeSeed,null);
+ const bonuses=new Set(),extraLots=new Set();
+ for(let i=0;i<32;i++){
+  const routeSeed=i.toString(16).padStart(8,"0");
+  const fixture={campaign:2,routeVersion:2,routeSeed,path:["forest-track"],inventory:["fang"],gold:100,dust:10,wounds:20};
+  const a=setup([[initialV4,JSON.stringify(fixture)]]);
+  const b=json(a.value('cacheBonus(run,"scout-cache")'));
+  bonuses.add(b.kind);
+  assert.match(a.value('difficulty("scout-cache")'),new RegExp(b.label.replace(/[+]/g,"\\+")));
+  assert.deepEqual(json(a.value("nextChoices(run)")),["road-market","scout-cache"]);
+  call(a,"enter","scout-cache");assert.match(a.el["#view"].html,/Дополнительный запас/);
+  const resumed=reload(a);assert.deepEqual(json(resumed.value('cacheBonus(run,"scout-cache")')),b);
+  call(resumed,"collectChest");
+  const obtained=state(resumed);
+  assert.equal(obtained.gold,110+(b.kind==="gold"?b.amount:0));
+  assert.equal(obtained.dust,10+(b.kind==="dust"?b.amount:0));
+  assert.equal(obtained.wounds,20-(b.kind==="heal"?b.amount:0));
+  assert.deepEqual(obtained.inventory,["fang","scout"]);
+  call(resumed,"collectChest");assert.deepEqual(state(resumed),obtained,"no duplicate bonus");
+  assert.deepEqual(state(reload(resumed)),obtained);
+  const m=setup([[initialV4,JSON.stringify(fixture)]]);
+  const stock=json(m.value('shopStock(run,"road-market")'));
+  assert.deepEqual(stock.slice(0,2),["seal","amber"]);assert.equal(stock.length,3);extraLots.add(stock[2]);
+  assert.match(m.value('difficulty("road-market")'),/особый лот/);
+  call(m,"enter","road-market");const shop=reload(m);
+  assert.deepEqual(json(shop.value('shopStock(run,"road-market")')),stock);
+  call(shop,"purchase","execution");assert.equal(state(shop).gold,100,"not offered");
+  call(shop,"purchase",stock[2]);assert.equal(state(shop).gold,75);
+  assert(state(shop).inventory.includes(stock[2]));
+  call(shop,"purchase","seal");assert.equal(state(shop).gold,75,"one purchase remains enforced");
+  assert.equal(state(reload(shop)).visit.bought,true);
+ }
+ assert.equal(bonuses.size,3);assert.equal(extraLots.size,2);
+ const old=setup([[initialV4,JSON.stringify({campaign:2,routeVersion:2,path:["forest-track"],gold:30})]]);
+ assert.equal(old.value('cacheBonus(run,"scout-cache")'),null);
+ assert.deepEqual(json(old.value('shopStock(run,"road-market")')),["seal","amber"]);
+ const next=setup([[initialV4,JSON.stringify({...baseWin,routeVersion:1,routeSeed:"76543210"})]]);
+ call(next,"advanceCycle");const n=state(next);
+ assert.match(n.routeSeed,/^[a-f0-9]{8}$/);assert.notEqual(n.routeSeed,"76543210");
+ assert.equal(n.cycle,1);assert.equal(n.gold,0);assert.equal(n.wounds,0);assert.deepEqual(n.cards,[]);
+ assert.equal(n.equipped,baseWin.equipped);
+ assert.equal(state(reload(next)).routeSeed,n.routeSeed);
+ open(next,"north-gate");ready(next,{ng:1});const token=state(next).visit.checkpointToken;fixtureCheckpoint(next,{player_hp:70,target_hp:25,combat_time:7,ultimate_used:false});
+ const resume=reload(next);
+ assert.equal(state(resume).routeSeed,n.routeSeed);assert.equal(state(resume).visit.checkpointToken,token);
+ assert.match(active(resume).src,/&resume=1$/);
+ assert.equal(resume.value('enemyHpFor("north-gate",run)'),108);
+}
+console.log("PASS: 32 seeds span all cache bonuses and rare merchant variants; preview matches actual accrual, no reroll/replay, old fixed saves and NG+/checkpoint preserve contracts");

@@ -52,3 +52,18 @@ Primary owner acceptance: issue #1, comment 7974900311. No public deployment.
   Correct loot receipts, no duplicate reward on reload, explicit forge preview
   and reset actions; browser fixture at 1366x900, 360x800 and 800x360 plus
   real forest-track victory and scout-cache loot path.
+
+## Boss motion pass
+49 authored clips (32 prior streams unchanged, 17 new enemy motions).
+Bastion braces with actual shield socket forward, leads charge with shield,
+drives the maul into the floor, then recovers; Queen ash ritual, sideways nova,
+three staggered meteor gestures; Eater ritual and meteor, Hunter claw pounce,
+Coffin chop, Obsidian cleave and Executioner sweep. Offline world-space
+rig/socket geometry and normalized clip checks passed; no timing, damage,
+animation event or encounter rule changes. Runtime acceptance pending.
+- Equipment geometry now distinguishes an actual longer bow (24% longer
+  limbs along its rigid local Y axis) and a longer alternate sword blade
+  (15% along local Z), retaining hand socket/grip and game rules. 
+- Skill FX are tied to real attack contacts/actual projectile release;
+  see SKILL_FX_REPORT.md. New ground fractures, glyphs and bow wake are
+  bounded effects with low/mobile budgets. Combined WASM typecheck passed.

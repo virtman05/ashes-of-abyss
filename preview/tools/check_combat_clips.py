@@ -22,6 +22,7 @@ j,b=read(root/'samurai/combat-clips.glb')
 assert not j.get('meshes')
 path=paths(j)
 required={'CombatRoll','BladeRoll','AxeRoll','MageRoll','BladeGuard','AxeGuard','HeavyRecoil','CombatSlash1','CombatSlash2','CombatSlash3','CombatDash','CombatSweep','AxeSlam','MageQuick','MagePower','MageArea','MageWard','BowFocus','CombatBackstep','AxeSlash1','AxeSlash2','AxeSlash3','LinkSlash','BowPierce','BowVolley','BowStrafe','BowStrafePierce','BowStrafeVolley','UltimateMoon','UltimateQuake','UltimateRain','UltimateStar'}
+required |= {'CoffinChop','ObsidianCleave','ExecutionerSweep','BastionBrace','BastionCharge','BastionSlam','BastionStuck','BastionSweep','QueenSeal','QueenEcho','QueenNova','QueenMeteor','QueenLunge','QueenOpen','EaterRitual','EaterMeteor','HunterPounce'}
 assert {a['name'] for a in j['animations']}==required
 targets={path[c['target']['node']] for a in j['animations'] for c in a['channels']}
 for ref in ['samurai/samurai.glb','archer/eirin.glb']:
@@ -43,3 +44,54 @@ for roll_name in ['CombatRoll','BladeRoll','AxeRoll','MageRoll']:
  assert max(angles)>150,roll_name
  assert angles[-1]<1,roll_name
 print(f'PASS: {len(required)} authored clips, matching rig paths for Samurai and Eirin, normalized curves, continuous complete roll.')
+
+# Check the actual exported animated bone/sockets, not just clip names.
+# The sculpt/weapon geometry is mounted on lowerarm_l (shield along +Z)
+# and hand_r (shaft along +Z). FK evaluates their world positions/orientation.
+parents={c:i for i,n in enumerate(j['nodes']) for c in n.get('children',[])}
+names={n['name']:i for i,n in enumerate(j['nodes'])}
+def qmul(a,b):
+ x,y,z,w=a;u,v,k,s=b
+ return (w*u+x*s+y*k-z*v,w*v-x*k+y*s+z*u,w*k+x*v-y*u+z*s,w*s-x*u-y*v-z*k)
+def rotate(q,v):
+ x,y,z,w=q
+ return qmul(qmul(q,(*v,0)),(-x,-y,-z,w))[:3]
+def plus(a,b):return tuple(x+y for x,y in zip(a,b))
+def frame(clip,at):
+ a=next(x for x in j['animations'] if x['name']==clip)
+ values={}
+ for c in a['channels']:
+  s=a['samplers'][c['sampler']]
+  t=[x[0] for x in floats(j,b,s['input'])]
+  i=min(range(len(t)),key=lambda i:abs(t[i]-at))
+  assert abs(t[i]-at)<1e-5,(clip,at)
+  values[(c['target']['node'],c['target']['path'])]=floats(j,b,s['output'])[i]
+ def fk(i):
+  n=j['nodes'][i]; pp,pr=fk(parents[i]) if i in parents else ((0,0,0),(0,0,0,1))
+  assert not n.get('matrix') and all(abs(x-1)<1e-6 for x in n.get('scale',[1,1,1]))
+  return plus(pp,rotate(pr,values.get((i,'translation'),n.get('translation',(0,0,0))))),qmul(pr,values.get((i,'rotation'),n.get('rotation',(0,0,0,1))))
+ return lambda name:fk(names[name])
+def socket(clip,t,joint,offset):
+ p,r=frame(clip,t)(joint)
+ return plus(p,rotate(r,offset)),rotate(r,(0,0,1))
+for clip,t in [('BastionBrace',0),('BastionBrace',.28),('BastionCharge',.68),('BastionSlam',.60),('BastionStuck',.70)]:
+ p,normal=socket(clip,t,'lowerarm_l',(0,.11,.14))
+ assert normal[2]>.95 and abs(p[0])<.20 and p[2]>.25,(clip,t,p,normal)
+# The maul center contacts just above the floor; on the stuck cue the
+# head center is partly embedded, rather than disappearing below ground.
+slam,_=socket('BastionSlam',.60,'hand_r',(0,.04,.68*.82))
+stuck,_=socket('BastionStuck',.70,'hand_r',(0,.04,.68*.82))
+assert .07<slam[1]<.28 and -.04<stuck[1]<slam[1],(slam,stuck)
+_,charge=socket('BastionCharge',.68,'hand_r',(0,0,0))
+assert charge[2]>.95
+# Three meteor animations pulse at game contacts 1.15, 1.75, 2.35 over 2.73s.
+_,first=socket('QueenMeteor',1.15/2.73,'hand_r',(0,0,0))
+_,second=socket('QueenMeteor',1.75/2.73,'hand_r',(0,0,0))
+_,third=socket('QueenMeteor',2.35/2.73,'hand_r',(0,0,0))
+assert first[1]<-.4 and second[2]>.9 and third[1]<-.8
+_,nova=socket('QueenNova',.64,'hand_r',(0,0,0))
+assert nova[0]<-.95
+for joint in ['hand_l','hand_r']:
+ _,claw=socket('HunterPounce',.58,joint,(0,0,0))
+ assert claw[2]>.95
+print('PASS: exported shield bracing/charge, grounded maul/stuck head, three meteor contact poses, Queen nova direction and Hunter claw sockets.')

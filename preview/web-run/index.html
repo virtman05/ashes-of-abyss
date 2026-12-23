@@ -272,6 +272,33 @@ main.arena #camp-audio-settings,main.arena #camp-feedback{display:none!important
 #view[data-result-screen=finish]>.cards button,#view[data-result-screen=reward]>.cards button{flex:1;min-width:min(100%,160px)}
 @media(max-width:680px){#camp-feedback{right:12px;left:12px;bottom:calc(76px + env(safe-area-inset-bottom));max-width:none;padding:.55rem .7rem}.result-emblem{width:48px;height:48px}.result-emblem svg{width:32px;height:32px}.result-top{gap:.65rem}#camp-audio-settings{margin:0 0 0 auto}}
 @media(prefers-reduced-motion:reduce){#camp-feedback[data-motion=true]{animation:none}}
+/* Route cards separate factual risk, target length and counterplay. */
+.route-seed{display:flex;align-items:center;justify-content:space-between;gap:.45rem;flex-wrap:wrap;padding:.55rem .65rem;margin:.5rem 0;border:1px solid #62503e;border-radius:6px;color:#cbbba0;background:#201b18;font-size:.78rem}
+.route-seed strong{color:#eac48f;font-family:ui-monospace,monospace;font-size:.85rem}
+.route[data-risk]{display:grid;align-content:start;gap:.32rem;min-height:0;padding:.8rem .8rem .8rem 49px}
+.route[data-risk]>strong{order:0}
+.route[data-risk]>.route-risk{order:1}
+.route[data-risk]>span:not(.route-risk){order:2}
+.route[data-risk]>.route-counter{order:3}
+.route-explainer{margin:.65rem 0;border:1px solid #62503e;border-radius:6px;padding:.25rem .55rem;background:#1f1b18}
+.route-explainer summary{min-height:44px;cursor:pointer;color:#d9b477;display:flex;align-items:center;font-size:.81rem}
+.route-explainer summary::before{content:"＋";margin-right:.45rem}
+.route-explainer[open] summary::before{content:"−"}
+.route-instruction{font-size:.85rem;color:#c8b9a2}
+.route .route-risk{width:fit-content;max-width:100%;border:1px solid #6c6045;border-radius:4px;padding:.2rem .4rem;color:#cbbba0;background:#28231e;font-size:.73rem;font-weight:650;line-height:1.25}
+.route[data-risk=low] .route-risk{border-color:#628668;color:#c1dfb8;background:#253327}
+.route[data-risk=medium] .route-risk{border-color:#a48a56;color:#efcd8d;background:#372d20}
+.route[data-risk=high] .route-risk{border-color:#b77757;color:#ffd2aa;background:#452a20}
+.route[data-risk=extreme] .route-risk{border-color:#b46d73;color:#f5c2c2;background:#47262a}
+.route .route-counter{font-size:.77rem;line-height:1.4;color:#c6c1ac;border-top:1px solid #66513e66;padding-top:.4rem}
+.route .route-counter strong{display:inline;font:700 .77rem/1.4 system-ui;color:#e5c187}
+.route .route-reward{font-size:.77rem;line-height:1.35;color:#a6d0a6}
+.ng-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;padding:.7rem;border:1px solid #75593c;background:#211b17;border-radius:8px;margin:.8rem 0}
+.ng-preview h3{grid-column:1/-1;margin:0;color:#eac48f;font-size:1.05rem}
+.ng-preview section{border:1px solid #4f4538;border-radius:6px;padding:.6rem;min-width:0}
+.ng-preview strong{display:block;color:#ecd1a3;font-size:.84rem;margin-bottom:.3rem}
+.ng-preview p{font-size:.78rem;color:#c8b9a2;margin:0}
+@media(max-width:520px){.ng-preview{grid-template-columns:1fr}.route[data-risk]{padding:.75rem .75rem .75rem 44px}.route-seed{display:block}.route-seed strong{display:inline-block;margin-right:.45rem}}
 </style></head>
 <body><main id="app">
 <div class="chapter"><span>Пепел Бездны · Alpha 0.63-dev · Проклятый лес</span><div id="camp-audio-settings"><button type="button" id="camp-sound" aria-pressed="true" aria-label="Звук игры">Звук: вкл.</button></div></div>
@@ -663,6 +690,27 @@ const int=(n,min,max,fallback)=>Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
 const layers2=[paths2.start,["reliquary","black-market"],["obsidian-warden","glass-duel"],["blood-altar","rest-cache"],["ashen-queen"]];
 const chapter2=r=>r.campaign===2&&r.path.includes("rot-king");
 const nextChoices=r=>mapGraph(r)[chapter2(r)&&r.path.at(-1)==="rot-king"?"start":r.path.at(-1)||"start"]||[];
+// Only extra noncombat supplies vary. Fixed primary drops, prices, one-purchase
+// limits, encounters and edges remain intact; old saves have routeSeed=null.
+const cacheBonuses=[
+ {kind:"gold",amount:5,label:"+5 монет"},
+ {kind:"dust",amount:2,label:"+2 осколка"},
+ {kind:"heal",amount:12,label:"перевязка до 12 HP"}
+];
+function routeChoice(r,id,salt,count){
+ let hash=(parseInt(r.routeSeed,16)^2166136261)>>>0;
+ for(const ch of id+":"+salt)hash=Math.imul(hash^ch.charCodeAt(0),16777619)>>>0;
+ return hash%count;
+}
+function cacheBonus(r,id){
+ return modern(r)&&validRouteSeed(r.routeSeed)&&stops[id]?.kind==="chest"?cacheBonuses[routeChoice(r,id,"cache",cacheBonuses.length)]:null;
+}
+function shopStock(r,id){
+ const base=stops[id]?.stock||[];
+ if(!modern(r)||!validRouteSeed(r.routeSeed)||stops[id]?.kind!=="shop")return base;
+ const possible=["amber","scout","ash"].filter(key=>!base.includes(key));
+ return possible.length?[...base,possible[routeChoice(r,id,"shop",possible.length)]]:base;
+}
 const MAX_NG=4;
 const cycleName=n=>n===0?"NG":"NG+"+n;
 const normalizeClass=id=>["samurai","barbarian","archer","mage"].includes(id)?id:"samurai";
@@ -785,7 +833,9 @@ function ownsCombatLease(visit){
   return validCombatToken(visit?.checkpointToken)&&validCombatToken(visit?.lease)&&persisted?.checkpointToken===visit.checkpointToken&&persisted?.lease===visit.lease;
  }catch{return false;}
 }
-const emptyRun=()=>({routeVersion:2,ultimateRest:false,campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0,dust:0,forge:{weapon:{},armor:{}}});
+const validRouteSeed=value=>typeof value==="string"&&/^[a-f0-9]{8}$/.test(value);
+const newRouteSeed=()=>combatToken().slice(-8);
+const emptyRun=()=>({routeVersion:2,routeSeed:null,ultimateRest:false,campaign:2,fighter:"samurai",cycle:0,best:-1,inherited:null,path:[],gold:0,inventory:[],equipped:null,bossLoot:[],bossRelic:null,rune:null,technique:null,weapon:"katana",armor:"ronin",head:"plain",hands:"plain",feet:"plain",cards:[],pendingCard:null,wounds:0,visit:null,outcome:null,talents:0,dust:0,forge:{weapon:{},armor:{}}});
 const setCount=(r,set)=>["armor","head","hands","feet"].filter(k=>r[k]===set).length;
 const maxHp=r=>100+(r.equipped==="seal"?20:0)+(r.fighter==="barbarian"?20:r.fighter==="archer"?-10:r.fighter==="mage"?-15:0);
 const hp=r=>r.outcome==="lost"?0:Math.max(1,maxHp(r)-r.wounds);
@@ -804,7 +854,7 @@ function loadoutSnapshot(raw,fighter=normalizeClass(raw?.fighter)){
 }
 function newCycle(cycle,best,inherited,fighter=normalizeClass(inherited?.fighter)){
  const baseline=cycle>0?loadoutSnapshot(inherited,fighter):null;
- const r={...emptyRun(),fighter,weapon:defaultWeapon(fighter),cycle,best,inherited:baseline};
+ const r={...emptyRun(),routeSeed:newRouteSeed(),fighter,weapon:defaultWeapon(fighter),cycle,best,inherited:baseline};
  if(baseline){Object.assign(r,loadoutSnapshot(baseline));delete r.talentEarned;}
  return r;
 }
@@ -814,6 +864,7 @@ function normalize(raw){
  const r=emptyRun();
  if(!raw||typeof raw!=="object")return r;
  r.routeVersion=raw.routeVersion===2||raw.routeVersion===undefined&&!raw.path?.length&&!raw.visit&&!raw.outcome?2:1;
+ r.routeSeed=r.routeVersion===2&&validRouteSeed(raw.routeSeed)?raw.routeSeed:null;
  r.campaign=raw.campaign===2||raw.campaign===undefined&&!raw.visit&&!raw.outcome&&(!raw.path||!raw.path.length)?2:1;
  r.fighter=normalizeClass(raw.fighter);r.weapon=defaultWeapon(r.fighter);r.ultimateRest=raw.ultimateRest===true;
  r.best=int(raw.best,-1,MAX_NG,-1);
@@ -875,7 +926,7 @@ try{
   const previous=localStorage.getItem(v3), old=localStorage.getItem(v2);
   if(previous!==null){try{run=normalize(JSON.parse(previous));}catch{}}
   else if(old!==null){try{run=migrateLegacy(JSON.parse(old));}catch{}}
-  else {const first=localStorage.getItem(v1);if(first!==null)run=migrateLegacy({completed:[first]});}
+  else {const first=localStorage.getItem(v1);if(first!==null)run=migrateLegacy({completed:[first]});else run.routeSeed=newRouteSeed();}
   save();
  }
 }catch{storageBlocked=true;}
@@ -965,29 +1016,62 @@ function trail(){
  for(let i=1;i<=ls.length;i++)svg+='<text x="'+(26+i*72)+'" y="136" text-anchor="middle" fill="#c6bdab">'+i+'</text>';
  return svg+'</svg>';
 }
+function enemyHpFor(id,r=run){
+ const s=stops[id],region=s.region===2;
+ return (s.queen?14800:({guard:96,stalker:78,shield:112,mage:82,elite:144,boss:14400})[s.kind])+(region&&s.kind!=="boss"?(s.mini?300:8):0)+({guard:12,stalker:12,shield:14,mage:12,elite:16,boss:1200})[s.kind]*r.cycle+(s.mini?7100+600*r.cycle:0);
+}
+function routeRisk(s){
+ if(s.kind==="boss")return ["extreme","Крайний риск · цель 10+ мин"];
+ if(s.mini)return ["high","Высокий риск · цель 5+ мин"];
+ if(s.kind==="elite")return ["high","Высокий риск · элитный бой"];
+ if(isCombat(s))return ["medium","Боевой риск · короткая дуэль"];
+ return ["low",s.kind==="event"?"Без боя · выбор с ценой":"Без боя · безопасный узел"];
+}
+function countermeasure(id,r=run){
+ const s=stops[id],archer=r.fighter==="archer";
+ if(s.kind==="boss")return s.queen?"Кольцо: безопасны центр и край; при ядре покидай центр. Отслеживай новую печать.":"Полосы разлома: уходи поперёк, атакуй после замаха. Тяжёлый удар не парируется.";
+ if(s.kind==="mage")return s.mini?(archer?"Телекинез возвращает обычные стрелы; пробивай Q, уходи от метеоров.":"Перемещайся между печатями и метеорами; прерывай часть заклинаний."):"Выходи из отмеченных кругов; прерви заклинание сильным попаданием.";
+ if(s.kind==="shield")return s.mini&&archer?"Щит может отражать стрелы. Пробивная Q, движение вбок и кувырок.":"Обходи щит сбоку или сбивай стойку навыком.";
+ if(s.kind==="stalker")return "Следи за выпадом; отвечай после промаха, не стой вплотную после первой атаки.";
+ if(s.kind==="elite"||s.kind==="guard")return "Красные зоны требуют ухода или точного кувырка; атакуй в окнах восстановления.";
+ if(s.kind==="event")return "Талисман стоит 15 HP; лечение и монеты доступны как альтернативы.";
+ if(s.kind==="shop")return "Одна покупка и одна перевязка за посещение; траты необязательны.";
+ return "Можно забрать содержимое без боя. После открытия узел закрывается.";
+}
 function difficulty(id){
  const s=stops[id];
- if(s.kind==="shop")return "Покупки · лечит до 35 HP за 15 монет";
+ if(s.kind==="shop"){const extra=shopStock(run,id).at(s.stock.length);return "Перевязка до 35 HP за 15 монет · талисманы по 25"+(extra?" · особый лот: "+gearList[extra].name:"");}
  if(s.kind==="event")return "Выбор · лечение, монеты или редкий талисман";
- if(s.kind==="chest")return "Без боя · "+gearList[s.reward].name+" и 10 монет";
- const region=s.region===2;
- const enemyHp=(s.queen?14800:({guard:96,stalker:78,shield:112,mage:82,elite:144,boss:14400})[s.kind])+(region&&s.kind!=="boss"?(s.mini?300:8):0)+({guard:12,stalker:12,shield:14,mage:12,elite:16,boss:1200})[s.kind]*run.cycle+(s.mini?7100+600*run.cycle:0);
- const tougher=run.cycle>0||region?" · "+enemyHp+" HP, +"+(run.cycle*2+(region?2:0))+" урона":"";
- if(s.mini)return "Мини-босс · "+enemyHp+" HP · ориентир 5+ мин · 3 фазы · реликвия: "+gearList[s.mini].name+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":"");
- if(s.kind==="elite")return "Элитный бой"+tougher+" · после победы перевязка до 25 HP";
- if(s.kind==="boss")return (s.queen?"Финальный босс · кольца и двойные печати":"Босс главы · тяжёлые замахи и связки")+" · "+enemyHp+" HP · ориентир 10+ мин · 3 фазы"+(run.cycle||region?" · +"+(run.cycle*2+(region?2:0))+" урона":"")+" · реликвия: "+bossRelics[s.queen?"eclipse":"crown"].name;
- return (s.kind==="stalker"?"Преследователь":s.kind==="shield"?"Щитоносец":s.kind==="mage"?"Пепельный маг":"Страж")+tougher+" · 30 монет";
+ if(s.kind==="chest"){const bonus=cacheBonus(run,id);return gearList[s.reward].name+" · +10 монет"+(bonus?" · запас: "+bonus.label:"");}
+ const region=s.region===2,enemyHp=enemyHpFor(id),extra=run.cycle*2+(region?2:0);
+ const stats=enemyHp+" HP"+(extra?", +"+extra+" к базовому урону":"");
+ if(s.mini)return stats+" · 3 фазы · трофей: "+gearList[s.mini].name+" · +30 монет"+(s.kind==="elite"?" · перевязка до 25 HP":"");
+ if(s.kind==="elite")return stats+" · перевязка до 25 HP после победы";
+ if(s.kind==="boss")return stats+" · 3 фазы · реликвия: "+bossRelics[s.queen?"eclipse":"crown"].name;
+ return stats+" · +30 монет";
+}
+function routeSeedMarkup(r){
+ return '<div class="route-seed" aria-label="Вариация забега">'+(r.routeSeed?'<strong>След '+r.routeSeed.toUpperCase()+'</strong><span>Запасы тайников и особые лоты могут меняться между забегами, но не при перезагрузке.</span>':'<strong>Фиксированный след</strong><span>Старое сохранение не изменено. Новые запасы появятся в следующем забеге.</span>')+'</div>';
 }
 function map(){
  if(run.visit){if(screen!=="combat"||!frame)resumeVisit();return;}
  if(run.outcome){finish();return;}
  const choices=nextChoices(run).map(id=>{
   const road=roadKind(run,id),detail=(road?road+" · ":"")+difficulty(id);
-  const b=action(stops[id].name,()=>enter(id),{detail});b.dataset.kind=stops[id].mini?"mini":stops[id].kind;b.dataset.node=id;b.setAttribute("aria-label",stops[id].name+" · "+detail);return b;
+  const b=action(stops[id].name,()=>enter(id),{detail}),[risk,label]=routeRisk(stops[id]),counter=countermeasure(id);
+  b.dataset.kind=stops[id].mini?"mini":stops[id].kind;b.dataset.node=id;b.dataset.risk=risk;
+  const badge=document.createElement("span");badge.className="route-risk";badge.textContent=label;
+  const hint=document.createElement("small");hint.className="route-counter";hint.textContent=counter;
+  b.append(badge,hint);b.setAttribute("aria-label",stops[id].name+" · "+detail+" · "+label+" · "+counter);return b;
  });
  const second=chapter2(run);
- page("map","Карта забега",'<div class="next-phase">Глава '+(second?"02":"01")+' · '+cycleName(run.cycle)+' · Этап '+(run.path.length-(second?run.path.indexOf("rot-king")+1:0)+1)+' из '+(second?5:6)+'</div><h2>'+(second?"Цитадель пепла":"Проклятый лес")+'</h2>'+trail()+(modern(run)?'<div class="road-guide" aria-label="Три дороги"><div><strong>● Путь испытаний</strong><small>До 4 мини-боссов перед боссом главы · 4 эпические награды</small></div><div><strong>● Путь снабжения</strong><small>Магазины, кузнец и меньше опасных боёв</small></div><div><strong>● Путь находок</strong><small>Сундуки и события · ресурсы без боя</small></div></div>':'<p class="dim">Сохранён старый маршрут. Три новые дороги откроются с новым забегом или NG+.</p>')+
- '<div class="map-key">' +[["guard","Бой"],["chest","Тайник"],["shop","Торговец"],["event","Событие"],["mini","Мини-босс"],["boss","Босс главы"]].map(([k,label])=>'<span><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">'+mapGlyph(k)+'</svg>'+label+'</span>').join("")+'</div><p>Выбери один из подсвеченных переходов. Здоровье и монеты сохраняются между узлами.</p>',choices);
+ const guide='<div class="road-guide" aria-label="Три дороги"><div><strong>● Путь испытаний</strong><small>До 4 мини-боссов перед боссом главы · до 4 эпических трофеев (дубликаты — осколки)</small></div><div><strong>● Путь снабжения</strong><small>Магазины, кузнец и меньше опасных боёв</small></div><div><strong>● Путь находок</strong><small>Сундуки и события · ресурсы без боя</small></div></div>';
+ const key='<div class="map-key">'+[["guard","Бой"],["chest","Тайник"],["shop","Торговец"],["event","Событие"],["mini","Мини-босс"],["boss","Босс главы"]].map(([k,label])=>'<span><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">'+mapGlyph(k)+'</svg>'+label+'</span>').join("")+'</div>';
+ page("map","Карта забега",'<div class="next-phase">Глава '+(second?"02":"01")+' · '+cycleName(run.cycle)+' · Этап '+(run.path.length-(second?run.path.indexOf("rot-king")+1:0)+1)+' из '+(second?5:6)+'</div><h2>'+(second?"Цитадель пепла":"Проклятый лес")+'</h2>'+trail()+(!modern(run)?'<p class="dim">Сохранён старый маршрут. Три новые дороги откроются с новым забегом или NG+.</p>':'')+'<p class="route-instruction">'+(modern(run)?'Три дороги · ':'')+'Выбери доступный переход. Время боя — цель баланса, а не гарантированная длительность.</p>'+routeSeedMarkup(run),choices);
+ const explain=document.createElement("details");explain.className="route-explainer";explain.open=wide.matches;
+ const explTitle=document.createElement("summary");explTitle.textContent="Дороги, значки и правила";
+ const explBody=document.createElement("div");explBody.innerHTML=(modern(run)?guide:"")+key+'<p class="dim route-instruction">Здоровье и монеты сохраняются между узлами. Дороги можно менять только по отмеченным связям.</p>';
+ explain.append(explTitle,explBody);view.append(explain);
  renderCardOffer();
  const phasePanel=document.createElement("div");phasePanel.className="practice-phase";
  const caption=document.createElement("strong");caption.textContent="Фаза тренировки (без наград)";phasePanel.append(caption);
@@ -1015,6 +1099,17 @@ function finish(feedback=""){
  page("finish",heading,resultMarkup(won?"boss":"loss",run.outcome)+(won&&run.best>=3?"<p class='build-note'>NG+3 пройден: условие для будущих встреч с эхо игроков выполнено. Рейтинг и сетевые эхо ещё не подключены.</p>":""),buttons);
  view.querySelector(".result-kicker").textContent=cycleName(run.cycle)+" · "+(won?"Победа":lost?"Поражение":"Завершён досрочно");
  view.querySelector(".loot").textContent=heading;view.querySelector(".dim").textContent=text;
+ if(won&&run.cycle<MAX_NG){
+  const next=cycleName(run.cycle+1),preview=document.createElement("section");preview.className="ng-preview";
+  const head=document.createElement("h3");head.textContent="Следующий круг · "+next;preview.append(head);
+  for(const [label,body] of [
+   ["Что переносится","Снаряжение и ковка, талисманы ("+run.inventory.length+"), руны, реликвии, осколки ("+run.dust+"), изученные таланты ("+talentCount(run.talents)+"/"+talentBudget(run)+")."+(run.ultimateRest?" Ульта остаётся на откате.":" Ульта готова.")],
+   ["Что сбрасывается","Здоровье восстановится до "+maxHp(run)+", монеты и карты забега сбросятся. Точка старта — первая глава. Новое сочетание запасов и торговых лотов."],
+   ["Противники","За следующий NG: обычные враги +12–16 HP, мини-боссы +612–616 HP, боссы +1200 HP. Базовый входящий урон +2."],
+   ["Подготовка", "Класс закреплён. Таланты можно перераспределить до первого боя нового NG+. Эхо игроков пока не подключены."]
+  ]){const section=document.createElement("section");gearInfo(section,label,body);preview.append(section);}
+  view.append(preview);
+ }
  const relic=chapter2(run)?"eclipse":"crown";
  if(won&&run.bossLoot.includes(relic))resultItem(relic);
  resultReceipt();
@@ -1099,12 +1194,17 @@ function clearVisit(){
 }
 function collectChest(){
  if(screen!=="chest"||stops[run.visit?.id]?.kind!=="chest")return;
- const s=clearVisit(), fresh=grant(s.reward);run.gold+=10;save();
- reward(fresh?gearList[s.reward].name+" · +10 монет":"+10 монет",fresh?"":"Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков.",fresh,fresh?s.reward:null);
+ const id=run.visit.id,bonus=cacheBonus(run,id),s=clearVisit(),fresh=grant(s.reward);
+ let gold=10,extra="";
+ if(bonus?.kind==="gold")gold+=bonus.amount;
+ if(bonus?.kind==="dust"){const before=run.dust;run.dust=Math.min(999,run.dust+bonus.amount);extra="Запас: +"+(run.dust-before)+" осколков. ";}
+ if(bonus?.kind==="heal"){const before=hp(run);run.wounds=Math.max(0,run.wounds-bonus.amount);extra="Перевязка: восстановлено "+(hp(run)-before)+" HP. ";}
+ run.gold+=gold;save();
+ reward((fresh?gearList[s.reward].name+" · ":"")+"+"+gold+" монет",(fresh?"":"Дубликат разобран: +"+artifactMeta[s.reward].dust+" осколков. ")+extra,fresh,fresh?s.reward:null);
 }
 function chest(){
  const s=stops[run.visit.id];
- page("chest",s.name,"<p>В тайнике лежат монеты и талисман. Повторно открыть этот узел нельзя.</p>",
+ const bonus=cacheBonus(run,run.visit.id);page("chest",s.name,"<p>В тайнике: "+gearList[s.reward].name+" и 10 монет"+(bonus?". Дополнительный запас: "+bonus.label:"")+". Повторно открыть этот узел нельзя.</p>",
    [action("Открыть сундук",collectChest,{primary:true})]);
 }
 function altar(){
@@ -1130,7 +1230,7 @@ function leaveShop(){
 }
 function purchase(id){
  const visit=run.visit,s=stops[visit?.id];
- if(screen!=="shop"||s?.kind!=="shop"||visit.bought||!s.stock.includes(id)||owns(id)||run.gold<25)return;
+ if(screen!=="shop"||s?.kind!=="shop"||visit.bought||!shopStock(run,visit.id).includes(id)||owns(id)||run.gold<25)return;
  run.gold-=25;grant(id);visit.bought=true;save();shop();campCue("reward","Куплено: "+gearList[id].name);notice("Куплено: "+gearList[id].name);
 }
 function heal(){
@@ -1143,8 +1243,9 @@ function shop(){
  const visit=run.visit,s=stops[visit.id];
  page("shop",s.name,"<p>Одна покупка талисмана и одно лечение за посещение. Монеты копятся только в этом забеге.</p>");
  const offers=document.createElement("div");offers.className="merchant";
- for(const id of s.stock){
-  const card=document.createElement("div");card.className="gear-item";gearInfo(card,gearList[id].name,gearList[id].effect);
+ for(const id of shopStock(run,visit.id)){
+  const card=document.createElement("div");card.className="gear-item";artifactInfo(card,id,gearList[id]);
+  if(!s.stock.includes(id)){const special=document.createElement("small");special.textContent="Особый лот этого забега";card.append(special);}
   card.append(action(owns(id)?"Уже в инвентаре":"Купить за 25",()=>purchase(id),{disabled:visit.bought||owns(id)||run.gold<25}));
   offers.append(card);
  }

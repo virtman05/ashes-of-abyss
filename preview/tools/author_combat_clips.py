@@ -54,8 +54,8 @@ def world(p,i):
  if i in parents:pp,pr=world(p,parents[i])
  else:pp,pr=np.zeros(3),R.identity()
  return pp+pr.apply(local(p,i,'translation')),pr*R.from_quat(local(p,i,'rotation'))
-def aim_staff(p,dir):
- p=copy.deepcopy(p);i=names['hand_r'];_,r=world(p,i);_,par=world(p,parents[i]);cur=r.apply([0,0,1]);d=np.array(dir,dtype=float);d/=np.linalg.norm(d)
+def aim_staff(p,dir,name='hand_r'):
+ p=copy.deepcopy(p);i=names[name];_,r=world(p,i);_,par=world(p,parents[i]);cur=r.apply([0,0,1]);d=np.array(dir,dtype=float);d/=np.linalg.norm(d)
  axis=np.cross(cur,d);angle=np.arctan2(np.linalg.norm(axis),np.dot(cur,d))
  if np.linalg.norm(axis)>1e-6:
   q=R.from_rotvec(axis/np.linalg.norm(axis)*angle)*r
@@ -190,6 +190,109 @@ clips['UltimateRain']=[(0,idle),(.12,bow_volley),(.24,sky),(.33,sky),(.369,sky_r
  (.678,sky_release),(.72,bow_recoil),(.79,sky),(.832,sky_release),(.90,bow_recoil),(1,idle)]
 clips['UltimateStar']=[(0,idle),(.17,blend(idle,charge,.65)),(.35,charge),
  (.415,fire),(.50,charge),(.64,charge),(.713,plant),(.82,plant),(.94,blend(plant,idle,.65)),(1,idle)]
+
+# Boss-only keyframes. All use the same compatible joints, but these poses
+# author the physical shield, weapon and staff orientation rather than
+# borrowing a generic sword attack. The rig faces world +Z and its limb
+# bones are local +Y. Construct an orthogonal local frame from the desired
+# limb direction and outward weapon/shield normal, preserving bone lengths.
+def joint_frame(p,name,axis,front):
+ i=names[name];_,par=world(p,parents[i])
+ y=np.asarray(axis,dtype=float);y/=np.linalg.norm(y)
+ z=np.asarray(front,dtype=float);z-=y*np.dot(y,z);z/=np.linalg.norm(z)
+ x=np.cross(y,z)
+ p[(i,'rotation')]=(par.inv()*R.from_matrix(np.column_stack([x,y,z]))).as_quat()
+def shield_pose(base,crouch,charge_forward=False):
+ p=copy.deepcopy(base)
+ # Lower center of mass from actual planted stance; brace the shield across
+ # the chest rather than allowing it to trail behind the sword swing.
+ p=blend(p,sample('Parry',.19),crouch)
+ joint_frame(p,'upperarm_l',[.12,-.58,.81],[0,0,1])
+ joint_frame(p,'lowerarm_l',[-.88,.47,.02],[0,0,1])
+ # Hand/maul stay alike through charge; shield is physically leading.
+ joint_frame(p,'upperarm_r',[-.25,-.68,.73 if charge_forward else -.45],[0,0,1])
+ joint_frame(p,'lowerarm_r',[-.2,.25,.95 if charge_forward else .25],[1,0,0])
+ return aim_staff(p,[.10,.10,1.] if charge_forward else [-.2,.85,-.35])
+braced=shield_pose(idle,.66)
+leading=shield_pose(sample('Walk',.30),.48,True)
+driving=shield_pose(sample('Walk',.61),.38,True)
+impact=shield_pose(sample('Walk',.83),.54,True)
+ready=shield_pose(sample('Walk',.95),.46)
+deep_brace=shield_pose(idle,.75)
+clips['BastionBrace']=[(0,braced),(.05,braced),(.28,deep_brace),(.70,deep_brace),(.93,braced),(1,braced)]
+clips['BastionCharge']=[(0,braced),(.16,braced),(.36,leading),(.55,driving),(.68,impact),(.80,ready),(1,braced)]
+# Heavy overhead maul; shield remains frontal while the right arm swings.
+def shield_only(base):
+ p=copy.deepcopy(base)
+ joint_frame(p,'upperarm_l',[.16,-.7,.69],[0,0,1])
+ joint_frame(p,'lowerarm_l',[-.91,.40,.03],[0,0,1])
+ return p
+maul_up=aim_staff(shield_only(sample('HeavyCombo',.54)),[.15,.85,-.45])
+maul_down=aim_staff(shield_only(sample('HeavyCombo',.70)),[.05,-.43,.90])
+maul_sunk=aim_staff(copy.deepcopy(maul_down),[.05,-.61,.79])
+# Anchor impact is 60% of this authored motion; held recovery retains sunk
+# maul until the actual 2.8-second gameplay opening expires.
+clips['BastionSlam']=[(0,braced),(.23,maul_up),(.47,maul_up),(.60,maul_down),(.74,maul_down),(.87,ready),(1,braced)]
+clips['BastionStuck']=[(0,maul_down),(.12,maul_sunk),(.70,maul_sunk),(.83,ready),(1,braced)]
+swing_start=aim_staff(shield_only(sample('Light2',.18)),[-.85,.25,-.35])
+swing_end=aim_staff(shield_only(sample('Light2',.61)),[.88,.10,.46])
+clips['BastionSweep']=[(0,braced),(.22,swing_start),(.48,swing_start),(.62,swing_end),(.80,ready),(1,braced)]
+
+# Ash Queen: graceful slow windup, open off-hand, floor-directed spear of
+# ash, radial sweep and three separate visible meteor release accents. Her
+# staff is on hand_r and is aligned in world space, not swung as a katana.
+def queen_pose(base,left,right,staff):
+ p=copy.deepcopy(base)
+ joint_frame(p,'upperarm_l',left,[0,0,1])
+ joint_frame(p,'lowerarm_l',[left[0],left[1]+.65,left[2]+.12],[0,0,1])
+ joint_frame(p,'upperarm_r',right,[0,0,1])
+ # Staff arm bent at elbow to retain leverage.
+ joint_frame(p,'lowerarm_r',[right[0]*.45,right[1]+.75,right[2]+.18],[0,0,1])
+ return aim_staff(p,staff)
+q_ready=queen_pose(idle,[.55,-.65,.18],[-.44,-.45,.37],[.0,.95,.1])
+q_high=queen_pose(blend(idle,sample('Parry',.19),.20),[.55,.63,.40],[-.5,.60,.28],[.1,.99,-.1])
+q_cast=queen_pose(blend(idle,sample('Parry',.19),.45),[.2,.03,.98],[-.38,-.16,.65],[0,-.55,.83])
+q_echo=queen_pose(blend(idle,sample('Light2',.21),.30),[.8,.22,.46],[-.2,.25,.92],[0,-.20,.98])
+q_spread=queen_pose(blend(idle,sample('Parry',.19),.32),[.99,.1,.1],[-.99,.1,.1],[-.99,.08,.08])
+q_low=queen_pose(blend(idle,sample('Parry',.19),.67),[.65,-.50,.50],[-.42,-.50,.60],[.0,-.95,.31])
+clips['QueenSeal']=[(0,q_ready),(.18,q_ready),(.42,q_high),(.56,q_high),(.66,q_cast),(.81,q_cast),(1,q_ready)]
+clips['QueenEcho']=[(0,q_cast),(.21,q_high),(.44,q_high),(.66,q_echo),(.81,q_low),(1,q_ready)]
+clips['QueenNova']=[(0,q_ready),(.22,q_low),(.43,q_high),(.52,q_high),(.64,q_spread),(.78,q_spread),(1,q_ready)]
+clips['QueenMeteor']=[(0,q_ready),(.15,q_high),(.35,q_high),(.42124542,q_cast),(.48,q_high),(.57,q_high),(.64102564,q_echo),(.72,q_high),(.80,q_high),(.86080586,q_low),(.95,q_ready),(1,q_ready)]
+q_step=queen_pose(blend(idle,sample('Walk',.25),.65),[.68,-.46,.3],[-.50,-.45,.5],[.0,.75,.66])
+q_lunge=queen_pose(blend(idle,sample('Walk',.68),.70),[.50,-.28,.6],[-.15,-.34,.9],[0,.05,.99])
+clips['QueenLunge']=[(0,q_ready),(.20,q_high),(.36,q_step),(.58,q_lunge),(.75,q_step),(1,q_ready)]
+clips['QueenOpen']=[(0,q_low),(.18,q_low),(.55,q_low),(.78,q_step),(1,q_ready)]
+# Ash Eater has hunched inward ritual, unlike Queen's raised arms.
+eater_crouch=queen_pose(sample('Parry',.19),[.10,.40,.92],[-.10,.35,.92],[0,.85,.53])
+eater_cast=queen_pose(blend(sample('Parry',.19),sample('Light2',.64),.25),[.72,.05,.65],[-.35,-.3,.80],[0,-.4,.91])
+clips['EaterRitual']=[(0,idle),(.18,eater_crouch),(.47,eater_crouch),(.66,eater_cast),(.81,eater_cast),(1,idle)]
+clips['EaterMeteor']=[(0,idle),(.18,eater_crouch),(.35,eater_crouch),(.42124542,eater_cast),(.48,eater_crouch),(.55,eater_crouch),(.64102564,eater_cast),(.71,eater_crouch),(.80,eater_crouch),(.86080586,eater_cast),(.95,eater_crouch),(1,idle)]
+# Hunter lunges with clawing arms at ground level, not a sword dash.
+hunter_crouch=blend(sample('Parry',.19),sample('Dodge',.10),.30)
+hunter_leap=blend(sample('Dash',.18),sample('Light2',.45),.38)
+joint_frame(hunter_leap,'upperarm_l',[.32,-.32,.89],[0,0,1])
+joint_frame(hunter_leap,'upperarm_r',[-.31,-.26,.91],[0,0,1])
+joint_frame(hunter_leap,'lowerarm_l',[.02,.08,.99],[0,1,0])
+joint_frame(hunter_leap,'lowerarm_r',[-.04,.10,.99],[0,1,0])
+hunter_leap=aim_staff(aim_staff(hunter_leap,[.12,.08,1.]),[-.12,.08,1.],'hand_l')
+clips['HunterPounce']=[(0,idle),(.18,hunter_crouch),(.37,hunter_crouch),(.58,hunter_leap),(.68,hunter_leap),(.82,hunter_crouch),(1,idle)]
+
+# Other minibosses have distinct weapon-appropriate signature motions:
+# coffin guardian overhead axe; obsidian greatblade held out to the side;
+# skeletal executioner draws back and lunges with the axe cheek forward.
+coffin_load=aim_staff(blend(sample('HeavyCombo',.54),sample('Parry',.19),.26),[-.05,.90,-.43])
+coffin_strike=aim_staff(sample('HeavyCombo',.70),[.05,-.45,.89])
+clips['CoffinChop']=[(0,idle),(.18,coffin_load),(.45,coffin_load),(.60,coffin_strike),(.78,coffin_strike),(1,idle)]
+knight_load=aim_staff(sample('Light3',.01),[-.91,.20,-.35])
+knight_middle=aim_staff(sample('Light3',.06),[-.50,.08,.86])
+knight_release=aim_staff(sample('Light3',.10),[.60,.07,.80])
+knight_end=aim_staff(sample('Light3',.27),[.96,.14,-.12])
+clips['ObsidianCleave']=[(0,idle),(.18,knight_load),(.40,knight_load),(.52,knight_middle),(.63,knight_release),(.76,knight_end),(1,idle)]
+bone_load=aim_staff(blend(sample('Light2',.18),sample('Parry',.19),.44),[-.72,.39,-.56])
+bone_contact=aim_staff(sample('Light2',.61),[.23,.04,.97])
+bone_follow=aim_staff(sample('Light2',.74),[.88,.28,-.38])
+clips['ExecutionerSweep']=[(0,idle),(.20,bone_load),(.43,bone_load),(.63,bone_contact),(.81,bone_follow),(1,idle)]
 
 # The few dozen samples per clip only include skeleton curves. Keep the scene
 # root/names unchanged so Bevy hashes precisely the same AnimationTargetId.

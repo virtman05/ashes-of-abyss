@@ -17,6 +17,8 @@ use bevy::{
 pub(super) struct CombatWeaponJoint(pub Actor);
 #[derive(Component)]
 pub(super) struct ChargeOrb;
+#[derive(Component)]
+pub(super) struct ChargeGlyph(usize);
 
 #[derive(Clone, Copy)]
 struct Swath {
@@ -40,6 +42,11 @@ pub(super) struct Effects {
     pub mage_tip: Option<Vec3>,
     skill_arrow: Handle<Mesh>,
     skill_arrow_material: Handle<StandardMaterial>,
+    skill_arc: Handle<Mesh>,
+    skill_crack: Handle<Mesh>,
+    skill_sigil: Handle<Mesh>,
+    skill_ring: Handle<Mesh>,
+    skill_tints: [Handle<StandardMaterial>; 4],
 }
 
 #[derive(Component)]
@@ -48,6 +55,18 @@ pub(super) struct Particle {
     duration: f32,
     speed: Vec3,
     size: Vec3,
+}
+
+/// Short world-space geometry emitted only when an actual action contacts or
+/// a real projectile is released. These are never damage/collision objects.
+#[derive(Component)]
+pub(super) struct SkillPulse {
+    age: f32,
+    duration: f32,
+    from: Vec3,
+    to: Vec3,
+    yaw: f32,
+    lift: f32,
 }
 
 pub(super) fn setup(
@@ -135,6 +154,38 @@ pub(super) fn setup(
         cull_mode: None,
         ..default()
     });
+    // Three tiny reusable geometry assets. No full-screen effects or new lights.
+    let skill_arc = meshes.add(moon_crescent(false));
+    let skill_crack = meshes.add(fracture_mesh());
+    let skill_sigil = meshes.add(sigil_mesh());
+    let skill_ring = meshes.add(Torus::new(0.94, 1.0));
+    let skill_tints = [
+        Color::srgba(0.68, 0.88, 1.0, 0.78),
+        Color::srgba(1.0, 0.49, 0.16, 0.78),
+        Color::srgba(0.35, 0.92, 0.70, 0.72),
+        Color::srgba(0.76, 0.48, 1.0, 0.78),
+    ]
+    .map(|color| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        })
+    });
+    if arena.duel.class == FighterClass::Mage {
+        for i in 0..2 {
+            commands.spawn((
+                Name::new("Staff tip charge glyph"),
+                ChargeGlyph(i),
+                Mesh3d(skill_ring.clone()),
+                MeshMaterial3d(skill_tints[3].clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+            ));
+        }
+    }
     commands.insert_resource(Effects {
         ribbons,
         samples: std::array::from_fn(|_| Vec::with_capacity(12)),
@@ -149,6 +200,11 @@ pub(super) fn setup(
         mage_tip: None,
         skill_arrow,
         skill_arrow_material,
+        skill_arc,
+        skill_crack,
+        skill_sigil,
+        skill_ring,
+        skill_tints,
     });
 }
 fn empty_mesh() -> Mesh {
@@ -191,11 +247,15 @@ pub(super) fn weapon_ribbons(
     arena: Res<Arena>,
     joints: Query<(&CombatWeaponJoint, &GlobalTransform)>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut charge: Query<(&mut Transform, &mut Visibility), With<ChargeOrb>>,
+    mut charge: Query<(&mut Transform, &mut Visibility), (With<ChargeOrb>, Without<ChargeGlyph>)>,
+    mut glyphs: Query<(&ChargeGlyph, &mut Transform, &mut Visibility), Without<ChargeOrb>>,
 ) {
     let dt = time.delta_secs().min(0.05);
     effects.mage_tip = None;
     if let Ok((_, mut vis)) = charge.get_single_mut() {
+        *vis = Visibility::Hidden;
+    }
+    for (_, _, mut vis) in &mut glyphs {
         *vis = Visibility::Hidden;
     }
     for chain in &mut effects.samples {
@@ -242,6 +302,22 @@ pub(super) fn weapon_ribbons(
                     trans.translation = tip;
                     trans.scale = Vec3::splat(0.045 + strength * 0.13);
                     *vis = Visibility::Inherited;
+                }
+                if matches!(a.pose, Move::Heavy | Move::Shoot(Shot::Pierce)) {
+                    let axis = (tr.transform_point(Vec3::Z) - tr.translation()).normalize_or_zero();
+                    if axis.length_squared() > 0.5 {
+                        let base = Quat::from_rotation_arc(Vec3::Y, axis);
+                        for (ChargeGlyph(i), mut glyph, mut vis) in &mut glyphs {
+                            glyph.translation = tip + axis * (*i as f32 - 0.5) * 0.13;
+                            glyph.rotation = base
+                                * Quat::from_rotation_z(
+                                    (if *i == 0 { 1.0 } else { -1.0 }) * a.elapsed * 2.8,
+                                );
+                            let r = 0.09 + strength * 0.19 + *i as f32 * 0.04;
+                            glyph.scale = Vec3::new(r, 0.48, r);
+                            *vis = Visibility::Inherited;
+                        }
+                    }
                 }
             }
         }
@@ -450,7 +526,8 @@ pub(super) fn dust(commands: &mut Commands, effects: &Effects, center: Vec3, bac
 pub(super) fn update_particles(
     time: Res<Time>,
     mut commands: Commands,
-    mut q: Query<(Entity, &mut Particle, &mut Transform)>,
+    mut q: Query<(Entity, &mut Particle, &mut Transform), Without<SkillPulse>>,
+    mut pulses: Query<(Entity, &mut SkillPulse, &mut Transform), Without<Particle>>,
 ) {
     let dt = time.delta_secs().min(0.05);
     for (entity, mut fx, mut tr) in &mut q {
@@ -463,7 +540,350 @@ pub(super) fn update_particles(
         tr.translation += fx.speed * dt * (1.0 - u * 0.6);
         tr.scale = fx.size * (1.0 - u).max(0.01);
     }
+    for (entity, mut fx, mut tr) in &mut pulses {
+        fx.age += dt;
+        if fx.age >= fx.duration {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let u = (fx.age / fx.duration).clamp(0.0, 1.0);
+        // Brief outward travel followed by thin dissolution; preserve the
+        // actual maximum gameplay radius, never grow a damaging-looking
+        // circle beyond it.
+        tr.scale = fx.from.lerp(fx.to, (u * 1.7).min(1.0))
+            * (1.0 - ((u - 0.60) / 0.40).clamp(0.0, 1.0) * 0.95);
+        tr.rotate_y(fx.yaw * dt);
+        tr.translation.y += fx.lift * dt;
+    }
 }
+// Flat strokes are authored inside a unit disk. Scaling by the actual
+// collision radius keeps the effect readable without painting a false region.
+fn stroke(out: &mut Vec<[f32; 3]>, a: Vec2, b: Vec2, width: f32) {
+    let v = (b - a).normalize_or_zero();
+    let n = Vec2::new(-v.y, v.x) * width * 0.5;
+    for p in [a + n, a - n, b - n, a + n, b - n, b + n] {
+        out.push([p.x, 0.0, p.y]);
+    }
+}
+fn strokes_mesh(vertices: Vec<[f32; 3]>) -> Mesh {
+    debug_assert!(vertices
+        .iter()
+        .all(|v| v[0].is_finite() && v[2].is_finite() && v[0] * v[0] + v[2] * v[2] <= 1.0001));
+    let n = vertices.len();
+    let mut mesh = empty_mesh();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vertices);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0, 1.0, 1.0, 1.0]; n]);
+    mesh
+}
+fn fracture_mesh() -> Mesh {
+    let mut vertices = Vec::new();
+    for i in 0..7 {
+        let a = i as f32 * std::f32::consts::TAU / 7.0;
+        let dir = Vec2::new(a.sin(), a.cos());
+        let side = Vec2::new(-dir.y, dir.x) * if i % 2 == 0 { 1.0 } else { -1.0 };
+        let points = [
+            dir * 0.06,
+            dir * 0.28 + side * 0.06,
+            dir * 0.49 - side * 0.04,
+            dir * 0.69 + side * 0.075,
+            dir * (0.91 - 0.08 * (i % 3) as f32),
+        ];
+        for (j, p) in points.windows(2).enumerate() {
+            stroke(&mut vertices, p[0], p[1], 0.018 - 0.003 * j as f32);
+        }
+        stroke(
+            &mut vertices,
+            points[2],
+            points[2] + dir * 0.15 + side * 0.15,
+            0.009,
+        );
+        stroke(
+            &mut vertices,
+            points[3],
+            points[3] + dir * 0.12 - side * 0.12,
+            0.007,
+        );
+    }
+    strokes_mesh(vertices)
+}
+fn sigil_mesh() -> Mesh {
+    let mut vertices = Vec::new();
+    // Original geometrical seal, six open runic chevrons around a pair of
+    // triangles; no solid disc under the enemy hazard marker.
+    for i in 0..6 {
+        let a = i as f32 * std::f32::consts::TAU / 6.0;
+        let dir = Vec2::new(a.sin(), a.cos());
+        let side = Vec2::new(-dir.y, dir.x);
+        let point = dir * 0.80;
+        stroke(
+            &mut vertices,
+            point - side * 0.085 - dir * 0.13,
+            point,
+            0.014,
+        );
+        stroke(
+            &mut vertices,
+            point,
+            point + side * 0.085 - dir * 0.13,
+            0.014,
+        );
+        stroke(&mut vertices, point - dir * 0.19, point - dir * 0.06, 0.010);
+    }
+    for i in 0..6 {
+        let a = i as f32 * std::f32::consts::TAU / 6.0;
+        let b = a + 2.0 * std::f32::consts::TAU / 6.0;
+        stroke(
+            &mut vertices,
+            Vec2::new(a.sin(), a.cos()) * 0.46,
+            Vec2::new(b.sin(), b.cos()) * 0.46,
+            0.010,
+        );
+    }
+    strokes_mesh(vertices)
+}
+fn pulse(
+    commands: &mut Commands,
+    name: &'static str,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    at: Vec3,
+    rotation: Quat,
+    from: Vec3,
+    to: Vec3,
+    duration: f32,
+    yaw: f32,
+    lift: f32,
+) {
+    commands.spawn((
+        Name::new(name),
+        SkillPulse {
+            age: 0.0,
+            duration,
+            from,
+            to,
+            yaw,
+            lift,
+        },
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        Transform::from_translation(at)
+            .with_rotation(rotation)
+            .with_scale(from),
+    ));
+}
+/// The only release embellishment that leaves the bow/staff: emitted after
+/// the simulation returned a released_shot and the actual origin is known.
+/// Misses still have a muzzle release, never sparks at the enemy.
+pub(super) fn projectile_release(
+    commands: &mut Commands,
+    effects: &Effects,
+    class: FighterClass,
+    shot: Shot,
+    origin: Vec3,
+    direction: Vec3,
+    angles: &[f32],
+    rich: bool,
+) {
+    if !matches!(shot, Shot::Pierce | Shot::Volley) || direction.length_squared() < 0.5 {
+        return;
+    }
+    let i = if class == FighterClass::Mage { 3 } else { 2 };
+    let tint = effects.skill_tints[i].clone();
+    let rot = Quat::from_rotation_arc(Vec3::Y, direction);
+    pulse(
+        commands,
+        "Actual release pressure ring",
+        effects.skill_ring.clone(),
+        tint.clone(),
+        origin + direction * 0.10,
+        rot,
+        Vec3::new(0.16, 0.65, 0.16),
+        Vec3::new(
+            if shot == Shot::Pierce { 0.60 } else { 0.42 },
+            0.55,
+            if shot == Shot::Pierce { 0.60 } else { 0.42 },
+        ),
+        0.22,
+        0.0,
+        0.0,
+    );
+    // Muzzle wake fragments follow the very same angle list as actual shots.
+    // They never fly across the arena or resemble extra arrows.
+    for (j, angle) in angles.iter().take(5).enumerate() {
+        let dir = Quat::from_rotation_y(*angle) * direction;
+        let n = if rich { 2 } else { 1 };
+        for layer in 0..n {
+            let side = dir.cross(Vec3::Y).normalize_or_zero() * (layer as f32 - 0.5) * 0.11;
+            let size = Vec3::new(0.035, 0.035, if shot == Shot::Pierce { 0.74 } else { 0.43 });
+            commands.spawn((
+                Name::new("Actual projectile muzzle wake"),
+                Particle {
+                    age: 0.0,
+                    duration: 0.18,
+                    speed: dir * 3.2 + side,
+                    size,
+                },
+                Mesh3d(effects.spark_mesh.clone()),
+                MeshMaterial3d(if j % 2 == 0 {
+                    tint.clone()
+                } else {
+                    effects.gold.clone()
+                }),
+                Transform::from_translation(origin + dir * 0.15 + side)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Z, dir))
+                    .with_scale(size),
+            ));
+        }
+    }
+}
+/// Non-ultimate skill contact geometry. The caller provides the locked actual
+/// cast center or the real player position, rather than a guessed hit point.
+/// Radius is the game's E radius sampled before resources are consumed.
+pub(super) fn skill_contact(
+    commands: &mut Commands,
+    effects: &Effects,
+    class: FighterClass,
+    pose: Move,
+    center: Vec3,
+    facing: Vec3,
+    radius: f32,
+    rich: bool,
+) {
+    let yaw = facing.x.atan2(facing.z);
+    let floor = center.with_y(0.065);
+    match (class, pose) {
+        (FighterClass::Samurai, Move::Dash) => {
+            pulse(
+                commands,
+                "Blade Q directional crescent",
+                effects.skill_arc.clone(),
+                effects.skill_tints[0].clone(),
+                center + Vec3::Y * 1.05,
+                Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-0.20),
+                Vec3::new(0.72, 1.0, 0.72),
+                Vec3::new(1.72, 1.0, 1.72),
+                0.22,
+                1.25,
+                0.0,
+            );
+        }
+        (FighterClass::Samurai, Move::Heavy) => {
+            // Two opposed tapered arcs read as a single sweeping circle,
+            // not an additional hit. Stage retains its exact ground radius.
+            for j in 0..2 {
+                pulse(
+                    commands,
+                    "Blade E circular arc",
+                    effects.skill_arc.clone(),
+                    effects.skill_tints[0].clone(),
+                    center + Vec3::Y * (0.63 + j as f32 * 0.14),
+                    Quat::from_rotation_y(yaw + j as f32 * std::f32::consts::PI)
+                        * Quat::from_rotation_x(0.14),
+                    Vec3::new(radius * 0.42, 1.0, radius * 0.42),
+                    Vec3::new(radius * 0.94, 1.0, radius * 0.94),
+                    0.31,
+                    2.2,
+                    0.0,
+                );
+            }
+        }
+        (FighterClass::Barbarian, Move::Dash) => {
+            // Compact rear inertia: directional dust and tapered orange rim,
+            // explicitly not a radial area attack.
+            pulse(
+                commands,
+                "Axe Q inertia crescent",
+                effects.skill_arc.clone(),
+                effects.skill_tints[1].clone(),
+                center + Vec3::Y * 0.56,
+                Quat::from_rotation_y(yaw) * Quat::from_rotation_x(0.55),
+                Vec3::splat(0.55),
+                Vec3::new(1.25, 1.0, 1.25),
+                0.26,
+                0.75,
+                -0.5,
+            );
+            dust(commands, effects, floor, -facing * 1.35);
+        }
+        (FighterClass::Barbarian, Move::Heavy | Move::Ultimate(FighterClass::Barbarian)) => {
+            pulse(
+                commands,
+                "Axe actual terrain fracture",
+                effects.skill_crack.clone(),
+                effects.skill_tints[1].clone(),
+                floor,
+                Quat::from_rotation_y(yaw),
+                Vec3::new(radius * 0.25, 1.0, radius * 0.25),
+                Vec3::new(radius, 1.0, radius),
+                if matches!(pose, Move::Ultimate(_)) {
+                    0.72
+                } else {
+                    0.46
+                },
+                0.0,
+                0.0,
+            );
+            let n = if rich { 7 } else { 4 };
+            for i in 0..n {
+                let a = i as f32 * std::f32::consts::TAU / n as f32;
+                let dir = Vec3::new(a.sin(), 0.0, a.cos());
+                let size = Vec3::new(0.09, 0.16, 0.21);
+                commands.spawn((
+                    Name::new("Displaced ground fragment"),
+                    Particle {
+                        age: 0.0,
+                        duration: 0.37,
+                        speed: dir * radius * 0.55 + Vec3::Y * 1.0,
+                        size,
+                    },
+                    Mesh3d(effects.spark_mesh.clone()),
+                    MeshMaterial3d(effects.dust.clone()),
+                    Transform::from_translation(floor + dir * radius * 0.39)
+                        .with_rotation(Quat::from_rotation_y(a))
+                        .with_scale(size),
+                ));
+            }
+        }
+        (FighterClass::Mage, Move::Heavy | Move::Ultimate(FighterClass::Mage)) => {
+            pulse(
+                commands,
+                "Arcane actual seal",
+                effects.skill_sigil.clone(),
+                effects.skill_tints[3].clone(),
+                floor + Vec3::Y * 0.03,
+                Quat::from_rotation_y(yaw),
+                Vec3::new(radius * 0.58, 1.0, radius * 0.58),
+                Vec3::new(radius * 0.95, 1.0, radius * 0.95),
+                0.39,
+                0.5,
+                0.0,
+            );
+            let n = if rich { 6 } else { 3 };
+            // Thin ascending glyph-flames inside the exact cast disk; do not
+            // obscure hostile rings/meteors with opaque floor fills.
+            for i in 0..n {
+                let a = i as f32 * std::f32::consts::TAU / n as f32;
+                let dir = Vec3::new(a.sin(), 0.0, a.cos());
+                pulse(
+                    commands,
+                    "Arcane ascending glyph",
+                    effects.spark_mesh.clone(),
+                    effects.skill_tints[3].clone(),
+                    floor + dir * radius * 0.68 + Vec3::Y * 0.18,
+                    Quat::from_rotation_y(a) * Quat::from_rotation_x(0.08),
+                    Vec3::new(0.045, 0.14, 0.045),
+                    Vec3::new(0.065, 0.62, 0.065),
+                    0.30,
+                    0.0,
+                    1.4,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn impact_class(a: Action, class: FighterClass) -> (bool, bool) {
     let power = matches!(
         a.pose,
@@ -1053,7 +1473,7 @@ pub(super) struct UltimateVisual(usize);
 #[derive(Component)]
 pub(super) struct UltimateLight;
 // A swept crescent mesh, tapering to a real blade-like rim at both ends.
-fn moon_crescent() -> Mesh {
+fn moon_crescent(blue: bool) -> Mesh {
     let mut vertices = Vec::new();
     let mut colors = Vec::new();
     let n = 32;
@@ -1066,8 +1486,10 @@ fn moon_crescent() -> Mesh {
             [r * angle.sin(), 0.0, r * angle.cos()],
             if outer {
                 [1.0, 1.0, 1.0, 1.0]
-            } else {
+            } else if blue {
                 [0.16, 0.55, 0.95, 1.0]
+            } else {
+                [1.0, 1.0, 1.0, 0.20]
             },
         )
     };
@@ -1107,7 +1529,7 @@ fn setup_ultimate_visuals(
     let core = meshes.add(Sphere::new(1.0).mesh().uv(14, 7));
     let shards = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let crescent = if class == FighterClass::Samurai {
-        Some(meshes.add(moon_crescent()))
+        Some(meshes.add(moon_crescent(true)))
     } else {
         None
     };
@@ -1183,6 +1605,7 @@ fn setup_ultimate_visuals(
 
 pub(super) fn update_ultimates(
     arena: Res<Arena>,
+    bow_pose: Res<crate::bow_visual::BowVisualPose>,
     actors: Query<(&Actor, &Transform), (Without<UltimateVisual>, Without<UltimateLight>)>,
     mut q: Query<
         (&UltimateVisual, &mut Transform, &mut Visibility),
@@ -1244,8 +1667,7 @@ pub(super) fn update_ultimates(
                     *i,
                     &mut tr,
                     d.player,
-                    player.translation,
-                    facing,
+                    bow_pose.release,
                     target,
                     impact_radius,
                 ) {
@@ -1305,15 +1727,17 @@ pub(super) fn update_ultimates(
                         0.9 + (age * 7.4).min(3.35)
                     };
                     tr.translation = center + Vec3::Y * (0.07 + *i as f32 * 0.08);
-                    tr.scale = ring(r * radius_scale * if *i == 0 { 1.0 } else { 0.8 });
+                    tr.scale = ring(
+                        (r * radius_scale).min(impact_radius) * if *i == 0 { 1.0 } else { 0.8 },
+                    );
                 } else if *i > 2 && age >= 0.0 && age < 0.56 {
                     let n = (*i - 3) as f32;
                     let a = (n % 11.0) * 0.571;
                     let dir = Vec3::new(a.sin(), 0.0, a.cos());
                     if n < 11.0 {
-                        tr.translation = center + dir * impact_radius * 0.5 + Vec3::Y * 0.08;
-                        tr.rotation = Quat::from_rotation_y(a);
-                        tr.scale = Vec3::new(0.085, 0.035, impact_radius * (0.35 + age * 1.1));
+                        // The contact event emits a single branching ground fracture;
+                        // avoid a second set of straight glowing placeholder bars.
+                        *vis = Visibility::Hidden;
                         continue;
                     }
                     tr.translation = center
@@ -1331,7 +1755,7 @@ pub(super) fn update_ultimates(
                     let r = if t < 1.34 {
                         impact_radius * if *i == 0 { 1.0 } else { 0.52 }
                     } else {
-                        (0.7 + ((t - 1.34) * 8.0).min(3.5)) * radius_scale
+                        ((0.7 + ((t - 1.34) * 8.0).min(3.5)) * radius_scale).min(impact_radius)
                     };
                     tr.translation = center
                         + Vec3::Y
@@ -1393,14 +1817,11 @@ fn archer_spectacle(
     i: usize,
     tr: &mut Transform,
     action: Action,
-    player: Vec3,
-    facing: Vec3,
+    nock: Option<crate::bow_visual::BowReleasePose>,
     target: Vec3,
     radius: f32,
 ) -> bool {
     let t = action.elapsed;
-    let origin = player + Vec3::Y * 1.14 + facing * 0.53;
-    let front = Quat::from_rotation_arc(Vec3::Y, facing);
     let beam = |tr: &mut Transform, pos, direction, width, length| {
         tr.translation = pos;
         tr.rotation = Quat::from_rotation_arc(Vec3::Z, direction);
@@ -1409,86 +1830,49 @@ fn archer_spectacle(
     tr.rotation = Quat::IDENTITY;
     match action.pose {
         Move::Shoot(shot @ (Shot::Pierce | Shot::Volley)) => {
-            let at = action.shot_contact(shot);
-            let waves = if shot == Shot::Volley && action.duration() > at + 0.5 {
-                3
-            } else {
-                1
+            let Some(nock) = nock else {
+                return false;
             };
-            let wave = (((t - at).max(0.0) / 0.26).floor() as usize).min(waves - 1);
-            let release = at + wave as f32 * 0.26;
-            let age = t - release;
-            let charge = (if wave == 0 {
-                t / at
+            let facing = nock.orientation * Vec3::Z;
+            let origin = nock.position + facing * 0.20;
+            let front = Quat::from_rotation_arc(Vec3::Y, facing);
+            let at = action.next_shot_contact(shot);
+            if t >= at || shot == Shot::Volley && action.volley_waves >= 3 {
+                return false;
+            }
+            let start = if shot == Shot::Volley && action.volley_waves > 0 {
+                at - 0.26
             } else {
-                (t - (release - 0.26)) / 0.26
-            })
-            .clamp(0.0, 1.0);
-            let pierce = shot == Shot::Pierce;
+                0.0
+            };
+            let charge = ((t - start) / (at - start).max(0.01)).clamp(0.0, 1.0);
+            // This pool draws only the gathering energy before release.
+            // Every released wave is instead emitted from the real nock and
+            // actual Flight direction by projectile_release below.
             if i < 2 {
-                let r = if age < 0.0 {
-                    0.76 - charge * 0.18 + i as f32 * 0.15
-                } else {
-                    0.35 + age * 4.6 + i as f32 * 0.20
-                };
-                tr.translation = origin
-                    + facing
-                        * (if age < 0.0 {
-                            -0.15 + i as f32 * 0.28
-                        } else {
-                            age * 8.0
-                        });
+                let r = 0.54 - charge * 0.14 + i as f32 * 0.10;
+                tr.translation = origin + facing * (-0.10 + i as f32 * 0.17);
                 tr.rotation = front * Quat::from_rotation_y(t * 3.0);
                 tr.scale = Vec3::new(r, 1.1, r);
                 return true;
             }
             if i == 2 {
-                if age >= 0.22 {
-                    return false;
-                }
-                tr.translation = origin + facing * 0.20;
-                tr.scale = Vec3::splat(if age < 0.0 {
-                    0.09 + charge * 0.25
-                } else {
-                    0.65 * (1.0 - age / 0.22).max(0.04)
-                });
+                tr.translation = origin + facing * 0.16;
+                tr.scale = Vec3::splat(0.06 + charge * 0.16);
                 return true;
             }
-            // Inward sparks during the draw; the long projectile shafts themselves are
-            // drawn by the real Flight entities, never by speculative hit locations.
-            if age < 0.0 && i < 15 {
-                let a = (i - 3) as f32 * 2.4 + t * 8.0;
+            if i < 10 {
+                let a = (i - 3) as f32 * 2.4 + t * 7.0;
                 let local = Vec3::new(a.cos(), a.sin(), 0.0);
                 let lateral = Quat::from_rotation_arc(Vec3::Z, facing) * local;
-                let r = 0.25 + 0.65 * (1.0 - charge);
+                let r = 0.16 + 0.38 * (1.0 - charge);
                 let dir = (facing + lateral * 0.5).normalize();
                 beam(
                     tr,
-                    origin + lateral * r - facing * (0.2 + 0.3 * charge),
+                    origin + lateral * r - facing * 0.18,
                     dir,
-                    0.055,
-                    0.18 + charge * 0.45,
-                );
-                return true;
-            }
-            if age >= 0.0 && age < 0.23 && i >= 3 && i < 18 {
-                let angles = action.projectile_angles(shot);
-                let lane = (i - 3) % angles.len();
-                let layer = (i - 3) / angles.len();
-                if layer > 2 {
-                    return false;
-                }
-                let dir = Quat::from_rotation_y(angles[lane]) * facing;
-                // Streak only at the muzzle; release particles will follow the actual direction.
-                let length = (if pierce { 2.1 } else { 1.25 }) * (1.0 - age / 0.23).max(0.05);
-                beam(
-                    tr,
-                    origin
-                        + dir * (length * 0.5 + age * 7.0)
-                        + Vec3::Y * (layer as f32 - 1.0) * 0.065,
-                    dir,
-                    if layer == 0 { 0.13 } else { 0.045 },
-                    length,
+                    0.032,
+                    0.12 + charge * 0.23,
                 );
                 return true;
             }

@@ -820,7 +820,10 @@ fn update_duel(
     let heavy_contact = action.pose == Move::Heavy
         && action.elapsed < duel::HEAVY_CONTACT
         && action.elapsed + dt >= duel::HEAVY_CONTACT;
+    let dash_contact =
+        action.pose == Move::Dash && action.elapsed < 0.235 && action.elapsed + dt >= 0.235;
     let effect_radius = arena.duel.heavy_radius();
+    let rich_fx = !arena.mobile && web::duel_flashes_enabled();
     let incoming = arena.duel.ranged_hit.map(|(shot, _)| shot);
     let missed = arena.duel.ranged_missed;
     let mut cue = arena.duel.tick(dt, final_delta.length(), facing);
@@ -849,13 +852,26 @@ fn update_duel(
         };
         for i in 0..class.ultimate_times().len() {
             if arena.duel.ultimate_impacts & (1 << i) != 0 {
-                effects::area_burst(
-                    &mut commands,
-                    &effects,
-                    center,
-                    arena.duel.ultimate_radius(i),
-                    class == FighterClass::Mage,
-                );
+                if matches!(class, FighterClass::Barbarian | FighterClass::Mage) {
+                    effects::skill_contact(
+                        &mut commands,
+                        &effects,
+                        class,
+                        Move::Ultimate(class),
+                        center,
+                        arena.facing,
+                        arena.duel.ultimate_radius(i),
+                        rich_fx,
+                    );
+                } else {
+                    effects::area_burst(
+                        &mut commands,
+                        &effects,
+                        center,
+                        arena.duel.ultimate_radius(i),
+                        false,
+                    );
+                }
             }
         }
         info!(
@@ -903,12 +919,33 @@ fn update_duel(
         } else {
             player.translation
         };
-        effects::area_burst(&mut commands, &effects, center, effect_radius, magician);
+        effects::skill_contact(
+            &mut commands,
+            &effects,
+            arena.duel.class,
+            Move::Heavy,
+            center,
+            arena.facing,
+            effect_radius,
+            rich_fx,
+        );
         web::duel_sound(if magician {
             "spell-impact"
         } else {
             "heavy-impact"
         });
+    }
+    if dash_contact {
+        effects::skill_contact(
+            &mut commands,
+            &effects,
+            arena.duel.class,
+            Move::Dash,
+            player.translation,
+            arena.facing,
+            0.0,
+            rich_fx,
+        );
     }
     if action.pose == Move::Dodge && action.elapsed < 0.52 && action.elapsed + dt >= 0.52 {
         effects::dust(
@@ -1010,15 +1047,25 @@ fn update_duel(
                         delay: 0.0,
                     });
                 }
-                if magician {
+                if magician && shot == Shot::Normal {
                     effects::burst(
                         &mut commands,
                         &effects,
                         effects.mage_tip.unwrap_or(pos),
-                        shot == Shot::Pierce,
+                        false,
                         true,
                     );
                 }
+                effects::projectile_release(
+                    &mut commands,
+                    &effects,
+                    arena.duel.class,
+                    shot,
+                    pos,
+                    direction,
+                    angles,
+                    rich_fx,
+                );
                 web::duel_sound(if magician {
                     "magic"
                 } else {

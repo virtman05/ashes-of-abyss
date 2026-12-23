@@ -1,0 +1,16 @@
+# Class skill FX
+Isolated from integrated 0.63-dev; no release build/publication. Game rules, collision, damage, resource costs, cooldowns, movement speed and action clocks unchanged.
+
+## Audit and targeted work
+Existing full-body weapon ribbons, telegraph rings, four class ultimates, 48-object Eirin aerial volley and actual ranged Flight meshes already exist. Preserve these rather than create duplicate effects. Main gap was Q/E contact art outside Eirin, plus Eirin's muzzle streaks used predicted player center / facing instead of genuine nock and release.
+
+- Samurai Q: thin tapered directional contact crescent; E: two opposite sweeping arcs with extents bounded by actual sampled E radius; existing true animated blade trails and stage ground radius remain.
+- Barbarian Q: rear inertia dust and short angled orange crescent; E and F: single branching jagged floor fracture mesh plus 4–7 dislodged fragments (not 11 straight neon bars); radius sampled from actual collision before resource consumption; existing F shockwaves remain bounded by actual radius.
+- Mage Q: two rotating small rings at animated staff/orb tip plus actual released projectile pressure ring/short wake. E and F: original six-chevron seal and rising glyph fragments inside actual locked cast disk. F first and second contact each create this seal on existing real impact bits; no added damage, enemy hit marker, flashy full screen or solid floor fill. Existing F ring now capped at actual radius.
+- Archer Q/E: gathering energy attached to BowVisualPose's rendered nock, not a guessed body center. After real Duel.released_shot and successful origin selection, emission uses actual origin, direction and angle list; maximum 5 directions, twice on rich desktop, once on mobile or flash-off. Every one of E's three independently released waves invokes this path. No speculative release effect if draw is canceled. Ultimate retains existing four-wave arrows, shadows, actual radius and flight timing.
+- Contact and release effects do not imply enemy hits: actual world-action animations can occur on miss; targeted impact sparks remain in existing HP delta branch only. No added lights or screen flashes. Four reusable mesh assets and four transparent static tints. New transient per-event object upper bounds: Samurai Q1/E2, Barbarian Q 1+5 existing dust / E-F 1+4 low or 1+7 rich, Mage E/F 1+3 low or 1+6 rich, release ring 1+up to 5 low or 10 rich. All expire 0.18–0.72s. Existing projectile, telegraph and ultimate geometry not duplicated.
+
+## Integration
+Copy effects.rs or apply effects.patch. Apply mod.patch to latest combined mod.rs; it contains four local event hunks only and must not overwrite independently integrated defensive/core changes. No other sources/assets modified.
+
+Verification: WASM cargo check offline with target wasm32-unknown-unknown profile wasm-release passed after final edit (only pre-existing Surface::Metal dead-code warning), rustfmt applied. Debug bound check for fracture/sigil geometry inside unit disk. No production build or actual browser/mobile acceptance in this isolated task. Existing browser telemetry can verify real Eirin releases, Q/E events, F true impact bits; actual rendering screenshots still needed after root assembles candidate.

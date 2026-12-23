@@ -73,3 +73,16 @@
 что преимущество веера и AoE перед одиночным выстрелом сейчас ограничено.
 Восемь моделей используют общий скелет; не заявлять полностью уникальные
 анимации всех боссов. Реальные рейтинговые эхо ещё не подключены.
+
+### Seeded routes: initial implementation
+
+New runs carry a persisted seed; deterministic chest bonuses (coins,
+dust, or capped healing) and a rotating extra merchant offering are
+previewed and applied exactly once. Existing in-flight saves retain their
+original fixed behavior. Three complete routes, four unique minibosses
+per risky chapter and smith access preserved; route cards separate target
+duration (not a measured promise), actual enemy HP and counterplay.
+NG+ summary shows what carries, resets and changes; no local fake leaderboard.
+Node tests and real Chromium UI fixtures at 1366×900, 360×800, 800×360
+passed. The variations are economy/route presentation only, not a fully
+randomized combat hazard system or server-verified echoes.

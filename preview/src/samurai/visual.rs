@@ -41,7 +41,24 @@ const NAMES: [&str; 14] = [
 ];
 
 const COMBAT_CLIPS: &str = "models/characters/samurai/combat-clips.glb";
-const AUTHORED: [&str; 32] = [
+const AUTHORED: [&str; 49] = [
+    "CoffinChop",
+    "ObsidianCleave",
+    "ExecutionerSweep",
+    "BastionBrace",
+    "BastionCharge",
+    "BastionSlam",
+    "BastionStuck",
+    "BastionSweep",
+    "QueenSeal",
+    "QueenEcho",
+    "QueenNova",
+    "QueenMeteor",
+    "QueenLunge",
+    "QueenOpen",
+    "EaterRitual",
+    "EaterMeteor",
+    "HunterPounce",
     "UltimateMoon",
     "UltimateQuake",
     "UltimateRain",
@@ -285,6 +302,7 @@ fn scene_ready(
     mut players: Query<&mut AnimationPlayer>,
     names: Query<&Name>,
     materials_on_mesh: Query<&MeshMaterial3d<StandardMaterial>>,
+    local_transforms: Query<&Transform>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut arena: ResMut<Arena>,
@@ -477,8 +495,11 @@ fn scene_ready(
                 perceptual_roughness: 0.4,
                 ..default()
             });
-            let rim = meshes.add(Cylinder::new(0.31, 0.055));
-            let face = meshes.add(Cylinder::new(0.27, 0.065));
+            let large = arena.duel.mini;
+            let radius = if large { 0.40 } else { 0.31 };
+            let rim = meshes.add(Cylinder::new(radius, 0.055));
+            let face = meshes.add(Cylinder::new(radius - 0.04, 0.065));
+            let stud = meshes.add(Sphere::new(0.022));
             let boss = meshes.add(Sphere::new(0.075));
             let rot = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
             commands.entity(entity).with_children(|c| {
@@ -497,9 +518,24 @@ fn scene_ready(
                 c.spawn((
                     Name::new("Shield boss"),
                     Mesh3d(boss),
-                    MeshMaterial3d(brass),
+                    MeshMaterial3d(brass.clone()),
                     Transform::from_xyz(0.0, 0.11, 0.19),
                 ));
+                if large {
+                    for i in 0..8 {
+                        let (sin, cos) = (i as f32 * std::f32::consts::TAU / 8.0).sin_cos();
+                        c.spawn((
+                            Name::new("Shield rim rivet"),
+                            Mesh3d(stud.clone()),
+                            MeshMaterial3d(brass.clone()),
+                            Transform::from_xyz(
+                                sin * (radius - 0.025),
+                                0.11 + cos * (radius - 0.025),
+                                0.16,
+                            ),
+                        ));
+                    }
+                }
             });
             info!("Bulwark shield mounted to animated left forearm");
         }
@@ -643,6 +679,24 @@ fn scene_ready(
                 && arena.duel.weapon == Weapon::Longbow
                 && name.starts_with("Eirin_Recurve_Bow.")
                 && !name.ends_with(".2");
+            // The alternate weapons must change shape, not just hue. The
+            // bow is a rigid hand_l child with its grip around local origin;
+            // extend its limbs along the measured GLB local Y axis. Blade
+            // primitives extend along local +Z; keep the actual hilt intact.
+            let longbow_node =
+                archer && arena.duel.weapon == Weapon::Longbow && name == "Eirin_Recurve_Bow";
+            if longbow_node || storm {
+                if let Ok(local) = local_transforms.get(entity) {
+                    let mut shape = *local;
+                    if longbow_node {
+                        shape.scale *= Vec3::new(1.0, 1.24, 1.06);
+                        info!("Equipped longbow geometry: extended limbs at original grip");
+                    } else {
+                        shape.scale *= Vec3::new(1.0, 1.0, 1.15);
+                    }
+                    commands.entity(entity).insert(shape);
+                }
+            }
             let guard = arena.duel.armor == Armor::Guard
                 && (name.starts_with("SamuraiArmor_") && !name.starts_with("SamuraiArmor_Head")
                     || archer
@@ -927,12 +981,23 @@ pub(super) fn animate(
         // skin displacement still shows any received hit (emphasize_pose).
         let knife_contact =
             guard_contact.is_some_and(|t| ((t - 0.19)..=(t + 0.09)).contains(&action.elapsed));
-        let king = actor.actor == Actor::Target && arena.duel.is_king();
+        let target = actor.actor == Actor::Target;
+        let king = target && arena.duel.is_king();
+        let queen = target && arena.duel.queen;
+        let bastion = target && arena.duel.shield;
+        let ash_eater = target && arena.duel.mini && arena.duel.mage;
+        let hunter = target && arena.duel.mini && arena.duel.stalker;
+        let form = target
+            .then(|| boss_model::Form::for_duel(&arena.duel))
+            .flatten();
         let stuck_bastion =
             actor.actor == Actor::Target && arena.duel.bastion_stuck && action.pose == Move::Open;
         let committed_boss = actor.actor == Actor::Target
             && (arena.duel.boss || arena.duel.mini)
-            && (guard_contact.is_some() || action.pose.is_cast() || stuck_bastion);
+            && (guard_contact.is_some()
+                || action.pose.is_cast()
+                || stuck_bastion
+                || (bastion && action.pose == Move::Guard));
         let flinch = arena.flinches[actor.actor.index()].filter(|_| {
             !knife_contact
                 && !committed_boss
@@ -957,7 +1022,32 @@ pub(super) fn animate(
                 && !arena.duel.stalker
                 && !arena.duel.mage;
         let authored = match pose {
-            Move::Open if stuck_bastion || king && arena.duel.king_core => Some("AxeSlam"),
+            Move::Guard if bastion => Some("BastionBrace"),
+            Move::Lunge if bastion => Some("BastionCharge"),
+            Move::Windup | Move::AreaWindup if bastion => Some("BastionSlam"),
+            Move::Cleave if bastion => Some("BastionSweep"),
+            Move::Open if stuck_bastion => Some("BastionStuck"),
+            Move::Cast if queen => Some("QueenSeal"),
+            Move::EchoCast if queen => Some("QueenEcho"),
+            Move::Nova | Move::AreaWindup if queen => Some("QueenNova"),
+            Move::MeteorRain if queen => Some("QueenMeteor"),
+            Move::Lunge if queen => Some("QueenLunge"),
+            Move::Open if queen => Some("QueenOpen"),
+            Move::Cast | Move::EchoCast | Move::Nova if ash_eater => Some("EaterRitual"),
+            Move::MeteorRain if ash_eater => Some("EaterMeteor"),
+            Move::Lunge if hunter => Some("HunterPounce"),
+            Move::Windup | Move::AreaWindup if form == Some(boss_model::Form::CoffinGuard) => {
+                Some("CoffinChop")
+            }
+            Move::Cleave | Move::AreaWindup if form == Some(boss_model::Form::ObsidianKnight) => {
+                Some("ObsidianCleave")
+            }
+            Move::Windup | Move::Cleave | Move::CloseSlash(1)
+                if form == Some(boss_model::Form::BoneExecutioner) =>
+            {
+                Some("ExecutionerSweep")
+            }
+            Move::Open if king && arena.duel.king_core => Some("AxeSlam"),
             Move::AreaWindup if king => Some("AxeSlam"),
             Move::Cleave if king => Some("AxeSlash3"),
             Move::CloseSlash(1) if king => Some("AxeSlash1"),
@@ -1074,7 +1164,7 @@ pub(super) fn animate(
                 )
             };
             let phase = if stuck_bastion {
-                sample(t, &[(0.0, 0.60), (0.25, 0.64), (2.10, 0.64), (2.80, 0.999)])
+                sample(t, &[(0.0, 0.0), (0.25, 0.12), (2.10, 0.70), (2.80, 0.999)])
             } else if let Some(hit) = flinch {
                 sample(
                     hit.elapsed,
@@ -1112,43 +1202,68 @@ pub(super) fn animate(
                     ],
                 )
             } else if authored.is_some() {
-                let contact = match pose {
-                    Move::Light(_) => Some((
-                        LIGHT_CONTACT,
-                        if name == "LinkSlash" {
-                            0.41
-                        } else if pose == Move::Light(1) {
-                            0.41
-                        } else if pose == Move::Light(2) {
-                            0.391
-                        } else {
-                            0.347
-                        },
-                    )),
-                    Move::Dash => Some((0.235, 0.56)),
-                    Move::Heavy => Some((HEAVY_CONTACT, 0.596)),
-                    Move::Windup => Some((0.57, 0.41)),
-                    Move::CloseSlash(1) => Some((CLOSE_CONTACT_1, 0.41)),
-                    Move::CloseSlash(_) => Some((CLOSE_CONTACT_2, 0.391)),
-                    Move::AreaWindup => Some((ENEMY_AREA_CONTACT, 0.596)),
-                    Move::Lunge => Some((LUNGE_CONTACT, 0.56)),
-                    Move::Cast => Some((super::duel::CAST_CONTACT, 0.671)),
-                    Move::Cleave => Some((super::duel::CLEAVE_CONTACT, 0.596)),
-                    Move::Nova => Some((super::duel::NOVA_CONTACT, 0.596)),
-                    Move::MeteorRain if king && arena.duel.elite_phase() == 3 => {
-                        Some((super::duel::METEOR_FALL, 0.581))
+                let contact = match (name, pose) {
+                    ("BastionCharge", _) => Some((LUNGE_CONTACT, 0.68)),
+                    ("BastionSlam", Move::Windup) => Some((0.57, 0.60)),
+                    ("BastionSlam", _) => Some((ENEMY_AREA_CONTACT, 0.60)),
+                    ("BastionSweep", _) => Some((super::duel::CLEAVE_CONTACT, 0.62)),
+                    ("QueenSeal" | "EaterRitual", Move::Cast) => {
+                        Some((super::duel::CAST_CONTACT, 0.66))
                     }
-                    Move::EchoCast => Some((super::duel::ECHO_CONTACT, 0.671)),
-                    Move::Shoot(shot) if mage => Some((
-                        action.shot_contact(shot),
-                        if shot == super::duel::Shot::Normal {
-                            0.563
-                        } else {
-                            0.671
-                        },
-                    )),
-                    Move::Shoot(shot) => Some((action.shot_contact(shot), 0.74)),
-                    _ => None,
+                    ("QueenEcho" | "EaterRitual", Move::EchoCast) => {
+                        Some((super::duel::ECHO_CONTACT, 0.66))
+                    }
+                    ("QueenNova", Move::AreaWindup) => Some((ENEMY_AREA_CONTACT, 0.64)),
+                    ("QueenNova", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.64)),
+                    ("EaterRitual", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.66)),
+                    ("QueenLunge" | "HunterPounce", _) => Some((LUNGE_CONTACT, 0.58)),
+                    ("CoffinChop", Move::Windup) => Some((0.57, 0.60)),
+                    ("CoffinChop", Move::AreaWindup) => Some((ENEMY_AREA_CONTACT, 0.60)),
+                    ("ObsidianCleave", Move::AreaWindup) => Some((ENEMY_AREA_CONTACT, 0.63)),
+                    ("ExecutionerSweep" | "ObsidianCleave", Move::Cleave) => {
+                        Some((super::duel::CLEAVE_CONTACT, 0.63))
+                    }
+                    ("ExecutionerSweep", Move::Windup) => Some((0.57, 0.63)),
+                    ("ExecutionerSweep", Move::CloseSlash(1)) => Some((CLOSE_CONTACT_1, 0.63)),
+                    ("AxeSlash3", Move::Cleave) => Some((super::duel::CLEAVE_CONTACT, 0.347)),
+                    _ => match pose {
+                        Move::Light(_) => Some((
+                            LIGHT_CONTACT,
+                            if name == "LinkSlash" {
+                                0.41
+                            } else if pose == Move::Light(1) {
+                                0.41
+                            } else if pose == Move::Light(2) {
+                                0.391
+                            } else {
+                                0.347
+                            },
+                        )),
+                        Move::Dash => Some((0.235, 0.56)),
+                        Move::Heavy => Some((HEAVY_CONTACT, 0.596)),
+                        Move::Windup => Some((0.57, 0.41)),
+                        Move::CloseSlash(1) => Some((CLOSE_CONTACT_1, 0.41)),
+                        Move::CloseSlash(_) => Some((CLOSE_CONTACT_2, 0.391)),
+                        Move::AreaWindup => Some((ENEMY_AREA_CONTACT, 0.596)),
+                        Move::Lunge => Some((LUNGE_CONTACT, 0.56)),
+                        Move::Cast => Some((super::duel::CAST_CONTACT, 0.671)),
+                        Move::Cleave => Some((super::duel::CLEAVE_CONTACT, 0.596)),
+                        Move::Nova => Some((super::duel::NOVA_CONTACT, 0.596)),
+                        Move::MeteorRain if king && arena.duel.elite_phase() == 3 => {
+                            Some((super::duel::METEOR_FALL, 0.581))
+                        }
+                        Move::EchoCast => Some((super::duel::ECHO_CONTACT, 0.671)),
+                        Move::Shoot(shot) if mage => Some((
+                            action.shot_contact(shot),
+                            if shot == super::duel::Shot::Normal {
+                                0.563
+                            } else {
+                                0.671
+                            },
+                        )),
+                        Move::Shoot(shot) => Some((action.shot_contact(shot), 0.74)),
+                        _ => None,
+                    },
                 };
                 if let Some((at, fraction)) = contact {
                     // Piecewise linear clock: the skin's authored contact frame

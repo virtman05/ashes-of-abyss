@@ -14954,6 +14954,7 @@ mod snare_star_tests {
         // the confirmed linked hit creates the mark used by the final E.
         d.target = Action::new(Move::Cast);
         d.target.elapsed = 0.20;
+        d.tick(0.10, 4.0, 1.0); // finish X's link window; keep Ash's seal live
         d.input(Keys { dash: true, ..Default::default() });
         assert_eq!(d.player.pose, Move::Shoot(Shot::Pierce));
         assert!(d.player.linked);
@@ -14964,6 +14965,7 @@ mod snare_star_tests {
         d.ranged_linked = true;
         assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::CastInterrupted));
         assert!(d.archer_mark_left > 0.0);
+        d.tick(0.10, 4.0, 1.0); // finish Q's link window before E
 
         // E: the selected Snare Star lands once on its real marked area.
         d.input(Keys { heavy: true, ..Default::default() });

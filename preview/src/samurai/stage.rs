@@ -1159,6 +1159,8 @@ fn alternate_q_label(skill: super::duel::QSkill) -> Option<&'static str> {
     match skill {
         QSkill::MoonCrescent => Some("Лунный серп"),
         QSkill::GroundSmash => Some("Сотрясение"),
+        QSkill::StarCharges => Some("Три звёздных заряда"),
+        QSkill::MoonThread => Some("Нить луны"),
         _ => None,
     }
 }
@@ -1982,6 +1984,11 @@ pub(super) fn update_view(
             }
         }
     }
+    if let Cue::Arrow(super::duel::Shot::Pierce, damage) = ongoing {
+        if let Some(label) = alternate_q_label(duel.q_skill) {
+            text = format!("{label} · -{damage} HP");
+        }
+    }
     if duel.class == super::duel::FighterClass::Archer && ongoing == Cue::Windup {
         text = "Замах! Отступи или увернись".to_owned();
     }
@@ -2237,6 +2244,20 @@ pub(super) fn update_view(
         )
     {
         match duel.player.pose {
+            Move::Shoot(shot)
+                if shot == super::duel::Shot::Pierce
+                    && duel.player.shot_wave_count(shot) > 1
+                    && duel.player.elapsed < duel.player.next_shot_contact(shot) =>
+            {
+                if let Some(label) = alternate_q_label(duel.q_skill) {
+                    text = format!(
+                        "{label} · {}/{}",
+                        duel.player.volley_waves + 1,
+                        duel.player.shot_wave_count(shot)
+                    );
+                    color = GOLD;
+                }
+            }
             Move::Shoot(shot) if duel.player.elapsed < duel.player.shot_contact(shot) => {
                 text = if duel.class == super::duel::FighterClass::Mage {
                     if shot == super::duel::Shot::Normal {

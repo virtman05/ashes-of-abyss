@@ -52,7 +52,7 @@ pub(super) struct Effects {
     skill_crack: Handle<Mesh>,
     skill_sigil: Handle<Mesh>,
     skill_ring: Handle<Mesh>,
-    ranged_accents: [Handle<Mesh>; 4],
+    ranged_accents: [Handle<Mesh>; 8],
     ranged_accent_material: Handle<StandardMaterial>,
     skill_tints: [Handle<StandardMaterial>; 4],
 }
@@ -848,7 +848,33 @@ fn ranged_accent_vertices(index: usize) -> Vec<([f32; 3], [f32; 4])> {
                 shard(sign * 0.41, -0.04, 0.12, 0.08, sign * 0.10, lilac);
             }
         }
-        _ => unreachable!("four authored accents"),
+        4 => {
+            // MoonThread first wave: three short moon-white split corners.
+            shard(0., -0.10, 0.38, 0.07, 0., white);
+            for sign in [-1., 1.] {
+                shard(sign * 0.19, -0.08, 0.28, 0.07, sign * 0.14, mint);
+            }
+        }
+        5 => {
+            // MoonThread follow-up: long needle with two lunar edge marks.
+            shard(0., -0.08, 0.72, 0.09, 0., white);
+            for sign in [-1., 1.] {
+                shard(sign * 0.14, 0.03, 0.48, 0.025, -sign * 0.10, mint);
+            }
+        }
+        6 => {
+            // First star pulse: cyan/lilac diamond with an offset spark.
+            shard(0., -0.22, 0.42, 0.16, 0., lilac);
+            shard(-0.23, -0.12, 0.25, 0.06, 0.11, mint);
+            shard(0.23, -0.12, 0.25, 0.06, -0.11, white);
+        }
+        7 => {
+            // Later star pulses: compact crossing constellation fragments.
+            shard(-0.10, -0.12, 0.62, 0.06, 0.13, lilac);
+            shard(0.10, -0.12, 0.62, 0.06, -0.13, white);
+            shard(0., 0.09, 0.35, 0.17, 0., mint);
+        }
+        _ => unreachable!("eight authored accents"),
     }
     verts
 }
@@ -874,6 +900,22 @@ fn ranged_accent_index(kit: crate::bow_visual::RangedVisualKit, shot: Shot) -> O
     }
 }
 
+fn alternate_ranged_q_index(
+    skill: super::duel::QSkill,
+    shot: Shot,
+    followup: bool,
+) -> Option<usize> {
+    use super::duel::QSkill::*;
+    if shot != Shot::Pierce {
+        return None;
+    }
+    match skill {
+        MoonThread => Some(4 + usize::from(followup)),
+        StarCharges => Some(6 + usize::from(followup)),
+        _ => None,
+    }
+}
+
 /// The only release embellishment that leaves the bow/staff: emitted after
 /// the simulation returned a released_shot and the actual origin is known.
 /// Misses still have a muzzle release, never sparks at the enemy.
@@ -882,6 +924,8 @@ pub(super) fn projectile_release(
     effects: &Effects,
     class: FighterClass,
     kit: crate::bow_visual::RangedVisualKit,
+    skill: super::duel::QSkill,
+    followup: bool,
     shot: Shot,
     origin: Vec3,
     direction: Vec3,
@@ -905,7 +949,8 @@ pub(super) fn projectile_release(
         Shot::Normal => 0.26,
     };
     let tint = effects.skill_tints[i].clone();
-    let accent = ranged_accent_index(kit, shot);
+    let accent =
+        alternate_ranged_q_index(skill, shot, followup).or_else(|| ranged_accent_index(kit, shot));
     if let Some(i) = accent {
         // Replace, rather than stack on top of, the previously generic
         // muzzle ring. The actual origin and direction are unchanged.
@@ -950,6 +995,9 @@ pub(super) fn projectile_release(
                 Some(1) => Vec3::new(0.075, 0.075, 0.23),
                 Some(2) => Vec3::new(0.075, 0.075, 0.36),
                 Some(3) => Vec3::new(0.11, 0.07, 0.17),
+                Some(4) => Vec3::new(0.065, 0.055, 0.25),
+                Some(5) => Vec3::new(0.035, 0.035, 0.54),
+                Some(6 | 7) => Vec3::new(0.12, 0.09, 0.18),
                 _ => Vec3::new(0.035, 0.035, if shot == Shot::Pierce { 0.74 } else { 0.43 }),
             };
             commands.spawn((
@@ -1341,14 +1389,22 @@ pub(super) fn target_impact(
     effects: &Effects,
     class: FighterClass,
     kit: crate::bow_visual::RangedVisualKit,
+    skill: super::duel::QSkill,
+    followup: bool,
     kind: ImpactKind,
     center: Vec3,
     direction: Vec3,
     rich: bool,
 ) {
     let magic = class == FighterClass::Mage;
-    if let (FighterClass::Archer, ImpactKind::Projectile(shot)) = (class, kind) {
-        if let Some(i) = ranged_accent_index(kit, shot) {
+    if let ImpactKind::Projectile(shot) = kind {
+        if let Some(i) = alternate_ranged_q_index(skill, shot, followup).or_else(|| {
+            if class == FighterClass::Archer {
+                ranged_accent_index(kit, shot)
+            } else {
+                None
+            }
+        }) {
             // A confirmed HP decrease and the actual incoming heading are
             // required by the caller. No impact glyph for whiffs/blocked shots.
             let dir = direction.normalize_or_zero();
@@ -1388,7 +1444,7 @@ pub(super) fn target_impact(
                             size,
                         },
                         Mesh3d(effects.spark_mesh.clone()),
-                        MeshMaterial3d(if i < 2 {
+                        MeshMaterial3d(if i < 2 || matches!(i, 4 | 5) {
                             effects.gold.clone()
                         } else {
                             effects.violet.clone()
@@ -3614,8 +3670,8 @@ mod idle_change_tests {
 mod ranged_accent_tests {
     use super::*;
     #[test]
-    fn four_distinct_bounded_fantasy_skill_glyphs() {
-        let glyphs: Vec<_> = (0..4).map(ranged_accent_vertices).collect();
+    fn eight_distinct_bounded_fantasy_skill_glyphs() {
+        let glyphs: Vec<_> = (0..8).map(ranged_accent_vertices).collect();
         let bounds = |g: &Vec<([f32; 3], [f32; 4])>| {
             g.iter().fold([0.0_f32; 3], |mut acc, (p, _)| {
                 for i in 0..3 {
@@ -3640,6 +3696,24 @@ mod ranged_accent_tests {
         let q = bounds(&glyphs[2]);
         let e = bounds(&glyphs[3]);
         assert!(q[2] > e[2] && e[0] > q[0]);
+    }
+
+    #[test]
+    fn chosen_ranged_q_glyphs_only_apply_to_actual_pierce_waves() {
+        use super::super::duel::QSkill::*;
+        for (skill, base) in [(MoonThread, 4), (StarCharges, 6)] {
+            assert_eq!(
+                alternate_ranged_q_index(skill, Shot::Pierce, false),
+                Some(base)
+            );
+            assert_eq!(
+                alternate_ranged_q_index(skill, Shot::Pierce, true),
+                Some(base + 1)
+            );
+            assert_eq!(alternate_ranged_q_index(skill, Shot::Normal, false), None);
+            assert_eq!(alternate_ranged_q_index(skill, Shot::Volley, true), None);
+        }
+        assert_eq!(alternate_ranged_q_index(Dash, Shot::Pierce, true), None);
     }
 
     #[test]

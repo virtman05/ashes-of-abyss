@@ -843,6 +843,37 @@ for(const [fighter,qSkill,eSkill,damage,cd] of [["samurai","moon-crescent","luna
  call(ui,"chooseQSkill",null);assert.equal(state(ui).qSkill,qSkill);
 }
 console.log("PASS: independent Q selection combines with E technique, old defaults unchanged, NG+ carry, actual arena query");
+// Ranged alternates share the independent Q selector, but keep the equipped
+// weapon and E (including its original name) under the player's control.
+for(const [fighter,qSkill,weapon,damage,follow,cd,range,waves] of [
+ ["mage","star-charges","staff",18,12,9,7,3],
+ ["mage","star-charges","orb",15,10,9,6,3],
+ ["archer","moon-thread","recurve",28,24,7.75,6.25,2],
+ ["archer","moon-thread","longbow",31,26,7.75,8.25,2],
+ ["archer","moon-thread","crossbow",35,30,9.75,7.75,2],
+ ["archer","moon-thread","arcane-pistol",22,19,6.25,4.05,2],
+]){
+ const ui=setup();call(ui,"chooseClass",fighter);call(ui,"setCampPane","talents");
+ const buttons=()=>ui.el["#active-skill-choice"].children[2].children.map(c=>c.children.find(b=>b.dataset.qskill));
+ assert.equal(buttons()[0].attributes["aria-pressed"],"true");
+ buttons()[1].events.click();
+ // Read-only comparison candidate, not an actual unlocked inventory grant.
+ const profile=ui.value("qProfile({...run,weapon:"+JSON.stringify(weapon)+"})");
+ assert.deepEqual(JSON.parse(JSON.stringify(profile)),{damage,follow,cd,range,waves,...(fighter==="mage"?{mana:44}:{})});
+ const stat=name=>ui.value("compareStats({...run,weapon:"+JSON.stringify(weapon)+"}).find(x=>x[0]=== "+JSON.stringify(name)+")[1]");
+ assert.equal(stat("Базовый урон Q"),damage);assert.equal(stat("Урон Q (каждый следующий импульс)"),follow);
+ assert.equal(stat("Откат Q без сбросов, с"),cd);assert.equal(stat("Дальность Q, м"),range);
+ assert.equal(stat("Число импульсов Q"),waves);
+ if(fighter==="mage"){call(ui,"chooseTechnique","void-nova");assert.equal(stat("Базовая мана Q"),44);}
+ assert.equal(state(reload(ui)).qSkill,qSkill);assert.equal(ui.value('newCycle(1,0,run).qSkill'),qSkill);
+ assert.equal(ui.value('normalize({...run,fighter:"samurai"}).qSkill'),undefined);
+ buttons()[0].events.click();assert.equal(Object.hasOwn(state(ui),"qSkill"),false);
+ buttons()[1].events.click();call(ui,"setCampPane","route");open(ui,"north-gate");
+ assert.equal(new URL(baseSrc(ui),origin).searchParams.get("qSkill"),qSkill);
+ call(ui,"chooseQSkill",null);assert.equal(state(ui).qSkill,qSkill);
+}
+console.log("PASS: ranged Q choices all six weapon profiles, correct base stats and tradeoffs, save/reload and real URL");
+
 
 // Visual equipment mock DOM and salvage transaction fixtures, not a played
 // campaign. The game state and confirmation path are the existing ones.

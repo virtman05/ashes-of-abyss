@@ -61,6 +61,11 @@ for(const touch of [false,true]){
   assert.equal(normal.all.find(n=>n.dataset.action==='512').attrs['aria-label'],eName);
   assert.equal(forged.all.find(n=>n.dataset.action==='64').attrs['aria-label'],'Рывок с ударом');
  }
+ for(const [fighter,qSkill,name,base] of [["mage","star-charges","Три звёздных заряда","Копьё молнии"],["archer","moon-thread","Нить луны","Пробивная стрела"]]){
+  const normal=construct('?class='+fighter+'&qSkill='+qSkill,null,touch),forged=construct(v3+'&qSkill='+qSkill,fighter,touch);
+  assert.equal(normal.all.find(n=>n.dataset.action==='64').attrs['aria-label'],name);
+  assert.equal(forged.all.find(n=>n.dataset.action==='64').attrs['aria-label'],base);
+ }
  // Normal/legacy query-wrapper behavior preserved for all classes.
  for(const [fighter,ultimate,first] of [['archer','Небесный ливень','Стрела'],['mage','Падение звезды','Искра'],['barbarian','Раскол земли','Удар'],['samurai','Лунный разлом','Удар']]){
   const old=construct('?class='+fighter,null,touch),typed=construct(v3,fighter,touch);

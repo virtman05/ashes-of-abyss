@@ -607,9 +607,20 @@ const v1="ashes-harness-run-v1",v2="ashes-harness-run-v2",v3="ashes-harness-run-
 const activeQStyles={
  samurai:{id:"moon-crescent",base:"Рывок с ударом",name:"Лунный серп",effect:"Вместо рывка — узкая магическая дуга 70° на 4,8 м; 27 урона, откат 6,5 с. Остаёшься на месте, не задевает цели сбоку.",range:4.8,damage:27,cd:6.5},
  barbarian:{id:"ground-smash",base:"Рывок с ударом",name:"Сотрясение",effect:"Вместо рывка — широкий фронтальный удар 151° на 3,3 м; 34 урона, откат 6,8 с. Остаёшься на месте, не бьёт назад.",range:3.3,damage:34,cd:6.8},
+ mage:{id:"star-charges",base:"Копьё молнии",name:"Три звёздных заряда",effect:"Три раздельных магических импульса. Выше суммарный урон, но дольше серия, 44 маны и меньше дальность. Враги могут прервать следующие импульсы."},
+ archer:{id:"moon-thread",base:"Пробивная стрела",name:"Нить луны",effect:"Широкий веер из трёх лунных снарядов, затем одиночная направленная волна. Урон один раз на волну. Дольше откат, дальность −0,75 м."},
 };
 const activeQ=r=>activeQStyles[r.fighter]?.id===r.qSkill?activeQStyles[r.fighter]:null;
 const validQSkill=(fighter,id)=>typeof id==="string"&&activeQStyles[fighter]?.id===id;
+const baseQName=r=>r.fighter==="archer"?({crossbow:"Печать пробоя","arcane-pistol":"Импульс разлома"}[r.weapon]||activeQStyles.archer.base):activeQStyles[r.fighter]?.base;
+const qProfile=r=>{
+ if(r.qSkill==="star-charges"&&r.fighter==="mage")return {damage:r.weapon==="orb"?15:18,follow:r.weapon==="orb"?10:12,cd:9,range:r.weapon==="staff"?7:6,mana:44,waves:3};
+ if(r.qSkill==="moon-thread"&&r.fighter==="archer"){
+  const [damage,follow,cd,range]=({recurve:[28,24,7.75,6.25],longbow:[31,26,7.75,8.25],crossbow:[35,30,9.75,7.75],"arcane-pistol":[22,19,6.25,4.05]})[r.weapon]||[28,24,7.75,6.25];
+  return {damage,follow,cd,range:range-(r.talents&(1<<15)?1.5:0),waves:2};
+ }
+ return activeQ(r);
+};
 const activeEStyles={
  samurai:{id:"lunar-cleave",base:"Круговой взмах",name:"Лунная дуга",effect:"Дальний сектор перед собой (99°), +1,4 м и +8 урона; откат 9,5 с. Не задевает цели сбоку и сзади."},
  barbarian:{id:"forward-fracture",base:"Раскол",name:"Разлом земли",effect:"Широкий сектор перед собой (151°), +1,35 м и +5 урона; откат 9 с. Не бьёт за спиной."},
@@ -1783,7 +1794,7 @@ function combat(){
  const postureAdvice=s.mini&&(s.kind==="elite"&&s.region!==2||!["mage","shield","stalker","elite"].includes(s.kind))?" Попадания Q/E и точная защита накапливают надлом стойки; при 100 следующий точный Q/E в течение 2,4 с наносит ×1,5 урона.":" ";
  const chainHelp=(s.mini||boss)?(run.fighter==="samurai"?" Боевые связки: два попадания X подряд, затем E (дополнительное давление на стойку Палача/Стража, иначе до 10 выносливости).":run.fighter==="barbarian"?" Боевые связки: поймай удар блоком, попади Q, затем E (до 10 выносливости).":archer?" Боевые связки: точно увернись от удара, попади X, затем Q (до 10 выносливости).":" Боевые связки: прими удар в барьер, попади искрой X, затем бурей E (до 10 маны).")+" Между подтверждёнными действиями не больше 4 с. Откаты не сбрасываются.":"";
  const hints=s.mini?miniAdvice+postureAdvice+" Награда: "+gearList[s.mini].name+".":mage?"Маг держит дистанцию и ставит метку под ногами: нужно выйти из круга, вовремя увернуться или прервать заклинание "+(archer?"пробивной стрелой Q.":magician?"бурей E.":"взмахом E."):shield?"Щитоносец блокирует удары спереди. Сбей защиту "+(archer?"пробивной стрелой Q":magician?"бурей E":"взмахом E")+" или обойди противника.":boss?(s.queen?"Кольцо пепла: безопасны центр и пространство за краем. Со второй фазы печать повторяется на новом месте и появляются лунное затмение: кольцо, затем опасное ядро, затем кольцо. Каждая зона фиксируется отдельно; из ядра нужно уйти. Прерывай её сильным ударом или уходи из круга.":"Тяжёлый замах нельзя парировать: уходи вбок из отмеченной полосы или кувыркайся у момента удара. Со второй фазы Король создаёт три последовательных полосы разлома гнили, меняя направление; уходи поперёк полосы. В третьей фазе за первым ударом следует задержанный замах. Атакуй в окнах восстановления."):forest?"Вблизи преследователь бьёт дважды, издали — бросается вперёд.":elite?"Элитный страж меняет стойку на половине здоровья.":magician?"Держи дистанцию, используй барьер в момент попадания и следи за маной.":archer?"Держи дистанцию. При замахе отступай или уворачивайся.":run.fighter==="barbarian"?"Блокируй обычный замах. Из красного круга лучше выйти заранее.":"Парируй обычный замах. Из красного круга лучше выйти заранее.";
- page("combat",s.name,'<p>'+hints+((s.mini||boss)?' Защитная стойка уменьшает урон клинков и стрел; магия проходит. После атаки открывается окно уязвимости (+10–25% урона). Противники ускоряют атаки от фазы к фазе, но метеориты падают с прежним предупреждением. При переходе фазы восстанавливается 1/6 максимального здоровья (не выше здоровья при входе в бой).':'')+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(magician?"ЛКМ/X — искра, ПКМ/C — барьер, Пробел — кувырок, Q — Копьё молнии, E — "+(activeE(run)?.name||"Буря пепла")+". Мана восстанавливается 12/с.":archer?"Удерживай ЛКМ/X для серии, цель выбирается автоматически. ПКМ/C — точный отскок от прямых ударов, Пробел — кувырок. "+(run.weapon==="crossbow"?"X — Рунный болт, Q — Печать пробоя, E — Кристальный каскад (три узких импульса). Мощные удары, долгая подготовка.":run.weapon==="arcane-pistol"?"X — Искра, Q — Импульс разлома, E — Арканная россыпь (быстрые широкие залпы). Малая дальность.":"Q — пробивная стрела, E — три веера стрел.")+" Два попадания X заряжают Q; попадание Q отмечает цель для E. Эйрин быстрее, но имеет меньше здоровья; точный отскок вместо парирования.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — "+(activeQ(run)?.name||"рывок")+", E — "+(activeE(run)?.name||"взмах или раскол")+".")+chainHelp+' Связки: после начала замаха нажми другой готовый приём (удар → Q → E или навык → удар). Следующий приём начинается после контакта, до конца восстановления; откаты и расход ресурсов сохраняются. На телефоне веди левый джойстик и нажимай действия правой рукой. F / кнопка УЛЬТА — '+classUltimate[run.fighter][0]+'. При активации заряд расходуется, даже если промахнёшься или получишь удар. Следующий бой недоступна, после победы снова готова. Перезапуск боя в забеге отключён.</p></details>',
+ page("combat",s.name,'<p>'+hints+((s.mini||boss)?' Защитная стойка уменьшает урон клинков и стрел; магия проходит. После атаки открывается окно уязвимости (+10–25% урона). Противники ускоряют атаки от фазы к фазе, но метеориты падают с прежним предупреждением. При переходе фазы восстанавливается 1/6 максимального здоровья (не выше здоровья при входе в бой).':'')+' Здоровье переносится в следующий узел.</p><details class="arena-help"><summary>Управление</summary><p>ПК: WASD или стрелки — бег, '+(magician?"ЛКМ/X — искра, ПКМ/C — барьер, Пробел — кувырок, Q — "+(activeQ(run)?.name||baseQName(run))+", E — "+(activeE(run)?.name||"Буря пепла")+". Мана восстанавливается 12/с.":archer?"Удерживай ЛКМ/X для серии, цель выбирается автоматически. ПКМ/C — точный отскок от прямых ударов, Пробел — кувырок. "+(run.weapon==="crossbow"?"X — Рунный болт, Q — "+(activeQ(run)?.name||baseQName(run))+", E — Кристальный каскад (три узких импульса). Мощные удары, долгая подготовка.":run.weapon==="arcane-pistol"?"X — Искра, Q — "+(activeQ(run)?.name||baseQName(run))+", E — Арканная россыпь (быстрые широкие залпы). Малая дальность.":"Q — "+(activeQ(run)?.name||baseQName(run))+", E — три веера стрел.")+" Два попадания X заряжают Q; попадание Q отмечает цель для E. Эйрин быстрее, но имеет меньше здоровья; точный отскок вместо парирования.":"ЛКМ/X — удар, ПКМ/C — парирование или блок, Пробел — кувырок, Q — "+(activeQ(run)?.name||"рывок")+", E — "+(activeE(run)?.name||"взмах или раскол")+".")+chainHelp+' Связки: после начала замаха нажми другой готовый приём (удар → Q → E или навык → удар). Следующий приём начинается после контакта, до конца восстановления; откаты и расход ресурсов сохраняются. На телефоне веди левый джойстик и нажимай действия правой рукой. F / кнопка УЛЬТА — '+classUltimate[run.fighter][0]+'. При активации заряд расходуется, даже если промахнёшься или получишь удар. Следующий бой недоступна, после победы снова готова. Перезапуск боя в забеге отключён.</p></details>',
  []);
  const exitButton=action(visit.started?"Выйти из боя…":"Назад к карте",confirmAbandon);
  exitButton.id="combat-exit";view.append(exitButton);arenaFullscreenControl();
@@ -1890,7 +1901,7 @@ const archerKits={recurve:{range:7,draw:.24,x:9,q:43,e:14,qCd:6.5,eCd:8},longbow
 function compareStats(r){
  const forge=2*rankOf(r,"weapon"),normal=(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0),ash=r.equipped==="ash";
  const ranged=["mage","archer"].includes(r.fighter),mage=r.fighter==="mage";
- const kit=archerKits[r.weapon]||archerKits.recurve,qBase=activeQ(r)?.cd??(mage?7:ranged?kit.qCd:5),eBase=r.technique==="lunar-cleave"?9.5:r.technique==="forward-fracture"?9:mage?9:ranged?kit.eCd:8,oathA=!!(r.talents&(1<<14)),oathB=!!(r.talents&(1<<15));
+ const kit=archerKits[r.weapon]||archerKits.recurve,q=qProfile(r),qBase=q?.cd??(mage?7:ranged?kit.qCd:5),eBase=r.technique==="lunar-cleave"?9.5:r.technique==="forward-fracture"?9:mage?9:ranged?kit.eCd:8,oathA=!!(r.talents&(1<<14)),oathB=!!(r.talents&(1<<15));
  const eStyle=activeE(r),eExtra=eStyle?.id==="lunar-cleave"?8:eStyle?.id==="forward-fracture"?5:eStyle?.id==="void-nova"?-4:0,eRange=eStyle?.id==="lunar-cleave"?1.4:eStyle?.id==="forward-fracture"?1.35:eStyle?.id==="void-nova"?.6:0;
  const rollExtra=oathA?(r.fighter==="samurai"?8:r.fighter==="barbarian"?10:0):0;
  return [
@@ -1904,12 +1915,13 @@ function compareStats(r){
   ["Откат E без сбросов, с",ash?(r.fighter==="archer"||eStyle?.id==="lunar-cleave"||eStyle?.id==="forward-fracture"?eBase-1.5:6.5):eBase,-1],
   ["Откат кувырка, с",1.8,-1],
   ["Откат C, с",mage?5:r.fighter==="archer"?(oathA?6:4):r.fighter==="samurai"&&oathB?1.21:0.66,-1],
-  ...(mage?[["Мана C",oathA?10:oathB?30:20,-1],["Базовая мана Q",oathA?40:30,-1],["Базовая мана E",eStyle?.id==="void-nova"?32:42,-1]]:[]),
+  ...(mage?[["Мана C",oathA?10:oathB?30:20,-1],["Базовая мана Q",(q?.mana??30)+(oathA?10:0),-1],["Базовая мана E",eStyle?.id==="void-nova"?32:42,-1]]:[]),
   ...(["mage","archer"].includes(r.fighter)?[
    ["Дальность выстрела, м",(r.fighter==="archer"?kit.range:r.weapon==="staff"?8:7)-(r.fighter==="archer"&&oathB?1.5:0),1],
    ...(r.fighter==="archer"?[["Натяжение X, с",Number((kit.draw-(oathB?0.10:0)).toFixed(2)),-1]]:[]),
    ["Базовый урон X",Math.max(1,(r.fighter==="mage"?13:kit.x)+(r.equipped==="fang"?4:0)+(r.hands==="guard"?2:0)-(r.cards.includes("focus")?2:0))+2*rankOf(r,"weapon"),1],
-   ["Базовый урон Q",(r.fighter==="mage"?(r.weapon==="orb"?29:34):kit.q)+(r.cards.includes("edge")?7:0)+2*rankOf(r,"weapon"),1],
+   ["Базовый урон Q",(q?.damage??(r.fighter==="mage"?(r.weapon==="orb"?29:34):kit.q))+(r.cards.includes("edge")?7:0)+2*rankOf(r,"weapon"),1],
+   ...(q?.waves?[["Урон Q (каждый следующий импульс)",q.follow,1],["Число импульсов Q",q.waves,1],["Дальность Q, м",q.range,1]]:[]),
    ["Базовый урон E"+(r.fighter==="archer"?" (ведущий залп)":""),Math.max(1,(r.fighter==="mage"?(r.weapon==="orb"?13:17)+eExtra:kit.e)-(r.cards.includes("echo")?3:0))+2*rankOf(r,"weapon"),1],
    ...(r.fighter==="archer"?[["Базовый урон E (2-й и 3-й залпы)",kit.e-(r.cards.includes("echo")?3:0),1]]:[])
   ]:[]),
@@ -2082,10 +2094,12 @@ function renderLoadout(refocus="",talentRefocus=-1){
  const activePanel=document.querySelector("#active-skill-choice");activePanel.replaceChildren();
  const qAlternative=activeQStyles[run.fighter];
  if(qAlternative){
-  const h=document.createElement("h3");h.className="gear-section-title";h.textContent="Активный навык Q · "+(activeQ(run)?.name||qAlternative.base);activePanel.append(h);
+  const h=document.createElement("h3");h.className="gear-section-title";h.textContent="Активный навык Q · "+(activeQ(run)?.name||baseQName(run));activePanel.append(h);
   const note=document.createElement("p");note.className="dim";note.textContent="Выбирай независимо от навыка E, экипировки и техники. Смена только между боями.";activePanel.append(note);
   const choices=document.createElement("div");choices.className="gear-list";
-  for(const [id,name,effect] of [[null,qAlternative.base,"Быстро сокращает дистанцию и наносит удар."],[qAlternative.id,qAlternative.name,qAlternative.effect]]){
+  const candidate=qProfile({...run,qSkill:qAlternative.id});
+  const variantMetrics=candidate.waves?" База: "+candidate.damage+" + "+candidate.follow+(candidate.waves===3?" + "+candidate.follow:"")+" при всех попаданиях; "+candidate.range+" м, "+candidate.cd+" с.":"";
+  for(const [id,name,effect] of [[null,baseQName(run),run.fighter==="mage"?"Один дальний магический снаряд за 30 маны.":run.fighter==="archer"?"Один мощный пробивной импульс выбранного оружия.":"Быстро сокращает дистанцию и наносит удар."],[qAlternative.id,qAlternative.name,qAlternative.effect+variantMetrics]]){
    const card=document.createElement("article");card.className="gear-item";gearInfo(card,name,effect);
    const chosen=id===null?!activeQ(run):run.qSkill===id;
    const b=action(chosen?"✓ Выбран":"Выбрать",()=>chooseQSkill(id),{primary:chosen,disabled:!canEquip()});

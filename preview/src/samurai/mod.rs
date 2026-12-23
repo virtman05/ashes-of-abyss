@@ -373,15 +373,16 @@ fn archer_bow(duel: &Duel, target: Vec3) -> crate::bow_visual::BowVisualInput {
     let action = duel.player;
     if let Move::Shoot(shot) = action.pose {
         let at = action.next_shot_contact(shot);
-        let start = if shot == Shot::Volley && action.volley_waves > 0 {
-            at - (action.last_shot_contact(shot) - action.shot_contact(shot)) * 0.5
+        let waves = action.shot_wave_count(shot);
+        let start = if waves > 1 && action.volley_waves > 0 {
+            at - (action.last_shot_contact(shot) - action.shot_contact(shot)) / f32::from(waves - 1)
         } else {
             0.0
         };
         crate::bow_visual::BowVisualInput {
             kit,
             aiming: true,
-            nocked: action.elapsed < at && (shot != Shot::Volley || action.volley_waves < 3),
+            nocked: action.elapsed < at && action.volley_waves < waves,
             tension: ((action.elapsed - start) / (at - start).max(0.01)).clamp(0.0, 1.0),
             aim_point: Some(target + Vec3::Y * 1.12),
         }
@@ -924,6 +925,7 @@ fn update_duel(
     let mut reflected_shot = false;
     let mut released_actual = None;
     let mut impact_direction = None;
+    let mut impact_followup = false;
     if ranged {
         // Projectile meshes travel along a fixed heading. Position updates use the same swept segment as hit detection.
         let mut hit_group = None;
@@ -989,6 +991,7 @@ fn update_duel(
                 if reflection.is_none() || !telekinetic {
                     hit = Some((a.shot, bearing));
                     impact_direction = Some(a.direction);
+                    impact_followup = a.followup;
                 }
                 hit_group = Some(a.group);
                 commands.entity(a.entity).despawn();
@@ -1273,7 +1276,7 @@ fn update_duel(
                 };
                 arena.shot_group = arena.shot_group.wrapping_add(1);
                 let group = arena.shot_group;
-                let range = arena.duel.shot_range();
+                let range = arena.duel.shot_range_for(shot);
                 let angles = action.projectile_angles(shot);
                 let alternative = arrow_assets.alternate_projectile(kit_art);
                 let skill_arrow = alternative
@@ -1336,7 +1339,7 @@ fn update_duel(
                         shot,
                         group,
                         linked: action.linked,
-                        followup: archer && shot == Shot::Volley && action.volley_waves > 0,
+                        followup: action.shot_followup(shot),
                         reflected: false,
                         delay: 0.0,
                     });
@@ -1355,6 +1358,8 @@ fn update_duel(
                     &effects,
                     arena.duel.class,
                     kit_art,
+                    arena.duel.q_skill,
+                    action.shot_followup(shot),
                     shot,
                     pos,
                     direction,
@@ -1481,6 +1486,8 @@ fn update_duel(
             } else {
                 crate::bow_visual::RangedVisualKit::Bow
             },
+            arena.duel.q_skill,
+            impact_followup,
             kind,
             target.translation + Vec3::Y * 0.98,
             impact_direction.unwrap_or(arena.facing),

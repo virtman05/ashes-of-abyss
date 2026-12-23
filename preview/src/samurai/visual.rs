@@ -1164,6 +1164,43 @@ fn attach_talisman(
     info!("Samurai talisman attached to spine_03: {}", gear.id());
 }
 
+// A continuous sample clock through a repeated authored loaded/release
+// gesture. Every real wave lands precisely on the original contact frame.
+fn repeated_q_phase(t: f32, first: f32, last: f32, waves: u8, end: f32, hit: f32) -> f32 {
+    if t <= first {
+        return (t / first.max(0.001)).clamp(0., 1.) * hit;
+    }
+    if t >= last {
+        return hit + (1. - hit) * ((t - last) / (end - last).max(0.001)).clamp(0., 1.);
+    }
+    let interval = (last - first) / f32::from(waves.saturating_sub(1).max(1));
+    let local = (t - first).rem_euclid(interval) / interval;
+    sample(local, &[(0., hit), (0.25, 0.86), (0.58, 0.38), (1., hit)])
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_q_clock_hits_every_authored_release() {
+    for (first, last, waves, hit) in [
+        (0.36, 1.00, 3, 0.671),
+        (0.54, 0.88, 2, 0.74),
+        (0.30, 0.64, 2, 0.671),
+    ] {
+        let end = last + 0.28;
+        for i in 0..waves {
+            let at = first + (last - first) * f32::from(i) / f32::from(waves - 1);
+            assert!((repeated_q_phase(at, first, last, waves, end, hit) - hit).abs() < 0.0001);
+        }
+        assert!((repeated_q_phase(end, first, last, waves, end, hit) - 1.).abs() < 0.0001);
+        for i in 1..1000 {
+            let t = end * i as f32 / 1000.;
+            let value = repeated_q_phase(t, first, last, waves, end, hit);
+            let prev = repeated_q_phase(t - end / 1000., first, last, waves, end, hit);
+            assert!((0.0..=1.0).contains(&value) && (value - prev).abs() < 0.04);
+        }
+    }
+}
+
 // Retimed existing full-body authored actions. Contact fractions come
 // from tools/author_combat_clips.py and remain tied to the real 0.59s hit.
 fn alternate_heavy_clip(technique: super::duel::Technique) -> Option<(&'static str, f32)> {
@@ -1494,6 +1531,28 @@ pub(super) fn animate(
                         (0.43, 0.72),
                         (action.duration(), 0.999),
                     ],
+                )
+            } else if pose == Move::Shoot(super::duel::Shot::Pierce)
+                && player_class.is_some()
+                && action.shot_wave_count(super::duel::Shot::Pierce) > 1
+            {
+                let shot = super::duel::Shot::Pierce;
+                // Repeat the actual full-body authored draw/cast gesture for
+                // each paid wave; no third bow shot or extra fake mage burst.
+                let at = action.shot_contact(shot);
+                let last = action.last_shot_contact(shot);
+                let fraction = if mage || arena.duel.weapon == Weapon::ArcanePistol {
+                    0.671
+                } else {
+                    0.74
+                };
+                repeated_q_phase(
+                    t,
+                    at,
+                    last,
+                    action.shot_wave_count(shot),
+                    action.duration(),
+                    fraction,
                 )
             } else if matches!(pose, Move::Shoot(super::duel::Shot::Volley))
                 && player_class == Some(super::duel::FighterClass::Archer)

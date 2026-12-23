@@ -275,7 +275,11 @@ impl Action {
     }
 
     pub const fn q_contact(self) -> f32 {
-        self.q_skill.contact()
+        if matches!(self.pose, Move::Shoot(Shot::Pierce)) {
+            self.shot_contact(Shot::Pierce)
+        } else {
+            self.q_skill.contact()
+        }
     }
 
     pub const fn q_moves(self) -> bool {
@@ -283,9 +287,18 @@ impl Action {
     }
 
     pub const fn shot_contact(self, shot: Shot) -> f32 {
+        if matches!(shot, Shot::Pierce) && matches!(self.q_skill, QSkill::StarCharges) {
+            return 0.36;
+        }
         if self.archery {
             let time = self.ranged_cadence.contact(shot);
             let time = time + if self.heavy_draw { 0.10 } else { 0.0 };
+            let time = time
+                - if matches!(shot, Shot::Pierce) && matches!(self.q_skill, QSkill::MoonThread) {
+                    0.08
+                } else {
+                    0.0
+                };
             if self.quick_draw {
                 time - 0.10
             } else {
@@ -296,27 +309,51 @@ impl Action {
         }
     }
 
+    pub const fn shot_wave_count(self, shot: Shot) -> u8 {
+        match (shot, self.q_skill) {
+            (Shot::Pierce, QSkill::StarCharges) => 3,
+            (Shot::Pierce, QSkill::MoonThread) => 2,
+            (Shot::Volley, _) if self.archery => 3,
+            _ => 1,
+        }
+    }
+
+    const fn shot_wave_interval(self, shot: Shot) -> f32 {
+        match (shot, self.q_skill) {
+            (Shot::Pierce, QSkill::StarCharges) => 0.32,
+            (Shot::Pierce, QSkill::MoonThread) => 0.34,
+            (Shot::Volley, _) if self.archery => self.ranged_cadence.interval(),
+            _ => 0.0,
+        }
+    }
+
+    /// The scene passes its pre-tick Action, so the count is how many waves
+    /// already left before this release. Each new wave has its own identity.
+    pub fn shot_followup(self, shot: Shot) -> bool {
+        self.shot_wave_count(shot) > 1 && self.volley_waves > 0
+    }
+
     pub const fn last_shot_contact(self, shot: Shot) -> f32 {
         self.shot_contact(shot)
-            + if self.archery && matches!(shot, Shot::Volley) {
-                self.ranged_cadence.interval() * 2.0
-            } else {
-                0.0
-            }
+            + self.shot_wave_interval(shot) * (self.shot_wave_count(shot) - 1) as f32
     }
 
     pub fn next_shot_contact(self, shot: Shot) -> f32 {
         self.shot_contact(shot)
-            + if self.archery && shot == Shot::Volley {
-                self.ranged_cadence.interval() * f32::from(self.volley_waves.min(2))
-            } else {
-                0.0
-            }
+            + self.shot_wave_interval(shot)
+                * f32::from(self.volley_waves.min(self.shot_wave_count(shot) - 1))
     }
 
     pub fn projectile_angles(self, shot: Shot) -> &'static [f32] {
         // Every angle belongs to the same actual wave/group, whose
         // physical impact identity permits only one damage event per victim.
+        if shot == Shot::Pierce && self.q_skill == QSkill::MoonThread {
+            return if self.volley_waves == 0 {
+                &[-0.48, 0.0, 0.48]
+            } else {
+                &[0.0]
+            };
+        }
         match (self.ranged_cadence, self.arrow_fan, shot) {
             (RangedCadence::Crossbow, 5, Shot::Volley) => return &[-0.28, -0.14, 0.0, 0.14, 0.28],
             (RangedCadence::Crossbow, _, Shot::Volley) => return &[0.0],
@@ -749,6 +786,8 @@ pub enum QSkill {
     Dash,
     MoonCrescent,
     GroundSmash,
+    StarCharges,
+    MoonThread,
 }
 impl QSkill {
     #[cfg(any(target_arch = "wasm32", feature = "checkpoint-codec"))]
@@ -759,6 +798,8 @@ impl QSkill {
         match id {
             "moon-crescent" => Self::MoonCrescent,
             "ground-smash" => Self::GroundSmash,
+            "star-charges" => Self::StarCharges,
+            "moon-thread" => Self::MoonThread,
             _ => Self::Dash,
         }
     }
@@ -767,12 +808,16 @@ impl QSkill {
             Self::Dash => "Рывок",
             Self::MoonCrescent => "Лунный серп",
             Self::GroundSmash => "Сотрясение",
+            Self::StarCharges => "Три звёздных заряда",
+            Self::MoonThread => "Нить луны",
         }
     }
     fn for_class(self, class: FighterClass) -> Self {
         match (self, class) {
             (Self::MoonCrescent, FighterClass::Samurai)
-            | (Self::GroundSmash, FighterClass::Barbarian) => self,
+            | (Self::GroundSmash, FighterClass::Barbarian)
+            | (Self::StarCharges, FighterClass::Mage)
+            | (Self::MoonThread, FighterClass::Archer) => self,
             _ => Self::Dash,
         }
     }
@@ -781,6 +826,8 @@ impl QSkill {
             Self::Dash => 0.235,
             Self::MoonCrescent => 0.38,
             Self::GroundSmash => 0.43,
+            Self::StarCharges => 0.36,
+            Self::MoonThread => 0.54,
         }
     }
     const fn duration(self) -> f32 {
@@ -788,6 +835,8 @@ impl QSkill {
             Self::Dash => 0.42,
             Self::MoonCrescent => 0.68,
             Self::GroundSmash => 0.82,
+            Self::StarCharges => 1.28,
+            Self::MoonThread => 1.10,
         }
     }
 }
@@ -2819,7 +2868,64 @@ impl Duel {
             0.0
         }
     }
+    /// The selectable Q spell trades range independently of ordinary X/E.
+    pub fn shot_range_for(&self, shot: Shot) -> f32 {
+        self.shot_range()
+            - match (shot, self.q_skill) {
+                (Shot::Pierce, QSkill::StarCharges) => 1.0,
+                (Shot::Pierce, QSkill::MoonThread) => 0.75,
+                _ => 0.0,
+            }
+    }
+
+    /// The immutable equipped ability determines whether a restored real
+    /// flight may be a secondary wave, even during a later action.
+    fn validates_ranged_q_progress(&self) -> bool {
+        let a = self.player;
+        if !matches!(a.q_skill, QSkill::StarCharges | QSkill::MoonThread) {
+            return true;
+        }
+        let count = a.shot_wave_count(Shot::Pierce);
+        a.pose == Move::Shoot(Shot::Pierce)
+            && a.volley_waves <= count
+            && a.contact_done == (a.volley_waves == count)
+            && (a.volley_waves == 0
+                || a.elapsed + 0.0001
+                    >= a.shot_contact(Shot::Pierce)
+                        + a.shot_wave_interval(Shot::Pierce) * f32::from(a.volley_waves - 1))
+    }
+
+    pub fn shot_has_followup(&self, shot: Shot) -> bool {
+        matches!(
+            (self.class, shot, self.q_skill),
+            (FighterClass::Archer, Shot::Volley, _)
+                | (FighterClass::Mage, Shot::Pierce, QSkill::StarCharges)
+                | (FighterClass::Archer, Shot::Pierce, QSkill::MoonThread)
+        )
+    }
+
+    fn q_wave_damage(&self, followup: bool) -> u8 {
+        match (self.q_skill, self.weapon, followup) {
+            (QSkill::StarCharges, Weapon::Orb, false) => 15,
+            (QSkill::StarCharges, Weapon::Orb, true) => 10,
+            (QSkill::StarCharges, _, false) => 18,
+            (QSkill::StarCharges, _, true) => 12,
+            (QSkill::MoonThread, Weapon::Longbow, false) => 31,
+            (QSkill::MoonThread, Weapon::Longbow, true) => 26,
+            (QSkill::MoonThread, Weapon::Crossbow, false) => 35,
+            (QSkill::MoonThread, Weapon::Crossbow, true) => 30,
+            (QSkill::MoonThread, Weapon::ArcanePistol, false) => 22,
+            (QSkill::MoonThread, Weapon::ArcanePistol, true) => 19,
+            (QSkill::MoonThread, _, false) => 28,
+            (QSkill::MoonThread, _, true) => 24,
+            _ => 0,
+        }
+    }
+
     fn shot_damage(&self, shot: Shot) -> u8 {
+        if shot == Shot::Pierce && self.shot_has_followup(shot) {
+            return self.q_card_damage(self.q_wave_damage(false));
+        }
         if self.class == FighterClass::Mage {
             return match shot {
                 Shot::Normal => self.basic_card_damage(13 + self.normal_bonus()),
@@ -2862,6 +2968,7 @@ impl Duel {
             QSkill::Dash => 0.12,
             QSkill::MoonCrescent => 0.82,
             QSkill::GroundSmash => 0.25,
+            QSkill::StarCharges | QSkill::MoonThread => -1.01,
         }
     }
 
@@ -2876,6 +2983,7 @@ impl Duel {
             QSkill::Dash => 1.95,
             QSkill::MoonCrescent => 4.8,
             QSkill::GroundSmash => 3.3,
+            QSkill::StarCharges | QSkill::MoonThread => self.shot_range_for(Shot::Pierce),
         };
         base + if self.class == FighterClass::Samurai && self.talent_evade_left > dt {
             0.6
@@ -3468,7 +3576,11 @@ impl Duel {
         } else {
             30.0
         };
-        base + if self.class == FighterClass::Mage && self.talents.has(14) {
+        base + if self.q_skill == QSkill::StarCharges {
+            14.0
+        } else {
+            0.0
+        } + if self.class == FighterClass::Mage && self.talents.has(14) {
             10.0
         } else {
             0.0
@@ -4006,7 +4118,7 @@ impl Duel {
         }
         self.player = Action::new(pose);
         self.player.linked = linked;
-        if pose == Move::Dash {
+        if matches!(pose, Move::Dash | Move::Shoot(Shot::Pierce)) {
             self.player.q_skill = self.q_skill;
         }
         self.player.archery = self.class == FighterClass::Archer;
@@ -4172,8 +4284,13 @@ impl Duel {
                 Move::Heavy => self.heavy_left = if self.gear == Gear::Ash { 6.5 } else { 9.0 },
                 Move::Parry => self.parry_left = self.defense_recharge(),
                 Move::Shoot(Shot::Pierce) => {
+                    let base = if self.q_skill == QSkill::StarCharges {
+                        9.0
+                    } else {
+                        7.0
+                    };
                     self.dash_left =
-                        self.q_card_cooldown(if self.gear == Gear::Ash { 8.5 } else { 7.0 })
+                        self.q_card_cooldown(base + if self.gear == Gear::Ash { 1.5 } else { 0.0 });
                 }
                 _ => {}
             }
@@ -4198,6 +4315,12 @@ impl Duel {
                     Weapon::ArcanePistol => 5.0,
                     _ => 6.5,
                 };
+                let base = base
+                    + if self.q_skill == QSkill::MoonThread {
+                        1.25
+                    } else {
+                        0.0
+                    };
                 self.dash_left =
                     self.q_card_cooldown(base + if self.gear == Gear::Ash { 1.5 } else { 0.0 });
             } else if keys.light {
@@ -4237,6 +4360,7 @@ impl Duel {
                 QSkill::Dash => DASH_RECHARGE,
                 QSkill::MoonCrescent => 6.5,
                 QSkill::GroundSmash => 6.8,
+                QSkill::StarCharges | QSkill::MoonThread => DASH_RECHARGE,
             };
             self.dash_left =
                 self.q_card_cooldown(base + if self.gear == Gear::Ash { 1.5 } else { 0.0 });
@@ -4658,13 +4782,18 @@ impl Duel {
     fn advance_player_action(&mut self, dt: f32) {
         self.player.elapsed += dt;
         if let Move::Shoot(shot) = self.player.pose {
-            if self.class == FighterClass::Archer && shot == Shot::Volley {
-                if self.player.volley_waves < 3
+            let waves = if self.class == FighterClass::Archer && shot == Shot::Volley {
+                3
+            } else {
+                self.player.shot_wave_count(shot)
+            };
+            if waves > 1 {
+                if self.player.volley_waves < waves
                     && self.player.elapsed >= self.player.next_shot_contact(shot)
                 {
                     self.player.volley_waves += 1;
                     self.released_shot = Some(shot);
-                    self.player.contact_done = self.player.volley_waves == 3;
+                    self.player.contact_done = self.player.volley_waves == waves;
                 }
             } else if self.player.contact_at(self.player.shot_contact(shot)) {
                 self.released_shot = Some(shot);
@@ -4681,6 +4810,10 @@ impl Duel {
             let damage = if ranged_followup && shot == Shot::Volley {
                 self.archer_volley_base()
                     .saturating_sub(if self.cards.has(Cards::ECHO) { 3 } else { 0 })
+            } else if ranged_followup && shot == Shot::Pierce && self.shot_has_followup(shot) {
+                // Raw secondary damage only. EDGE/Execution and all contact
+                // procs belong to the leading wave, not every projectile.
+                self.q_wave_damage(true)
             } else {
                 self.shot_damage(shot)
             };
@@ -4710,6 +4843,7 @@ impl Duel {
                         QSkill::GroundSmash => 34,
                         QSkill::Dash if self.class == FighterClass::Barbarian => 27,
                         QSkill::Dash => 31,
+                        QSkill::StarCharges | QSkill::MoonThread => 31,
                     };
                     let damage =
                         self.q_card_damage(base + if self.wind_left > 0.0 { 10 } else { 0 });
@@ -4893,13 +5027,19 @@ impl Duel {
                         self.combo_hits = 0;
                     }
                     outcome = Some(Cue::ShieldBlock);
-                } else if ranged_followup && matches!(cue, Cue::Arrow(Shot::Volley, _)) {
+                } else if ranged_followup
+                    && (matches!(cue, Cue::Arrow(Shot::Volley, _))
+                        || matches!(cue, Cue::Arrow(Shot::Pierce, _) if self.shot_has_followup(Shot::Pierce)))
+                {
                     // Each wave can hit, miss or reflect separately. Only the leading
                     // wave activates cooldown/rune/critical/relic effects for this cast.
                     let damage = self.armored_contact_damage(damage, cue);
+                    let Cue::Arrow(shot, _) = cue else {
+                        unreachable!("confirmed secondary shot")
+                    };
                     outcome = Some(
                         self.damage_target(damage)
-                            .unwrap_or(Cue::Arrow(Shot::Volley, damage)),
+                            .unwrap_or(Cue::Arrow(shot, damage)),
                     );
                 } else {
                     let damage = self.forged_leading_damage(damage);
@@ -10696,11 +10836,12 @@ impl Duel {
             && self.player.ranged_cadence == expected_cadence
             && self.target.q_skill == QSkill::Dash
             && self.player.q_skill
-                == if self.player.pose == Move::Dash {
+                == if matches!(self.player.pose, Move::Dash | Move::Shoot(Shot::Pierce)) {
                     self.q_skill
                 } else {
                     QSkill::Dash
                 }
+            && self.validates_ranged_q_progress()
             && (expected_cadence == RangedCadence::Bow
                 || self.player.archery && !self.player.heavy_draw)
     }
@@ -13872,5 +14013,365 @@ mod independent_q_skill_tests {
         let old = serde_json::to_value(ordinary).unwrap();
         assert!(old.get("q_skill").is_none());
         assert!(old["player"].get("q_skill").is_none());
+    }
+}
+
+#[cfg(test)]
+mod ranged_q_variant_tests {
+    use super::*;
+    fn build(class: FighterClass, weapon: Weapon, q: QSkill) -> Duel {
+        Duel::new(false)
+            .with_class(class)
+            .with_equipment(weapon, Armor::Ronin)
+            .with_q_skill(q)
+    }
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.025, "{} != {}", a, b);
+    }
+    #[test]
+    fn actual_ranged_q_waves_preserve_kit_timing_damage_range_cooldown_and_no_early_hit() {
+        for (class, weapon, q, first, interval, count, lead, secondary, range, cd) in [
+            (
+                FighterClass::Mage,
+                Weapon::RuneStaff,
+                QSkill::StarCharges,
+                0.36,
+                0.32,
+                3,
+                18,
+                12,
+                7.0,
+                9.0,
+            ),
+            (
+                FighterClass::Mage,
+                Weapon::Orb,
+                QSkill::StarCharges,
+                0.36,
+                0.32,
+                3,
+                15,
+                10,
+                6.0,
+                9.0,
+            ),
+            (
+                FighterClass::Archer,
+                Weapon::Recurve,
+                QSkill::MoonThread,
+                0.54,
+                0.34,
+                2,
+                28,
+                24,
+                6.25,
+                7.75,
+            ),
+            (
+                FighterClass::Archer,
+                Weapon::Longbow,
+                QSkill::MoonThread,
+                0.64,
+                0.34,
+                2,
+                31,
+                26,
+                8.25,
+                7.75,
+            ),
+            (
+                FighterClass::Archer,
+                Weapon::Crossbow,
+                QSkill::MoonThread,
+                0.74,
+                0.34,
+                2,
+                35,
+                30,
+                7.75,
+                9.75,
+            ),
+            (
+                FighterClass::Archer,
+                Weapon::ArcanePistol,
+                QSkill::MoonThread,
+                0.30,
+                0.34,
+                2,
+                22,
+                19,
+                4.05,
+                6.25,
+            ),
+        ] {
+            let plain = build(class, weapon, QSkill::Dash);
+            let mut d = build(class, weapon, q);
+            assert_eq!(d.q_skill, q);
+            assert_eq!(d.shot_range_for(Shot::Normal), plain.shot_range());
+            assert_eq!(d.shot_range_for(Shot::Volley), plain.shot_range());
+            near(d.shot_range_for(Shot::Pierce), range);
+            assert!(d.shot_has_followup(Shot::Pierce));
+            assert!(!d.shot_has_followup(Shot::Normal));
+            d.target_wait = 100.0;
+            d.target_hp = 500;
+            d.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            assert_eq!(d.player.pose, Move::Shoot(Shot::Pierce));
+            near(d.dash_left, cd);
+            near(d.player.shot_contact(Shot::Pierce), first);
+            near(
+                d.player.last_shot_contact(Shot::Pierce),
+                first + (count - 1) as f32 * interval,
+            );
+            assert_eq!(d.player.shot_wave_count(Shot::Pierce), count);
+            if class == FighterClass::Mage {
+                near(d.mana, 56.0);
+            }
+            let mut waves = 0u8;
+            let mut expected_hp = 500u16;
+            for i in 0..180 {
+                let action = d.player;
+                d.tick(0.01, 4.0, 1.0);
+                if d.released_shot.take() == Some(Shot::Pierce) {
+                    near((i + 1) as f32 * 0.01, first + f32::from(waves) * interval);
+                    assert_eq!(action.shot_followup(Shot::Pierce), waves > 0);
+                    if q == QSkill::MoonThread && waves == 0 {
+                        assert_eq!(action.projectile_angles(Shot::Pierce), &[-0.48, 0.0, 0.48]);
+                    } else {
+                        assert_eq!(action.projectile_angles(Shot::Pierce), &[0.0]);
+                    }
+                    assert_eq!(
+                        d.target_hp, expected_hp,
+                        "release without a physical contact cannot damage"
+                    );
+                    d.ranged_hit = Some((Shot::Pierce, 1.0));
+                    d.ranged_followup = action.shot_followup(Shot::Pierce);
+                    expected_hp -= if waves == 0 { lead } else { secondary } as u16;
+                    waves += 1;
+                }
+            }
+            assert_eq!(waves, count);
+            assert_eq!(d.target_hp, expected_hp);
+            assert_eq!(
+                d.target_hp,
+                500 - lead as u16 - secondary as u16 * u16::from(count - 1)
+            );
+        }
+    }
+    #[test]
+    fn leading_only_mark_rune_execution_and_cooldown_secondary_still_real_damage() {
+        let q = QSkill::MoonThread;
+        let mut d = build(FighterClass::Archer, Weapon::Crossbow, q)
+            .with_cards(Cards::from_query("aftershock"))
+            .with_rune(Rune::Ember);
+        d.gear = Gear::Execution;
+        d.relic_ready = true;
+        d.relic_hits = 3;
+        d.archer_focus_hits = 2;
+        d.archer_focus_left = 3.0;
+        d.heavy_left = 8.0;
+        d.target_wait = 100.0;
+        d.target_hp = 500;
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        let first = d.player.shot_contact(Shot::Pierce);
+        d.tick(first + 0.001, 4.0, 1.0);
+        assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        d.ranged_linked = true;
+        d.ranged_followup = false;
+        d.tick(0.01, 4.0, 1.0);
+        assert!(!d.relic_ready);
+        assert_eq!(d.relic_hits, 0);
+        assert_eq!(d.archer_focus_hits, 0);
+        assert!(d.archer_mark_left > 3.9);
+        let mark = d.archer_mark_left;
+        let old_e = d.heavy_left;
+        let old_hp = d.target_hp;
+        let rune_state = d.rune_target_state();
+        let pre = d.player;
+        assert!(pre.shot_followup(Shot::Pierce));
+        d.tick(0.34, 4.0, 1.0);
+        assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        d.ranged_linked = true;
+        d.ranged_followup = true;
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Pierce, 30)));
+        assert_eq!(d.target_hp, old_hp - 30);
+        near(d.heavy_left, old_e - 0.35);
+        near(d.archer_mark_left, mark - 0.35);
+        assert!(!d.relic_ready);
+        assert_eq!(d.relic_hits, 0);
+        assert_eq!(
+            d.rune_target_state().stacks,
+            rune_state.stacks,
+            "secondary must not activate rune"
+        );
+    }
+    #[test]
+    fn side_fan_geometry_and_a_missed_leading_wave_does_not_promote_followup() {
+        let mut d = build(
+            FighterClass::Archer,
+            Weapon::ArcanePistol,
+            QSkill::MoonThread,
+        );
+        d.target_wait = 100.0;
+        d.target_hp = 500;
+        d.heavy_left = 8.0;
+        d.cards = Cards::from_query("aftershock");
+        d.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        // Fixed game projectile world geometry: a target displaced to a
+        // side ray cannot be struck by the later focused center ray.
+        let a = d.player;
+        let target = [3.0 * 0.48_f32.cos(), 3.0 * 0.48_f32.sin()];
+        let endpoints = a.projectile_angles(Shot::Pierce).iter().map(|angle| {
+            [
+                angle.cos() * d.shot_range_for(Shot::Pierce),
+                angle.sin() * d.shot_range_for(Shot::Pierce),
+            ]
+        });
+        assert!(endpoints
+            .into_iter()
+            .any(|tip| arrow_intersects([0., 0.], tip, target, 0.44)));
+        d.tick(0.31, 4.0, 1.0);
+        assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+        d.ranged_missed = true; // scene confirmed the first wave expired
+        d.tick(0.01, 4.0, 1.0);
+        assert_eq!(d.target_hp, 500);
+        let a = d.player;
+        assert!(a.shot_followup(Shot::Pierce));
+        let ray = a.projectile_angles(Shot::Pierce)[0];
+        let tip = [
+            ray.cos() * d.shot_range_for(Shot::Pierce),
+            ray.sin() * d.shot_range_for(Shot::Pierce),
+        ];
+        assert!(!arrow_intersects([0., 0.], tip, target, 0.44));
+        d.tick(0.34, 4.0, 1.0);
+        assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+        let before = d.heavy_left;
+        // A physically accepted contact on the second wave after the leading
+        // miss still damages, but is not promoted to a new leading cast.
+        d.ranged_hit = Some((Shot::Pierce, 1.0));
+        d.ranged_followup = true;
+        assert_eq!(d.tick(0.01, 4.0, 1.0), Some(Cue::Arrow(Shot::Pierce, 19)));
+        assert_eq!(d.target_hp, 481);
+        near(d.heavy_left, before - 0.01);
+        assert_eq!(d.archer_mark_left, 0.0);
+        assert!(d.dash_left > 5.0);
+    }
+    #[test]
+    fn exact_mana_guard_discount_ash_edge_and_group_gates() {
+        assert_eq!(QSkill::from_query("star-charges"), QSkill::StarCharges);
+        assert_eq!(QSkill::from_query("moon-thread"), QSkill::MoonThread);
+        let mut mage = build(FighterClass::Mage, Weapon::RuneStaff, QSkill::StarCharges);
+        near(mage.mana_cost_q(), 44.0);
+        mage.talent_guard_left = 1.0;
+        near(mage.mana_cost_q(), 24.0);
+        mage.talents = Talents::from_query("16384");
+        // Oath mask validity may require the branch path; use the actual bit
+        // fixture (no change to trusted loadout parsing).
+        mage.talents.0 |= 1 << 14;
+        near(mage.mana_cost_q(), 34.0);
+        mage.gear = Gear::Ash;
+        mage.cards = Cards::from_query("edge");
+        mage.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        near(mage.mana, 66.0);
+        near(mage.dash_left, 12.0);
+        for (class, q, hp) in [
+            (FighterClass::Mage, QSkill::StarCharges, 85),
+            (FighterClass::Archer, QSkill::MoonThread, 90),
+        ] {
+            let mut l = PlayerLoadout::standard(class, hp);
+            l.q_skill = q;
+            assert!(matches!(
+                group_core::ConfiguredGroupEntry::new(l, 0),
+                Err(group_core::ConfiguredGroupError::IncompatibleLoadout)
+            ));
+        }
+        let mut blocked = build(FighterClass::Mage, Weapon::RuneStaff, QSkill::StarCharges);
+        blocked.mana = 43.0;
+        blocked.input(Keys {
+            dash: true,
+            ..Default::default()
+        });
+        assert_eq!(blocked.cue, Cue::NoMana);
+        assert!(blocked.player.free());
+        near(blocked.dash_left, 0.0);
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn midwave_checkpoint_restores_exact_remaining_releases_and_rejects_bad_progress() {
+        for (class, weapon, q, count) in [
+            (FighterClass::Mage, Weapon::Orb, QSkill::StarCharges, 3),
+            (
+                FighterClass::Archer,
+                Weapon::Crossbow,
+                QSkill::MoonThread,
+                2,
+            ),
+        ] {
+            let base = build(class, weapon, q);
+            let mut d = base.clone();
+            d.input(Keys {
+                dash: true,
+                ..Default::default()
+            });
+            let time = d.player.shot_contact(Shot::Pierce);
+            d.tick(time + 0.001, 4.0, 1.0);
+            assert_eq!(d.released_shot.take(), Some(Shot::Pierce));
+            assert_eq!(d.player.volley_waves, 1);
+            let raw = serde_json::to_value(d.checkpoint_copy()).unwrap();
+            let mut resumed: Duel = serde_json::from_value(raw.clone()).unwrap();
+            assert!(resumed.validates_checkpoint(&base));
+            for (wave, done) in [(count + 1, false), (0, true), (count, true)] {
+                let mut bad = raw.clone();
+                bad["player"]["volley_waves"] = serde_json::json!(wave);
+                bad["player"]["contact_done"] = serde_json::json!(done);
+                assert!(!serde_json::from_value::<Duel>(bad)
+                    .unwrap()
+                    .validates_checkpoint(&base));
+            }
+            let mut missing = raw;
+            missing["player"].as_object_mut().unwrap().remove("q_skill");
+            assert!(!serde_json::from_value::<Duel>(missing)
+                .unwrap()
+                .validates_checkpoint(&base));
+            let mut releases = 0;
+            for _ in 0..100 {
+                let a = d.player;
+                let b = resumed.player;
+                d.tick(0.01, 4.0, 1.0);
+                resumed.tick(0.01, 4.0, 1.0);
+                let x = d.released_shot.take();
+                assert_eq!(x, resumed.released_shot.take());
+                if x.is_some() {
+                    releases += 1;
+                    assert!(a.shot_followup(Shot::Pierce));
+                    assert_eq!(
+                        a.projectile_angles(Shot::Pierce),
+                        b.projectile_angles(Shot::Pierce)
+                    );
+                    d.ranged_hit = Some((Shot::Pierce, 1.0));
+                    d.ranged_followup = true;
+                    resumed.ranged_hit = Some((Shot::Pierce, 1.0));
+                    resumed.ranged_followup = true;
+                }
+                assert_eq!(
+                    serde_json::to_value(d.checkpoint_copy()).unwrap(),
+                    serde_json::to_value(resumed.checkpoint_copy()).unwrap()
+                );
+            }
+            assert_eq!(releases, count - 1);
+        }
     }
 }

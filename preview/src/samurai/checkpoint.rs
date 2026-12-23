@@ -50,7 +50,11 @@ impl SavedFlight {
             })
                 .contains(&self.delay)
             && (!self.reflected || (d.class == FighterClass::Archer && self.shot == Shot::Normal))
-            && (!self.followup || (d.class == FighterClass::Archer && self.shot == Shot::Volley))
+            && (!self.followup || d.shot_has_followup(self.shot))
+            // The new Q kits have a deliberately limited actual flight.
+            // Legacy flight geometry and reflected normal shots are unchanged.
+            && !(self.shot == Shot::Pierce && d.shot_has_followup(self.shot)
+                && self.remaining > d.shot_range_for(self.shot) + 0.01)
     }
     fn spawn(
         self,

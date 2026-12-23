@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
 const web=fs.readFileSync(path.join(__dirname,'../src/samurai/web.rs'),'utf8');
 const core=fs.readFileSync(path.join(__dirname,'../src/samurai/group_scene.rs'),'utf8');
 const actions=web.slice(web.indexOf('const ACTIONS = ['),web.indexOf('];',web.indexOf('const ACTIONS = ['))+2);
-const query=web.match(/export function duel_class\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_weapon\(\) \{[^\n]+\}/)[0];
+const query=web.match(/export function duel_class\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_weapon\(\) \{[^\n]+\}/)[0]+"\n"+web.match(/export function duel_technique\(\) \{[^\n]+\}/)[0];
 const controls=web.slice(web.indexOf('export function duel_controls(gearId'),web.indexOf('export function duel_hud(stamina')).replace(/^export /gm,'');
 function construct(search,explicit,touch=false){
  const all=[];
@@ -49,6 +49,11 @@ for(const touch of [false,true]){
   const normal=construct('?class=archer&weapon='+weapon,null,touch),forged=construct(v3+'&weapon='+weapon,'archer',touch);
   assert.deepEqual([16,64,512].map(bit=>normal.all.find(n=>n.dataset.action===String(bit)).attrs['aria-label']),names);
   assert.deepEqual([16,64,512].map(bit=>forged.all.find(n=>n.dataset.action===String(bit)).attrs['aria-label']),['Стрела','Пробивная стрела','Веер стрел']);
+ }
+ for(const [fighter,technique,name,base] of [['samurai','lunar-cleave','Лунная дуга','Круговой взмах'],['barbarian','forward-fracture','Разлом земли','Раскол'],['mage','void-nova','Пульс пустоты','Буря пепла']]){
+  const normal=construct('?class='+fighter+'&technique='+technique,null,touch),forged=construct(v3+'&technique='+technique,fighter,touch);
+  assert.equal(normal.all.find(n=>n.dataset.action==='512').attrs['aria-label'],name);
+  assert.equal(forged.all.find(n=>n.dataset.action==='512').attrs['aria-label'],base);
  }
  // Normal/legacy query-wrapper behavior preserved for all classes.
  for(const [fighter,ultimate,first] of [['archer','Небесный ливень','Стрела'],['mage','Падение звезды','Искра'],['barbarian','Раскол земли','Удар'],['samurai','Лунный разлом','Удар']]){

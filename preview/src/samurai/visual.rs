@@ -1164,6 +1164,18 @@ fn attach_talisman(
     info!("Samurai talisman attached to spine_03: {}", gear.id());
 }
 
+// Retimed existing full-body authored actions. Contact fractions come
+// from tools/author_combat_clips.py and remain tied to the real 0.59s hit.
+fn alternate_heavy_clip(technique: super::duel::Technique) -> Option<(&'static str, f32)> {
+    use super::duel::Technique::*;
+    match technique {
+        LunarCleave => Some(("ObsidianCleave", 0.63)),
+        ForwardFracture => Some(("CoffinChop", 0.60)),
+        VoidNova => Some(("QueenNova", 0.64)),
+        _ => None,
+    }
+}
+
 pub(super) fn animate(
     arena: Res<Arena>,
     clips: Res<Assets<AnimationClip>>,
@@ -1320,6 +1332,12 @@ pub(super) fn animate(
             Move::Light(2) | Move::CloseSlash(_) => Some("CombatSlash2"),
             Move::Light(_) => Some("CombatSlash3"),
             Move::Dash | Move::Lunge => Some("CombatDash"),
+            Move::Heavy
+                if player_class.is_some()
+                    && alternate_heavy_clip(arena.duel.technique).is_some() =>
+            {
+                alternate_heavy_clip(arena.duel.technique).map(|(name, _)| name)
+            }
             Move::Heavy | Move::AreaWindup | Move::Cleave if axe => Some("AxeSlam"),
             Move::Heavy | Move::Nova if mage => Some("MageArea"),
             Move::Heavy | Move::AreaWindup | Move::Cleave | Move::Nova => Some("CombatSweep"),
@@ -1505,6 +1523,12 @@ pub(super) fn animate(
                     ("QueenNova", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.64)),
                     ("EaterRitual", Move::Nova) => Some((super::duel::NOVA_CONTACT, 0.66)),
                     ("QueenLunge" | "HunterPounce", _) => Some((LUNGE_CONTACT, 0.58)),
+                    ("ObsidianCleave" | "CoffinChop" | "QueenNova", Move::Heavy)
+                        if player_class.is_some() =>
+                    {
+                        alternate_heavy_clip(arena.duel.technique)
+                            .map(|(_, fraction)| (HEAVY_CONTACT, fraction))
+                    }
                     ("CoffinChop", Move::Windup) => Some((0.57, 0.60)),
                     ("CoffinChop", Move::AreaWindup) => Some((ENEMY_AREA_CONTACT, 0.60)),
                     ("ObsidianCleave", Move::AreaWindup) => Some((ENEMY_AREA_CONTACT, 0.63)),
@@ -1831,5 +1855,26 @@ pub(super) fn update_king_core(
         } else {
             Visibility::Hidden
         };
+    }
+}
+
+#[cfg(test)]
+mod alternate_e_clip_tests {
+    use super::*;
+    #[test]
+    fn alternate_e_full_body_clips_are_registered_with_actual_authored_contact() {
+        use super::super::duel::Technique;
+        for (technique, expected, authored_contact) in [
+            (Technique::LunarCleave, "ObsidianCleave", 0.63),
+            (Technique::ForwardFracture, "CoffinChop", 0.60),
+            (Technique::VoidNova, "QueenNova", 0.64),
+        ] {
+            assert!(AUTHORED.contains(&expected));
+            assert_eq!(
+                alternate_heavy_clip(technique),
+                Some((expected, authored_contact))
+            );
+        }
+        assert!(alternate_heavy_clip(Technique::None).is_none());
     }
 }

@@ -810,6 +810,21 @@ for(const [id,expected,qCd,eCd] of [["crossbow",[8.5,.48,17,54,23,23],8.5,10],["
 }
 console.log("PASS: distinct fantasy ranged kits start available, preview is read-only, save/reload and real arena query preserve weapon ID");
 
+// A genuine active technique changes the E kit, can be selected before the
+// first battle, and replaces the passive selection without spending points.
+for(const [fighter,tech,range,damage,cooldown] of [["samurai","lunar-cleave",4.6,23,9.5],["barbarian","forward-fracture",4.85,23,9],["mage","void-nova",3.8,13,9]]){
+ const ui=setup();call(ui,"chooseClass",fighter);call(ui,"setCampPane","talents");
+ const buttons=()=>ui.el["#active-skill-choice"].children.at(-1).children.map(c=>c.children.find(b=>b.dataset.skill));
+ assert.equal(buttons().length,2);assert.equal(buttons()[0].attributes["aria-pressed"],"true");
+ buttons()[1].events.click();assert.equal(state(ui).technique,tech);assert.equal(state(reload(ui)).technique,tech);assert.equal(buttons()[1].attributes["aria-pressed"],"true");
+ const stat=name=>ui.value("compareStats(run).find(x=>x[0]=== "+JSON.stringify(name)+")[1]");
+ assert.equal(stat("Базовый радиус E, м"),range);assert.equal(stat("Базовый урон E"),damage);assert.equal(stat("Откат E без сбросов, с"),cooldown);
+ if(fighter==="mage")assert.equal(stat("Базовая мана E"),32);
+ assert.equal(state(ui).talents,0);buttons()[0].events.click();assert.equal(state(ui).technique,null);
+ buttons()[1].events.click();call(ui,"setCampPane","route");open(ui,"north-gate");assert.equal(new URL(baseSrc(ui),origin).searchParams.get("technique"),tech);
+}
+console.log("PASS: actual active E choice UI, replacement, save/reload, class-specific stats and arena URL");
+
 // Visual equipment mock DOM and salvage transaction fixtures, not a played
 // campaign. The game state and confirmation path are the existing ones.
 {

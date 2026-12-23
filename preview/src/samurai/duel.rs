@@ -718,6 +718,9 @@ pub enum Technique {
     ArrowChain,
     Resonance,
     AshCircle,
+    LunarCleave,
+    ForwardFracture,
+    VoidNova,
 }
 
 impl Technique {
@@ -732,6 +735,9 @@ impl Technique {
             "arrow-chain" => Self::ArrowChain,
             "resonance" => Self::Resonance,
             "ash-circle" => Self::AshCircle,
+            "lunar-cleave" => Self::LunarCleave,
+            "forward-fracture" => Self::ForwardFracture,
+            "void-nova" => Self::VoidNova,
             _ => Self::None,
         }
     }
@@ -748,6 +754,9 @@ impl Technique {
             Self::ArrowChain => "Ливень стрел",
             Self::Resonance => "Резонанс",
             Self::AshCircle => "Круг пепла",
+            Self::LunarCleave => "Лунная дуга",
+            Self::ForwardFracture => "Разлом земли",
+            Self::VoidNova => "Пульс пустоты",
         }
     }
 }
@@ -2376,6 +2385,18 @@ impl Duel {
             (FighterClass::Barbarian, Technique::Riposte)
             | (FighterClass::Samurai, Technique::Berserk)
             | (
+                FighterClass::Barbarian | FighterClass::Archer | FighterClass::Mage,
+                Technique::LunarCleave,
+            )
+            | (
+                FighterClass::Samurai | FighterClass::Archer | FighterClass::Mage,
+                Technique::ForwardFracture,
+            )
+            | (
+                FighterClass::Samurai | FighterClass::Barbarian | FighterClass::Archer,
+                Technique::VoidNova,
+            )
+            | (
                 FighterClass::Archer | FighterClass::Mage,
                 Technique::Riposte
                 | Technique::Berserk
@@ -2752,7 +2773,31 @@ impl Duel {
             _ => 14,
         }
     }
+    /// Alternative active E occupies the same Technique slot as the
+    /// existing passives. Geometry is authoritative at contact and exposed
+    /// for the matching real arena marker; it is not a visual-only skin.
+    pub fn heavy_arc(&self) -> f32 {
+        match self.technique {
+            Technique::LunarCleave => 0.65,
+            Technique::ForwardFracture => 0.25,
+            _ => -1.01,
+        }
+    }
+
+    pub fn heavy_targets_area(&self) -> bool {
+        self.class == FighterClass::Mage && self.technique != Technique::VoidNova
+    }
+
     pub fn heavy_radius(&self) -> f32 {
+        self.heavy_radius_at(self.talent_combo_left)
+    }
+
+    /// Visual contact sample uses the same timer decay as the imminent tick.
+    pub fn heavy_contact_radius_after_timers(&self, dt: f32) -> f32 {
+        self.heavy_radius_at((self.talent_combo_left - dt).max(0.0))
+    }
+
+    fn heavy_radius_at(&self, combo_left: f32) -> f32 {
         let radius = match self.weapon {
             Weapon::Storm => 3.8,
             Weapon::Axe => 3.5,
@@ -2763,13 +2808,16 @@ impl Duel {
         };
         let expanded = self.talents.has(2)
             && (matches!(self.class, FighterClass::Samurai | FighterClass::Mage)
-                && self.talent_combo_left > 0.0
+                && combo_left > 0.0
                 || self.class == FighterClass::Barbarian && self.rage_surge);
         radius
-            + if self.class == FighterClass::Mage
-                && self.talents.has(15)
-                && self.talent_combo_left > 0.0
-            {
+            + match self.technique {
+                Technique::LunarCleave => 1.4,
+                Technique::ForwardFracture => 1.35,
+                Technique::VoidNova => 0.6,
+                _ => 0.0,
+            }
+            + if self.class == FighterClass::Mage && self.talents.has(15) && combo_left > 0.0 {
                 0.9 // replaces the ordinary +0.8 expansion, not additive
             } else if expanded {
                 0.8
@@ -2784,13 +2832,19 @@ impl Duel {
     }
 
     pub fn heavy_damage(&self) -> u8 {
-        match self.weapon {
+        let base = match self.weapon {
             Weapon::Storm => 12,
             Weapon::Axe => 18,
             Weapon::Maul => 16,
             Weapon::RuneStaff => 17,
             Weapon::Orb => 13,
             _ => HEAVY_DAMAGE,
+        };
+        match self.technique {
+            Technique::LunarCleave => base + 8,
+            Technique::ForwardFracture => base + 5,
+            Technique::VoidNova => base.saturating_sub(4),
+            _ => base,
         }
     }
 
@@ -3326,11 +3380,14 @@ impl Duel {
     }
 
     pub fn mana_cost_e(&self) -> f32 {
-        if self.class == FighterClass::Mage && self.talents.has(15) && self.talent_combo_left > 0.0
-        {
-            30.0
-        } else {
-            42.0
+        let discounted = self.class == FighterClass::Mage
+            && self.talents.has(15)
+            && self.talent_combo_left > 0.0;
+        match (self.technique, discounted) {
+            (Technique::VoidNova, true) => 22.0,
+            (Technique::VoidNova, false) => 32.0,
+            (_, true) => 30.0,
+            (_, false) => 42.0,
         }
     }
 
@@ -4048,11 +4105,17 @@ impl Duel {
                 self.rage -= cost;
                 self.talent_guard_left = 0.0;
             }
-            self.heavy_left = if self.gear == Gear::Ash {
+            let base = if self.gear == Gear::Ash {
                 6.5
             } else {
                 HEAVY_RECHARGE
             };
+            self.heavy_left = base
+                + match self.technique {
+                    Technique::LunarCleave => 1.5,
+                    Technique::ForwardFracture => 1.0,
+                    _ => 0.0,
+                };
         } else if keys.parry && self.parry_left <= 0.0 {
             self.begin_action(Move::Parry, linked);
             self.parry_left = self.defense_recharge();
@@ -4550,7 +4613,12 @@ impl Duel {
                 }),
                 Move::Heavy => self.player.contact_at(HEAVY_CONTACT).then(|| {
                     let damage = self.heavy_contact_damage(self.target_marks().crimson_marked());
-                    (self.heavy_radius(), -1.01, damage, Cue::Heavy(damage))
+                    (
+                        self.heavy_radius(),
+                        self.heavy_arc(),
+                        damage,
+                        Cue::Heavy(damage),
+                    )
                 }),
                 _ => None,
             }
@@ -4690,8 +4758,7 @@ impl Duel {
                 damage,
                 cue,
             } = contact;
-            let reach_distance = if self.class == FighterClass::Mage && matches!(cue, Cue::Heavy(_))
-            {
+            let reach_distance = if self.heavy_targets_area() && matches!(cue, Cue::Heavy(_)) {
                 self.player_spell_distance
             } else {
                 distance
@@ -13080,4 +13147,328 @@ mod fantasy_ranged_kit_tests {
             .get("ranged_cadence")
             .is_none());
     }
+}
+
+#[cfg(test)]
+mod alternate_active_skill_tests {
+    use super::*;
+    fn build(class: FighterClass, technique: Technique, weapon: Weapon) -> Duel {
+        Duel::new(false)
+            .with_class(class)
+            .with_technique(technique)
+            .with_equipment(weapon, Armor::Ronin)
+    }
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 0.025, "{} != {}", a, b);
+    }
+    fn strike(
+        mut d: Duel,
+        distance: f32,
+        facing: f32,
+        locked_distance: f32,
+    ) -> (Duel, Option<Cue>) {
+        d.target_wait = 100.0;
+        d.player_spell_distance = locked_distance;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(d.player.pose, Move::Heavy);
+        let hp = d.target_hp;
+        d.tick(HEAVY_CONTACT - 0.03, distance, facing);
+        assert_eq!(d.target_hp, hp, "no damage before actual contact");
+        let cue = d.tick(0.04, distance, facing);
+        (d, cue)
+    }
+    #[test]
+    fn class_valid_queries_and_exact_sector_sizes_follow_real_weapon() {
+        for (id, class, tech, weapon, radius, damage, arc) in [
+            (
+                "lunar-cleave",
+                FighterClass::Samurai,
+                Technique::LunarCleave,
+                Weapon::Katana,
+                4.6,
+                23,
+                0.65,
+            ),
+            (
+                "lunar-cleave",
+                FighterClass::Samurai,
+                Technique::LunarCleave,
+                Weapon::Storm,
+                5.2,
+                20,
+                0.65,
+            ),
+            (
+                "forward-fracture",
+                FighterClass::Barbarian,
+                Technique::ForwardFracture,
+                Weapon::Axe,
+                4.85,
+                23,
+                0.25,
+            ),
+            (
+                "forward-fracture",
+                FighterClass::Barbarian,
+                Technique::ForwardFracture,
+                Weapon::Maul,
+                5.45,
+                21,
+                0.25,
+            ),
+            (
+                "void-nova",
+                FighterClass::Mage,
+                Technique::VoidNova,
+                Weapon::RuneStaff,
+                3.8,
+                13,
+                -1.01,
+            ),
+            (
+                "void-nova",
+                FighterClass::Mage,
+                Technique::VoidNova,
+                Weapon::Orb,
+                4.6,
+                9,
+                -1.01,
+            ),
+        ] {
+            assert_eq!(Technique::from_query(id), tech);
+            let d = build(class, tech, weapon);
+            assert_eq!(d.technique, tech);
+            near(d.heavy_radius(), radius);
+            near(d.heavy_arc(), arc);
+            assert_eq!(d.heavy_damage(), damage);
+            assert!(!d.heavy_targets_area());
+            for other in [
+                FighterClass::Samurai,
+                FighterClass::Barbarian,
+                FighterClass::Archer,
+                FighterClass::Mage,
+            ]
+            .iter()
+            .copied()
+            .filter(|&c| c != class)
+            {
+                assert_eq!(
+                    Duel::new(false)
+                        .with_class(other)
+                        .with_technique(tech)
+                        .technique,
+                    Technique::None
+                );
+            }
+        }
+        let d = build(FighterClass::Mage, Technique::None, Weapon::RuneStaff);
+        assert!(d.heavy_targets_area());
+        near(d.heavy_radius(), 3.2);
+        near(d.heavy_arc(), -1.01);
+    }
+    #[test]
+    fn melee_directional_e_contact_uses_real_reach_and_bearing_and_miss_costs_cd() {
+        for (class, tech, weapon, old_radius, arc, damage, cd) in [
+            (
+                FighterClass::Samurai,
+                Technique::LunarCleave,
+                Weapon::Katana,
+                3.2,
+                0.65,
+                23,
+                9.5,
+            ),
+            (
+                FighterClass::Barbarian,
+                Technique::ForwardFracture,
+                Weapon::Axe,
+                3.5,
+                0.25,
+                23,
+                9.0,
+            ),
+        ] {
+            let b = build(class, tech, weapon);
+            let radius = b.heavy_radius();
+            let hp = b.target_hp;
+            let (mut front, cue) = strike(b.clone(), radius - 0.01, arc + 0.01, 0.0);
+            assert_eq!(cue, Some(Cue::Heavy(damage)));
+            assert_eq!(front.target_hp, hp - u16::from(damage));
+            near(front.heavy_left, cd - (HEAVY_CONTACT + 0.01));
+            // No double contact while animation recovery is still active.
+            front.tick(0.05, 1.0, 1.0);
+            assert_eq!(front.target_hp, hp - u16::from(damage));
+            for (dist, bearing) in [
+                (radius + 0.01, 1.0),
+                (old_radius - 0.1, arc - 0.01),
+                (1.2, -1.0),
+            ] {
+                let (mut missed, cue) = strike(b.clone(), dist, bearing, 0.0);
+                assert_eq!(cue, Some(Cue::Miss));
+                assert_eq!(missed.target_hp, hp);
+                near(missed.heavy_left, cd - (HEAVY_CONTACT + 0.01));
+                missed.tick(0.5, dist, bearing);
+                missed.input(Keys {
+                    heavy: true,
+                    ..Default::default()
+                });
+                assert!(missed.player.free(), "miss does not reset cooldown");
+            }
+            // The previous radial skill is intentionally a different choice:
+            // shorter range, but still works behind the actor.
+            let plain = build(class, Technique::None, weapon);
+            assert!(matches!(
+                strike(plain.clone(), 1.2, -1.0, 0.0).1,
+                Some(Cue::Heavy(_))
+            ));
+            assert_eq!(strike(plain, radius - 0.01, 1.0, 0.0).1, Some(Cue::Miss));
+            let mut ash = b;
+            ash.gear = Gear::Ash;
+            ash.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            near(ash.heavy_left, cd - 1.5);
+        }
+    }
+    #[test]
+    fn mage_void_nova_is_caster_centered_not_target_locked_and_spends_real_mana() {
+        let novo = build(FighterClass::Mage, Technique::VoidNova, Weapon::RuneStaff);
+        let old = build(FighterClass::Mage, Technique::None, Weapon::RuneStaff);
+        let radius = novo.heavy_radius();
+        let hp = novo.target_hp;
+        let (hit, cue) = strike(novo.clone(), radius - 0.01, -1.0, 9.0);
+        assert_eq!(cue, Some(Cue::Heavy(13)));
+        assert_eq!(hit.target_hp, hp - 13);
+        assert_eq!(
+            strike(novo.clone(), radius + 0.01, 1.0, 0.0).1,
+            Some(Cue::Miss)
+        );
+        assert!(matches!(
+            strike(old.clone(), 9.0, 1.0, 0.0).1,
+            Some(Cue::Heavy(_))
+        ));
+        assert_eq!(strike(old.clone(), 1.0, 1.0, 9.0).1, Some(Cue::Miss));
+        let mut d = novo;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        near(d.mana, 68.0);
+        near(d.heavy_left, 9.0);
+        assert_eq!(
+            d.player.can_dodge(),
+            Action::new(Move::Heavy).can_dodge(),
+            "existing Heavy cancel rules are preserved"
+        );
+        let mut no_mana = build(FighterClass::Mage, Technique::VoidNova, Weapon::RuneStaff);
+        no_mana.mana = 31.0;
+        no_mana.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        assert_eq!(no_mana.cue, Cue::NoMana);
+        assert!(no_mana.player.free());
+        near(no_mana.heavy_left, 0.0);
+        let mut d = old;
+        d.input(Keys {
+            heavy: true,
+            ..Default::default()
+        });
+        near(d.mana, 58.0);
+    }
+    #[test]
+    fn group_new_technique_fail_closed_and_ordinary_config_keeps_it() {
+        for (class, tech, hp) in [
+            (FighterClass::Samurai, Technique::LunarCleave, 100),
+            (FighterClass::Barbarian, Technique::ForwardFracture, 120),
+            (FighterClass::Mage, Technique::VoidNova, 85),
+        ] {
+            let mut l = PlayerLoadout::standard(class, hp);
+            l.technique = tech;
+            assert_eq!(
+                Duel::configured(l, EncounterConfig::default()).technique,
+                tech
+            );
+            let mut l = PlayerLoadout::standard(class, hp);
+            l.technique = tech;
+            assert!(matches!(
+                group_core::ConfiguredGroupEntry::new(l, 0),
+                Err(group_core::ConfiguredGroupError::IncompatibleLoadout)
+            ));
+        }
+    }
+    #[cfg(feature = "checkpoint-codec")]
+    #[test]
+    fn actual_committed_active_skills_restore_exact_and_wrong_technique_rejected() {
+        for (class, tech, weapon, distance, facing) in [
+            (
+                FighterClass::Samurai,
+                Technique::LunarCleave,
+                Weapon::Katana,
+                4.0,
+                0.9,
+            ),
+            (
+                FighterClass::Barbarian,
+                Technique::ForwardFracture,
+                Weapon::Axe,
+                4.5,
+                0.4,
+            ),
+            (
+                FighterClass::Mage,
+                Technique::VoidNova,
+                Weapon::Orb,
+                4.0,
+                -0.9,
+            ),
+        ] {
+            let base = build(class, tech, weapon);
+            let mut d = base.clone();
+            d.input(Keys {
+                heavy: true,
+                ..Default::default()
+            });
+            d.tick(0.2, distance, facing);
+            let raw = serde_json::to_string(&d.checkpoint_copy()).unwrap();
+            let mut restored: Duel = serde_json::from_str(&raw).unwrap();
+            assert!(restored.validates_checkpoint(&base));
+            assert!(!restored.validates_checkpoint(&build(class, Technique::None, weapon)));
+            for _ in 0..22 {
+                d.tick(0.02, distance, facing);
+                restored.tick(0.02, distance, facing);
+                assert_eq!(
+                    serde_json::to_value(d.checkpoint_copy()).unwrap(),
+                    serde_json::to_value(restored.checkpoint_copy()).unwrap()
+                );
+            }
+            assert!(d.target_hp < base.target_hp);
+            assert_eq!(restored.target_hp, d.target_hp);
+            let mut changed = serde_json::to_value(d.checkpoint_copy()).unwrap();
+            changed["technique"] = serde_json::json!("None");
+            assert!(!serde_json::from_value::<Duel>(changed)
+                .unwrap()
+                .validates_checkpoint(&base));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn actual_heavy_radius_sample_matches_expiring_talent_contact() {
+    let mut d = Duel::default();
+    d.class = FighterClass::Mage;
+    d.weapon = Weapon::RuneStaff;
+    d.technique = Technique::VoidNova;
+    d.talents = Talents::from_query("32768");
+    d.talent_combo_left = 0.01;
+    let before = d.heavy_radius();
+    let sampled = d.heavy_contact_radius_after_timers(0.02);
+    d.tick_player_timers(0.02);
+    assert!(before > sampled);
+    assert!((sampled - d.heavy_radius()).abs() < 0.001);
 }

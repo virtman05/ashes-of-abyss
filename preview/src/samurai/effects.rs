@@ -46,6 +46,8 @@ pub(super) struct Effects {
     skill_lance: Handle<Mesh>,
     skill_arrow_material: Handle<StandardMaterial>,
     skill_arc: Handle<Mesh>,
+    // Optional directed E contact meshes, built once for the equipped skill.
+    skill_sector: Option<Handle<Mesh>>,
     skill_crack: Handle<Mesh>,
     skill_sigil: Handle<Mesh>,
     skill_ring: Handle<Mesh>,
@@ -161,6 +163,15 @@ pub(super) fn setup(
     });
     // Three tiny reusable geometry assets. No full-screen effects or new lights.
     let skill_arc = meshes.add(moon_crescent(false));
+    let skill_sector = match arena.duel.technique {
+        super::duel::Technique::LunarCleave => {
+            Some(meshes.add(sector_outline_mesh(arena.duel.heavy_arc(), 0.13, false)))
+        }
+        super::duel::Technique::ForwardFracture => {
+            Some(meshes.add(sector_fracture_mesh(arena.duel.heavy_arc())))
+        }
+        _ => None,
+    };
     let skill_crack = meshes.add(fracture_mesh());
     let skill_sigil = meshes.add(sigil_mesh());
     let skill_ring = meshes.add(Torus::new(0.94, 1.0));
@@ -208,6 +219,7 @@ pub(super) fn setup(
         skill_lance,
         skill_arrow_material,
         skill_arc,
+        skill_sector,
         skill_crack,
         skill_sigil,
         skill_ring,
@@ -583,6 +595,78 @@ fn strokes_mesh(vertices: Vec<[f32; 3]>) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0, 1.0, 1.0, 1.0]; n]);
     mesh
 }
+// Flat +Z sector uses the exact contact dot threshold. Outer rim is
+// radius 1; boundary rays use inner angular strips, so even thick strokes
+// never extend beyond the damaging sector. Chord interpolation stays inside
+// the convex sector (both actual arcs are less than 180 degrees).
+fn sector_outline_vertices(dot: f32, width: f32, rays: bool) -> Vec<[f32; 3]> {
+    assert!((0.0..1.0).contains(&dot));
+    let half = dot.acos();
+    let mut vertices = Vec::new();
+    let polar = |r: f32, a: f32| [r * a.sin(), 0.0, r * a.cos()];
+    let mut quad = |a, b, c, d| vertices.extend([a, b, c, a, c, d]);
+    for i in 0..32 {
+        let a = -half + 2.0 * half * i as f32 / 32.0;
+        let b = -half + 2.0 * half * (i + 1) as f32 / 32.0;
+        quad(
+            polar(1.0, a),
+            polar(1.0, b),
+            polar(1.0 - width, b),
+            polar(1.0 - width, a),
+        );
+    }
+    if rays {
+        // Inner edge strips; the apex is included without adding a full disk.
+        for (a, b) in [(-half, -half + 0.026), (half - 0.026, half)] {
+            quad(
+                polar(1.0, a),
+                polar(1.0, b),
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+            );
+        }
+    }
+    vertices
+}
+
+pub(super) fn sector_outline_mesh(dot: f32, width: f32, rays: bool) -> Mesh {
+    strokes_mesh(sector_outline_vertices(dot, width, rays))
+}
+
+fn sector_fracture_mesh(dot: f32) -> Mesh {
+    let half = dot.acos();
+    let mut vertices = Vec::new();
+    // Five jagged spokes within the paid forward fan, not the old radial
+    // crack. Their angular inset is sufficient even for the thickest line.
+    for i in 0..5 {
+        let center = half * (i as f32 / 2.0 - 1.0) * 0.78;
+        let mut points = Vec::new();
+        for (j, r) in [0.18, 0.35, 0.55, 0.74, 0.9].into_iter().enumerate() {
+            let a = center
+                + if j % 2 == 0 {
+                    0.0
+                } else {
+                    if i % 2 == 0 {
+                        0.055
+                    } else {
+                        -0.055
+                    }
+                };
+            points.push(Vec2::new(a.sin(), a.cos()) * r);
+        }
+        for (j, p) in points.windows(2).enumerate() {
+            stroke(&mut vertices, p[0], p[1], 0.022 - 0.003 * j as f32);
+        }
+    }
+    // Complete outline of the actual sector, no dust/cracks to the rear.
+    vertices.extend(sector_outline_vertices(dot, 0.026, true));
+    debug_assert!(vertices.iter().all(|v| {
+        let r = v[0].hypot(v[2]);
+        r <= 1.0001 && (r < 0.00001 || v[2] / r >= dot - 0.0001)
+    }));
+    strokes_mesh(vertices)
+}
+
 fn fracture_mesh() -> Mesh {
     let mut vertices = Vec::new();
     for i in 0..7 {
@@ -753,6 +837,161 @@ pub(super) fn projectile_release(
         }
     }
 }
+/// Contact effect for the three alternate E skills. Return false for all
+/// existing/default techniques so old effects are completely untouched.
+pub(super) fn alternate_heavy_contact(
+    commands: &mut Commands,
+    effects: &Effects,
+    technique: super::duel::Technique,
+    arc: f32,
+    center: Vec3,
+    facing: Vec3,
+    radius: f32,
+    rich: bool,
+) -> bool {
+    use super::duel::Technique::*;
+    let yaw = facing.x.atan2(facing.z);
+    let floor = center.with_y(0.065);
+    match technique {
+        LunarCleave => {
+            if let Some(mesh) = &effects.skill_sector {
+                for (j, tint) in [effects.skill_tints[0].clone(), effects.gold.clone()]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let end = radius * if j == 0 { 1.0 } else { 0.84 };
+                    pulse(
+                        commands,
+                        "Lunar E directed arc",
+                        mesh.clone(),
+                        tint,
+                        floor + Vec3::Y * (0.17 + 0.065 * j as f32),
+                        Quat::from_rotation_y(yaw),
+                        Vec3::new(end * 0.52, 1.0, end * 0.52),
+                        Vec3::new(end, 1.0, end),
+                        0.31,
+                        0.0,
+                        0.0,
+                    );
+                }
+            }
+        }
+        ForwardFracture => {
+            if let Some(mesh) = &effects.skill_sector {
+                pulse(
+                    commands,
+                    "Forward E jagged fracture fan",
+                    mesh.clone(),
+                    effects.skill_tints[1].clone(),
+                    floor,
+                    Quat::from_rotation_y(yaw),
+                    Vec3::new(radius * 0.27, 1.0, radius * 0.27),
+                    Vec3::new(radius, 1.0, radius),
+                    0.46,
+                    0.0,
+                    0.0,
+                );
+            }
+            // Inset debris follows the actual forward fan, with the same
+            // pre-existing rich/low particle budget as the radial version.
+            let n = if rich { 7 } else { 4 };
+            let half = arc.acos();
+            for i in 0..n {
+                let a = yaw + half * 0.72 * (2.0 * i as f32 / (n - 1) as f32 - 1.0);
+                let dir = Vec3::new(a.sin(), 0.0, a.cos());
+                let size = Vec3::new(0.09, 0.16, 0.21);
+                commands.spawn((
+                    Name::new("Forward fracture debris"),
+                    Particle {
+                        age: 0.0,
+                        duration: 0.37,
+                        speed: dir * radius * 0.55 + Vec3::Y,
+                        size,
+                    },
+                    Mesh3d(effects.spark_mesh.clone()),
+                    MeshMaterial3d(effects.dust.clone()),
+                    Transform::from_translation(floor + dir * radius * 0.39)
+                        .with_rotation(Quat::from_rotation_y(a))
+                        .with_scale(size),
+                ));
+            }
+        }
+        VoidNova => {
+            // Player-centered dephasing violet/cyan pulse. Neither ring
+            // exceeds the actual radial reach, and no opaque disc obscures
+            // hostile warning markers.
+            for (j, tint) in [
+                effects.skill_tints[3].clone(),
+                effects.skill_tints[2].clone(),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let end = radius * if j == 0 { 1.0 } else { 0.70 };
+                pulse(
+                    commands,
+                    "Void E expanding pressure wave",
+                    effects.skill_ring.clone(),
+                    tint,
+                    floor + Vec3::Y * (0.14 + j as f32 * 0.25),
+                    Quat::IDENTITY,
+                    Vec3::new(end * 0.20, 0.55, end * 0.20),
+                    Vec3::new(end, 0.26, end),
+                    0.36,
+                    0.0,
+                    0.0,
+                );
+            }
+            let n = if rich { 5 } else { 2 };
+            for i in 0..n {
+                let a = i as f32 * std::f32::consts::TAU / n as f32;
+                let dir = Vec3::new(a.sin(), 0.0, a.cos());
+                pulse(
+                    commands,
+                    "Void E rising shards",
+                    effects.spark_mesh.clone(),
+                    effects.skill_tints[3].clone(),
+                    floor + dir * radius * 0.57 + Vec3::Y * 0.16,
+                    Quat::from_rotation_y(a) * Quat::from_rotation_x(0.20),
+                    Vec3::new(0.065, 0.14, 0.065),
+                    Vec3::new(0.045, 0.78, 0.045),
+                    0.29,
+                    0.0,
+                    1.3,
+                );
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod alternate_e_sector_tests {
+    use super::*;
+    #[test]
+    fn exact_sector_outline_is_inside_real_contact_geometry() {
+        for dot in [0.65_f32, 0.25] {
+            for rays in [false, true] {
+                let points = sector_outline_vertices(dot, 0.035, rays);
+                assert!(points.len() <= 204);
+                let half = dot.acos();
+                assert!(points.iter().any(|v| v[2] > 0.999));
+                assert!(points
+                    .iter()
+                    .any(|v| (v[0] - half.sin()).abs() < 0.0001 && (v[2] - dot).abs() < 0.0001));
+                assert!(points
+                    .iter()
+                    .any(|v| (v[0] + half.sin()).abs() < 0.0001 && (v[2] - dot).abs() < 0.0001));
+                assert!(points.iter().all(|v| {
+                    let r = v[0].hypot(v[2]);
+                    r <= 1.0001 && (r < 0.00001 || v[2] / r >= dot - 0.0001)
+                }));
+            }
+        }
+    }
+}
+
 /// Non-ultimate skill contact geometry. The caller provides the locked actual
 /// cast center or the real player position, rather than a guessed hit point.
 /// Radius is the game's E radius sampled before resources are consumed.

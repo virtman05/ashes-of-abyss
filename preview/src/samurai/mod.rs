@@ -320,6 +320,16 @@ fn melee_attack_heading(
     }
 }
 
+fn directed_heavy_heading(walk: Vec3, delta: Vec3, previous: Vec3, radius: f32) -> Vec3 {
+    if walk != Vec3::ZERO {
+        walk.normalize()
+    } else if delta.length_squared() <= radius * radius && delta != Vec3::ZERO {
+        delta.normalize()
+    } else {
+        previous
+    }
+}
+
 fn encounter_approach(queen: bool, ranged: bool) -> f32 {
     if queen && ranged {
         1.95
@@ -711,8 +721,23 @@ fn update_duel(
         arena.facing = heading;
         rotate(&mut player, heading);
     }
-    if magician && arena.duel.player.pose == Move::Heavy && before_action != Move::Heavy {
-        arena.player_cast_center = target.translation;
+    if arena.duel.player.pose == Move::Heavy && before_action != Move::Heavy {
+        if arena.duel.heavy_targets_area() {
+            arena.player_cast_center = target.translation;
+        } else if magician {
+            // Void Nova is player-centered, not the old target-locked spell.
+            arena.player_cast_center = player.translation;
+        }
+        // A directed E is committed once. Explicit movement selects its
+        // heading; neutral input aims at a nearby, actual in-radius target.
+        // Subsequent movement cannot turn a paid windup toward a new target.
+        if arena.duel.heavy_arc() > -1.0 {
+            let heading =
+                directed_heavy_heading(walk, delta, arena.facing, arena.duel.heavy_radius());
+            arena.direction = heading;
+            arena.facing = heading;
+            rotate(&mut player, heading);
+        }
     }
     let action = arena.duel.player;
     if archer
@@ -1047,7 +1072,7 @@ fn update_duel(
         && action.elapsed + dt >= duel::HEAVY_CONTACT;
     let dash_contact =
         action.pose == Move::Dash && action.elapsed < 0.235 && action.elapsed + dt >= 0.235;
-    let effect_radius = arena.duel.heavy_radius();
+    let effect_radius = arena.duel.heavy_contact_radius_after_timers(dt);
     let rich_fx = !arena.mobile && web::duel_flashes_enabled();
     let incoming = arena.duel.ranged_hit.map(|(shot, _)| shot);
     let missed = arena.duel.ranged_missed;
@@ -1142,21 +1167,32 @@ fn update_duel(
         cue = arena.duel.reflected_impact().or(cue);
     }
     if heavy_contact {
-        let center = if magician {
+        let center = if arena.duel.heavy_targets_area() {
             arena.player_cast_center
         } else {
             player.translation
         };
-        effects::skill_contact(
+        if !effects::alternate_heavy_contact(
             &mut commands,
             &effects,
-            arena.duel.class,
-            Move::Heavy,
+            arena.duel.technique,
+            arena.duel.heavy_arc(),
             center,
             arena.facing,
             effect_radius,
             rich_fx,
-        );
+        ) {
+            effects::skill_contact(
+                &mut commands,
+                &effects,
+                arena.duel.class,
+                Move::Heavy,
+                center,
+                arena.facing,
+                effect_radius,
+                rich_fx,
+            );
+        }
         web::duel_sound(match arena.duel.class {
             FighterClass::Mage => "spell-impact",
             FighterClass::Barbarian => "ground-impact",
@@ -1657,6 +1693,21 @@ mod melee_heading_tests {
         }
     }
 
+    #[test]
+    fn directed_e_can_aim_farther_than_x_but_respects_intentional_movement() {
+        let target = Vec3::NEG_Z * 4.9;
+        let old = Vec3::Z;
+        assert_eq!(
+            directed_heavy_heading(Vec3::ZERO, target, old, 5.2),
+            Vec3::NEG_Z
+        );
+        assert_eq!(directed_heavy_heading(Vec3::ZERO, target, old, 4.6), old);
+        assert_eq!(directed_heavy_heading(Vec3::X, target, old, 5.2), Vec3::X);
+        assert_eq!(
+            directed_heavy_heading(Vec3::ZERO, Vec3::ZERO, old, 5.2),
+            old
+        );
+    }
     #[test]
     fn queen_stops_within_melee_basic_reach_without_changing_ranged() {
         assert_eq!(encounter_approach(true, false), 1.53);

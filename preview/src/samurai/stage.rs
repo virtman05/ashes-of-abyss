@@ -91,8 +91,15 @@ pub(super) fn setup(
     } else {
         duel.gear.description().to_owned()
     };
-    if duel.weapon == super::duel::Weapon::Storm {
-        gear_label.push_str(" · Клинок шквала");
+    let named_weapon = match duel.weapon {
+        super::duel::Weapon::Storm => "Клинок шквала",
+        super::duel::Weapon::Crossbow => "Рунный арбалет",
+        super::duel::Weapon::ArcanePistol => "Арканный пистолет",
+        _ => "",
+    };
+    if !named_weapon.is_empty() {
+        gear_label.push_str(" · ");
+        gear_label.push_str(named_weapon);
     }
     if duel.armor == super::duel::Armor::Guard {
         gear_label.push_str(" · Доспех стража");
@@ -752,13 +759,32 @@ pub(super) fn setup(
         Visibility::Hidden,
     ));
     let area_mesh = meshes.add(Torus::new(0.962, 1.0));
+    // Both warning and moving wave use the actual E sector if selected.
+    // Allocate once, not every frame, and keep every enemy/default ring unchanged.
+    let directed_e = arena.duel.heavy_arc() > -1.0;
+    let player_area_mesh = if directed_e {
+        meshes.add(super::effects::sector_outline_mesh(
+            arena.duel.heavy_arc(),
+            0.035,
+            true,
+        ))
+    } else {
+        area_mesh.clone()
+    };
     for enemy in [false, true] {
         let color = if enemy {
             Color::srgb(1.0, 0.21, 0.14)
         } else {
             Color::srgb(1.0, 0.76, 0.25)
         };
-        let material = materials.add(ring_mat(color));
+        let material = materials.add(if !enemy && directed_e {
+            StandardMaterial {
+                cull_mode: None,
+                ..ring_mat(color)
+            }
+        } else {
+            ring_mat(color)
+        });
         for wave in [false, true] {
             commands.spawn((
                 AreaRing {
@@ -767,7 +793,11 @@ pub(super) fn setup(
                     annulus: false,
                     bone_weakpoint: false,
                 },
-                Mesh3d(area_mesh.clone()),
+                Mesh3d(if enemy {
+                    area_mesh.clone()
+                } else {
+                    player_area_mesh.clone()
+                }),
                 MeshMaterial3d(material.clone()),
                 Transform::default(),
                 Visibility::Hidden,
@@ -1094,6 +1124,16 @@ pub(super) fn responsive_hud(
         } else {
             Val::Auto
         };
+    }
+}
+
+fn alternate_heavy_label(technique: super::duel::Technique) -> Option<&'static str> {
+    use super::duel::Technique;
+    match technique {
+        Technique::LunarCleave => Some("Лунная дуга"),
+        Technique::ForwardFracture => Some("Разлом земли"),
+        Technique::VoidNova => Some("Пульс пустоты"),
+        _ => None,
     }
 }
 
@@ -1702,7 +1742,7 @@ pub(super) fn update_view(
             (
                 duel.player,
                 Move::Heavy,
-                if duel.class == super::duel::FighterClass::Mage {
+                if duel.heavy_targets_area() {
                     arena.player_cast_center
                 } else {
                     player
@@ -1712,7 +1752,22 @@ pub(super) fn update_view(
             )
         };
         let t = action.elapsed;
-        if action.pose != active || duel.won || duel.lost || (!ring.wave && t > contact + 0.10) {
+        let alternate_e = !ring.enemy
+            && matches!(
+                duel.technique,
+                super::duel::Technique::LunarCleave
+                    | super::duel::Technique::ForwardFracture
+                    | super::duel::Technique::VoidNova
+            );
+        // Alternate contact FX use the actual pre-consumption contact radius.
+        // Hide the charge marker after contact rather than shrinking it when
+        // a radius proc was just consumed. Old visuals retain their behavior.
+        if action.pose != active
+            || duel.won
+            || duel.lost
+            || (alternate_e && t >= contact)
+            || (!ring.wave && t > contact + 0.10)
+        {
             *visible = Visibility::Hidden;
             continue;
         }
@@ -1725,6 +1780,13 @@ pub(super) fn update_view(
         };
         *visible = Visibility::Inherited;
         tr.translation = pos + Vec3::Y * if ring.wave { 0.067 } else { 0.041 };
+        // Same +Z authored heading as the real frontal contact. Circular
+        // markers remain unrotated, including the default Mage target seal.
+        tr.rotation = if !ring.enemy && duel.heavy_arc() > -1.0 {
+            Quat::from_rotation_y(arena.facing.x.atan2(arena.facing.z))
+        } else {
+            Quat::IDENTITY
+        };
         tr.scale = Vec3::new(radius * fraction, 0.70, radius * fraction);
     }
 
@@ -1846,6 +1908,11 @@ pub(super) fn update_view(
             Cue::Block(damage) => format!("Барьер · −{damage} HP"),
             _ => text,
         };
+    }
+    if let Cue::Heavy(damage) = ongoing {
+        if let Some(label) = alternate_heavy_label(duel.technique) {
+            text = format!("{label} · -{damage} HP");
+        }
     }
     if duel.class == super::duel::FighterClass::Archer {
         if let Cue::Arrow(shot, damage) = ongoing {
@@ -2142,7 +2209,9 @@ pub(super) fn update_view(
             Move::Heavy if duel.player.elapsed < super::duel::HEAVY_CONTACT => {
                 text = format!(
                     "{} · зона {:.1} м",
-                    if duel.class == super::duel::FighterClass::Barbarian {
+                    if let Some(label) = alternate_heavy_label(duel.technique) {
+                        label
+                    } else if duel.class == super::duel::FighterClass::Barbarian {
                         if duel.rage_surge {
                             "Раскол ярости"
                         } else {

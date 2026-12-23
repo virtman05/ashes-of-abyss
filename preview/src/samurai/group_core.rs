@@ -743,7 +743,12 @@ impl ConfiguredGroupEntry {
         // New fantasy archer kits have real normal-duel patterns but not
         // yet the typed multi-target wave codec/renderer. Do not silently
         // substitute a bow or trust an unsupported group checkpoint.
-        if matches!(loadout.weapon, Weapon::Crossbow | Weapon::ArcanePistol) {
+        if matches!(loadout.weapon, Weapon::Crossbow | Weapon::ArcanePistol)
+            || matches!(
+                loadout.technique,
+                Technique::LunarCleave | Technique::ForwardFracture | Technique::VoidNova
+            )
+        {
             return Err(IncompatibleLoadout);
         }
         let rank = |value: &str| {
